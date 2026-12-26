@@ -43,6 +43,7 @@ struct Owner {
 struct Queue {
     owner: Owner,
     rendered: bool,
+    updates: bool,
     touched: Instant,
     through: i64,
     newest: i64,
@@ -53,15 +54,21 @@ struct Queue {
 #[derive(Clone, Copy)]
 struct Item {
     id: i64,
-    message: Option<i64>,
+    notice: Option<Notice>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Notice {
+    Message(i64),
+    Update(i64),
 }
 
 impl Queue {
-    fn push(&mut self, message: Option<i64>) {
+    fn push(&mut self, notice: Option<Notice>) {
         self.newest += 1;
         self.pending.push_back(Item {
             id: self.newest,
-            message,
+            notice,
         });
         self.changed.send_replace(());
     }
@@ -102,7 +109,7 @@ impl NativeEvents {
         })
     }
 
-    fn register(&self, owner: Owner, rendered: bool) -> Option<String> {
+    fn register(&self, owner: Owner, rendered: bool, updates: bool) -> Option<String> {
         let mut queues = self.queues.lock().expect("event registry lock");
         queues.retain(|_, queue| queue.touched.elapsed() < IDLE_TIMEOUT);
         if queues.len() >= QUEUE_LIMIT
@@ -119,6 +126,7 @@ impl NativeEvents {
             Queue {
                 owner,
                 rendered,
+                updates,
                 touched: Instant::now(),
                 through: -1,
                 newest: -1,
@@ -158,11 +166,12 @@ impl NativeEvents {
         let Some(event) = notice.get("event") else {
             return;
         };
-        if event["type"] != "message" {
-            return;
-        }
-        let (Some(message), Some(users)) = (event["message"].as_i64(), notice["users"].as_array())
-        else {
+        let change = match event["type"].as_str() {
+            Some("message") => event["message"].as_i64().map(Notice::Message),
+            Some("update_message") => event["message_id"].as_i64().map(Notice::Update),
+            _ => None,
+        };
+        let (Some(change), Some(users)) = (change, notice["users"].as_array()) else {
             return;
         };
         let recipients: HashSet<_> = users
@@ -174,16 +183,18 @@ impl NativeEvents {
             if queue.touched.elapsed() >= IDLE_TIMEOUT {
                 return false;
             }
-            if recipients.contains(&queue.owner.user)
-                && !queue
-                    .pending
-                    .iter()
-                    .any(|item| item.message == Some(message))
-            {
+            if !recipients.contains(&queue.owner.user) {
+                return true;
+            }
+            let wanted = match change {
+                Notice::Message(_) => !queue.pending.iter().any(|item| item.notice == Some(change)),
+                Notice::Update(_) => queue.updates,
+            };
+            if wanted {
                 if queue.pending.len() >= EVENT_LIMIT {
                     return false;
                 }
-                queue.push(Some(message));
+                queue.push(Some(change));
             }
             true
         });
@@ -431,9 +442,11 @@ async fn register_queue(
         fields.push("csrfmiddlewaretoken");
     }
     if !types.iter().any(|kind| kind == "message")
-        || types
-            .iter()
-            .any(|kind| !matches!(kind.as_str(), "message" | "heartbeat"))
+        || types.iter().any(|kind| match kind.as_str() {
+            "message" | "heartbeat" => false,
+            "update_message" => !browser,
+            _ => true,
+        })
         || snapshot
             .iter()
             .any(|kind| !matches!(kind.as_str(), "message" | "alert_words"))
@@ -445,7 +458,8 @@ async fn register_queue(
         .json_bool("apply_markdown")
         .map_err(|_| unsupported())?
         .unwrap_or(false);
-    let queue_id = events.register(owner, rendered).ok_or_else(|| {
+    let updates = types.iter().any(|kind| kind == "update_message");
+    let queue_id = events.register(owner, rendered, updates).ok_or_else(|| {
         failure(
             StatusCode::TOO_MANY_REQUESTS,
             "RATE_LIMIT_HIT",
@@ -544,7 +558,10 @@ async fn poll_events(
     let mut output = Vec::with_capacity(items.len());
     for item in items {
         let mut event = json!({"id":item.id,"type":"heartbeat"});
-        if let Some(message) = item.message {
+        if let Some(notice) = item.notice {
+            let message = match notice {
+                Notice::Message(id) | Notice::Update(id) => id,
+            };
             let selection = read_message::Selection::for_row(message, rendered, false);
             let outcome = selection
                 .read(database, owner.user, owner.realm, "API", avatars)
@@ -562,7 +579,14 @@ async fn poll_events(
                     .as_object_mut()
                     .and_then(|fields| fields.remove("flags"))
                     .unwrap_or_else(|| json!([]));
-                event = json!({"id":item.id,"type":"message","message":message,"flags":flags});
+                event = match notice {
+                    Notice::Message(_) => {
+                        json!({"id":item.id,"type":"message","message":message,"flags":flags})
+                    }
+                    Notice::Update(id) => {
+                        json!({"id":item.id,"type":"update_message","message_id":id,"message":message,"flags":flags})
+                    }
+                };
             }
         }
         output.push(event);
@@ -613,8 +637,8 @@ mod tests {
         let sender = Owner { realm: 1, user: 2 };
         let other_user = Owner { realm: 1, user: 3 };
         let other_realm = Owner { realm: 2, user: 2 };
-        let queue = registry.register(sender, false).unwrap();
-        let other = registry.register(other_user, false).unwrap();
+        let queue = registry.register(sender, false, false).unwrap();
+        let other = registry.register(other_user, false, true).unwrap();
         let notice = json!({"event":{"type":"message","message":42},"users":[{"id":2}]});
         registry.accept(&notice);
         registry.accept(&notice);
@@ -632,7 +656,8 @@ mod tests {
         for _ in 0..2 {
             let (_, items) = registry.poll(sender, &queue, -1, false).await.unwrap();
             assert_eq!(items.len(), 1);
-            assert_eq!((items[0].id, items[0].message), (0, Some(42)));
+            assert_eq!(items[0].id, 0);
+            assert!(items[0].notice == Some(Notice::Message(42)));
         }
         assert!(
             registry
@@ -643,5 +668,20 @@ mod tests {
                 .is_empty()
         );
         assert!(registry.poll(sender, &queue, -1, false).await.is_err());
+
+        let update =
+            json!({"event":{"type":"update_message","message_id":42},"users":[{"id":2},{"id":3}]});
+        registry.accept(&update);
+        assert!(
+            registry
+                .poll(sender, &queue, 0, false)
+                .await
+                .unwrap()
+                .1
+                .is_empty()
+        );
+        let (_, edits) = registry.poll(other_user, &other, -1, false).await.unwrap();
+        assert_eq!(edits.len(), 1);
+        assert!(edits[0].notice == Some(Notice::Update(42)));
     }
 }

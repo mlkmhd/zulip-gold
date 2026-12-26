@@ -854,6 +854,7 @@ async fn native_browser_login_router(
         origin,
         &policy,
         messaging,
+        messaging && enabled("ZULIP_RUST_MESSAGE_CONTENT_WRITES")?,
     )
     .await
 }

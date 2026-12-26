@@ -83,7 +83,11 @@ GRANT INSERT (
     rendered_content_version, date_sent, sending_client_id,
     has_attachment, has_image, has_link, is_channel_message
 ) ON zulip.zerver_message TO zulip_listener;
+GRANT UPDATE (content, rendered_content, rendered_content_version, last_edit_time,
+              edit_history, has_attachment, has_image, has_link)
+    ON zulip.zerver_message TO zulip_listener;
 GRANT INSERT (user_profile_id, message_id, flags) ON zulip.zerver_usermessage TO zulip_listener;
+GRANT UPDATE (flags) ON zulip.zerver_usermessage TO zulip_listener;
 GRANT UPDATE (first_message_id, is_recently_active) ON zulip.zerver_stream TO zulip_listener;
 GRANT INSERT (huddle_hash, group_size), UPDATE (recipient_id) ON zulip.zerver_huddle TO zulip_listener;
 GRANT INSERT (type_id, type) ON zulip.zerver_recipient TO zulip_listener;

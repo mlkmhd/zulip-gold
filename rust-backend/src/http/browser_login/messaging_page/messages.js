@@ -14,6 +14,7 @@ const send = composer.querySelector(".send");
 const sendStatus = document.getElementById("send-status");
 const csrf = document.getElementById("sign-out").elements.csrfmiddlewaretoken.value;
 const userId = Number(document.body.dataset.userId);
+const messageEdits = document.body.dataset.messageEdits === "true";
 
 const lifecycle = new AbortController();
 const channelList = new Map();
@@ -98,6 +99,20 @@ function displayMessage(item, view) {
     date.dateTime = timestamp.toISOString();
     date.textContent = timestamp.toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"});
     metadata.append(sender, date);
+    if (item.last_edit_timestamp !== undefined) {
+        const edited = document.createElement("span");
+        edited.className = "message-time";
+        edited.textContent = "Edited";
+        metadata.append(edited);
+    }
+    if (messageEdits && item.type === "private" && item.sender_id === userId) {
+        const edit = document.createElement("button");
+        edit.type = "button";
+        edit.className = "edit-message";
+        edit.textContent = "Edit";
+        edit.setAttribute("aria-label", "Edit direct message");
+        metadata.append(edit);
+    }
 
     const body = document.createElement("p");
     body.className = "message-body";
@@ -182,9 +197,9 @@ async function openConversation(conversation, refresh = false) {
     await loadPage(view);
 }
 
-function showIncoming(item) {
+function showIncoming(item, updated = false) {
     const view = active;
-    if (!view || view.messages.has(item.id)) {
+    if (!view || view.messages.has(item.id) !== updated) {
         return;
     }
     const {conversation} = view;
@@ -205,7 +220,8 @@ async function listen() {
                 const state = await request("/json/register", {
                     method: "POST",
                     form: {
-                        event_types: JSON.stringify(["message", "heartbeat"]),
+                        event_types: JSON.stringify(messageEdits
+                            ? ["message", "heartbeat", "update_message"] : ["message", "heartbeat"]),
                         fetch_event_types: "[]",
                         apply_markdown: false,
                     },
@@ -222,6 +238,8 @@ async function listen() {
             for (const event of events) {
                 if (event.type === "message") {
                     showIncoming(event.message);
+                } else if (event.type === "update_message") {
+                    showIncoming(event.message, true);
                 }
                 queue.cursor = event.id;
             }
@@ -382,6 +400,62 @@ function configureRecipientPicker() {
 }
 
 configureRecipientPicker();
+
+function configureMessageEditor() {
+    const dialog = document.getElementById("edit-dialog");
+    const form = document.getElementById("edit-form");
+    const content = document.getElementById("edit-content");
+    const status = document.getElementById("edit-status");
+    const save = document.getElementById("save-edit");
+    const cancel = document.getElementById("edit-cancel");
+    let original;
+
+    messages.addEventListener("click", (event) => {
+        const button = event.target.closest(".edit-message");
+        if (button) {
+            original = active.messages.get(Number(button.closest(".message").dataset.messageId));
+            content.value = original.content;
+            status.textContent = "";
+            dialog.showModal();
+        }
+    });
+    cancel.addEventListener("click", () => dialog.close());
+    dialog.addEventListener("cancel", (event) => {
+        if (save.disabled) {
+            event.preventDefault();
+        }
+    });
+    form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (save.disabled) {
+            return;
+        }
+        const path = `/json/messages/${original.id}`;
+        const nextContent = content.value;
+        if (!nextContent.trim()) {
+            status.textContent = "Enter a message.";
+            return;
+        }
+        save.disabled = cancel.disabled = true;
+        status.textContent = "Saving…";
+        try {
+            const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(original.content));
+            const previous = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+            await request(path, {method: "PATCH", form: {content: nextContent, prev_content_sha256: previous}});
+            dialog.close();
+            void request(path, {query: {apply_markdown: false}})
+                .then(({message: edited}) => showIncoming(edited, true)).catch(() => {});
+        } catch (error) {
+            status.textContent = error.message;
+        } finally {
+            save.disabled = cancel.disabled = false;
+        }
+    });
+}
+
+if (messageEdits) {
+    configureMessageEditor();
+}
 
 messages.addEventListener("click", (event) => {
     const button = event.target.closest(".open-direct");

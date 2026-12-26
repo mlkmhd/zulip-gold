@@ -4021,7 +4021,11 @@ to browse direct-message history or **New message** to find active organization
 members by name and start a direct conversation. You can select one or several
 recipients, including yourself for notes. Recipient search returns names and
 IDs for accounts supported by the native member-to-member send path. The
-history displays Markdown source as text.
+history displays Markdown source as text. Use **Edit** on a direct message
+you sent to change supported text within the organization's edit window.
+The editor checks that the message has not changed since it was opened,
+and browser queues that opt in receive the updated message live. The
+native editor covers the direct-message text [supported by the Rust writer](#edit-direct-message-content-through-rust).
 
 ### Start only the base listener
 

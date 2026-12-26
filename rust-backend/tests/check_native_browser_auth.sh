@@ -167,6 +167,24 @@ if [ "$messaging_mode" = send ]; then
         --data-urlencode "message_ids=[$channel_sent,$sent]" "$origin/json/messages")" 200
     jq -e --argjson sent "$sent" '[.messages[].id] == [$sent]' "$scratch/body" >/dev/null
 
+    if [ "$home_status" = 302 ] && grep -Fq 'data-message-edits="true"' "$scratch/home"; then
+        edited="Edited native direct message ${scratch##*.}"
+        patch=(--request PATCH --header "Origin: $origin" --header 'X-Requested-With: XMLHttpRequest'
+               --data-urlencode "content=$edited")
+        expect_status "$(request "${patch[@]}" "$origin/json/messages/$sent")" 403
+        expect_status "$(request "${patch[@]}" --header "X-CSRFToken: $authenticated_csrf" \
+            "$origin/json/messages/$sent")" 200
+        jq -e '.result == "success"' "$scratch/body" >/dev/null
+        expect_status "$(request "${patch[@]}" --header "X-CSRFToken: $authenticated_csrf" \
+            --data-urlencode "prev_content_sha256=$(printf '0%.0s' {1..64})" \
+            "$origin/json/messages/$sent")" 501
+        expect_status "$(request "$origin/json/messages/$sent?apply_markdown=false")" 200
+        jq -e --arg edited "$edited" '
+            .message.content == $edited and (.message.last_edit_timestamp | type == "number")
+        ' "$scratch/body" >/dev/null
+        echo 'Native HTTPS edited a direct message and rejected a missing CSRF token and stale hash.'
+    fi
+
     private=$(jq -er '.private_channel | numbers' "$message_fixture")
     private_status=$(request --config "$scratch/api-auth" --data-urlencode type=channel \
         --data-urlencode "to=$private" --data-urlencode "topic=$topic" \

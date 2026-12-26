@@ -147,7 +147,8 @@
     font-weight: 650;
 }
 
-.open-direct {
+.open-direct,
+.edit-message {
     padding: 0;
     border: 0;
     color: #413284;
@@ -223,7 +224,7 @@
 .send,
 .sign-out,
 .earlier,
-.recipient-cancel {
+.dialog-cancel {
     padding: .45rem .8rem;
     border: 1px solid var(--accent);
     border-radius: .35rem;
@@ -247,7 +248,8 @@
     cursor: default;
 }
 
-.recipient-dialog {
+.recipient-dialog,
+.edit-dialog {
     box-sizing: border-box;
     inline-size: min(29rem, calc(100% - 2rem));
     max-block-size: calc(100dvh - 2rem);
@@ -259,16 +261,19 @@
     box-shadow: 0 .75rem 2rem #20233e44;
 }
 
-.recipient-dialog::backdrop {
+.recipient-dialog::backdrop,
+.edit-dialog::backdrop {
     background: #20233e66;
 }
 
-.recipient-picker {
+.recipient-picker,
+.edit-form {
     display: grid;
     gap: .55rem;
 }
 
-.recipient-title {
+.recipient-title,
+.edit-title {
     margin: 0 0 .3rem;
     font-size: 1.25rem;
 }
@@ -309,13 +314,15 @@
 }
 
 .recipient-selection:not([hidden]),
-.recipient-actions {
+.recipient-actions,
+.edit-actions {
     display: flex;
     flex-wrap: wrap;
     gap: .45rem;
 }
 
-.recipient-actions {
+.recipient-actions,
+.edit-actions {
     justify-content: flex-end;
 }
 

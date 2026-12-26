@@ -70,6 +70,7 @@ struct Login {
     session_age: u32,
     languages: HashSet<String>,
     native_messaging: bool,
+    native_message_edits: bool,
 }
 
 pub async fn router(
@@ -116,6 +117,7 @@ pub async fn router(
         session_age: policy.session_age,
         languages: policy.languages,
         native_messaging: false,
+        native_message_edits: false,
     });
     let router = Router::new()
         .route(LOGIN, post(login))
@@ -137,6 +139,7 @@ pub async fn native_router(
     canonical_origin: &str,
     password_policy: &Path,
     native_messaging: bool,
+    native_message_edits: bool,
 ) -> Result<Router, Box<dyn Error>> {
     let Some(host) = canonical_origin.strip_prefix("https://") else {
         return Err("Native browser login requires a canonical HTTPS origin".into());
@@ -194,6 +197,7 @@ pub async fn native_router(
         session_age: DEFAULT_SESSION_AGE,
         languages: HashSet::new(),
         native_messaging,
+        native_message_edits,
     })))
 }
 
@@ -549,7 +553,7 @@ async fn native_messages(State(state): State<Arc<Login>>, headers: HeaderMap) ->
     match native_session(&state, &headers).await {
         Ok(Some(user_id)) => {
             let (token, cookie) = csrf_for_page(&state, &headers);
-            messaging_page::page(user_id, &token, cookie)
+            messaging_page::page(user_id, &token, state.native_message_edits, cookie)
         }
         Ok(None) => native_redirect(SHORT_LOGIN),
         Err(status) => status.into_response(),

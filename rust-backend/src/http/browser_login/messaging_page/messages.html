@@ -7,7 +7,7 @@
         <link rel="stylesheet" href="/native-messages.css">
         <script type="module" src="/native-messages.js"></script>
     </head>
-    <body class="workspace" data-user-id="{{ user_id }}">
+    <body class="workspace" data-user-id="{{ user_id }}" data-message-edits="{{ message_edits }}">
         <header class="topbar">
             <a class="brand" href="/messages/">Zulip Gold</a>
             <p class="connection" id="connection" role="status">Connecting…</p>
@@ -55,8 +55,20 @@
                 <p class="notice" id="recipient-status" role="status"></p>
                 <ul class="recipient-results" id="recipient-results" aria-label="Matching recipients"></ul>
                 <div class="recipient-actions">
-                    <button class="recipient-cancel" id="recipient-cancel" type="button">Cancel</button>
+                    <button class="dialog-cancel" id="recipient-cancel" type="button">Cancel</button>
                     <button class="send" id="recipient-open" type="submit" disabled>Open conversation</button>
+                </div>
+            </form>
+        </dialog>
+        <dialog class="edit-dialog" id="edit-dialog" aria-labelledby="edit-title">
+            <form class="edit-form" id="edit-form">
+                <h2 class="edit-title" id="edit-title">Edit message</h2>
+                <label class="compose-label" for="edit-content">Message</label>
+                <textarea class="message-input" id="edit-content" rows="4" maxlength="10000" autofocus required></textarea>
+                <p class="notice" id="edit-status" role="status"></p>
+                <div class="edit-actions">
+                    <button class="dialog-cancel" id="edit-cancel" type="button">Cancel</button>
+                    <button class="send" id="save-edit" type="submit">Save changes</button>
                 </div>
             </form>
         </dialog>
