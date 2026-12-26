@@ -4,10 +4,10 @@ use std::process::{ChildStdout, Command, Stdio};
 
 use tempfile::NamedTempFile;
 
-use super::{Result, check_status, output_parent};
+use super::{Result, check_status, export_snapshot::ExportDatabase, output_parent};
 
 pub(super) fn export_table_file(
-    database: &str,
+    database: ExportDatabase<'_>,
     subdomain: &str,
     destination: &Path,
     sql: &[u8],
@@ -40,13 +40,28 @@ pub(super) fn export_table_file(
 }
 
 pub(super) fn read_realm_query<T>(
-    database: &str,
+    database: ExportDatabase<'_>,
     subdomain: &str,
     sql: &[u8],
     settings: &[String],
     read: impl FnOnce(BufReader<ChildStdout>) -> Result<T>,
 ) -> Result<T> {
+    let mut args = vec![format!("--set=realm={subdomain}")];
+    args.extend_from_slice(settings);
+    read_query(database, sql, &args, |mut reader| {
+        read_realm_header(&mut reader, subdomain)?;
+        read(reader)
+    })
+}
+
+pub(super) fn read_query<T>(
+    database: ExportDatabase<'_>,
+    sql: &[u8],
+    settings: &[String],
+    read: impl FnOnce(BufReader<ChildStdout>) -> Result<T>,
+) -> Result<T> {
     let mut query = tempfile::tempfile()?;
+    database.write_begin(&mut query)?;
     query.write_all(sql)?;
     query.rewind()?;
 
@@ -63,18 +78,14 @@ pub(super) fn read_realm_query<T>(
             "--set=FETCH_COUNT=1000",
             "--file=-",
         ])
-        .arg(format!("--dbname={database}"))
-        .arg(format!("--set=realm={subdomain}"))
+        .arg(format!("--dbname={}", database.name))
         .args(settings)
         .env("PGCLIENTENCODING", "UTF8")
         .stdin(query)
         .stdout(Stdio::piped())
         .spawn()?;
     let output = child.stdout.take().expect("psql stdout is piped");
-    let result = {
-        let mut reader = BufReader::new(output);
-        read_realm_header(&mut reader, subdomain).and_then(|_| read(reader))
-    };
+    let result = read(BufReader::new(output));
     if result.is_err() {
         let _ = child.kill();
     }

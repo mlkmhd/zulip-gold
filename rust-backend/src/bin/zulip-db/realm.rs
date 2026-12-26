@@ -1,14 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, BufReader};
 use std::path::{Component, Path};
-use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Serialize, de::IgnoredAny};
 use sha2::{Digest, Sha256};
 
-use super::{Result, archive, check_status, output_parent};
+use super::{
+    Result, archive, export_snapshot::ExportDatabase, output_parent, table_export::read_query,
+};
 
 const REFERENCE_MIGRATIONS: &[u8] = include_bytes!("../../../sql/bootstrap_realm_migrations.json");
 
@@ -136,25 +137,18 @@ pub(super) fn export_migration_status(database: &str) -> Result<()> {
 }
 
 pub(super) fn local_status(database: &str) -> Result<MigrationStatus> {
+    local_status_in(database.into())
+}
+
+pub(super) fn local_status_in(database: ExportDatabase<'_>) -> Result<MigrationStatus> {
     let reference: ReferenceMigrations = serde_json::from_slice(REFERENCE_MIGRATIONS)?;
-    let output = Command::new("psql")
-        .args([
-            "--no-password",
-            "--no-psqlrc",
-            "--tuples-only",
-            "--no-align",
-        ])
-        .arg(format!("--dbname={database}"))
-        .arg("--command")
-        .arg(
-            "SELECT COALESCE(json_agg(json_build_array(app, name)), '[]')
-             FROM (SELECT DISTINCT app, name FROM zulip.django_migrations) AS ledger",
-        )
-        .stdin(Stdio::null())
-        .stderr(Stdio::inherit())
-        .output()?;
-    check_status(OsStr::new("psql"), output.status)?;
-    let mut ledger: Vec<(String, String)> = serde_json::from_slice(&output.stdout)?;
+    let mut ledger: Vec<(String, String)> = read_query(
+        database,
+        b"SELECT COALESCE(json_agg(json_build_array(app, name)), '[]')
+          FROM (SELECT DISTINCT app, name FROM zulip.django_migrations) AS ledger;",
+        &[],
+        |reader| Ok(serde_json::from_reader(reader)?),
+    )?;
     ledger.sort_unstable();
     let digest = Sha256::digest(serde_json::to_vec(&ledger)?);
     if digest[..] != reference.applied_ledger_sha256 {
@@ -163,7 +157,7 @@ pub(super) fn local_status(database: &str) -> Result<MigrationStatus> {
     Ok(reference.status)
 }
 
-fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
+pub(super) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
     let metadata = path
         .symlink_metadata()
         .map_err(|error| format!("{}: {error}", path.display()))?;

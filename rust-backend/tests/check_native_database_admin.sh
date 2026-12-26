@@ -760,6 +760,47 @@ SQL
     for category in avatars emoji realm_icons; do
         test "$(cat "$scratch/system-media/$category/records.json")" = '[]'
     done
+    psql -X -v ON_ERROR_STOP=1 -d media_export_fixture <<'SQL'
+INSERT INTO zulip.zerver_onboardingusermessage (realm_id, message_id, flags)
+SELECT 21, id, 0 FROM zulip.zerver_message
+WHERE content IN ('Native visible message', 'Native private message');
+INSERT INTO zulip.zerver_realmexport (realm_id, type, status, date_requested, export_path)
+VALUES (21, 1, 3, '2030-01-02T03:04:05Z', 'private/export/location');
+SQL
+    mkdir "$scratch/empty-uploads"
+    PGDATABASE=media_export_fixture ZULIP_SYSTEM_BOT_REALM=system-test \
+        "$zulip_db" export-public-realm '' "$scratch/empty-uploads" "$scratch/avatar-source" \
+        "$scratch/avatar-salt" "$scratch/public-realm.tar.gz"
+    test "$(stat -c %a "$scratch/public-realm.tar.gz")" = 600
+    "$zulip_db" unpack-realm "$scratch/public-realm.tar.gz" "$scratch/public-realm"
+    PGDATABASE=media_export_fixture "$zulip_db" check-realm-import "$scratch/public-realm"
+    test ! -e "$scratch/public-realm/message-metadata.json"
+    cmp "$scratch/avatar-source/21/$owner_hash.original" \
+        "$scratch/public-realm/avatars/21/$owner_hash.original"
+    psql -XAt -v ON_ERROR_STOP=1 -d media_export_fixture \
+        -v export="$scratch/public-realm" <<'SQL' | grep -Fx t
+WITH archive AS (
+    SELECT pg_read_file(:'export' || '/realm.json')::jsonb AS realm,
+        pg_read_file(:'export' || '/stats.json')::jsonb AS stats,
+        pg_read_file(:'export' || '/messages-000001.json')::jsonb AS messages
+)
+SELECT realm->>'import_source' = 'zulip'
+    AND realm->'zerver_huddle' = '[]'::jsonb
+    AND realm->'zerver_scheduledmessage' = '[]'::jsonb
+    AND jsonb_array_length(realm->'zerver_onboardingusermessage') = 1
+    AND realm->'zerver_onboardingusermessage'->0->'message' = (
+        SELECT to_jsonb(id) FROM zulip.zerver_message WHERE content = 'Native visible message'
+    )
+    AND realm->'zerver_realmexport'->0->'status' = '6'::jsonb
+    AND NOT (realm->'zerver_realmexport'->0 ? 'export_path')
+    AND stats->'avatars_records' = '3'::jsonb
+    AND stats->'realm'->'zerver_realmauditlog' = to_jsonb(jsonb_array_length(realm->'zerver_realmauditlog'))
+    AND NOT EXISTS (
+        SELECT FROM jsonb_array_elements(messages->'zerver_message') AS m
+        WHERE m->>'content' = 'Native private message'
+    )
+FROM archive;
+SQL
     ln -s "$scratch/avatar-salt" "$scratch/avatar-source/21/realm/link.png"
     if PGDATABASE=media_export_fixture ZULIP_SYSTEM_BOT_REALM=system-test \
         "$zulip_db" export-realm-media '' "$scratch/avatar-source" "$scratch/avatar-salt" "$scratch/linked-media"; then
@@ -767,6 +808,13 @@ SQL
         exit 1
     fi
     test ! -e "$scratch/linked-media"
+    if PGDATABASE=media_export_fixture ZULIP_SYSTEM_BOT_REALM=system-test \
+        "$zulip_db" export-public-realm '' "$scratch/empty-uploads" "$scratch/avatar-source" \
+        "$scratch/avatar-salt" "$scratch/linked-public-realm.tar.gz"; then
+        echo "Expected the public archive to reject a symbolic link" >&2
+        exit 1
+    fi
+    test ! -e "$scratch/linked-public-realm.tar.gz"
 
     createdb --template=second_server upgrade_0803
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0803 \

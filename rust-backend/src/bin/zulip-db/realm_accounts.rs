@@ -1,6 +1,6 @@
 use std::{env, path::Path};
 
-use super::{Result, table_export::export_table_file};
+use super::{Result, export_snapshot::ExportDatabase, table_export::export_table_file};
 
 const EXPORT_SQL: &[u8] = concat!(
     include_str!("../../../sql/export_public_accounts.sql"),
@@ -16,7 +16,11 @@ const TABLES: &[&str] = &[
     "zerver_userprofile_mirrordummy",
 ];
 
-pub(super) fn export(database: &str, subdomain: &str, destination: &Path) -> Result<()> {
+pub(super) fn export(
+    database: ExportDatabase<'_>,
+    subdomain: &str,
+    destination: &Path,
+) -> Result<()> {
     let system_realm =
         env::var("ZULIP_SYSTEM_BOT_REALM").unwrap_or_else(|_| "zulipinternal".into());
     export_table_file(

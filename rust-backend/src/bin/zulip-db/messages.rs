@@ -1,5 +1,7 @@
 use super::{
-    Result, archive, attachments, output_parent,
+    Result, archive, attachments,
+    export_snapshot::ExportDatabase,
+    output_parent,
     table_export::{TableArrays, read_realm_query},
 };
 use std::env;
@@ -8,11 +10,15 @@ use std::io::{BufRead, BufWriter, Write};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 
-const EXPORT_SQL: &[u8] = include_bytes!("../../../sql/export_public_messages.sql");
+const EXPORT_SQL: &[u8] = concat!(
+    include_str!("../../../sql/export_public_message_scope.sql"),
+    include_str!("../../../sql/export_public_messages.sql"),
+)
+.as_bytes();
 const METADATA_TABLES: &[&str] = &["zerver_client", "zerver_reaction", "zerver_submessage"];
 
 pub(super) fn export(
-    database: &str,
+    database: ExportDatabase<'_>,
     subdomain: &str,
     local_files: Option<&Path>,
     destination: &Path,

@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use super::{Result, table_export::export_table_file};
+use super::{Result, export_snapshot::ExportDatabase, table_export::export_table_file};
 
 const EXPORT_SQL: &[u8] = include_bytes!("../../../sql/export_realm_analytics.sql");
 const TABLES: &[&str] = &[
@@ -9,6 +9,10 @@ const TABLES: &[&str] = &[
     "analytics_usercount",
 ];
 
-pub(super) fn export(database: &str, subdomain: &str, destination: &Path) -> Result<()> {
+pub(super) fn export(
+    database: ExportDatabase<'_>,
+    subdomain: &str,
+    destination: &Path,
+) -> Result<()> {
     export_table_file(database, subdomain, destination, EXPORT_SQL, &[], TABLES)
 }

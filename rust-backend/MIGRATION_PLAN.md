@@ -257,8 +257,10 @@ route families.
   supplies scrubbed account profiles and channel subscriptions.
   [The local media export](README.md#export-local-organization-media)
   supplies uploaded avatars, custom emoji and organization icons.
-  Remaining archive tables, object storage uploads and organization import
-  still need native implementations.
+  [The public organization archive](README.md#export-a-public-organization-archive)
+  combines these components and public organization history into one archive
+  using a shared PostgreSQL snapshot. Object storage uploads, consent-based and
+  full exports, and organization import still need native implementations.
 
 The full fresh-install and upgrade gates still require support for older
 schemas, remaining service configuration, and application and worker behavior

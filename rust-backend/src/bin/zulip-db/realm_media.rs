@@ -8,7 +8,10 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{Result, archive, local_files, output_parent, table_export::read_realm_query};
+use super::{
+    Result, archive, export_snapshot::ExportDatabase, local_files, output_parent,
+    table_export::read_realm_query,
+};
 
 const EXPORT_SQL: &[u8] = include_bytes!("../../../sql/export_realm_media.sql");
 const MAX_SALT_BYTES: u64 = 4096;
@@ -30,7 +33,7 @@ struct Emoji {
 }
 
 pub(super) fn export(
-    database: &str,
+    database: ExportDatabase<'_>,
     subdomain: &str,
     source: &Path,
     salt_file: &Path,

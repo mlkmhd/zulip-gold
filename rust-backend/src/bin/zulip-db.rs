@@ -14,6 +14,8 @@ mod analytics;
 mod archive;
 #[path = "zulip-db/attachments.rs"]
 mod attachments;
+#[path = "zulip-db/export_snapshot.rs"]
+mod export_snapshot;
 #[path = "zulip-db/first_realm.rs"]
 mod first_realm;
 #[path = "zulip-db/initialize.rs"]
@@ -22,6 +24,8 @@ mod initialize;
 mod local_files;
 #[path = "zulip-db/messages.rs"]
 mod messages;
+#[path = "zulip-db/public_realm.rs"]
+mod public_realm;
 #[path = "zulip-db/realm.rs"]
 mod realm;
 #[path = "zulip-db/realm_accounts.rs"]
@@ -47,6 +51,7 @@ const USAGE: &str = "Usage:
   zulip-db unpack-site ARCHIVE NEW_DIRECTORY
   zulip-db pack-realm EXPORT_DIRECTORY ARCHIVE
   zulip-db unpack-realm ARCHIVE NEW_DIRECTORY
+  PGDATABASE=NAME zulip-db export-public-realm REALM_SUBDOMAIN LOCAL_FILES_DIR LOCAL_AVATARS_DIR AVATAR_SALT_FILE NEW_ARCHIVE
   PGDATABASE=NAME zulip-db export-public-messages REALM_SUBDOMAIN NEW_DIRECTORY
   PGDATABASE=NAME zulip-db export-public-content REALM_SUBDOMAIN LOCAL_FILES_DIR NEW_DIRECTORY
   PGDATABASE=NAME zulip-db export-public-accounts REALM_SUBDOMAIN NEW_FILE
@@ -200,8 +205,20 @@ fn main() -> Result<()> {
         [action, archive, directory] if action == "unpack-realm" => {
             realm::unpack(Path::new(archive), Path::new(directory))
         }
+        [action, subdomain, files, avatars, salt, archive] if action == "export-public-realm" => {
+            public_realm::export(
+                &database_name()?,
+                subdomain
+                    .to_str()
+                    .ok_or("Expected a UTF-8 realm subdomain")?,
+                Path::new(files),
+                Path::new(avatars),
+                Path::new(salt),
+                Path::new(archive),
+            )
+        }
         [action, subdomain, directory] if action == "export-public-messages" => messages::export(
-            &database_name()?,
+            database_name()?.as_str().into(),
             subdomain
                 .to_str()
                 .ok_or("Expected a UTF-8 realm subdomain")?,
@@ -210,7 +227,7 @@ fn main() -> Result<()> {
         ),
         [action, subdomain, files, directory] if action == "export-public-content" => {
             messages::export(
-                &database_name()?,
+                database_name()?.as_str().into(),
                 subdomain
                     .to_str()
                     .ok_or("Expected a UTF-8 realm subdomain")?,
@@ -220,7 +237,7 @@ fn main() -> Result<()> {
         }
         [action, subdomain, output] if action == "export-public-accounts" => {
             realm_accounts::export(
-                &database_name()?,
+                database_name()?.as_str().into(),
                 subdomain
                     .to_str()
                     .ok_or("Expected a UTF-8 realm subdomain")?,
@@ -228,14 +245,14 @@ fn main() -> Result<()> {
             )
         }
         [action, subdomain, output] if action == "export-realm-analytics" => analytics::export(
-            &database_name()?,
+            database_name()?.as_str().into(),
             subdomain
                 .to_str()
                 .ok_or("Expected a UTF-8 realm subdomain")?,
             Path::new(output),
         ),
         [action, subdomain, output] if action == "export-realm-settings" => realm_settings::export(
-            &database_name()?,
+            database_name()?.as_str().into(),
             subdomain
                 .to_str()
                 .ok_or("Expected a UTF-8 realm subdomain")?,
@@ -243,7 +260,7 @@ fn main() -> Result<()> {
         ),
         [action, subdomain, source, salt, directory] if action == "export-realm-media" => {
             realm_media::export(
-                &database_name()?,
+                database_name()?.as_str().into(),
                 subdomain
                     .to_str()
                     .ok_or("Expected a UTF-8 realm subdomain")?,
