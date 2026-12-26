@@ -104,6 +104,41 @@ bash rust-backend/tests/check_native_browser_auth.sh "${test_arguments[@]}" '' e
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}"
 bash rust-backend/tests/check_native_search_worker.sh "${test_arguments[@]}"
 
+schedule_request() {
+    local path=$1
+    shift
+    curl --silent --show-error --fail-with-body --max-time 10 --noproxy '*' \
+        --cacert "$certificate" --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \
+        "$@" "$ZULIP_NATIVE_BROWSER_ORIGIN/api/v1/$path"
+}
+
+printf '%s' "$(cat "$password")" |
+    schedule_request fetch_api_key --data-urlencode "username=$owner" --data-urlencode 'password@-' |
+    jq -er --arg owner "$owner" '
+        select(.email == $owner and (.api_key | test("^[A-Za-z0-9]{32}$")))
+        | "user = \"" + .email + ":" + .api_key + "\""
+    ' >"$scratch/schedule-auth"
+channel=$(query -c "SELECT s.id FROM zulip.zerver_stream s
+    JOIN zulip.zerver_realm r ON r.id = s.realm_id WHERE r.string_id = '' AND s.name = 'general'")
+schedule_auth=(--config "$scratch/schedule-auth")
+future=$(($(date +%s) + 3600))
+job=$(schedule_request scheduled_messages "${schedule_auth[@]}" \
+    --data-urlencode type=channel --data-urlencode "to=$channel" \
+    --data-urlencode 'topic=Schedule API fixture' --data-urlencode 'content=Scheduled API message' \
+    --data-urlencode "scheduled_delivery_timestamp=$future" | jq -er '.scheduled_message_id | numbers')
+future=$((future + 60))
+schedule_request "scheduled_messages/$job" "${schedule_auth[@]}" --request PATCH \
+    --data-urlencode "scheduled_delivery_timestamp=$future" | jq -e '.result == "success"' >/dev/null
+schedule_request scheduled_messages "${schedule_auth[@]}" |
+    jq -e --argjson job "$job" --argjson future "$future" '
+        any(.scheduled_messages[]; .scheduled_message_id == $job
+            and .scheduled_delivery_timestamp == $future and .content == "Scheduled API message")
+    ' >/dev/null
+schedule_request "scheduled_messages/$job" "${schedule_auth[@]}" --request DELETE |
+    jq -e '.result == "success"' >/dev/null
+schedule_request scheduled_messages "${schedule_auth[@]}" |
+    jq -e --argjson job "$job" 'all(.scheduled_messages[]; .scheduled_message_id != $job)' >/dev/null
+
 for service in database listener gateway auth-redis auth-broker activity-worker message-cache event-notice-worker search-worker scheduled-worker; do
     docker compose exec -T "$service" sh -ec '
         for executable in python python2 python3 pypy; do if command -v "$executable"; then exit 1; fi; done
@@ -150,10 +185,21 @@ done
 test "$delivered" = 1
 test "$(query -c "SELECT count(*) FROM zulip.zerver_message WHERE content = 'Expired native scheduled message'")" = 0
 
+# Recreate the 0818 schema on this disposable site before exercising the installer upgrade.
+docker compose stop listener activity-worker event-notice-worker search-worker scheduled-worker
+query --single-transaction --file=- <<'SQL' >/dev/null
+ALTER TABLE zulip.zerver_stream DROP COLUMN icon_key;
+ALTER TABLE zulip.zerver_realm DROP COLUMN enable_reaction_notifications, DROP COLUMN expire_saved_messages;
+ALTER TABLE zulip.zerver_userprofile DROP COLUMN web_left_sidebar_show_avatars;
+DELETE FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0819' AND '0822';
+SQL
+test "$(query -c "SELECT max(substring(name FROM '^[0-9]{4}')) FROM zulip.django_migrations WHERE app = 'zerver'")" = 0818
 native upgrade
 native start
 test "$(query -c "$owner_query")" = "$installed_owner"
 test "$(query -c "SELECT count(*) FROM zulip.zerver_message WHERE content = 'On-time native scheduled message'")" = 1
-docker compose run --rm --no-deps -T database-admin backup /backups/fixture.dump
+test "$(query -c "SELECT max(substring(name FROM '^[0-9]{4}')) FROM zulip.django_migrations WHERE app = 'zerver'")" = 0822
+native backup fixture.dump
 test -s "$ZULIP_NATIVE_FILES/backups/fixture.dump"
-echo 'Native installation, restart, browser authentication, messaging, scheduled delivery, search, and backup passed without Python.'
+echo 'Native installation, upgrade, restart, browser authentication, messaging, scheduled delivery, search, and backup passed without Python.'

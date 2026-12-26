@@ -9,6 +9,7 @@ Usage:
   zulip-native install REALM_NAME OWNER_EMAIL OWNER_NAME PASSWORD_FILE
   zulip-native start
   zulip-native upgrade
+  zulip-native backup FILE_NAME
 
 Set ZULIP_NATIVE_FILES to a new directory for prepare. For the other commands,
 also set ZULIP_NATIVE_HOST and ZULIP_NATIVE_BROWSER_ORIGIN.
@@ -99,6 +100,12 @@ case "${1:-}" in
             exit 2
         fi
         ;;
+    backup)
+        if [ "$#" -ne 2 ] || [[ "$2" = */* || "$2" = . || "$2" = .. || -z "$2" ]]; then
+            echo "Pass a backup file name within the prepared backups directory" >&2
+            exit 2
+        fi
+        ;;
     *)
         usage >&2
         exit 2
@@ -135,7 +142,8 @@ compose=(docker compose
     -f "$directory/compose.messaging-events.yaml"
     -f "$directory/compose.search-worker.yaml")
 workers=(listener activity-worker event-notice-worker search-worker)
-if [ -x "$ZULIP_NATIVE_FILES/bin/zulip-scheduled-worker" ]; then
+scheduled_worker="$ZULIP_NATIVE_FILES/bin/zulip-scheduled-worker"
+if [ -x "$scheduled_worker" ]; then
     compose+=(-f "$directory/compose.scheduled-worker.yaml")
     workers+=(scheduled-worker)
 fi
@@ -164,6 +172,11 @@ admin_with_input() {
 admin() {
     admin_with_input "$@" </dev/null
 }
+
+if [ "$1" = backup ]; then
+    admin backup "/backups/$2"
+    exit 0
+fi
 
 if [ "$1" = install ] && [ ! -e "$ZULIP_NATIVE_FILES/message-profile" ]; then
     "$directory/prepare-message-assets.sh" "$ZULIP_NATIVE_FILES/message-profile"
@@ -214,6 +227,9 @@ case "$1" in
 esac
 
 admin configure-runtime
+if [ -x "$scheduled_worker" ]; then
+    admin configure-scheduled-messaging
+fi
 ZULIP_NATIVE_ROOT_BROWSER_AUTH=$(admin root-browser-enabled)
 export ZULIP_NATIVE_ROOT_BROWSER_AUTH
 if [ -z "$configured_urls" ]; then

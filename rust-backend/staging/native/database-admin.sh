@@ -45,6 +45,23 @@ SQL
             "$0" "$operation"
         done
         ;;
+    configure-scheduled-messaging)
+        exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
+GRANT INSERT (sender_id, recipient_id, realm_id, sending_client_id, subject, content, rendered_content,
+    scheduled_timestamp, request_timestamp, read_by_sender, delivery_type,
+    delivered, failed, has_attachment, stream_id, reminder_target_message_id, reminder_note),
+    UPDATE (recipient_id, sending_client_id, content, rendered_content, scheduled_timestamp,
+    failure_message, failed, stream_id, subject, has_attachment, delivered, delivered_message_id),
+    DELETE ON zulip.zerver_scheduledmessage TO zulip_listener;
+GRANT SELECT (attachment_id, scheduledmessage_id), INSERT (attachment_id, scheduledmessage_id),
+    DELETE ON zulip.zerver_attachment_scheduled_messages TO zulip_listener;
+GRANT SELECT (id, path_id, owner_id, realm_id, is_realm_public, is_web_public, file_name, size, create_time),
+    UPDATE (is_realm_public, is_web_public) ON zulip.zerver_attachment TO zulip_listener;
+GRANT SELECT (path_id) ON zulip.zerver_imageattachment TO zulip_listener;
+GRANT INSERT (attachment_id, message_id) ON zulip.zerver_attachment_messages TO zulip_listener;
+GRANT SELECT (value, end_time, realm_id, property, subgroup) ON zulip.analytics_realmcount TO zulip_listener;
+SQL
+        ;;
     configure-search-worker)
         export SEARCH_DATABASE_PASSWORD
         SEARCH_DATABASE_PASSWORD=$(cat /run/secrets/search_database_password)
@@ -80,7 +97,6 @@ TO zulip_listener;
 GRANT SELECT ON zulip.zerver_attachment_messages, zulip.zerver_scheduledmessage,
     zulip.zerver_scheduledmessagenotificationemail, zulip.zerver_missedmessageemailaddress,
     zulip.zerver_onboardingusermessage TO zulip_listener;
-GRANT UPDATE (delivered, delivered_message_id) ON zulip.zerver_scheduledmessage TO zulip_listener;
 GRANT INSERT (timestamp, restored, restored_timestamp, type, realm_id, protect_from_deletion),
     SELECT (id) ON zulip.zerver_archivetransaction TO zulip_listener;
 GRANT INSERT (id, type, subject, content, rendered_content, rendered_content_version, date_sent,

@@ -4123,10 +4123,11 @@ directories. Add compiled catalogs to `locale/` if needed. The command
 requires a new destination and preserves existing runtime files on a retry.
 
 When supplied, `prepare` also installs `zulip-scheduled-worker`. The combined
-profile starts it to deliver supported channel and direct messages that are
-already scheduled in the database. Jobs that require unsupported delivery
-behavior remain pending and are reported by ID in the worker log. The worker
-continues processing subsequent jobs.
+profile exposes the authenticated scheduled-message API to create, list,
+reschedule, and cancel supported channel and direct messages. The worker
+delivers due messages and publishes their events to RabbitMQ. Jobs that
+require unsupported delivery behavior remain pending and are reported by ID
+in the worker log while subsequent jobs continue processing.
 
 Set `ZULIP_NATIVE_HOST` and `ZULIP_NATIVE_BROWSER_ORIGIN` for the deployment.
 Set `COMPOSE_PROJECT_NAME` to select an existing Compose installation.
@@ -4141,6 +4142,10 @@ It initializes an empty database, creates the root organization and grants
 the native services their database permissions. Repeating installation for
 the same owner resumes setup with the existing organization. Use
 `zulip-native start` to start the services on the current schema.
+
+With the database running, use `zulip-native backup site.dump` to create a
+logical dump in `$ZULIP_NATIVE_FILES/backups`. Use a new file name for each
+backup. The database can continue serving requests during the dump.
 
 For a supported upgrade of an existing database or a database already
 restored into the Compose volume, prepare the original message assets and

@@ -1,4 +1,14 @@
 services:
+  gateway:
+    volumes:
+      - ./nginx-scheduled-messaging.conf:/etc/nginx/zulip-native/tls/scheduled-messaging.conf:ro
+
+  listener:
+    environment:
+      ZULIP_RUST_SCHEDULED_DIRECT_WRITES: "1"
+      ZULIP_RUST_SCHEDULED_CHANNEL_WRITES: "1"
+      ZULIP_RUST_SCHEDULED_MESSAGE_DELETES: "1"
+
   scheduled-worker:
     build: .
     init: true
