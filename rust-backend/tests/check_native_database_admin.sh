@@ -1079,6 +1079,9 @@ SQL
     createdb --template=upgrade_0769 upgrade_0762
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0762 \
         -f "$(dirname "$0")/seed_native_upgrade_0762.sql"
+    createdb --template=upgrade_0762 upgrade_0756
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0756 \
+        -f "$(dirname "$0")/seed_native_upgrade_0756.sql"
     createdb --template=upgrade_0770 conflict_0770
     psql -X -v ON_ERROR_STOP=1 -d conflict_0770 \
         -c 'ALTER TABLE zulip.zerver_userprofile ADD COLUMN web_left_sidebar_show_avatars boolean'
@@ -1456,6 +1459,31 @@ SELECT EXISTS (SELECT FROM zulip.zerver_customprofilefield WHERE "order" = 761
 SQL
     PGDATABASE=upgrade_0762 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0762-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0762-status.json"
+
+    if PGDATABASE=upgrade_0756 "$zulip_db" upgrade "$avatars"; then
+        echo "Expected the 0756 upgrade to reject a populated legacy push device table" >&2
+        exit 1
+    fi
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0756 <<'SQL' | grep -Fx t
+SELECT (SELECT max(substring(name FROM '^[0-9]{4}')) FROM zulip.django_migrations WHERE app = 'zerver') = '0756'
+    AND EXISTS (SELECT FROM zulip.zerver_pushdevice WHERE push_public_key = 'legacy-fixture')
+    AND NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'zulip'
+        AND table_name = 'zerver_userprofile' AND column_name = 'web_inbox_show_channel_folders');
+SQL
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0756 -c 'DELETE FROM zulip.zerver_pushdevice'
+    PGDATABASE=upgrade_0756 "$zulip_db" upgrade "$avatars"
+    PGDATABASE=upgrade_0756 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0756 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+SELECT count(*) > 0 AND bool_and(send_channel_events_messages AND NOT owner_full_content_access)
+FROM zulip.zerver_realm;
+SELECT count(*) > 0 AND bool_and(web_inbox_show_channel_folders AND NOT is_imported_stub)
+FROM zulip.zerver_userprofile;
+SELECT count(*) > 0 AND bool_and(web_inbox_show_channel_folders) FROM zulip.zerver_realmuserdefault;
+SELECT EXISTS (SELECT FROM zulip.zerver_preregistrationuser
+    WHERE email = 'phase6-invite@example.test' AND NOT is_realm_importer);
+SQL
+    PGDATABASE=upgrade_0756 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0756-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0756-status.json"
 
     createdb occupied
     psql -X -v ON_ERROR_STOP=1 -d occupied <<'SQL'
