@@ -1,19 +1,7 @@
 -- Scope for the operator's consent-based or full message batch export.
-WITH realm AS (
-    SELECT id, string_id FROM zulip.zerver_realm WHERE string_id = :'realm'
-), consenting_humans AS MATERIALIZED (
-    SELECT u.id FROM zulip.zerver_userprofile u
-    JOIN realm r ON r.id = u.realm_id
-    WHERE u.allow_private_data_export AND NOT u.is_bot
-), consenting AS MATERIALIZED (
-    SELECT u.id FROM zulip.zerver_userprofile u
-    JOIN realm r ON r.id = u.realm_id
-    WHERE u.allow_private_data_export
-        OR (u.is_bot AND u.bot_owner_id IN (SELECT id FROM consenting_humans))
-        OR (u.is_mirror_dummy AND NOT u.is_deleted)
-), members AS MATERIALIZED (
+members AS MATERIALIZED (
     SELECT u.id, NOT u.is_mirror_dummy AND (
-        :'private_scope' = 'full' OR u.id IN (SELECT id FROM consenting)
+        :'export_scope' = 'full' OR u.id IN (SELECT id FROM consenting)
     ) AS include_flags
     FROM zulip.zerver_userprofile u
     JOIN realm r ON r.id = u.realm_id
@@ -36,12 +24,12 @@ WITH realm AS (
     JOIN consenting ON consenting.id = subscriptions.user_profile_id
     WHERE subscriptions.active
 ), channels AS MATERIALIZED (
-    SELECT recipient.id, NOT s.history_public_to_subscribers AND :'private_scope' = 'consent' AS protected
+    SELECT recipient.id, NOT s.history_public_to_subscribers AND :'export_scope' = 'consent' AS protected
     FROM zulip.zerver_stream s
     JOIN realm r ON r.id = s.realm_id
     JOIN zulip.zerver_recipient recipient ON recipient.type = 2 AND recipient.type_id = s.id
-    WHERE :'private_scope' = 'full'
-        OR (:'private_scope' = 'consent' AND (
+    WHERE :'export_scope' = 'full'
+        OR (:'export_scope' = 'consent' AND (
             (NOT s.invite_only AND s.history_public_to_subscribers)
             OR recipient.id IN (SELECT recipient_id FROM active_consented_recipients)
         ))
@@ -51,7 +39,7 @@ WITH realm AS (
     JOIN members ON members.id = subscriptions.user_profile_id
     JOIN zulip.zerver_recipient recipient ON recipient.id = subscriptions.recipient_id AND recipient.type = 3
     JOIN zulip.zerver_huddle h ON h.id = recipient.type_id AND h.recipient_id = recipient.id
-    WHERE (:'private_scope' = 'full' OR (:'private_scope' = 'consent'
+    WHERE (:'export_scope' = 'full' OR (:'export_scope' = 'consent'
         AND recipient.id IN (SELECT recipient_id FROM active_consented_recipients)))
         AND NOT EXISTS (
             SELECT FROM zulip.zerver_subscription participant

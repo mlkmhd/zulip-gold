@@ -76,6 +76,8 @@ const USAGE: &str = "Usage:
   PGDATABASE=NAME zulip-db export-public-content REALM_SUBDOMAIN LOCAL_FILES_DIR NEW_DIRECTORY
   PGDATABASE=NAME zulip-db export-public-content-s3 REALM_SUBDOMAIN UPLOADS_BUCKET NEW_DIRECTORY
   PGDATABASE=NAME zulip-db export-public-accounts REALM_SUBDOMAIN NEW_FILE
+  PGDATABASE=NAME zulip-db export-consented-accounts REALM_SUBDOMAIN NEW_FILE
+  PGDATABASE=NAME zulip-db export-full-accounts REALM_SUBDOMAIN NEW_FILE
   PGDATABASE=NAME zulip-db export-realm-analytics REALM_SUBDOMAIN NEW_FILE
   PGDATABASE=NAME zulip-db export-realm-settings REALM_SUBDOMAIN NEW_FILE
   PGDATABASE=NAME zulip-db export-realm-media REALM_SUBDOMAIN LOCAL_AVATARS_DIR AVATAR_SALT_FILE NEW_DIRECTORY
@@ -380,9 +382,9 @@ fn main() -> Result<()> {
                     .to_str()
                     .ok_or("Expected a UTF-8 realm subdomain")?,
                 if action == "export-consented-messages" {
-                    messages::Scope::Consent
+                    export_snapshot::Scope::Consent
                 } else {
-                    messages::Scope::Full
+                    export_snapshot::Scope::Full
                 },
                 None,
                 Path::new(directory),
@@ -418,6 +420,22 @@ fn main() -> Result<()> {
                 subdomain
                     .to_str()
                     .ok_or("Expected a UTF-8 realm subdomain")?,
+                Path::new(output),
+            )
+        }
+        [action, subdomain, output]
+            if action == "export-consented-accounts" || action == "export-full-accounts" =>
+        {
+            realm_accounts::export_scoped(
+                database_name()?.as_str().into(),
+                subdomain
+                    .to_str()
+                    .ok_or("Expected a UTF-8 realm subdomain")?,
+                if action == "export-consented-accounts" {
+                    export_snapshot::Scope::Consent
+                } else {
+                    export_snapshot::Scope::Full
+                },
                 Path::new(output),
             )
         }

@@ -4,6 +4,23 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use super::Result;
 
 #[derive(Clone, Copy)]
+pub(super) enum Scope {
+    Public,
+    Consent,
+    Full,
+}
+
+impl Scope {
+    pub(super) fn setting(self) -> &'static str {
+        match self {
+            Self::Public => "public",
+            Self::Consent => "consent",
+            Self::Full => "full",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct ExportDatabase<'a> {
     pub(super) name: &'a str,
     snapshot: Option<&'a str>,

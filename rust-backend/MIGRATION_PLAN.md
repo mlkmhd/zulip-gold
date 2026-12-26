@@ -272,7 +272,8 @@ route families.
   [The settings export](README.md#export-organization-settings-and-channel-structure)
   supplies organization settings, channel structure and group membership.
   [The public account export](README.md#export-public-organization-accounts)
-  supplies scrubbed account profiles and channel subscriptions.
+  supplies scrubbed account profiles and channel subscriptions. Operators can
+  also extract these tables with member consent or full organization scope.
   [The local media export](README.md#export-local-organization-media)
   supplies uploaded avatars, custom emoji and organization icons.
   [The public organization archive](README.md#export-a-public-organization-archive)

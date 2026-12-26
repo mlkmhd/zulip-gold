@@ -3827,6 +3827,18 @@ The export preserves the email visibility choice, omits login credentials,
 and updates exported subscription activity to match the scrubbed profiles.
 Use this file as one component of an organization archive.
 
+For a consent export, `export-consented-accounts` preserves preferences and
+channel subscription settings for consenting members. Active members who
+withhold consent become inactive mirror dummies in the export. Members who
+hide their email from everyone receive a replacement address when withholding
+consent. `export-full-accounts` preserves the organization's profile and
+channel subscription settings. Both commands omit login credentials.
+
+```sh
+PGDATABASE=zulip zulip-db export-consented-accounts example consented-accounts.json
+PGDATABASE=zulip zulip-db export-full-accounts example full-accounts.json
+```
+
 ### Export local organization media
 
 `zulip-db export-realm-media` writes the `avatars`, `emoji`, and

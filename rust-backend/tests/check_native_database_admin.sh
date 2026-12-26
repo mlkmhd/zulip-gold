@@ -579,6 +579,31 @@ GROUP BY scope ORDER BY scope;
 SELECT count(*) > 0 AND bool_and((flags->>'user_profile')::int = 61)
 FROM jsonb_array_elements(pg_read_file(:'consented')::jsonb->'zerver_usermessage') AS flags;
 SQL
+    for scope in public consented full; do
+        PGDATABASE=private_export_fixture ZULIP_SYSTEM_BOT_REALM=system-test \
+            "$zulip_db" "export-$scope-accounts" '' "$scratch/scope-$scope-accounts.json"
+    done
+    psql -XAt -v ON_ERROR_STOP=1 -d private_export_fixture \
+        -v public="$scratch/scope-public-accounts.json" -v consented="$scratch/scope-consented-accounts.json" \
+        -v full="$scratch/scope-full-accounts.json" <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+SELECT EXISTS (SELECT FROM jsonb_array_elements(pg_read_file(:'public')::jsonb->'zerver_userprofile') AS profile
+    WHERE profile->>'id' = '61' AND profile->>'emojiset' = 'google');
+SELECT EXISTS (SELECT FROM jsonb_array_elements(pg_read_file(:'consented')::jsonb->'zerver_userprofile') AS profile
+        WHERE profile->>'id' = '61' AND profile->>'emojiset' = 'twitter')
+    AND EXISTS (SELECT FROM jsonb_array_elements(pg_read_file(:'consented')::jsonb->'zerver_userprofile_mirrordummy') AS profile
+        WHERE profile->>'email' = profile->>'delivery_email' AND profile->>'delivery_email' LIKE 'exported-user-%@example.invalid'
+            AND profile->>'emojiset' = 'google' AND profile->>'is_active' = 'false');
+SELECT EXISTS (SELECT FROM jsonb_array_elements(pg_read_file(:'full')::jsonb->'zerver_userprofile') AS profile
+    WHERE profile->>'delivery_email' = 'peer-consent-fixture@example.test' AND profile->>'emojiset' = 'twitter'
+        AND profile->>'is_active' = 'true');
+SELECT NOT EXISTS (
+    SELECT FROM (VALUES (:'public'), (:'consented'), (:'full')) AS files(path)
+    CROSS JOIN LATERAL (SELECT pg_read_file(path)::jsonb AS data) AS archive
+    CROSS JOIN LATERAL jsonb_array_elements(data->'zerver_userprofile' || data->'zerver_userprofile_mirrordummy'
+        || data->'zerver_userprofile_crossrealm') AS profile
+    WHERE profile ?| ARRAY['api_key', 'password', 'uuid']
+);
+SQL
     dropdb private_export_fixture
 
     psql -X -v ON_ERROR_STOP=1 -d second_server <<'SQL'

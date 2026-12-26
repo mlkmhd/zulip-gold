@@ -12,6 +12,7 @@ DECLARE
     internal_realm integer;
     owner zerver_userprofile;
     peer_id integer := nextval('zerver_userprofile_id_seq');
+    deactivated_id integer := nextval('zerver_userprofile_id_seq');
     outsider_id integer := nextval('zerver_userprofile_id_seq');
     system_bot_id integer;
     private_message zerver_message;
@@ -34,12 +35,20 @@ BEGIN
     WHERE user_profile_id = owner.id AND recipient_id = (
         SELECT recipient_id FROM zerver_stream WHERE realm_id = root_realm AND name = 'general'
     );
-    UPDATE zerver_userprofile SET allow_private_data_export = true WHERE id = owner.id;
+    UPDATE zerver_realmuserdefault SET emojiset = 'google' WHERE realm_id = root_realm;
+    UPDATE zerver_userprofile SET allow_private_data_export = true, emojiset = 'twitter' WHERE id = owner.id;
     INSERT INTO zerver_userprofile
     SELECT * FROM jsonb_populate_record(NULL::zerver_userprofile, to_jsonb(owner) || jsonb_build_object(
         'id', peer_id, 'email', 'peer-consent-fixture@example.test', 'delivery_email', 'peer-consent-fixture@example.test',
         'uuid', gen_random_uuid(), 'api_key', replace(gen_random_uuid()::text, '-', ''),
-        'role', 400, 'allow_private_data_export', false
+        'role', 400, 'allow_private_data_export', false, 'email_address_visibility', 4, 'emojiset', 'twitter'
+    ));
+    INSERT INTO zerver_userprofile
+    SELECT * FROM jsonb_populate_record(NULL::zerver_userprofile, to_jsonb(owner) || jsonb_build_object(
+        'id', deactivated_id, 'email', 'inactive-consent-fixture@example.test', 'delivery_email', 'inactive-consent-fixture@example.test',
+        'uuid', gen_random_uuid(), 'api_key', replace(gen_random_uuid()::text, '-', ''),
+        'role', 400, 'allow_private_data_export', false, 'is_active', false, 'is_mirror_dummy', false,
+        'email_address_visibility', 1
     ));
     INSERT INTO zerver_userprofile
     SELECT * FROM jsonb_populate_record(NULL::zerver_userprofile, to_jsonb(owner) || jsonb_build_object(
@@ -51,6 +60,12 @@ BEGIN
     INSERT INTO zerver_subscription
     SELECT * FROM jsonb_populate_record(NULL::zerver_subscription, to_jsonb(base_subscription) || jsonb_build_object(
         'id', nextval('zerver_subscription_id_seq'), 'recipient_id', private_message.recipient_id, 'active', true
+    ));
+    UPDATE zerver_subscription SET is_muted = true, desktop_notifications = false WHERE id = base_subscription.id;
+    INSERT INTO zerver_subscription
+    SELECT * FROM jsonb_populate_record(NULL::zerver_subscription, to_jsonb(base_subscription) || jsonb_build_object(
+        'id', nextval('zerver_subscription_id_seq'), 'user_profile_id', peer_id,
+        'is_muted', true, 'desktop_notifications', false
     ));
     INSERT INTO zerver_message
     SELECT * FROM jsonb_populate_record(NULL::zerver_message, to_jsonb(private_message) || jsonb_build_object(
