@@ -15,11 +15,32 @@ const EXPORT_SQL: &[u8] = concat!(
     include_str!("../../../sql/export_public_messages.sql"),
 )
 .as_bytes();
+const PRIVATE_EXPORT_SQL: &[u8] = concat!(
+    include_str!("../../../sql/export_private_message_scope.sql"),
+    include_str!("../../../sql/export_public_messages.sql"),
+)
+.as_bytes();
 const METADATA_TABLES: &[&str] = &["zerver_client", "zerver_reaction", "zerver_submessage"];
+
+pub(super) enum Scope {
+    Public,
+    Consent,
+    Full,
+}
 
 pub(super) fn export(
     database: ExportDatabase<'_>,
     subdomain: &str,
+    uploads: Option<attachments::Location<'_>>,
+    destination: &Path,
+) -> Result<()> {
+    export_scoped(database, subdomain, Scope::Public, uploads, destination)
+}
+
+pub(super) fn export_scoped(
+    database: ExportDatabase<'_>,
+    subdomain: &str,
+    scope: Scope,
     uploads: Option<attachments::Location<'_>>,
     destination: &Path,
 ) -> Result<()> {
@@ -29,13 +50,19 @@ pub(super) fn export(
     let staging = archive::private_directory(output_parent(destination))?;
     let system_realm =
         env::var("ZULIP_SYSTEM_BOT_REALM").unwrap_or_else(|_| "zulipinternal".into());
+    let (sql, private_scope) = match scope {
+        Scope::Public => (EXPORT_SQL, "public"),
+        Scope::Consent => (PRIVATE_EXPORT_SQL, "consent"),
+        Scope::Full => (PRIVATE_EXPORT_SQL, "full"),
+    };
     read_realm_query(
         database,
         subdomain,
-        EXPORT_SQL,
+        sql,
         &[
             format!("--set=system_bot_realm={system_realm}"),
             format!("--set=include_content={}", uploads.is_some()),
+            format!("--set=private_scope={private_scope}"),
         ],
         |reader| write_content(reader, staging.path(), uploads),
     )?;

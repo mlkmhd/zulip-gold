@@ -555,6 +555,32 @@ SQL
     PGDATABASE=second_server "$zulip_db" process-search-batch >"$scratch/empty-search-batch.log"
     grep -Eq '^ +0 +\| +0 *$' "$scratch/empty-search-batch.log"
 
+    createdb --template=second_server private_export_fixture
+    psql -X -v ON_ERROR_STOP=1 -d private_export_fixture -v system_realm=system-test \
+        -f "$(dirname "$0")/seed_native_private_message_export.sql"
+    for scope in public consented full; do
+        PGDATABASE=private_export_fixture ZULIP_SYSTEM_BOT_REALM=system-test \
+            "$zulip_db" "export-$scope-messages" '' "$scratch/scope-$scope"
+    done
+    psql -XAt -v ON_ERROR_STOP=1 -d private_export_fixture \
+        -v public="$scratch/scope-public/messages-000001.json" \
+        -v consented="$scratch/scope-consented/messages-000001.json" \
+        -v full="$scratch/scope-full/messages-000001.json" <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+WITH export(scope, data) AS (VALUES ('public', pg_read_file(:'public')::jsonb),
+    ('consented', pg_read_file(:'consented')::jsonb), ('full', pg_read_file(:'full')::jsonb))
+SELECT array_agg(message->>'content' ORDER BY message->>'content' COLLATE "C") = CASE scope
+    WHEN 'public' THEN ARRAY['Native visible message']
+    WHEN 'consented' THEN ARRAY['Consenting direct conversation', 'Native private message', 'Native visible message']
+    WHEN 'full' THEN ARRAY['Consenting direct conversation', 'Native private message', 'Native visible message',
+        'Protected message without receipt', 'Unconsented direct conversation']
+END
+FROM export CROSS JOIN LATERAL jsonb_array_elements(data->'zerver_message') AS message
+GROUP BY scope ORDER BY scope;
+SELECT count(*) > 0 AND bool_and((flags->>'user_profile')::int = 61)
+FROM jsonb_array_elements(pg_read_file(:'consented')::jsonb->'zerver_usermessage') AS flags;
+SQL
+    dropdb private_export_fixture
+
     psql -X -v ON_ERROR_STOP=1 -d second_server <<'SQL'
 INSERT INTO zulip.zerver_channelfolder
     (name, description, rendered_description, date_created, is_archived, creator_id, realm_id, "order")

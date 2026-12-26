@@ -3739,6 +3739,18 @@ message-ID order. It reads messages and their eligible user flags from one
 database snapshot and publishes a private directory when the export succeeds.
 Treat the output as sensitive because it contains per-user message flags.
 
+Server operators can also extract published messages with member consent or
+the full organization scope. Both commands write message batches and their
+eligible user flags to a private directory. The consent export includes
+direct conversations accessible to a consenting member and protected channel
+messages that a consenting active subscriber received. The full scope also
+includes private channel history and the organization's direct conversations.
+
+```sh
+PGDATABASE=zulip zulip-db export-consented-messages example-org /path/to/consented-message-directory
+PGDATABASE=zulip zulip-db export-full-messages example-org /path/to/full-message-directory
+```
+
 On installations with local uploads, use `export-public-content` to include
 `attachment.json`, `uploads/records.json`, the corresponding files, and
 `message-metadata.json` with the message batches. The second argument is the

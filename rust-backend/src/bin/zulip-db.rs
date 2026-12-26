@@ -71,6 +71,8 @@ const USAGE: &str = "Usage:
   PGDATABASE=NAME zulip-db export-public-realm REALM_SUBDOMAIN LOCAL_FILES_DIR LOCAL_AVATARS_DIR AVATAR_SALT_FILE NEW_ARCHIVE
   PGDATABASE=NAME zulip-db export-public-realm-s3 REALM_SUBDOMAIN UPLOADS_BUCKET AVATARS_BUCKET AVATAR_SALT_FILE NEW_ARCHIVE
   PGDATABASE=NAME zulip-db export-public-messages REALM_SUBDOMAIN NEW_DIRECTORY
+  PGDATABASE=NAME zulip-db export-consented-messages REALM_SUBDOMAIN NEW_DIRECTORY
+  PGDATABASE=NAME zulip-db export-full-messages REALM_SUBDOMAIN NEW_DIRECTORY
   PGDATABASE=NAME zulip-db export-public-content REALM_SUBDOMAIN LOCAL_FILES_DIR NEW_DIRECTORY
   PGDATABASE=NAME zulip-db export-public-content-s3 REALM_SUBDOMAIN UPLOADS_BUCKET NEW_DIRECTORY
   PGDATABASE=NAME zulip-db export-public-accounts REALM_SUBDOMAIN NEW_FILE
@@ -369,6 +371,23 @@ fn main() -> Result<()> {
             None,
             Path::new(directory),
         ),
+        [action, subdomain, directory]
+            if action == "export-consented-messages" || action == "export-full-messages" =>
+        {
+            messages::export_scoped(
+                database_name()?.as_str().into(),
+                subdomain
+                    .to_str()
+                    .ok_or("Expected a UTF-8 realm subdomain")?,
+                if action == "export-consented-messages" {
+                    messages::Scope::Consent
+                } else {
+                    messages::Scope::Full
+                },
+                None,
+                Path::new(directory),
+            )
+        }
         [action, subdomain, files, directory] if action == "export-public-content" => {
             messages::export(
                 database_name()?.as_str().into(),

@@ -263,6 +263,8 @@ route families.
   packages and unpacks existing Zulip exports and checks files,
   message batches and migration compatibility. Public channel message
   batches and their eligible user flags can be extracted from PostgreSQL.
+  Operators can also extract published message batches with member consent
+  or full organization scope.
   The local storage exporter includes attachments and uploaded files,
   reactions, submessages and client records associated with those messages.
   The organization, channel and user count tables can be separately
@@ -282,7 +284,7 @@ route families.
   restores public data, local message attachments, avatars, custom emoji and
   organization icons into an initialized server. Public archives can be
   restored to local storage or written to configured S3 buckets with remapped
-  organization and profile IDs. Consent-based and full exports and imports
+  organization and profile IDs. Consent-based and full organization archives
   still need native implementations.
 
 The full fresh-install and upgrade gates still require support for older
