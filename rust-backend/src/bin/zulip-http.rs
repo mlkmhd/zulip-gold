@@ -830,6 +830,12 @@ async fn native_browser_login_router(
     let csrf_cookie_name = env::var("ZULIP_RUST_CSRF_COOKIE_NAME")?;
     let redis = env::var("ZULIP_RUST_REDIS_URL")?;
     let prefix = optional_env("ZULIP_RUST_REDIS_KEY_PREFIX")?.unwrap_or_default();
+    let messaging = enabled("ZULIP_RUST_CHANNEL_LIST_READ_PILOT")?
+        && enabled("ZULIP_RUST_MESSAGE_FETCH_READ")?
+        && enabled("ZULIP_RUST_MESSAGE_READ_ONE")?
+        && env::var_os("ZULIP_RUST_NATIVE_EVENTS_SECRET_FILE").is_some()
+        && env::var_os("ZULIP_RUST_MESSAGE_SEND_CACHE").is_some()
+        && optional_env("ZULIP_RUST_WEB_POST_SCHEME")?.as_deref() == Some("https");
     _zulip_backend::http::browser_login::native_router(
         database,
         SessionConfig {
@@ -847,6 +853,7 @@ async fn native_browser_login_router(
         },
         origin,
         &policy,
+        messaging,
     )
     .await
 }

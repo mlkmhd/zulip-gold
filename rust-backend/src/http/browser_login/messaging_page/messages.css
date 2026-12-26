@@ -1,0 +1,237 @@
+:root {
+    color-scheme: light;
+    font: 1rem/1.5 system-ui, sans-serif;
+    color: #242947;
+    background: #f5f6fb;
+    --sidebar: #20233e;
+    --border: #dadeec;
+    --accent: #5544be;
+}
+
+.workspace {
+    display: grid;
+    grid-template: auto minmax(0, 1fr) / minmax(12rem, 17rem) minmax(0, 1fr);
+    block-size: 100dvh;
+    margin: 0;
+}
+
+.topbar {
+    display: flex;
+    grid-column: 1 / -1;
+    align-items: center;
+    gap: 1rem;
+    padding: .8rem 1.5rem;
+    border-bottom: 1px solid var(--border);
+    background: white;
+}
+
+.brand {
+    color: #302761;
+    font-size: 1.125rem;
+    font-weight: 750;
+    text-decoration: none;
+}
+
+.connection {
+    flex: 1;
+    margin: 0;
+    color: #535b74;
+    font-size: .875rem;
+    text-align: end;
+}
+
+.sidebar {
+    overflow: auto;
+    padding: 1.4rem 1rem;
+    color: #f2f1ff;
+    background: var(--sidebar);
+}
+
+.sidebar-title {
+    margin: 0 0 .65rem .6rem;
+    font-size: 1rem;
+}
+
+.channel-list,
+.messages {
+    padding: 0;
+    margin: 0;
+    list-style: none;
+}
+
+.channel {
+    width: 100%;
+    padding: .55rem .65rem;
+    border: 0;
+    border-radius: .35rem;
+    color: inherit;
+    background: transparent;
+    font: inherit;
+    overflow-wrap: anywhere;
+    text-align: start;
+    cursor: pointer;
+}
+
+.channel:hover,
+.channel[aria-current="true"] {
+    background: #39375f;
+}
+
+.conversation {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    min-inline-size: 0;
+}
+
+.conversation-head {
+    padding: 1.1rem clamp(1rem, 4vw, 2.5rem);
+    border-bottom: 1px solid var(--border);
+    background: white;
+}
+
+.channel-name {
+    margin: 0;
+    font-size: clamp(1.25rem, 2vw, 1.65rem);
+    overflow-wrap: anywhere;
+}
+
+.history {
+    overflow-y: auto;
+    padding: 1rem clamp(1rem, 4vw, 2.5rem);
+}
+
+.message {
+    padding: .8rem 0;
+    border-bottom: 1px solid var(--border);
+    overflow-wrap: anywhere;
+}
+
+.message-meta {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: .3rem .8rem;
+    font-size: .875rem;
+}
+
+.message-topic {
+    color: #5a488e;
+    font-weight: 650;
+}
+
+.message-time {
+    color: #565e73;
+}
+
+.message-body {
+    margin: .25rem 0 0;
+    white-space: pre-wrap;
+}
+
+.composer {
+    display: grid;
+    gap: .35rem;
+    padding: .85rem clamp(1rem, 4vw, 2.5rem);
+    border-top: 1px solid var(--border);
+    background: white;
+}
+
+.composer[hidden] {
+    display: none;
+}
+
+.compose-label {
+    font-size: .875rem;
+    font-weight: 650;
+}
+
+.topic-input,
+.message-input {
+    box-sizing: border-box;
+    width: 100%;
+    padding: .45rem .6rem;
+    border: 1px solid #aeb5ce;
+    border-radius: .35rem;
+    color: inherit;
+    background: white;
+    font: inherit;
+}
+
+.message-input {
+    min-block-size: 3rem;
+    max-block-size: 24vh;
+    resize: vertical;
+}
+
+.composer-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: .75rem;
+    min-block-size: 2rem;
+}
+
+.notice {
+    margin: 0;
+    color: #5b365a;
+    font-size: .875rem;
+    overflow-wrap: anywhere;
+}
+
+.send,
+.sign-out,
+.earlier {
+    padding: .45rem .8rem;
+    border: 1px solid var(--accent);
+    border-radius: .35rem;
+    color: #413284;
+    background: white;
+    font: inherit;
+    font-size: .875rem;
+    cursor: pointer;
+}
+
+.send {
+    color: white;
+    background: var(--accent);
+    font-weight: 650;
+    white-space: nowrap;
+}
+
+.send:disabled,
+.earlier:disabled {
+    opacity: .65;
+    cursor: default;
+}
+
+:focus-visible {
+    outline: .15rem solid #a256ca;
+    outline-offset: .15rem;
+}
+
+@media (max-width: 42rem) {
+    .workspace {
+        grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr);
+    }
+
+    .topbar,
+    .sidebar {
+        padding: .65rem .85rem;
+    }
+
+    .sidebar-title {
+        margin: 0 0 .3rem;
+        font-size: .875rem;
+    }
+
+    .channel-list {
+        display: flex;
+        gap: .25rem;
+        overflow-x: auto;
+    }
+
+    .channel {
+        width: max-content;
+        max-width: 13rem;
+    }
+}

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Messages · Zulip Gold</title>
+        <link rel="stylesheet" href="/native-messages.css">
+        <script type="module" src="/native-messages.js"></script>
+    </head>
+    <body class="workspace">
+        <header class="topbar">
+            <a class="brand" href="/messages/">Zulip Gold</a>
+            <p class="connection" id="connection" role="status">Connecting…</p>
+            <form id="sign-out" action="/accounts/logout/" method="post">
+                <input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf_token }}">
+                <button class="sign-out" type="submit">Sign out</button>
+            </form>
+        </header>
+        <aside class="sidebar">
+            <h2 class="sidebar-title" id="channels-title">Channels</h2>
+            <nav aria-labelledby="channels-title">
+                <ul class="channel-list" id="channels"></ul>
+            </nav>
+        </aside>
+        <main class="conversation" aria-labelledby="channel-name">
+            <div class="conversation-head">
+                <h1 class="channel-name" id="channel-name">Messages</h1>
+                <p class="notice" id="notice" role="status"></p>
+            </div>
+            <div class="history" id="history" tabindex="0" aria-label="Channel history">
+                <button type="button" class="earlier" id="earlier" hidden>Load earlier messages</button>
+                <ol class="messages" id="messages"></ol>
+            </div>
+            <form class="composer" id="composer" hidden>
+                <label class="compose-label" for="topic">Topic</label>
+                <input class="topic-input" id="topic" name="topic" maxlength="60" required>
+                <label class="compose-label" for="message">Message</label>
+                <textarea class="message-input" id="message" name="content" rows="3" maxlength="10000" required></textarea>
+                <div class="composer-actions">
+                    <p class="notice" id="send-status" role="status"></p>
+                    <button class="send" type="submit">Send message</button>
+                </div>
+            </form>
+        </main>
+    </body>
+</html>

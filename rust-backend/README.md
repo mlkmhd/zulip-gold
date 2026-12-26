@@ -3990,6 +3990,12 @@ The browser sign-in page is enabled when the database has an active root
 organization. Installations with only subdomain organizations still serve
 their API routes over HTTPS.
 
+After sign-in to the combined profile, the root organization opens a native
+messaging page. It lists subscribed channels, loads recent and older
+messages, and uses the native event queue for live delivery. The composer
+sends messages to a topic in the selected channel, and the history displays
+their Markdown source as text.
+
 ### Start only the base listener
 
 From `rust-backend/staging/native`, create a fresh database volume,
@@ -4109,8 +4115,8 @@ with the HTTPS origin, trusted certificate or CA bundle, disposable owner's
 email, and password file. The check connects to the gateway on loopback,
 uses HTTP cookies, and verifies that a revoked session cannot be reused.
 The deployment uses PostgreSQL-backed sessions and secure host-only cookies.
-The landing page provides sign-out. The full Zulip messaging interface
-is tracked in the migration plan.
+The browser-auth overlay provides sign-out from its landing page. The
+combined profile opens the native messaging page after sign-in.
 
 ### Enable native messaging reads
 
@@ -4209,8 +4215,8 @@ Browser sessions can use the corresponding `/json/register` and
 Queues expire after ten idle minutes or when they exceed 256 pending events.
 Clients must also register again after the listener restarts. The queues are
 in memory and cover subscribed message recipients. Other event types,
-additional initial state fields, integration with the full messaging page,
-and downstream notification delivery still require separate support.
+additional initial state fields for the full web client, and downstream
+notification delivery still require separate support.
 
 Run `rust-backend/tests/check_native_messaging_events.sh` with the HTTPS
 origin, trusted certificate or CA bundle, disposable owner email, and

@@ -32,6 +32,8 @@ use super::{
     video_call_create::origin,
 };
 
+mod messaging_page;
+
 const LOGIN: &str = "/accounts/login/";
 const SHORT_LOGIN: &str = "/login/";
 const LOGOUT: &str = "/accounts/logout/";
@@ -66,6 +68,7 @@ struct Login {
     realm_subdomain: String,
     session_age: u32,
     languages: HashSet<String>,
+    native_messaging: bool,
 }
 
 pub async fn router(
@@ -111,6 +114,7 @@ pub async fn router(
         realm_subdomain: policy.realm_subdomain,
         session_age: policy.session_age,
         languages: policy.languages,
+        native_messaging: false,
     });
     let router = Router::new()
         .route(LOGIN, post(login))
@@ -131,6 +135,7 @@ pub async fn native_router(
     rate_limit: RateLimitConfig<'_>,
     canonical_origin: &str,
     password_policy: &Path,
+    native_messaging: bool,
 ) -> Result<Router, Box<dyn Error>> {
     let Some(host) = canonical_origin.strip_prefix("https://") else {
         return Err("Native browser login requires a canonical HTTPS origin".into());
@@ -161,24 +166,33 @@ pub async fn native_router(
         .await?
         .ok_or("Native browser login requires the active root organization")?
         .try_get("id")?;
-    Ok(Router::new()
+    let router = Router::new()
         .route("/", get(native_home))
         .route(LOGIN, get(native_login_page).post(login))
         .route(SHORT_LOGIN, get(native_login_page).post(login))
-        .route(LOGOUT, post(native_logout))
-        .with_state(Arc::new(Login {
-            database,
-            password,
-            sessions,
-            limiter: RateLimiter::connect(rate_limit).await?,
-            cache: None,
-            session_cache: None,
-            host: host.parse()?,
-            realm_id,
-            realm_subdomain: String::new(),
-            session_age: DEFAULT_SESSION_AGE,
-            languages: HashSet::new(),
-        })))
+        .route(LOGOUT, post(native_logout));
+    let router = if native_messaging {
+        router
+            .route(messaging_page::PATH, get(native_messages))
+            .route("/native-messages.css", get(messaging_page::stylesheet))
+            .route("/native-messages.js", get(messaging_page::script))
+    } else {
+        router
+    };
+    Ok(router.with_state(Arc::new(Login {
+        database,
+        password,
+        sessions,
+        limiter: RateLimiter::connect(rate_limit).await?,
+        cache: None,
+        session_cache: None,
+        host: host.parse()?,
+        realm_id,
+        realm_subdomain: String::new(),
+        session_age: DEFAULT_SESSION_AGE,
+        languages: HashSet::new(),
+        native_messaging,
+    })))
 }
 
 async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
@@ -504,6 +518,7 @@ async fn native_login_page(State(state): State<Arc<Login>>, headers: HeaderMap) 
 
 async fn native_home(State(state): State<Arc<Login>>, headers: HeaderMap) -> Response {
     match native_session(&state, &headers).await {
+        Ok(true) if state.native_messaging => native_redirect(messaging_page::PATH),
         Ok(true) => {
             let (token, cookie) = csrf_for_page(&state, &headers);
             native_page(
@@ -516,6 +531,17 @@ async fn native_home(State(state): State<Arc<Login>>, headers: HeaderMap) -> Res
                 ),
                 cookie,
             )
+        }
+        Ok(false) => native_redirect(SHORT_LOGIN),
+        Err(status) => status.into_response(),
+    }
+}
+
+async fn native_messages(State(state): State<Arc<Login>>, headers: HeaderMap) -> Response {
+    match native_session(&state, &headers).await {
+        Ok(true) => {
+            let (token, cookie) = csrf_for_page(&state, &headers);
+            messaging_page::page(&token, cookie)
         }
         Ok(false) => native_redirect(SHORT_LOGIN),
         Err(status) => status.into_response(),

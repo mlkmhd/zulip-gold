@@ -79,8 +79,23 @@ test "${#anonymous_csrf}" = 32
 test "${#authenticated_csrf}" = 32
 test "$anonymous_csrf" != "$authenticated_csrf"
 cp "$scratch/cookies" "$scratch/before-logout"
-expect_status "$(request "$origin/")" 200
-grep -Fq '<h1>Signed in</h1>' "$scratch/body"
+home_status=$(request "$origin/")
+if [ "$home_status" = 302 ]; then
+    grep -qi '^location: /messages/' "$scratch/headers"
+    expect_status "$(request "$origin/messages/")" 200
+    grep -qi '^cache-control: .*no-store' "$scratch/headers"
+    grep -qi "^content-security-policy: default-src 'none'; script-src 'self'" "$scratch/headers"
+    grep -Fq '<script type="module" src="/native-messages.js">' "$scratch/body"
+    cp "$scratch/body" "$scratch/home"
+    expect_status "$(request "$origin/native-messages.js")" 200
+    grep -qi '^content-type: text/javascript' "$scratch/headers"
+    expect_status "$(request "$origin/native-messages.css")" 200
+    grep -qi '^content-type: text/css' "$scratch/headers"
+    cp "$scratch/home" "$scratch/body"
+else
+    expect_status "$home_status" 200
+    grep -Fq '<h1>Signed in</h1>' "$scratch/body"
+fi
 token=$(form_token)
 test "${#token}" = 64
 expect_status "$(request --header 'X-Requested-With: XMLHttpRequest' "$origin/json/users/me/alert_words")" 200
