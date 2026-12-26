@@ -1,0 +1,121 @@
+#!/bin/bash
+# Exercise the installer and the combined native profile with disposable data.
+set -Eeuo pipefail
+umask 077
+
+repository=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
+binaries=$(realpath "${1:?Pass the directory of native binaries}")
+dictionaries=$(realpath "${2:?Pass the Hunspell directory}")
+cd "$repository"
+scratch=$(mktemp -d)
+export ZULIP_NATIVE_FILES="$scratch/runtime"
+id=${scratch##*.}
+export COMPOSE_PROJECT_NAME="zulip-native-fixture-${id,,}"
+export ZULIP_NATIVE_HOST=example.test
+export ZULIP_NATIVE_PORT=${ZULIP_NATIVE_TEST_HTTP_PORT:-18119}
+export ZULIP_NATIVE_HTTPS_PORT=${ZULIP_NATIVE_TEST_HTTPS_PORT:-18460}
+export ZULIP_NATIVE_BROWSER_ORIGIN="https://$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT"
+export COMPOSE_FILE=rust-backend/staging/native/compose.yaml:rust-backend/staging/native/compose.password-auth.yaml:rust-backend/staging/native/compose.browser-auth.yaml:rust-backend/staging/native/compose.messaging-read.yaml:rust-backend/staging/native/compose.messaging-write.yaml:rust-backend/staging/native/compose.messaging-events.yaml:rust-backend/staging/native/compose.search-worker.yaml
+docker_socket=${ZULIP_NATIVE_TEST_DOCKER_SOCKET:-/var/run/docker.sock}
+
+cleanup() {
+    local status=$?
+    if [ -d "$ZULIP_NATIVE_FILES" ]; then
+        export ZULIP_NATIVE_MESSAGE_REALM_URLS='{}'
+        if [ "$status" -ne 0 ]; then
+            docker compose logs --tail=30 >&2 || true
+        fi
+        docker compose down -v || true
+    fi
+    rm -rf -- "$scratch"
+}
+trap cleanup EXIT
+
+docker_client=$(command -v docker)
+compose_plugin=$(docker info --format '{{range .ClientInfo.Plugins}}{{if eq .Name "compose"}}{{.Path}}{{end}}{{end}}')
+test -x "$compose_plugin"
+openssl_bin=$(command -v openssl)
+openssl_libraries=()
+while read -r library; do
+    openssl_libraries+=(--mount "type=bind,src=$library,dst=/stage-libs/${library##*/},readonly")
+done < <(ldd "$openssl_bin" | awk '$1 == "libcrypto.so.3" || $1 == "libssl.so.3" {print $3}')
+test "${#openssl_libraries[@]}" = 4
+
+native() {
+    docker run --rm -i --network none \
+        --user "$(id -u):$(id -g)" --group-add "$(stat -c '%g' "$docker_socket")" \
+        --workdir "$repository" \
+        --mount "type=bind,src=$repository,dst=$repository,readonly" \
+        --mount "type=bind,src=$scratch,dst=$scratch" \
+        --mount "type=bind,src=$binaries,dst=$binaries,readonly" \
+        --mount "type=bind,src=$dictionaries,dst=$dictionaries,readonly" \
+        --mount "type=bind,src=$docker_socket,dst=/var/run/docker.sock" \
+        --mount "type=bind,src=$docker_client,dst=/usr/local/bin/docker,readonly" \
+        --mount "type=bind,src=$compose_plugin,dst=/usr/local/lib/docker/cli-plugins/docker-compose,readonly" \
+        --mount "type=bind,src=$openssl_bin,dst=/usr/local/bin/openssl,readonly" \
+        --mount type=bind,src=/usr/share/zoneinfo/tzdata.zi,dst=/usr/share/zoneinfo/tzdata.zi,readonly \
+        "${openssl_libraries[@]}" \
+        --env LD_LIBRARY_PATH=/stage-libs --env DOCKER_HOST=unix:///var/run/docker.sock \
+        --env DOCKER_CONFIG=/tmp/native-docker-config \
+        --env COMPOSE_PROJECT_NAME --env ZULIP_NATIVE_FILES --env ZULIP_NATIVE_HOST \
+        --env ZULIP_NATIVE_PORT --env ZULIP_NATIVE_HTTPS_PORT --env ZULIP_NATIVE_BROWSER_ORIGIN \
+        debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 \
+        bash -euc '
+            for executable in python python2 python3 pypy; do if command -v "$executable"; then exit 1; fi; done
+            test -z "$(find /usr/lib /usr/local/lib /stage-libs \( -name "python*" -o -name "libpython*" -o -iname django \) -print -quit)"
+            exec rust-backend/staging/native/zulip-native "$@"
+        ' bash "$@"
+}
+
+query() {
+    docker compose exec -T database sh -ec '
+        export PGPASSWORD
+        PGPASSWORD=$(cat /run/secrets/database_password)
+        exec psql -XAtqw -U postgres -d zulip --set=ON_ERROR_STOP=1 "$@"
+    ' sh "$@"
+}
+
+certificate="$scratch/tls-certificate"
+password="$scratch/owner-password"
+owner=owner@example.test
+openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj '/CN=example.test' \
+    -addext 'subjectAltName=DNS:example.test' -keyout "$scratch/tls-key" -out "$certificate" >/dev/null 2>&1
+openssl rand -hex 16 >"$password"
+native prepare "$binaries" "$dictionaries" "$certificate" "$scratch/tls-key"
+native install 'Native Compose fixture' "$owner" 'Fixture Owner' - <"$password"
+export ZULIP_NATIVE_MESSAGE_REALM_URLS='{}'
+owner_query="SELECT u.id || ':' || r.uuid FROM zulip.zerver_userprofile u
+    JOIN zulip.zerver_realm r ON r.id = u.realm_id WHERE r.string_id = '' AND u.role = 100"
+installed_owner=$(query -c "$owner_query")
+test -n "$installed_owner"
+native install 'Native Compose fixture' "$owner" 'Fixture Owner' -
+test "$(query -c "$owner_query")" = "$installed_owner"
+
+query <rust-backend/tests/seed_native_messaging_read.sql >/dev/null
+query <<'SQL' >/dev/null
+INSERT INTO zulip.zerver_alertword (word, user_profile_id, realm_id)
+SELECT 'event snapshot marker', u.id, u.realm_id
+FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id = u.realm_id
+WHERE r.string_id = '' AND u.role = 100;
+SQL
+test_arguments=("$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$password")
+bash rust-backend/tests/check_native_browser_auth.sh "${test_arguments[@]}" '' events
+bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}"
+bash rust-backend/tests/check_native_search_worker.sh "${test_arguments[@]}"
+
+for service in database listener gateway auth-redis auth-broker activity-worker message-cache event-notice-worker search-worker; do
+    docker compose exec -T "$service" sh -ec '
+        for executable in python python2 python3 pypy; do if command -v "$executable"; then exit 1; fi; done
+        for directory in /usr/lib /usr/local/lib /opt; do
+            if [ -d "$directory" ]; then
+                test -z "$(find "$directory" \( -name "python*" -o -name "libpython*" -o -iname django -o -iname tornado \) -print -quit)"
+            fi
+        done
+    '
+done
+native upgrade
+native start
+test "$(query -c "$owner_query")" = "$installed_owner"
+docker compose run --rm --no-deps -T database-admin backup /backups/fixture.dump
+test -s "$ZULIP_NATIVE_FILES/backups/fixture.dump"
+echo 'Native installation, restart, browser authentication, messaging, search, and backup passed without Python.'

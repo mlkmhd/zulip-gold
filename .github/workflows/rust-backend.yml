@@ -139,3 +139,10 @@ jobs:
             bash -euc 'if command -v python || command -v python3; then exit 1; fi
               bash /tests/check_native_database_admin.sh /tmp/zulip-db
               exec bash /tests/check_native_realm_archives.sh /tmp/zulip-db'
+      - name: Build the native runtime services
+        run: |
+          cargo build --manifest-path rust-backend/Cargo.toml --locked --no-default-features \
+            --features http,database-admin,activity-worker,event-notice-worker,search-worker \
+            --bin zulip-http --bin zulip-db --bin zulip-activity-worker --bin zulip-event-notice-worker --bin zulip-search-worker
+      - name: Test native installation and operation without Python
+        run: bash rust-backend/tests/check_native_compose_install.sh rust-backend/target/debug /usr/share/hunspell
