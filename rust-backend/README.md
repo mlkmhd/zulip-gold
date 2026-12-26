@@ -3755,7 +3755,7 @@ files stable while exporting. The arrays in `message-metadata.json` have the
 same format as the client, reaction and submessage tables in Zulip's
 `realm.json`. The client list only includes clients used by the exported
 messages. For an S3 upload bucket, use `export-public-content-s3` with the
-[S3 connection settings](#upgrade-a-database-from-zerver-migration-0756):
+[S3 connection settings](#upgrade-a-database-from-zerver-migration-0750):
 
 ```sh
 PGDATABASE=zulip zulip-db export-public-content-s3 example-org uploads-bucket /path/to/new-content-directory
@@ -3941,21 +3941,22 @@ from an organization archive. It records a password-change audit event.
 Email password sign-in requires the organization's Email authentication
 method and a configured listener for the destination host.
 
-## Upgrade a database from zerver migration 0756
+## Upgrade a database from zerver migration 0750
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0756_handle_same_anonymous_group_used_for_multiple_streams` or a later migration in the
+`0750_multiuseinvite_welcome_message_custom_text_and_more` or a later migration in the
 supported chain applied, then run:
 
 ```sh
 PGDATABASE=zulip zulip-db upgrade
 ```
 
-The command applies pending zerver migrations from 0757 through 0822 and records them
-in the existing migration ledger. Migration 0758 requires an empty legacy push
-device table. From earlier releases, it also sets channel folder preferences,
+The command applies pending zerver migrations from 0751 through 0822 and records them
+in the existing migration ledger. It copies reused anonymous channel permissions
+into their own groups and migrates legacy Google emoji preferences. Migration
+0758 requires an empty legacy push device table. The upgrade also sets channel folder preferences,
 classifies existing accounts and invitations, and preserves channel event messages
 for existing organizations. For a database before 0792 with organization
 emoji in local storage, run `zulip-db upgrade LOCAL_AVATARS_DIR` with libvips

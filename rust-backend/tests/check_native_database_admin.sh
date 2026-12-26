@@ -1082,6 +1082,10 @@ SQL
     createdb --template=upgrade_0762 upgrade_0756
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0756 \
         -f "$(dirname "$0")/seed_native_upgrade_0756.sql"
+    createdb --template=upgrade_0756 upgrade_0750
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0750 \
+        -f "$(dirname "$0")/seed_native_upgrade_0750.sql" \
+        -c 'DELETE FROM zulip.zerver_pushdevice'
     createdb --template=upgrade_0770 conflict_0770
     psql -X -v ON_ERROR_STOP=1 -d conflict_0770 \
         -c 'ALTER TABLE zulip.zerver_userprofile ADD COLUMN web_left_sidebar_show_avatars boolean'
@@ -1484,6 +1488,30 @@ SELECT EXISTS (SELECT FROM zulip.zerver_preregistrationuser
 SQL
     PGDATABASE=upgrade_0756 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0756-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0756-status.json"
+
+    PGDATABASE=upgrade_0750 "$zulip_db" upgrade "$avatars"
+    PGDATABASE=upgrade_0750 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0750 <<'SQL' | diff -u <(printf '%s\n' t t t) -
+WITH memberships AS (
+    SELECT f.group_id, f.user_id, f.subgroup_id, permission.id
+    FROM public.phase6_0750_fixture f
+    JOIN zulip.zerver_stream s ON s.id = ANY(f.stream_ids)
+    CROSS JOIN LATERAL (VALUES (s.can_send_message_group_id), (s.can_subscribe_group_id)) AS permission(id)
+)
+SELECT count(*) = 4 AND count(DISTINCT id) = 4 AND count(*) FILTER (WHERE id = group_id) = 1
+    AND bool_and(EXISTS (SELECT FROM zulip.zerver_usergroupmembership u
+            WHERE u.user_group_id = memberships.id AND u.user_profile_id = memberships.user_id)
+        AND EXISTS (SELECT FROM zulip.zerver_groupgroupmembership g
+            WHERE g.supergroup_id = memberships.id AND g.subgroup_id = memberships.subgroup_id))
+FROM memberships;
+SELECT u.emojiset = 'google' AND defaults.emojiset = 'google'
+FROM public.phase6_0750_fixture f JOIN zulip.zerver_userprofile u ON u.id = f.user_id
+JOIN zulip.zerver_realmuserdefault defaults ON defaults.realm_id = f.realm_id;
+SELECT to_regclass('zulip.zerver_usermessage_message_active_mobile_push_notification_idx') IS NOT NULL
+    AND EXISTS (SELECT FROM pg_constraint WHERE conname = 'zerver_user_externalauth_uniq');
+SQL
+    PGDATABASE=upgrade_0750 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0750-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0750-status.json"
 
     createdb occupied
     psql -X -v ON_ERROR_STOP=1 -d occupied <<'SQL'
