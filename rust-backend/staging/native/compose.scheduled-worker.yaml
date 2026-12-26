@@ -8,6 +8,8 @@ services:
       ZULIP_RUST_SCHEDULED_DIRECT_WRITES: "1"
       ZULIP_RUST_SCHEDULED_CHANNEL_WRITES: "1"
       ZULIP_RUST_SCHEDULED_MESSAGE_DELETES: "1"
+      ZULIP_RUST_REMINDER_NOTE_LIMIT: "1000"
+      ZULIP_RUST_REMINDER_DELETES: "1"
 
   scheduled-worker:
     build: .
@@ -19,6 +21,9 @@ services:
       ZULIP_RUST_MESSAGE_SEND_CACHE: '{"address":"127.0.0.1:11211","prefix":"zulip-native:1:","offline_threshold_secs":200}'
       ZULIP_RUST_MAX_MESSAGE_LENGTH: "10000"
       ZULIP_RUST_SCHEDULED_REALM_URLS: "${ZULIP_NATIVE_MESSAGE_REALM_URLS:?Set ZULIP_NATIVE_MESSAGE_REALM_URLS}"
+      ZULIP_RUST_REMINDER_NOTE_LIMIT: "1000"
+      ZULIP_RUST_NOTIFICATION_BOT: notification-bot@zulip.com
+      ZULIP_RUST_CROSS_REALM_BOT_EMAILS: '["notification-bot@zulip.com"]'
     secrets:
       - listener_password
       - activity_broker_password

@@ -108,7 +108,7 @@ pub(super) fn django_fallback(browser: bool) -> Response {
         .into_response()
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(i16)]
 pub(super) enum JobKind {
     Message = 1,
@@ -152,6 +152,27 @@ impl ScheduledJob {
 }
 
 impl JobKind {
+    pub(super) fn collection(self) -> &'static str {
+        match self {
+            Self::Message => "scheduled_messages",
+            Self::Reminder => "reminders",
+        }
+    }
+
+    pub(super) fn event_field(self) -> &'static str {
+        match self {
+            Self::Message => "scheduled_message",
+            Self::Reminder => "reminder",
+        }
+    }
+
+    pub(super) fn id_field(self) -> &'static str {
+        match self {
+            Self::Message => "scheduled_message_id",
+            Self::Reminder => "reminder_id",
+        }
+    }
+
     pub(super) fn delete_activity(self) -> &'static str {
         match self {
             Self::Message => "delete_scheduled_messages",
@@ -160,14 +181,7 @@ impl JobKind {
     }
 
     pub(super) fn removed_event(self, id: i64) -> serde_json::Value {
-        match self {
-            Self::Message => serde_json::json!({
-                "type": "scheduled_messages", "op": "remove", "scheduled_message_id": id,
-            }),
-            Self::Reminder => serde_json::json!({
-                "type": "reminders", "op": "remove", "reminder_id": id,
-            }),
-        }
+        serde_json::json!({"type": self.collection(), "op": "remove", (self.id_field()): id})
     }
 }
 
@@ -196,11 +210,12 @@ pub(super) async fn list(
         .collect()
 }
 
-pub(super) async fn pending_message(
+pub(super) async fn pending_job(
     database: &Client,
     user_id: i32,
     realm_id: i32,
     id: i64,
+    kind: JobKind,
 ) -> Result<Option<ScheduledJob>, Error> {
     static SQL: LazyLock<String> = LazyLock::new(|| {
         format!(
@@ -209,7 +224,6 @@ pub(super) async fn pending_message(
                AND m.delivery_type = $5 AND NOT m.delivered"
         )
     });
-    let kind = JobKind::Message;
     database
         .query_opt(
             SQL.as_str(),

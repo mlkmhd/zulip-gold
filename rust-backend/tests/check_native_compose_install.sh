@@ -161,6 +161,20 @@ schedule_request events "${schedule_auth[@]}" --request DELETE --data-urlencode 
 schedule_request scheduled_messages "${schedule_auth[@]}" \
     | jq -e --argjson job "$job" 'all(.scheduled_messages[]; .scheduled_message_id != $job)' >/dev/null
 
+target=$(query -c "SELECT id FROM zulip.zerver_message WHERE content = 'Native visible message'")
+reminder=$(schedule_request reminders "${schedule_auth[@]}" \
+    --data-urlencode "message_id=$target" --data-urlencode 'note=Native reminder fixture' \
+    --data-urlencode "scheduled_delivery_timestamp=$future" | jq -er '.reminder_id | numbers')
+schedule_request reminders "${schedule_auth[@]}" \
+    | jq -e --argjson job "$reminder" --argjson target "$target" '
+        any(.reminders[]; .reminder_id == $job and .reminder_target_message_id == $target)
+    ' >/dev/null
+reminder_queue=$(schedule_request register "${schedule_auth[@]}" \
+    --data-urlencode 'event_types=["reminders"]' --data-urlencode 'fetch_event_types=["reminders"]' \
+    | jq -er --argjson job "$reminder" '
+        select(.last_event_id == -1 and any(.reminders[]; .reminder_id == $job)) | .queue_id | strings
+    ')
+
 for service in database listener gateway auth-redis auth-broker activity-worker message-cache event-notice-worker search-worker scheduled-worker; do
     docker compose exec -T "$service" sh -ec '
         for executable in python python2 python3 pypy; do if command -v "$executable"; then exit 1; fi; done
@@ -191,6 +205,10 @@ CROSS JOIN (VALUES
 WHERE r.string_id = ''
 ORDER BY fixture.position;
 SQL
+query --set=reminder="$reminder" --file=- <<'SQL' >/dev/null
+UPDATE zulip.zerver_scheduledmessage SET scheduled_timestamp = now() - interval '1 second'
+WHERE id = :'reminder'::bigint;
+SQL
 delivered=
 for _ in {1..75}; do
     delivered=$(query -c "
@@ -199,12 +217,29 @@ for _ in {1..75}; do
         WHERE s.subject = 'Native schedule fixture' AND s.delivered AND NOT s.failed
           AND s.content = 'On-time native scheduled message' AND s.content = m.content
           AND s.sender_id = m.sender_id AND s.recipient_id = m.recipient_id")
-    if [ "$delivered" = 1 ]; then
+    reminder_delivered=$(
+        query --set=reminder="$reminder" --file=- <<'SQL'
+SELECT count(*) FROM zulip.zerver_scheduledmessage s
+JOIN zulip.zerver_message m ON m.id = s.delivered_message_id
+JOIN zulip.zerver_userprofile bot ON bot.id = m.sender_id
+WHERE s.id = :'reminder'::bigint AND s.delivered AND NOT s.failed
+  AND m.content LIKE '%Native reminder fixture%' AND bot.email = 'notification-bot@zulip.com';
+SQL
+    )
+    if [ "$delivered" = 1 ] && [ "$reminder_delivered" = 1 ]; then
         break
     fi
     sleep 1
 done
 test "$delivered" = 1
+test "$reminder_delivered" = 1
+schedule_request events "${schedule_auth[@]}" --get \
+    --data-urlencode "queue_id=$reminder_queue" --data-urlencode last_event_id=-1 \
+    | jq -e --argjson job "$reminder" '
+        any(.events[]; .type == "reminders" and .op == "remove" and .reminder_id == $job)
+    ' >/dev/null
+schedule_request events "${schedule_auth[@]}" --request DELETE --data-urlencode "queue_id=$reminder_queue" \
+    | jq -e '.result == "success"' >/dev/null
 test "$(query -c "SELECT count(*) FROM zulip.zerver_message WHERE content = 'Expired native scheduled message'")" = 0
 
 # Recreate the 0818 schema on this disposable site before exercising the installer upgrade.
@@ -223,7 +258,9 @@ test "$(query -c "$owner_query")" = "$installed_owner"
 test "$(query -c "SELECT count(*) FROM zulip.zerver_message WHERE content = 'On-time native scheduled message'")" = 1
 test "$(query -c "SELECT max(substring(name FROM '^[0-9]{4}')) FROM zulip.django_migrations WHERE app = 'zerver'")" = 0822
 native backup fixture.dump
+test -r "$ZULIP_NATIVE_FILES/backups/fixture.dump"
 test -s "$ZULIP_NATIVE_FILES/backups/fixture.dump"
+test "$(stat -c '%a' "$ZULIP_NATIVE_FILES/backups/fixture.dump")" = 600
 if native restore fixture.dump; then
     echo 'Restore unexpectedly accepted the existing database.' >&2
     exit 1
@@ -236,11 +273,22 @@ printf '%s' "$(cat "$scratch/replacement-password")" \
     | jq -e --arg owner "$owner" '.result == "success" and .email == $owner' >/dev/null
 
 docker compose down -v
+source_runtime="$ZULIP_NATIVE_FILES"
+ZULIP_NATIVE_FILES="$scratch/recovery"
+native prepare "$binaries" "$dictionaries" "$certificate" "$scratch/tls-key"
+if cmp -s "$source_runtime/secrets/listener_password" "$ZULIP_NATIVE_FILES/secrets/listener_password"; then
+    echo 'Recovery must exercise new service credentials.' >&2
+    exit 1
+fi
+install -m 600 "$source_runtime/backups/fixture.dump" "$ZULIP_NATIVE_FILES/backups/fixture.dump"
 native restore fixture.dump
 native start
 test "$(query -c "$owner_query")" = "$installed_owner"
 test "$(query -c "SELECT count(*) FROM zulip.zerver_message WHERE content = 'On-time native scheduled message'")" = 1
+test "$(query -c "SELECT count(*) FROM zulip.zerver_message m
+    JOIN zulip.zerver_userprofile bot ON bot.id = m.sender_id
+    WHERE m.content LIKE '%Native reminder fixture%' AND bot.email = 'notification-bot@zulip.com'")" = 1
 printf '%s' "$(cat "$password")" \
     | schedule_request fetch_api_key --data-urlencode "username=$owner" --data-urlencode 'password@-' \
     | jq -e --arg owner "$owner" '.result == "success" and .email == $owner' >/dev/null
-echo 'Native installation, upgrade, restart, browser authentication, messaging, scheduled delivery, search, backup, restore, and password reset passed without Python.'
+echo 'Native installation, upgrade, restart, browser authentication, messaging, scheduled delivery, reminders, search, backup, restore, and password reset passed without Python.'

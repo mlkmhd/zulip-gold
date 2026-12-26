@@ -18,7 +18,9 @@ use tokio::{sync::watch, time::timeout};
 
 use super::{
     ApiError, Form, Locales, NEVER_CACHE, SessionLookup, UserReads, alert_words, error_response,
-    event_register, read_message, scheduled_messages, subdomain,
+    event_register, read_message,
+    scheduled_messages::{self, JobKind},
+    subdomain,
 };
 
 const QUEUE_LIMIT: usize = 4096;
@@ -47,6 +49,7 @@ struct Subscription {
     updates: bool,
     deletes: bool,
     scheduled_messages: bool,
+    reminders: bool,
 }
 
 struct Queue {
@@ -70,7 +73,7 @@ enum Notice {
     Message(i64),
     Update(i64),
     Delete(i64),
-    Scheduled(ScheduledChange, i64),
+    Scheduled(JobKind, ScheduledChange, i64),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -78,6 +81,30 @@ enum ScheduledChange {
     Add,
     Update,
     Remove,
+}
+
+fn scheduled_changes(kind: JobKind, event: &Value) -> Vec<Notice> {
+    match event["op"].as_str() {
+        Some("add") => event[kind.collection()]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(EVENT_LIMIT + 1)
+            .filter_map(|job| job[kind.id_field()].as_i64())
+            .map(|id| Notice::Scheduled(kind, ScheduledChange::Add, id))
+            .collect(),
+        Some("update") => event[kind.event_field()][kind.id_field()]
+            .as_i64()
+            .map(|id| Notice::Scheduled(kind, ScheduledChange::Update, id))
+            .into_iter()
+            .collect(),
+        Some("remove") => event[kind.id_field()]
+            .as_i64()
+            .map(|id| Notice::Scheduled(kind, ScheduledChange::Remove, id))
+            .into_iter()
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 impl Queue {
@@ -209,29 +236,8 @@ impl NativeEvents {
                     .map(Notice::Delete)
                     .collect()
             }
-            Some("scheduled_messages") => match event["op"].as_str() {
-                Some("add") => {
-                    let Some(jobs) = event["scheduled_messages"].as_array() else {
-                        return;
-                    };
-                    jobs.iter()
-                        .take(EVENT_LIMIT + 1)
-                        .filter_map(|job| job["scheduled_message_id"].as_i64())
-                        .map(|id| Notice::Scheduled(ScheduledChange::Add, id))
-                        .collect()
-                }
-                Some("update") => event["scheduled_message"]["scheduled_message_id"]
-                    .as_i64()
-                    .map(|id| Notice::Scheduled(ScheduledChange::Update, id))
-                    .into_iter()
-                    .collect(),
-                Some("remove") => event["scheduled_message_id"]
-                    .as_i64()
-                    .map(|id| Notice::Scheduled(ScheduledChange::Remove, id))
-                    .into_iter()
-                    .collect(),
-                _ => return,
-            },
+            Some("scheduled_messages") => scheduled_changes(JobKind::Message, event),
+            Some("reminders") => scheduled_changes(JobKind::Reminder, event),
             _ => return,
         };
         let recipients: HashSet<_> = users
@@ -255,7 +261,10 @@ impl NativeEvents {
                     }
                     Notice::Update(_) => queue.subscription.updates,
                     Notice::Delete(_) => queue.subscription.deletes,
-                    Notice::Scheduled(_, _) => queue.subscription.scheduled_messages,
+                    Notice::Scheduled(JobKind::Message, _, _) => {
+                        queue.subscription.scheduled_messages
+                    }
+                    Notice::Scheduled(JobKind::Reminder, _, _) => queue.subscription.reminders,
                 };
                 if !wanted {
                     continue;
@@ -512,16 +521,17 @@ async fn register_queue(
     }
     let messages = types.iter().any(|kind| kind == "message");
     let scheduled_messages = types.iter().any(|kind| kind == "scheduled_messages");
-    if !(messages || scheduled_messages)
+    let reminders = types.iter().any(|kind| kind == "reminders");
+    if !(messages || scheduled_messages || reminders)
         || types.iter().any(|kind| match kind.as_str() {
-            "message" | "heartbeat" | "scheduled_messages" => false,
+            "message" | "heartbeat" | "scheduled_messages" | "reminders" => false,
             "update_message" | "delete_message" => !browser,
             _ => true,
         })
         || snapshot.iter().any(|kind| {
             !matches!(
                 kind.as_str(),
-                "message" | "alert_words" | "scheduled_messages"
+                "message" | "alert_words" | "scheduled_messages" | "reminders"
             )
         })
         || !form.ignored_parameters(&fields).is_empty()
@@ -538,6 +548,7 @@ async fn register_queue(
         updates: types.iter().any(|kind| kind == "update_message"),
         deletes: types.iter().any(|kind| kind == "delete_message"),
         scheduled_messages,
+        reminders,
     };
     let queue_id = events.register(owner, subscription).ok_or_else(|| {
         failure(
@@ -583,16 +594,11 @@ async fn initial_snapshot(
     if types.iter().any(|kind| kind == "alert_words") {
         state["alert_words"] = json!(alert_words::list(database, owner.user).await?);
     }
-    if types.iter().any(|kind| kind == "scheduled_messages") {
-        state["scheduled_messages"] = json!(
-            scheduled_messages::list(
-                database,
-                owner.user,
-                owner.realm,
-                scheduled_messages::JobKind::Message
-            )
-            .await?
-        );
+    for kind in [JobKind::Message, JobKind::Reminder] {
+        if types.iter().any(|requested| requested == kind.collection()) {
+            state[kind.collection()] =
+                json!(scheduled_messages::list(database, owner.user, owner.realm, kind).await?);
+        }
     }
     Ok(state)
 }
@@ -658,14 +664,12 @@ async fn poll_events(
                     output.push(json!({"id":item.id,"type":"delete_message","message_ids":[id]}));
                     continue;
                 }
-                Notice::Scheduled(change, id) => {
+                Notice::Scheduled(kind, change, id) => {
                     if change == ScheduledChange::Remove {
-                        event = json!({
-                            "id": item.id, "type": "scheduled_messages",
-                            "op": "remove", "scheduled_message_id": id,
-                        });
+                        event = kind.removed_event(id);
+                        event["id"] = item.id.into();
                     } else if let Some(job) =
-                        scheduled_messages::pending_message(database, owner.user, owner.realm, id)
+                        scheduled_messages::pending_job(database, owner.user, owner.realm, id, kind)
                             .await
                             .map_err(|_| {
                                 failure(
@@ -677,12 +681,12 @@ async fn poll_events(
                     {
                         event = match change {
                             ScheduledChange::Add => json!({
-                                "id": item.id, "type": "scheduled_messages",
-                                "op": "add", "scheduled_messages": [job],
+                                "id": item.id, "type": kind.collection(),
+                                "op": "add", (kind.collection()): [job],
                             }),
                             ScheduledChange::Update => json!({
-                                "id": item.id, "type": "scheduled_messages",
-                                "op": "update", "scheduled_message": job,
+                                "id": item.id, "type": kind.collection(),
+                                "op": "update", (kind.event_field()): job,
                             }),
                             ScheduledChange::Remove => unreachable!("removals have no job lookup"),
                         };
@@ -716,7 +720,7 @@ async fn poll_events(
                         json!({"id":item.id,"type":"update_message","message_id":id,"message":message,"flags":flags})
                     }
                     Notice::Delete(_) => unreachable!("deletions do not read archived messages"),
-                    Notice::Scheduled(_, _) => {
+                    Notice::Scheduled(_, _, _) => {
                         unreachable!("scheduled events have their own lookup")
                     }
                 };
@@ -878,6 +882,15 @@ mod tests {
                 },
             )
             .unwrap();
+        let reminder_queue = registry
+            .register(
+                owner,
+                Subscription {
+                    reminders: true,
+                    ..Subscription::default()
+                },
+            )
+            .unwrap();
         registry.accept(&json!({"event": {"type": "message", "message": 23}, "users": [2]}));
         registry.accept(&json!({"event": {
             "type": "scheduled_messages", "op": "add",
@@ -890,11 +903,48 @@ mod tests {
         registry.accept(&json!({"event": {
             "type": "scheduled_messages", "op": "remove", "scheduled_message_id": 41,
         }, "users": [2]}));
+        registry.accept(&json!({"event": {
+            "type": "reminders", "op": "remove", "reminder_id": 41,
+        }, "users": [2]}));
         let (_, events) = registry.poll(owner, &owner_queue, -1, false).await.unwrap();
         assert_eq!(events.len(), 3);
-        assert!(events[0].notice == Some(Notice::Scheduled(ScheduledChange::Add, 41)));
-        assert!(events[1].notice == Some(Notice::Scheduled(ScheduledChange::Update, 41)));
-        assert!(events[2].notice == Some(Notice::Scheduled(ScheduledChange::Remove, 41)));
+        assert!(
+            events[0].notice
+                == Some(Notice::Scheduled(
+                    JobKind::Message,
+                    ScheduledChange::Add,
+                    41
+                ))
+        );
+        assert!(
+            events[1].notice
+                == Some(Notice::Scheduled(
+                    JobKind::Message,
+                    ScheduledChange::Update,
+                    41
+                ))
+        );
+        assert!(
+            events[2].notice
+                == Some(Notice::Scheduled(
+                    JobKind::Message,
+                    ScheduledChange::Remove,
+                    41
+                ))
+        );
+        let (_, reminders) = registry
+            .poll(owner, &reminder_queue, -1, false)
+            .await
+            .unwrap();
+        assert_eq!(reminders.len(), 1);
+        assert!(
+            reminders[0].notice
+                == Some(Notice::Scheduled(
+                    JobKind::Reminder,
+                    ScheduledChange::Remove,
+                    41
+                ))
+        );
         let (_, peer_events) = registry.poll(peer, &peer_queue, -1, false).await.unwrap();
         assert!(peer_events.is_empty());
     }

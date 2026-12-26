@@ -256,7 +256,7 @@ route families.
   The installer supports fresh installations, subsequent starts, and
   upgrades of compatible database volumes.
   When prepared with the native scheduled-message worker, it also delivers
-  supported scheduled messages and publishes their events to RabbitMQ.
+  supported scheduled messages and reminders and publishes their events to RabbitMQ.
   The GitHub workflow also runs the combined installer from Debian without
   Python and checks the services, authentication, messaging, scheduled delivery,
   search, backup, restore, password reset and restart against a disposable database.
@@ -296,6 +296,8 @@ route families.
   also transfer private settings, direct conversations, scheduled messages and
   their uploads using local storage or S3.
 
-The full fresh-install and upgrade gates still require support for older
-schemas, remaining service configuration, and application and worker behavior
-that runs without the Python runtime.
+The Python-free install and upgrade checks cover the combined native
+Compose profile and the supported database versions above. Extending them
+to other deployments requires earlier schema upgrades, additional service
+configuration, and native implementations of the remaining application and
+worker behavior.

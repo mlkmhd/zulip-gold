@@ -4127,8 +4127,11 @@ requires a new destination and preserves existing runtime files on a retry.
 When supplied, `prepare` also installs `zulip-scheduled-worker`. The combined
 profile exposes the authenticated scheduled-message API to create, list,
 reschedule, and cancel supported channel and direct messages. The worker
-delivers due messages and publishes their events to RabbitMQ. Jobs that
-require unsupported delivery behavior remain pending and are reported by ID
+delivers due messages and publishes their events to RabbitMQ. The same
+profile supports reminders for eligible messages in English-language
+organizations and accounts. The worker sends them from the built-in
+Notification Bot.
+Jobs that require unsupported delivery behavior remain pending and are reported by ID
 in the worker log while subsequent jobs continue processing.
 
 Set `ZULIP_NATIVE_HOST` and `ZULIP_NATIVE_BROWSER_ORIGIN` for the deployment.
@@ -4411,9 +4414,9 @@ queue-only registration or request `message` and `alert_words` to get
 the current account's `max_message_id` and `alert_words`. Poll
 `GET /api/v1/events` with the returned queue and last event ID. Polling
 accepts `dont_block=true`. Delete a queue with `DELETE /api/v1/events`.
-Clients of the scheduled-message API can request `scheduled_messages` in
-`event_types` and `fetch_event_types` to receive their pending jobs and
-subsequent additions, updates, and removals.
+Clients of the scheduling APIs can request `scheduled_messages` and
+`reminders` in `event_types` and `fetch_event_types` to receive their
+pending jobs and subsequent changes.
 Browser sessions can use the corresponding `/json/register` and
 `/json/events` endpoints. Queue registration and deletion require CSRF.
 Queues expire after ten idle minutes or when they exceed 256 pending events.
