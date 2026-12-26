@@ -1064,16 +1064,23 @@ SQL
     createdb --template=upgrade_0791 upgrade_0788
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0788 \
         -f "$(dirname "$0")/seed_native_upgrade_0788.sql"
-    createdb --template=upgrade_0788 conflict_0788
-    psql -X -v ON_ERROR_STOP=1 -d conflict_0788 \
+    createdb --template=upgrade_0788 upgrade_0780
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0780 \
+        -f "$(dirname "$0")/seed_native_upgrade_0780.sql"
+    createdb --template=upgrade_0780 conflict_0780
+    psql -X -v ON_ERROR_STOP=1 -d conflict_0780 \
         -c 'ALTER TABLE zulip.zerver_userprofile ADD COLUMN web_left_sidebar_show_avatars boolean'
-    if PGDATABASE=conflict_0788 "$zulip_db" upgrade; then
-        echo "Expected the 0788 upgrade to roll back after a late conflict" >&2
+    if PGDATABASE=conflict_0780 "$zulip_db" upgrade; then
+        echo "Expected the 0780 upgrade to roll back after a late conflict" >&2
         exit 1
     fi
-    psql -XAt -v ON_ERROR_STOP=1 -d conflict_0788 <<'SQL' | grep -Fx t
+    psql -XAt -v ON_ERROR_STOP=1 -d conflict_0780 <<'SQL' | grep -Fx t
 SELECT NOT EXISTS (SELECT FROM zulip.django_migrations WHERE app = 'zerver'
-    AND substring(name FROM '^[0-9]{4}') BETWEEN '0789' AND '0803')
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0781' AND '0803')
+  AND EXISTS (SELECT FROM zulip.zerver_usergroup WHERE id = 708002)
+  AND EXISTS (SELECT FROM zulip.zerver_groupgroupmembership WHERE supergroup_id = 708002)
+  AND NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'zulip' AND table_name = 'zerver_realm'
+       AND column_name = 'workplace_users_group_id')
   AND to_regclass('zulip.fixture_0788_live_profile') IS NOT NULL
   AND NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'zulip'
        AND table_name = 'zerver_preregistrationuser' AND column_name = 'external_auth_id')
@@ -1301,6 +1308,28 @@ SELECT NOT EXISTS (SELECT FROM zulip.zerver_recipient WHERE type = 1)
 SQL
     PGDATABASE=upgrade_0788 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0788-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0788-status.json"
+
+    PGDATABASE=upgrade_0780 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0780 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0780 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+SELECT count(*) > 0 AND bool_and(realm.media_preview_size = 100
+    AND named.name = 'role:everyone' AND named.is_system_group AND named.realm_id = realm.id)
+FROM zulip.zerver_realm AS realm
+LEFT JOIN zulip.zerver_namedusergroup AS named ON named.usergroup_ptr_id = realm.workplace_users_group_id;
+SELECT pattern = 'legacy-(?P<id>[0-9]+)' AND url_template = 'https://example.test/legacy/{id}'
+    AND example_input IS NULL AND reverse_template IS NULL AND alternative_url_templates = '[]'::jsonb
+FROM zulip.zerver_realmfilter WHERE "order" = 780;
+SELECT EXISTS (SELECT FROM zulip.zerver_usergroupmembership WHERE user_group_id = 708001)
+   AND NOT EXISTS (SELECT FROM zulip.zerver_usergroup WHERE id = 708002)
+   AND NOT EXISTS (SELECT FROM zulip.zerver_groupgroupmembership WHERE supergroup_id = 708002);
+SELECT count(*) = 3 AND bool_and(column_default IS NULL AND is_nullable = 'NO')
+FROM information_schema.columns WHERE table_schema = 'zulip' AND (
+    (table_name = 'zerver_realm' AND column_name IN ('media_preview_size', 'workplace_users_group_id'))
+    OR (table_name = 'zerver_realmfilter' AND column_name = 'alternative_url_templates')
+);
+SQL
+    PGDATABASE=upgrade_0780 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0780-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0780-status.json"
 
     createdb occupied
     psql -X -v ON_ERROR_STOP=1 -d occupied <<'SQL'
