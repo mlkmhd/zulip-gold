@@ -92,10 +92,11 @@ function displayMessage(item, view) {
     metadata.className = "message-meta";
 
     if (item.type === "stream") {
-        const subject = document.createElement("span");
-        subject.className = "message-topic";
-        subject.textContent = item.subject || "No topic";
-        metadata.append(subject);
+        const topic_name = item.topic ?? item.subject;
+        const topicElement = document.createElement("span");
+        topicElement.className = "message-topic";
+        topicElement.textContent = topic_name || "No topic";
+        metadata.append(topicElement);
     } else if (view.conversation.kind === "inbox") {
         const direct = directConversation(item);
         if (direct) {
@@ -238,7 +239,7 @@ async function openConversation(conversation, refresh = false) {
     topicLabel.hidden = topic.hidden = conversation.kind !== "channel";
     topic.required = conversation.kind === "channel";
     const draft = drafts.get(conversation.key);
-    topic.value = draft?.subject ?? "";
+    topic.value = draft?.topic ?? "";
     message.value = draft?.content ?? "";
     earlier.hidden = true;
     await loadPage(view);
@@ -635,7 +636,7 @@ earlier.addEventListener("click", () => {
 });
 
 composer.addEventListener("input", () => {
-    drafts.set(active.conversation.key, {subject: topic.value, content: message.value});
+    drafts.set(active.conversation.key, {topic: topic.value, content: message.value});
 });
 
 composer.addEventListener("submit", async (event) => {
@@ -646,7 +647,7 @@ composer.addEventListener("submit", async (event) => {
     const view = active;
     const {conversation} = view;
     const content = message.value;
-    const subject = topic.value;
+    const topicName = topic.value;
     send.disabled = true;
     sendStatus.textContent = "Sending…";
     try {
@@ -654,11 +655,11 @@ composer.addEventListener("submit", async (event) => {
             method: "POST",
             form:
                 conversation.kind === "channel"
-                    ? {type: "channel", to: conversation.narrow.operand, topic: subject, content}
+                    ? {type: "channel", to: conversation.narrow.operand, topic: topicName, content}
                     : {type: "direct", to: JSON.stringify(conversation.narrow.operand), content},
         });
         const draft = drafts.get(conversation.key);
-        if (draft?.content === content && draft.subject === subject) {
+        if (draft?.content === content && draft.topic === topicName) {
             draft.content = "";
             if (active.conversation.key === conversation.key) {
                 message.value = "";
