@@ -275,10 +275,13 @@ route families.
   supplies uploaded avatars, custom emoji and organization icons.
   [The public organization archive](README.md#export-a-public-organization-archive)
   combines these components and public organization history into one archive
-  using a shared PostgreSQL snapshot.
+  using a shared PostgreSQL snapshot. The S3 variant reads the public
+  attachments, uploaded avatars, custom emoji, icons and logos from two
+  configured buckets.
   [The public organization importer](README.md#import-a-public-organization-archive)
   restores public data, local message attachments, avatars, custom emoji and
-  organization icons into an initialized server. Object storage and
+  organization icons into an initialized server. An archive exported from S3
+  can be imported into local storage. Importing into object storage and
   consent-based and full exports and imports still need native implementations.
 
 The full fresh-install and upgrade gates still require support for older

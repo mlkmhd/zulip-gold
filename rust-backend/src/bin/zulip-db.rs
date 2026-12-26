@@ -67,6 +67,7 @@ const USAGE: &str = "Usage:
   zulip-db pack-realm EXPORT_DIRECTORY ARCHIVE
   zulip-db unpack-realm ARCHIVE NEW_DIRECTORY
   PGDATABASE=NAME zulip-db export-public-realm REALM_SUBDOMAIN LOCAL_FILES_DIR LOCAL_AVATARS_DIR AVATAR_SALT_FILE NEW_ARCHIVE
+  PGDATABASE=NAME zulip-db export-public-realm-s3 REALM_SUBDOMAIN UPLOADS_BUCKET AVATARS_BUCKET AVATAR_SALT_FILE NEW_ARCHIVE
   PGDATABASE=NAME zulip-db export-public-messages REALM_SUBDOMAIN NEW_DIRECTORY
   PGDATABASE=NAME zulip-db export-public-content REALM_SUBDOMAIN LOCAL_FILES_DIR NEW_DIRECTORY
   PGDATABASE=NAME zulip-db export-public-content-s3 REALM_SUBDOMAIN UPLOADS_BUCKET NEW_DIRECTORY
@@ -319,14 +320,35 @@ fn main() -> Result<()> {
         [action, archive, directory] if action == "unpack-realm" => {
             realm::unpack(Path::new(archive), Path::new(directory))
         }
-        [action, subdomain, files, avatars, salt, archive] if action == "export-public-realm" => {
+        [action, subdomain, files, avatars, salt, archive]
+            if action == "export-public-realm" || action == "export-public-realm-s3" =>
+        {
+            let (uploads, media) = if action == "export-public-realm" {
+                (
+                    attachments::Location::Local(Path::new(files)),
+                    realm_media::Location::Local(Path::new(avatars)),
+                )
+            } else {
+                (
+                    attachments::Location::S3(
+                        files
+                            .to_str()
+                            .ok_or("Expected a UTF-8 uploads bucket name")?,
+                    ),
+                    realm_media::Location::S3(
+                        avatars
+                            .to_str()
+                            .ok_or("Expected a UTF-8 avatars bucket name")?,
+                    ),
+                )
+            };
             public_realm::export(
                 &database_name()?,
                 subdomain
                     .to_str()
                     .ok_or("Expected a UTF-8 realm subdomain")?,
-                Path::new(files),
-                Path::new(avatars),
+                uploads,
+                media,
                 Path::new(salt),
                 Path::new(archive),
             )

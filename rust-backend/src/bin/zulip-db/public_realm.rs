@@ -49,8 +49,8 @@ const EMPTY_TABLES: &[&str] = &[
 pub(super) fn export(
     database: &str,
     subdomain: &str,
-    uploads: &Path,
-    avatars: &Path,
+    uploads: attachments::Location<'_>,
+    avatars: realm_media::Location<'_>,
     salt: &Path,
     output: &Path,
 ) -> Result<()> {
@@ -67,12 +67,7 @@ pub(super) fn export(
     let snapshot = Snapshot::new(database)?;
     let database = snapshot.database();
     let status = realm::local_status_in(database)?;
-    messages::export(
-        database,
-        subdomain,
-        Some(attachments::Location::Local(uploads)),
-        &directory,
-    )?;
+    messages::export(database, subdomain, Some(uploads), &directory)?;
     realm_settings::export(database, subdomain, &settings)?;
     realm_accounts::export(database, subdomain, &accounts)?;
     analytics::export(database, subdomain, &directory.join("analytics.json"))?;
@@ -86,7 +81,7 @@ pub(super) fn export(
         &[format!("--set=system_bot_realm={system_realm}")],
         HISTORY_TABLES,
     )?;
-    realm_media::export(database, subdomain, avatars, salt, &media)?;
+    realm_media::export_from(database, subdomain, avatars, salt, &media)?;
     drop(snapshot);
 
     for category in ["avatars", "emoji", "realm_icons"] {

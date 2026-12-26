@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use time::OffsetDateTime;
 
 use super::{Result, local_files, s3};
 
@@ -158,20 +157,6 @@ fn export_s3<'a>(
     {
         return Err(format!("S3 object {path:?} does not match the attachment metadata").into());
     }
-    let modified = object
-        .headers
-        .get("last-modified")
-        .ok_or_else(|| format!("S3 object {path:?} is missing Last-Modified"))?;
-    let modified = OffsetDateTime::from(httpdate::parse_http_date(modified)?);
-    let modified = format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}+00:00",
-        modified.year(),
-        u8::from(modified.month()),
-        modified.day(),
-        modified.hour(),
-        modified.minute(),
-        modified.second(),
-    );
     for reserved in [
         "path",
         "s3_path",
@@ -190,7 +175,7 @@ fn export_s3<'a>(
         path,
         bucket: &bucket.name,
         size,
-        last_modified: modified,
+        last_modified: object.last_modified(path)?,
         content_type: object.headers.get("content-type").cloned(),
         md5: object.headers.get("etag").cloned(),
         metadata: metadata

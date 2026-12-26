@@ -5,6 +5,7 @@ use std::process::{Command, Stdio};
 use std::{env, fs};
 
 use tempfile::NamedTempFile;
+use time::OffsetDateTime;
 use url::Url;
 
 use super::{Result, check_status, local_files};
@@ -25,6 +26,29 @@ pub(super) struct Download {
 impl Download {
     pub(super) fn len(&self) -> Result<u64> {
         Ok(self.body.as_file().metadata()?.len())
+    }
+
+    pub(super) fn last_modified(&self, key: &str) -> Result<String> {
+        let modified = self
+            .headers
+            .get("last-modified")
+            .ok_or_else(|| format!("S3 object {key:?} is missing Last-Modified"))?;
+        let modified = OffsetDateTime::from(httpdate::parse_http_date(modified)?);
+        Ok(format!(
+            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}+00:00",
+            modified.year(),
+            u8::from(modified.month()),
+            modified.day(),
+            modified.hour(),
+            modified.minute(),
+            modified.second(),
+        ))
+    }
+
+    pub(super) fn metadata_value(&self, name: &str) -> Option<&str> {
+        self.headers
+            .get(&format!("x-amz-meta-{name}"))
+            .map(String::as_str)
     }
 
     pub(super) fn persist(self, destination: &Path) -> Result<()> {

@@ -3855,6 +3855,17 @@ one read-only PostgreSQL snapshot. The command validates the archive contents
 before publishing the new file with mode `0600`. Use `unpack-realm` and
 `check-realm-import` to check the archive against the target database.
 
+For S3, pass the private uploads bucket and the public avatars bucket to
+`export-public-realm-s3`. Use the same S3 environment settings as
+`export-public-content-s3`. Pause writes to the selected media while taking a
+point-in-time archive. The archive can be imported into local storage with
+`import-public-realm`, which regenerates medium avatars and still images.
+
+```sh
+PGDATABASE=zulip zulip-db export-public-realm-s3 example \
+    example-uploads example-avatars /path/to/avatar-salt example-export.tar.gz
+```
+
 ### Import a public organization archive
 
 Initialize the destination server and unpack a trusted Zulip public archive.
