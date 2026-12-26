@@ -1,4 +1,4 @@
--- Serialize native initializers for this database before checking its state.
+-- Serialize the database emptiness check with native initializers.
 SELECT pg_catalog.pg_advisory_xact_lock(589127, 1);
 
 DO $check$
@@ -11,7 +11,7 @@ BEGIN
         JOIN pg_catalog.pg_namespace ON pg_namespace.oid = pg_class.relnamespace
         WHERE nspname = 'public'
     ) THEN
-        RAISE EXCEPTION 'zulip-db initialize requires an empty database';
+        RAISE EXCEPTION 'This operation requires an empty database';
     END IF;
 END
 $check$;

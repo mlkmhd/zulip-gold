@@ -66,6 +66,7 @@ const USAGE: &str = "Usage:
   PGDATABASE=NAME zulip-db set-user-password REALM_SUBDOMAIN DELIVERY_EMAIL PASSWORD_FILE
   PGDATABASE=NAME zulip-db backup ARCHIVE
   PGDATABASE=NAME zulip-db restore ARCHIVE_OR_DIRECTORY
+  PGDATABASE=NAME zulip-db restore-empty ARCHIVE_OR_DIRECTORY
   PGDATABASE=NAME zulip-db backup-site ARCHIVE SETTINGS_DIR UPLOADS_DIR
   zulip-db unpack-site ARCHIVE NEW_DIRECTORY
   zulip-db pack-realm EXPORT_DIRECTORY ARCHIVE
@@ -191,11 +192,14 @@ fn backup(database: &str, archive: &Path) -> Result<()> {
     Ok(())
 }
 
-fn restore(database: &str, archive: &Path) -> Result<()> {
+fn restore(database: &str, archive: &Path, reset_permissions: bool) -> Result<()> {
     let mut command = Command::new("pg_restore");
     command
         .args(["--no-password", "--single-transaction", "--exit-on-error"])
         .arg(format!("--dbname={database}"));
+    if reset_permissions {
+        command.args(["--no-owner", "--no-privileges"]);
+    }
     if archive.is_dir() {
         command
             .arg("--format=directory")
@@ -329,7 +333,14 @@ fn main() -> Result<()> {
             )
         }
         [action, archive] if action == "backup" => backup(&database_name()?, Path::new(archive)),
-        [action, archive] if action == "restore" => restore(&database_name()?, Path::new(archive)),
+        [action, archive] if action == "restore" => {
+            restore(&database_name()?, Path::new(archive), false)
+        }
+        [action, archive] if action == "restore-empty" => {
+            let database = database_name()?;
+            run_sql(&database, &[CHECK_EMPTY_DATABASE_SQL])?;
+            restore(&database, Path::new(archive), true)
+        }
         [action, archive, settings, uploads] if action == "backup-site" => site::backup(
             &database_name()?,
             Path::new(archive),

@@ -297,6 +297,24 @@ fi
 PGDATABASE=restored "$zulip_db" restore "$archive"
 test "$(psql -XAt -d restored -c 'SELECT id FROM zulip.zerver_realm')" = 1
 
+psql -X -v ON_ERROR_STOP=1 -d source <<'SQL' >/dev/null
+CREATE ROLE fixture_backup_source_reader;
+GRANT SELECT ON zulip.zerver_realm TO fixture_backup_source_reader;
+SQL
+PGDATABASE=source "$zulip_db" backup "$scratch/with-source-grants.dump"
+psql -X -v ON_ERROR_STOP=1 -d source <<'SQL' >/dev/null
+REVOKE SELECT ON zulip.zerver_realm FROM fixture_backup_source_reader;
+DROP ROLE fixture_backup_source_reader;
+SQL
+createdb clean_restore
+PGDATABASE=clean_restore "$zulip_db" restore-empty "$scratch/with-source-grants.dump"
+test "$(psql -XAt -d clean_restore -c 'SELECT id FROM zulip.zerver_realm')" = 1
+if PGDATABASE=clean_restore "$zulip_db" restore-empty "$archive"; then
+    echo "Restore into an empty database unexpectedly accepted an initialized database" >&2
+    exit 1
+fi
+dropdb clean_restore
+
 PGDATABASE=restored "$zulip_db" upgrade &
 first_pid=$!
 PGDATABASE=restored "$zulip_db" upgrade &

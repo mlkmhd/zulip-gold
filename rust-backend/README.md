@@ -4149,6 +4149,13 @@ With the database running, use `zulip-native backup site.dump` to create a
 logical dump in `$ZULIP_NATIVE_FILES/backups`. Use a new file name for each
 backup. The database can continue serving requests during the dump.
 
+To recover into an empty Compose database, put a trusted database archive in
+`$ZULIP_NATIVE_FILES/backups` and use `zulip-native restore site.dump`.
+Then use `zulip-native start` for the current schema or `zulip-native upgrade`
+for a supported older schema. The installer configures the destination's
+service accounts when it starts the runtime. Recover site settings and media
+from their backups as needed.
+
 Use `zulip-native set-user-password SUBDOMAIN EMAIL PASSWORD_FILE` to reset
 an active human account's password. Pass an empty subdomain for the root
 organization, and use `-` as the password file to read from standard input.

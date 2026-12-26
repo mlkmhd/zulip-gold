@@ -202,10 +202,23 @@ test "$(query -c "SELECT count(*) FROM zulip.zerver_message WHERE content = 'On-
 test "$(query -c "SELECT max(substring(name FROM '^[0-9]{4}')) FROM zulip.django_migrations WHERE app = 'zerver'")" = 0822
 native backup fixture.dump
 test -s "$ZULIP_NATIVE_FILES/backups/fixture.dump"
+if native restore fixture.dump; then
+    echo 'Restore unexpectedly accepted the existing database.' >&2
+    exit 1
+fi
 
 openssl rand -hex 16 >"$scratch/replacement-password"
 native set-user-password '' "$owner" - <"$scratch/replacement-password"
 printf '%s' "$(cat "$scratch/replacement-password")" |
     schedule_request fetch_api_key --data-urlencode "username=$owner" --data-urlencode 'password@-' |
     jq -e --arg owner "$owner" '.result == "success" and .email == $owner' >/dev/null
-echo 'Native installation, upgrade, restart, browser authentication, messaging, scheduled delivery, search, backup, and password reset passed without Python.'
+
+docker compose down -v
+native restore fixture.dump
+native start
+test "$(query -c "$owner_query")" = "$installed_owner"
+test "$(query -c "SELECT count(*) FROM zulip.zerver_message WHERE content = 'On-time native scheduled message'")" = 1
+printf '%s' "$(cat "$password")" |
+    schedule_request fetch_api_key --data-urlencode "username=$owner" --data-urlencode 'password@-' |
+    jq -e --arg owner "$owner" '.result == "success" and .email == $owner' >/dev/null
+echo 'Native installation, upgrade, restart, browser authentication, messaging, scheduled delivery, search, backup, restore, and password reset passed without Python.'
