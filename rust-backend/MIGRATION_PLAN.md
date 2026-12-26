@@ -259,7 +259,7 @@ route families.
   supported scheduled messages and publishes their events to RabbitMQ.
   The GitHub workflow also runs the combined installer from Debian without
   Python and checks the services, authentication, messaging, scheduled delivery,
-  search, backup and restart against a disposable database.
+  search, backup, restore, password reset and restart against a disposable database.
 - [PostgreSQL search maintenance](README.md#process-pending-postgresql-search-updates)
   processes pending message index updates in bounded transactions. The native
   search worker drains the backlog at startup and wakes on PostgreSQL notices

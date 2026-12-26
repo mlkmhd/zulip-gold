@@ -121,20 +121,42 @@ printf '%s' "$(cat "$password")" \
 channel=$(query -c "SELECT s.id FROM zulip.zerver_stream s
     JOIN zulip.zerver_realm r ON r.id = s.realm_id WHERE r.string_id = '' AND s.name = 'general'")
 schedule_auth=(--config "$scratch/schedule-auth")
+schedule_queue=$(schedule_request register "${schedule_auth[@]}" \
+    --data-urlencode 'event_types=["scheduled_messages"]' \
+    --data-urlencode 'fetch_event_types=["scheduled_messages"]' \
+    | jq -er 'select(.last_event_id == -1 and .scheduled_messages == []) | .queue_id | strings')
+schedule_cursor=-1
+scheduled_notice() {
+    local operation=$1
+    schedule_request events "${schedule_auth[@]}" --get \
+        --data-urlencode "queue_id=$schedule_queue" --data-urlencode "last_event_id=$schedule_cursor" \
+        | jq -er --arg operation "$operation" --argjson job "$job" '
+            .events[]
+            | select(.type == "scheduled_messages" and .op == $operation)
+            | select((.scheduled_message_id // .scheduled_message.scheduled_message_id //
+                    .scheduled_messages[0].scheduled_message_id) == $job)
+            | .id | numbers
+        '
+}
 future=$(($(date +%s) + 3600))
 job=$(schedule_request scheduled_messages "${schedule_auth[@]}" \
     --data-urlencode type=channel --data-urlencode "to=$channel" \
     --data-urlencode 'topic=Schedule API fixture' --data-urlencode 'content=Scheduled API message' \
     --data-urlencode "scheduled_delivery_timestamp=$future" | jq -er '.scheduled_message_id | numbers')
+schedule_cursor=$(scheduled_notice add)
 future=$((future + 60))
 schedule_request "scheduled_messages/$job" "${schedule_auth[@]}" --request PATCH \
     --data-urlencode "scheduled_delivery_timestamp=$future" | jq -e '.result == "success"' >/dev/null
+schedule_cursor=$(scheduled_notice update)
 schedule_request scheduled_messages "${schedule_auth[@]}" \
     | jq -e --argjson job "$job" --argjson future "$future" '
         any(.scheduled_messages[]; .scheduled_message_id == $job
             and .scheduled_delivery_timestamp == $future and .content == "Scheduled API message")
     ' >/dev/null
 schedule_request "scheduled_messages/$job" "${schedule_auth[@]}" --request DELETE \
+    | jq -e '.result == "success"' >/dev/null
+scheduled_notice remove >/dev/null
+schedule_request events "${schedule_auth[@]}" --request DELETE --data-urlencode "queue_id=$schedule_queue" \
     | jq -e '.result == "success"' >/dev/null
 schedule_request scheduled_messages "${schedule_auth[@]}" \
     | jq -e --argjson job "$job" 'all(.scheduled_messages[]; .scheduled_message_id != $job)' >/dev/null

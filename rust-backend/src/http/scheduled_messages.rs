@@ -196,6 +196,30 @@ pub(super) async fn list(
         .collect()
 }
 
+pub(super) async fn pending_message(
+    database: &Client,
+    user_id: i32,
+    realm_id: i32,
+    id: i64,
+) -> Result<Option<ScheduledJob>, Error> {
+    static SQL: LazyLock<String> = LazyLock::new(|| {
+        format!(
+            "{SELECT_JOB_FIELDS}
+             WHERE m.id = $2 AND m.sender_id = $3 AND m.realm_id = $4
+               AND m.delivery_type = $5 AND NOT m.delivered"
+        )
+    });
+    let kind = JobKind::Message;
+    database
+        .query_opt(
+            SQL.as_str(),
+            &[&STREAM, &id, &user_id, &realm_id, &(kind as i16)],
+        )
+        .await?
+        .map(|row| ScheduledJob::from_row(&row, user_id, kind))
+        .transpose()
+}
+
 pub(super) enum RescheduleOutcome {
     Updated(ScheduledJob),
     Missing,

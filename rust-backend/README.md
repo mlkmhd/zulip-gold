@@ -4411,11 +4411,14 @@ queue-only registration or request `message` and `alert_words` to get
 the current account's `max_message_id` and `alert_words`. Poll
 `GET /api/v1/events` with the returned queue and last event ID. Polling
 accepts `dont_block=true`. Delete a queue with `DELETE /api/v1/events`.
+Clients of the scheduled-message API can request `scheduled_messages` in
+`event_types` and `fetch_event_types` to receive their pending jobs and
+subsequent additions, updates, and removals.
 Browser sessions can use the corresponding `/json/register` and
 `/json/events` endpoints. Queue registration and deletion require CSRF.
 Queues expire after ten idle minutes or when they exceed 256 pending events.
 Clients must also register again after the listener restarts. The queues are
-in memory and cover subscribed message recipients. Other event types,
+in memory and deliver events to the subscribed accounts. Other event types,
 additional initial state fields for the full web client, and downstream
 notification delivery still require separate support.
 
