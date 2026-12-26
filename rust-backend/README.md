@@ -4016,8 +4016,10 @@ their API routes over HTTPS.
 After sign-in to the combined profile, the root organization opens a native
 messaging page. It lists subscribed channels, loads recent and older
 messages, and uses the native event queue for live delivery. The composer
-sends messages to a topic in the selected channel, and the history displays
-their Markdown source as text.
+sends messages to a topic in the selected channel. Choose **Direct messages**
+to browse direct-message history and open an existing conversation to reply,
+including group conversations and notes to yourself. The history displays
+Markdown source as text.
 
 ### Start only the base listener
 

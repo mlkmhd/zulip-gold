@@ -60,6 +60,7 @@ const RECEIPT_SCOPE: &str = "
         LEFT JOIN zulip.zerver_stream AS s ON recipient.type = 2 AND s.recipient_id = recipient.id
         WHERE ($3::integer IS NULL OR m.recipient_id = $3)
           AND ($4::text IS NULL OR (m.is_channel_message AND upper(m.subject::text) = upper($4)))
+          AND (NOT $5::boolean OR (recipient.type = 3 AND (own.flags & 2048) <> 0))
           AND (recipient.type <> 2 OR (
             s.realm_id = $2 AND (
                 (NOT s.invite_only AND actor.role <> 600)
@@ -81,6 +82,7 @@ const CHANNEL_HISTORY_SCOPE: &str = "
         SELECT m.id FROM zulip.zerver_message AS m
         WHERE m.realm_id = $2 AND m.recipient_id = $3
           AND ($4::text IS NULL OR upper(m.subject::text) = upper($4))
+          AND NOT $5::boolean
           AND EXISTS (
               SELECT 1 FROM zulip.zerver_userprofile
               WHERE id = $1 AND realm_id = $2 AND is_active
@@ -109,6 +111,7 @@ struct Narrow {
     channel: Option<Channel>,
     direct: Option<Vec<i32>>,
     topic: Option<String>,
+    only_direct: bool,
 }
 
 struct Scope<'a> {
@@ -116,6 +119,7 @@ struct Scope<'a> {
     topic: Option<&'a str>,
     include_history: bool,
     empty: bool,
+    only_direct: bool,
 }
 
 impl Narrow {
@@ -152,6 +156,9 @@ impl Narrow {
                     }
                     filter.direct = Some(ids);
                 }
+                "is" if matches!(operand.as_str(), Some("dm" | "private")) => {
+                    filter.only_direct = true;
+                }
                 "topic" if filter.topic.is_none() => {
                     let topic = operand.as_str()?;
                     if topic.contains('\0') {
@@ -166,7 +173,9 @@ impl Narrow {
                 _ => return None,
             }
         }
-        if filter.direct.is_some() && (filter.channel.is_some() || filter.topic.is_some()) {
+        if (filter.direct.is_some() || filter.only_direct)
+            && (filter.channel.is_some() || filter.topic.is_some())
+        {
             return None;
         }
         Some(filter)
@@ -227,6 +236,7 @@ impl Narrow {
             include_history,
             empty,
             topic: self.topic.as_deref(),
+            only_direct: self.only_direct,
         }))
     }
 }
@@ -252,6 +262,9 @@ impl SummarySelection {
                 .unwrap_or_default();
         let has_channel = terms.iter().any(|term| term.operator() == "channel");
         let narrow = Narrow::from_terms(terms)?;
+        if narrow.only_direct {
+            return None;
+        }
         let (channel, topic) = if let (Some(channel), Some(topic), None) =
             (&narrow.channel, &narrow.topic, &narrow.direct)
         {
@@ -511,6 +524,7 @@ impl Selection {
                  WHERE ($4::boolean OR usr.user_profile_id IS NOT NULL)
                    AND ($5::integer IS NULL OR m.recipient_id = $5)
                    AND ($6::text IS NULL OR (m.is_channel_message AND upper(m.subject::text) = upper($6)))
+                   AND (NOT $7::boolean OR (r.type = 3 AND (usr.flags & 2048) <> 0))
                  ORDER BY m.id",
                 read_message::PAYLOAD,
             )
@@ -526,6 +540,7 @@ impl Selection {
                     &scope.include_history,
                     &scope.recipient,
                     &scope.topic,
+                    &scope.only_direct,
                 ],
             )
             .await?
@@ -609,11 +624,11 @@ async fn select_window(
         RECEIPT_SCOPE
     };
     let before_sql = format!(
-        "{source} SELECT id FROM receipts WHERE id <= $5::bigint ORDER BY id DESC LIMIT $6"
+        "{source} SELECT id FROM receipts WHERE id <= $6::bigint ORDER BY id DESC LIMIT $7"
     );
     let after_sql =
-        format!("{source} SELECT id FROM receipts WHERE id >= $5::bigint ORDER BY id LIMIT $6");
-    let single_sql = format!("{source} SELECT id FROM receipts WHERE id = $5::bigint");
+        format!("{source} SELECT id FROM receipts WHERE id >= $6::bigint ORDER BY id LIMIT $7");
+    let single_sql = format!("{source} SELECT id FROM receipts WHERE id = $6::bigint");
     let RangeRequest {
         before,
         after,
@@ -638,6 +653,7 @@ async fn select_window(
                         &realm,
                         &scope.recipient,
                         &scope.topic,
+                        &scope.only_direct,
                         &boundary,
                         &limit,
                     ],
@@ -661,6 +677,7 @@ async fn select_window(
                         &realm,
                         &scope.recipient,
                         &scope.topic,
+                        &scope.only_direct,
                         &boundary,
                         &limit,
                     ],
@@ -673,7 +690,14 @@ async fn select_window(
             transaction
                 .query(
                     &single_sql,
-                    &[&viewer, &realm, &scope.recipient, &scope.topic, &anchor],
+                    &[
+                        &viewer,
+                        &realm,
+                        &scope.recipient,
+                        &scope.topic,
+                        &scope.only_direct,
+                        &anchor,
+                    ],
                 )
                 .await?,
         );
@@ -746,7 +770,13 @@ async fn first_unread(
     let row = transaction
         .query_opt(
             SQL.as_str(),
-            &[&viewer, &realm, &scope.recipient, &scope.topic],
+            &[
+                &viewer,
+                &realm,
+                &scope.recipient,
+                &scope.topic,
+                &scope.only_direct,
+            ],
         )
         .await?;
     match row {

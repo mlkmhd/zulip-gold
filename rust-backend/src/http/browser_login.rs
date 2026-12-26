@@ -484,7 +484,7 @@ fn native_host(state: &Login, headers: &HeaderMap) -> bool {
     hosts.next() == Some(&state.host) && hosts.next().is_none()
 }
 
-async fn native_session(state: &Login, headers: &HeaderMap) -> Result<bool, StatusCode> {
+async fn native_session(state: &Login, headers: &HeaderMap) -> Result<Option<i32>, StatusCode> {
     if !native_host(state, headers) {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -492,18 +492,24 @@ async fn native_session(state: &Login, headers: &HeaderMap) -> Result<bool, Stat
         .sessions
         .lookup(&state.database, headers)
         .await
-        .map(|session| {
-            matches!(session, SessionLookup::User(user, _)
-            if user.realm_id == state.realm_id && user.active && !user.realm_deactivated
-               && !user.is_bot)
+        .map(|session| match session {
+            SessionLookup::User(user, _)
+                if user.realm_id == state.realm_id
+                    && user.active
+                    && !user.realm_deactivated
+                    && !user.is_bot =>
+            {
+                Some(user.id)
+            }
+            _ => None,
         })
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
 }
 
 async fn native_login_page(State(state): State<Arc<Login>>, headers: HeaderMap) -> Response {
     match native_session(&state, &headers).await {
-        Ok(true) => native_redirect("/"),
-        Ok(false) => {
+        Ok(Some(_)) => native_redirect("/"),
+        Ok(None) => {
             let mut response = native_login_form(&state, &headers, StatusCode::OK);
             if state.sessions.has_session_cookie(&headers) {
                 response
@@ -518,8 +524,8 @@ async fn native_login_page(State(state): State<Arc<Login>>, headers: HeaderMap) 
 
 async fn native_home(State(state): State<Arc<Login>>, headers: HeaderMap) -> Response {
     match native_session(&state, &headers).await {
-        Ok(true) if state.native_messaging => native_redirect(messaging_page::PATH),
-        Ok(true) => {
+        Ok(Some(_)) if state.native_messaging => native_redirect(messaging_page::PATH),
+        Ok(Some(_)) => {
             let (token, cookie) = csrf_for_page(&state, &headers);
             native_page(
                 StatusCode::OK,
@@ -532,18 +538,18 @@ async fn native_home(State(state): State<Arc<Login>>, headers: HeaderMap) -> Res
                 cookie,
             )
         }
-        Ok(false) => native_redirect(SHORT_LOGIN),
+        Ok(None) => native_redirect(SHORT_LOGIN),
         Err(status) => status.into_response(),
     }
 }
 
 async fn native_messages(State(state): State<Arc<Login>>, headers: HeaderMap) -> Response {
     match native_session(&state, &headers).await {
-        Ok(true) => {
+        Ok(Some(user_id)) => {
             let (token, cookie) = csrf_for_page(&state, &headers);
-            messaging_page::page(&token, cookie)
+            messaging_page::page(user_id, &token, cookie)
         }
-        Ok(false) => native_redirect(SHORT_LOGIN),
+        Ok(None) => native_redirect(SHORT_LOGIN),
         Err(status) => status.into_response(),
     }
 }

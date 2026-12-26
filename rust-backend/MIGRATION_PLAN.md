@@ -241,7 +241,8 @@ route families.
   consumes message notices and delivers them to authenticated API and browser
   queues. Registration can include the user's message cursor and alert words.
   The combined profile includes a root-organization messaging page for
-  subscribed channels, paginated history, topic sends, and live messages.
+  subscribed channels and existing direct conversations, with paginated
+  history, replies, and live messages.
   The full web client's initial state and other event types still require
   native implementations.
   [The combined installer](README.md#install-the-combined-native-compose-profile)

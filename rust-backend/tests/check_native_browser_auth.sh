@@ -125,6 +125,7 @@ if [ "$messaging_mode" = send ]; then
         .message.id == $sent and .message.content == $content and .message.subject == $topic
     ' "$scratch/body" >/dev/null
     printf 'Native HTTPS session sent and read message %s.\n' "$sent"
+    channel_sent=$sent
 
     expect_status "$(printf '%s' "$(cat "$password_file")" |
         request --data-urlencode "username=$owner" --data-urlencode 'password@-' \
@@ -146,6 +147,18 @@ if [ "$messaging_mode" = send ]; then
         .message.id == $sent and .message.type == "private" and .message.content == $content
     ' "$scratch/body" >/dev/null
     printf 'Native HTTPS API sent and read direct message %s.\n' "$sent"
+
+    for narrow in '[{"operator":"is","operand":"dm"}]' "[{\"operator\":\"dm\",\"operand\":[$own_id]}]"; do
+        expect_status "$(request --get --data-urlencode "narrow=$narrow" \
+            --data-urlencode anchor=newest --data-urlencode num_before=40 --data-urlencode num_after=0 \
+            "$origin/json/messages")" 200
+        jq -e --argjson sent "$sent" '
+            (.messages | any(.id == $sent)) and (.messages | all(.type == "private"))
+        ' "$scratch/body" >/dev/null
+    done
+    expect_status "$(request --get --data-urlencode 'narrow=[{"operator":"is","operand":"private"}]' \
+        --data-urlencode "message_ids=[$channel_sent,$sent]" "$origin/json/messages")" 200
+    jq -e --argjson sent "$sent" '[.messages[].id] == [$sent]' "$scratch/body" >/dev/null
 
     private=$(jq -er '.private_channel | numbers' "$message_fixture")
     private_status=$(request --config "$scratch/api-auth" --data-urlencode type=channel \

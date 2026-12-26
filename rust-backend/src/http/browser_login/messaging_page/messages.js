@@ -1,19 +1,24 @@
 const channels = document.getElementById("channels");
-const channelName = document.getElementById("channel-name");
+const directInbox = document.getElementById("direct-inbox");
+const conversationName = document.getElementById("conversation-name");
 const connection = document.getElementById("connection");
 const notice = document.getElementById("notice");
 const history = document.getElementById("history");
 const messages = document.getElementById("messages");
 const earlier = document.getElementById("earlier");
 const composer = document.getElementById("composer");
+const topicLabel = document.getElementById("topic-label");
 const topic = document.getElementById("topic");
 const message = document.getElementById("message");
 const send = composer.querySelector(".send");
 const sendStatus = document.getElementById("send-status");
 const csrf = document.getElementById("sign-out").elements.csrfmiddlewaretoken.value;
+const userId = Number(document.body.dataset.userId);
 
 const lifecycle = new AbortController();
 const channelList = new Map();
+const drafts = new Map();
+const inbox = {kind: "inbox", key: "inbox", name: "Direct messages", narrow: {operator: "is", operand: "dm"}};
 let active;
 let queue;
 
@@ -43,16 +48,44 @@ async function request(path, {query, form, method = "GET", signal = lifecycle.si
     return data;
 }
 
-function displayMessage(item) {
+function directConversation(item) {
+    if (item?.type !== "private" || !Array.isArray(item.display_recipient)
+        || !item.display_recipient.some(({id}) => id === userId)) {
+        return;
+    }
+    const peers = item.display_recipient.filter(({id}) => id !== userId);
+    const ids = peers.length ? peers.map(({id}) => id).sort((a, b) => a - b) : [userId];
+    return {
+        kind: "direct",
+        key: `direct:${ids.join(",")}`,
+        name: peers.length ? peers.map(({full_name}) => full_name).join(", ") : "Notes to self",
+        narrow: {operator: "dm", operand: ids},
+    };
+}
+
+function displayMessage(item, view) {
     const entry = document.createElement("li");
     entry.className = "message";
     entry.dataset.messageId = item.id;
     const metadata = document.createElement("div");
     metadata.className = "message-meta";
 
-    const subject = document.createElement("span");
-    subject.className = "message-topic";
-    subject.textContent = item.subject || "No topic";
+    if (item.type === "stream") {
+        const subject = document.createElement("span");
+        subject.className = "message-topic";
+        subject.textContent = item.subject || "No topic";
+        metadata.append(subject);
+    } else if (view.conversation.kind === "inbox") {
+        const direct = directConversation(item);
+        if (direct) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "open-direct";
+            button.textContent = direct.name;
+            button.setAttribute("aria-label", `Open conversation: ${direct.name}`);
+            metadata.append(button);
+        }
+    }
     const sender = document.createElement("strong");
     sender.textContent = item.sender_full_name;
     const date = document.createElement("time");
@@ -60,7 +93,7 @@ function displayMessage(item) {
     const timestamp = new Date(item.timestamp * 1000);
     date.dateTime = timestamp.toISOString();
     date.textContent = timestamp.toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"});
-    metadata.append(subject, sender, date);
+    metadata.append(sender, date);
 
     const body = document.createElement("p");
     body.className = "message-body";
@@ -73,7 +106,7 @@ function render(view, scroll) {
     const nearEnd = history.scrollHeight - history.scrollTop - history.clientHeight < 64;
     const previousHeight = history.scrollHeight;
     const ordered = [...view.messages.values()].sort((left, right) => left.id - right.id);
-    messages.replaceChildren(...ordered.map(displayMessage));
+    messages.replaceChildren(...ordered.map((item) => displayMessage(item, view)));
     earlier.hidden = view.atStart || ordered.length === 0;
     earlier.disabled = view.loading;
     if (scroll === "earlier") {
@@ -94,7 +127,7 @@ async function loadPage(view, before) {
                 num_after: 0,
                 include_anchor: false,
                 apply_markdown: false,
-                narrow: JSON.stringify([{operator: "channel", operand: view.channel.stream_id}]),
+                narrow: JSON.stringify([view.conversation.narrow]),
             },
         });
         if (active !== view) {
@@ -104,7 +137,10 @@ async function loadPage(view, before) {
             view.messages.set(item.id, item);
         }
         view.atStart = page.found_oldest;
-        notice.textContent = view.messages.size === 0 ? "No messages in this channel yet." : "";
+        const empty = view.conversation.kind === "channel"
+            ? "No messages in this channel yet."
+            : "No direct messages yet.";
+        notice.textContent = view.messages.size === 0 ? empty : "";
         render(view, before === undefined ? "latest" : "earlier");
     } catch (error) {
         if (active === view && !lifecycle.signal.aborted) {
@@ -118,25 +154,39 @@ async function loadPage(view, before) {
     }
 }
 
-async function openChannel(channel) {
-    const view = {channel, messages: new Map(), atStart: false, loading: false};
+async function openConversation(conversation, refresh = false) {
+    if (!refresh && active?.conversation.key === conversation.key) {
+        return;
+    }
+    const view = {conversation, messages: new Map(), atStart: false, loading: false};
     active = view;
     for (const button of channels.querySelectorAll(".channel")) {
-        button.setAttribute("aria-current", String(Number(button.dataset.channel) === channel.stream_id));
+        button.setAttribute("aria-current", String(conversation.key === `channel:${button.dataset.channel}`));
     }
-    channelName.textContent = channel.name;
+    directInbox.setAttribute("aria-current", String(conversation.kind !== "channel"));
+    conversationName.textContent = conversation.name;
     notice.textContent = "Loading messages…";
     sendStatus.textContent = "";
     messages.replaceChildren();
-    composer.hidden = false;
+    composer.hidden = conversation.kind === "inbox";
+    topicLabel.hidden = topic.hidden = conversation.kind !== "channel";
+    topic.required = conversation.kind === "channel";
+    const draft = drafts.get(conversation.key);
+    topic.value = draft?.subject ?? "";
+    message.value = draft?.content ?? "";
     earlier.hidden = true;
     await loadPage(view);
 }
 
 function showIncoming(item) {
     const view = active;
-    if (!view || item.type !== "stream" || item.stream_id !== view.channel.stream_id
-        || view.messages.has(item.id)) {
+    if (!view || view.messages.has(item.id)) {
+        return;
+    }
+    const {conversation} = view;
+    const key = item.type === "stream" ? `channel:${item.stream_id}` : directConversation(item)?.key;
+    const matches = conversation.kind === "inbox" ? item.type === "private" : conversation.key === key;
+    if (!matches) {
         return;
     }
     view.messages.set(item.id, item);
@@ -158,7 +208,7 @@ async function listen() {
                 });
                 queue = {id: state.queue_id, cursor: state.last_event_id};
                 if (active) {
-                    await openChannel(active.channel);
+                    await openConversation(active.conversation, true);
                 }
             }
             connection.textContent = "Live";
@@ -187,8 +237,22 @@ async function listen() {
 channels.addEventListener("click", (event) => {
     const button = event.target.closest(".channel");
     const channel = channelList.get(Number(button?.dataset.channel));
-    if (channel && active?.channel !== channel) {
-        void openChannel(channel);
+    if (channel) {
+        void openConversation(channel);
+    }
+});
+
+directInbox.addEventListener("click", () => { void openConversation(inbox); });
+
+messages.addEventListener("click", (event) => {
+    const button = event.target.closest(".open-direct");
+    if (button && active?.conversation.kind === "inbox") {
+        const item = active.messages.get(Number(button.closest(".message").dataset.messageId));
+        const direct = directConversation(item);
+        if (direct) {
+            void openConversation(direct);
+            conversationName.focus();
+        }
     }
 });
 
@@ -202,12 +266,17 @@ earlier.addEventListener("click", () => {
     }
 });
 
+composer.addEventListener("input", () => {
+    drafts.set(active.conversation.key, {subject: topic.value, content: message.value});
+});
+
 composer.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!active || send.disabled) {
+    if (!active || active.conversation.kind === "inbox" || send.disabled) {
         return;
     }
     const view = active;
+    const {conversation} = view;
     const content = message.value;
     const subject = topic.value;
     send.disabled = true;
@@ -215,10 +284,16 @@ composer.addEventListener("submit", async (event) => {
     try {
         const {id} = await request("/json/messages", {
             method: "POST",
-            form: {type: "channel", to: view.channel.stream_id, topic: subject, content},
+            form: conversation.kind === "channel"
+                ? {type: "channel", to: conversation.narrow.operand, topic: subject, content}
+                : {type: "direct", to: JSON.stringify(conversation.narrow.operand), content},
         });
-        if (message.value === content && topic.value === subject) {
-            message.value = "";
+        const draft = drafts.get(conversation.key);
+        if (draft?.content === content && draft.subject === subject) {
+            draft.content = "";
+            if (active.conversation.key === conversation.key) {
+                message.value = "";
+            }
         }
         if (active === view) {
             sendStatus.textContent = "Message sent.";
@@ -240,7 +315,12 @@ async function loadChannels() {
     try {
         const {streams} = await request("/json/streams", {query: {include_public: false}});
         for (const channel of streams) {
-            channelList.set(channel.stream_id, channel);
+            channelList.set(channel.stream_id, {
+                kind: "channel",
+                key: `channel:${channel.stream_id}`,
+                name: channel.name,
+                narrow: {operator: "channel", operand: channel.stream_id},
+            });
             const row = document.createElement("li");
             const button = document.createElement("button");
             button.type = "button";
@@ -250,10 +330,8 @@ async function loadChannels() {
             row.append(button);
             channels.append(row);
         }
-        if (streams.length) {
-            await openChannel(streams[0]);
-        } else {
-            notice.textContent = "You are not subscribed to a channel.";
+        if (!active) {
+            await openConversation(channelList.values().next().value ?? inbox);
         }
     } catch (error) {
         notice.textContent = error.message;

@@ -77,6 +77,11 @@
     background: #39375f;
 }
 
+.direct-inbox {
+    margin-block-end: 1rem;
+    font-weight: 650;
+}
+
 .conversation {
     display: grid;
     grid-template-rows: auto minmax(0, 1fr) auto;
@@ -89,7 +94,7 @@
     background: white;
 }
 
-.channel-name {
+.conversation-name {
     margin: 0;
     font-size: clamp(1.25rem, 2vw, 1.65rem);
     overflow-wrap: anywhere;
@@ -117,6 +122,19 @@
 .message-topic {
     color: #5a488e;
     font-weight: 650;
+}
+
+.open-direct {
+    padding: 0;
+    border: 0;
+    color: #413284;
+    background: transparent;
+    font: inherit;
+    font-weight: 650;
+    text-align: start;
+    text-decoration: underline;
+    overflow-wrap: anywhere;
+    cursor: pointer;
 }
 
 .message-time {
@@ -233,5 +251,9 @@
     .channel {
         width: max-content;
         max-width: 13rem;
+    }
+
+    .direct-inbox {
+        margin-block-end: .4rem;
     }
 }
