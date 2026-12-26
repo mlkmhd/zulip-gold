@@ -13,7 +13,7 @@ crate-type = ["cdylib", "rlib"]
 [features]
 native-markdown = ["dep:libc", "dep:regex"]
 standalone-bundle = ["dep:flate2", "dep:serde", "dep:serde_json", "dep:sha2", "dep:tar", "dep:tempfile"]
-database-admin = ["dep:argon2", "dep:libc", "dep:flate2", "dep:rand", "dep:rustix", "dep:serde", "dep:serde_json", "dep:sha2", "dep:tar", "dep:tempfile"]
+database-admin = ["dep:argon2", "dep:libc", "dep:flate2", "dep:rand", "dep:rustix", "dep:serde", "dep:serde_json", "dep:sha2", "dep:tar", "dep:tempfile", "dep:url"]
 search-worker = ["dep:tokio", "dep:tokio-postgres", "tokio/signal"]
 python = ["dep:aho-corasick", "dep:base64", "dep:ctutils", "dep:flate2", "dep:hmac", "dep:jiter", "dep:pyo3", "dep:rand", "dep:serde", "dep:serde_json", "dep:sha2", "native-markdown"]
 summary-provider = ["python", "dep:curl"]
@@ -196,4 +196,5 @@ tempfile = { version = "3", optional = true }
 tokio = { version = "1.54", features = ["macros", "net", "rt", "sync", "time"], optional = true }
 tokio-postgres = { version = "0.7", optional = true }
 unicode-properties = { version = "0.1", default-features = false, features = ["general-category"], optional = true }
+url = { version = "2.5", optional = true }
 zxcvbn = { version = "3.1.2", default-features = false, optional = true }

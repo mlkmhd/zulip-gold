@@ -1,10 +1,11 @@
+use std::fs::File;
 use std::io::{BufRead, Write};
 use std::path::Path;
 
 use _zulip_backend::local_image_resize::{self, EmojiStill};
 use serde::Deserialize;
 
-use super::{Result, local_files, table_export, write_copy_line};
+use super::{Result, emoji_s3, local_files, table_export, write_copy_line};
 
 const UNRESTORED_EMOJI: &str = include_str!("../../../sql/select_unrestored_legacy_emoji.sql");
 const RECREATE_REQUIRED: &str = "EXISTS (
@@ -23,7 +24,52 @@ struct LegacyEmoji {
     is_animated: bool,
 }
 
-pub(super) fn prepare(database: &str, avatars: Option<&Path>) -> Result<Vec<u8>> {
+pub(super) enum Location<'a> {
+    Local(Option<&'a Path>),
+    S3(&'a str),
+}
+
+enum Storage {
+    Local(File),
+    S3(emoji_s3::Bucket),
+}
+
+impl Storage {
+    fn open(location: Location<'_>) -> Result<Self> {
+        match location {
+            Location::Local(path) => {
+                let path =
+                    path.ok_or("Pass LOCAL_AVATARS_DIR to upgrade legacy organization emoji")?;
+                Ok(Self::Local(local_files::open_root(path)?))
+            }
+            Location::S3(bucket) => Ok(Self::S3(emoji_s3::Bucket::from_environment(bucket)?)),
+        }
+    }
+
+    fn read(&self, path: &str, try_fallback: bool) -> Result<Option<emoji_s3::Object>> {
+        match self {
+            Self::Local(root) => {
+                Ok(local_files::read_optional(root, path)?.map(emoji_s3::Object::local))
+            }
+            Self::S3(bucket) => bucket.read(path, try_fallback),
+        }
+    }
+
+    fn write_still(
+        &self,
+        images: &str,
+        name: &str,
+        source: &emoji_s3::Object,
+        data: &[u8],
+    ) -> Result<()> {
+        match self {
+            Self::Local(root) => local_files::replace_still(root, images, name, data),
+            Self::S3(bucket) => bucket.write_still(&format!("{images}/still/{name}"), source, data),
+        }
+    }
+}
+
+pub(super) fn prepare(database: &str, location: Location<'_>) -> Result<Vec<u8>> {
     let mut sql = Vec::new();
     writeln!(
         sql,
@@ -82,19 +128,18 @@ pub(super) fn prepare(database: &str, avatars: Option<&Path>) -> Result<Vec<u8>>
         if rows.peek().is_none() {
             return Ok(());
         }
-        let path = avatars.ok_or("Pass LOCAL_AVATARS_DIR to upgrade legacy organization emoji")?;
-        let root = local_files::open_root(path)?;
+        let storage = Storage::open(location)?;
         for row in rows {
             let emoji: LegacyEmoji = serde_json::from_str(&row?)?;
             local_files::check_component(&emoji.file_name)?;
             let images = format!("{}/emoji/images", emoji.realm_id);
             let source = format!("{images}/{}", emoji.file_name);
-            let original = local_files::read_optional(&root, &format!("{source}.original"))?;
+            let original = storage.read(&format!("{source}.original"), true)?;
             let has_original = original.is_some();
             let data = match original {
                 Some(data) => data,
                 None => {
-                    let Some(data) = local_files::read_optional(&root, &source)? else {
+                    let Some(data) = storage.read(&source, false)? else {
                         continue;
                     };
                     data
@@ -103,13 +148,13 @@ pub(super) fn prepare(database: &str, avatars: Option<&Path>) -> Result<Vec<u8>>
             if !local_image_resize::available() {
                 return Err("The legacy emoji upgrade requires libvips 42".into());
             }
-            match local_image_resize::emoji_still(&data, has_original, emoji.is_animated) {
+            match local_image_resize::emoji_still(&data.bytes, has_original, emoji.is_animated) {
                 Some(EmojiStill::Rendered(image)) => {
                     let stem = Path::new(&emoji.file_name)
                         .file_stem()
                         .and_then(|stem| stem.to_str())
                         .ok_or("Expected an emoji file stem")?;
-                    local_files::replace_still(&root, &images, &format!("{stem}.png"), &image)?;
+                    storage.write_still(&images, &format!("{stem}.png"), &data, &image)?;
                     if !emoji.is_animated {
                         write_copy_line(&mut sql, &emoji.id.to_string(), &emoji.file_name)?;
                     }

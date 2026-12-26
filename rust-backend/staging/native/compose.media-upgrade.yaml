@@ -1,0 +1,6 @@
+services:
+  database-admin:
+    image: zulip-native-database-admin-media
+    build:
+      context: .
+      dockerfile: Dockerfile.database-admin-media

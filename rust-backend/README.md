@@ -3919,8 +3919,18 @@ in the existing migration ledger. For a database before 0792 with organization
 emoji in local storage, run `zulip-db upgrade LOCAL_AVATARS_DIR` with libvips
 42 available. It regenerates the still PNGs before applying the database
 migrations. A repeated upgrade can regenerate those PNGs after a database
-rollback. For object storage, first apply migration 0792 using the existing
-deployment's migration runner.
+rollback. For S3 avatar storage, run `zulip-db upgrade-s3 AVATAR_BUCKET`
+with libvips 42 and curl with AWS Signature Version 4 support. Set the region
+with `S3_REGION` or `AWS_REGION` and supply `S3_KEY` and `S3_SECRET_KEY`,
+or the standard AWS credential environment variables. `AWS_SESSION_TOKEN`
+can accompany temporary credentials. Set `S3_ENDPOINT_URL` and
+`S3_ADDRESSING_STYLE` when using a custom endpoint or addressing style.
+The command reads originals and writes still images in the configured
+avatar bucket, preserving object metadata.
+
+For the combined Compose deployment, set `ZULIP_NATIVE_S3_AVATAR_BUCKET`
+and the same S3 environment variables before running `zulip-native upgrade`.
+The media maintenance image includes the curl and libvips dependencies.
 
 The upgrade updates GIF ratings and channel permissions, moves existing Zoom
 tokens into the provider configuration, and updates audit and profile fields.
@@ -3970,14 +3980,14 @@ role for the routed operations.
 Set `ZULIP_NATIVE_FILES` to an absolute directory outside the Compose build
 context. Prepare these inputs:
 
-| Path under `ZULIP_NATIVE_FILES` | Input |
-| ------------------------------ | ----- |
-| `bin/zulip-http` | Executable installed by the verified bundle tool above. |
-| `bin/zulip-db` | Executable built with the `database-admin` feature. |
-| `locale/` | Compiled message catalogs, or an empty directory for English. |
-| `backups/` | A directory for logical backups. It can start empty. |
-| `tsearch_data/en_us.dict`, `en_us.affix`, `zulip_english.stop` | The PostgreSQL text-search dictionary files. Use the English dictionary and affix files from `hunspell-en-us` and Zulip's stopword file in `puppet/zulip/files/postgresql`. |
-| `secrets/database_password`, `listener_password`, `session_key` | Three private files, each containing one value. Use distinct database passwords and a private signing key. |
+| Path under `ZULIP_NATIVE_FILES`                                 | Input                                                                                                                                                                       |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bin/zulip-http`                                                | Executable installed by the verified bundle tool above.                                                                                                                     |
+| `bin/zulip-db`                                                  | Executable built with the `database-admin` feature.                                                                                                                         |
+| `locale/`                                                       | Compiled message catalogs, or an empty directory for English.                                                                                                               |
+| `backups/`                                                      | A directory for logical backups. It can start empty.                                                                                                                        |
+| `tsearch_data/en_us.dict`, `en_us.affix`, `zulip_english.stop`  | The PostgreSQL text-search dictionary files. Use the English dictionary and affix files from `hunspell-en-us` and Zulip's stopword file in `puppet/zulip/files/postgresql`. |
+| `secrets/database_password`, `listener_password`, `session_key` | Three private files, each containing one value. Use distinct database passwords and a private signing key.                                                                  |
 
 Make the binaries executable, the dictionary and locale files readable,
 and the locale directories traversable by their service users. Set

@@ -1,0 +1,226 @@
+use std::io::{BufRead, BufReader, Seek, Write};
+use std::process::{Command, Stdio};
+use std::{env, fs};
+
+use tempfile::NamedTempFile;
+use url::Url;
+
+use super::{Result, check_status, local_files};
+
+pub(super) struct Bucket {
+    endpoint: Url,
+    region: String,
+    credentials: String,
+    session_token: Option<String>,
+}
+
+pub(super) struct Object {
+    pub(super) bytes: Vec<u8>,
+    metadata: Vec<String>,
+}
+
+impl Object {
+    pub(super) fn local(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes,
+            metadata: Vec::new(),
+        }
+    }
+}
+
+impl Bucket {
+    pub(super) fn from_environment(bucket: &str) -> Result<Self> {
+        local_files::check_component(bucket)?;
+        let region = env_value(&["S3_REGION", "AWS_REGION", "AWS_DEFAULT_REGION"])
+            .ok_or("Set S3_REGION or AWS_REGION for the avatar bucket")?;
+        if !region
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        {
+            return Err("Invalid S3 region".into());
+        }
+        let default = format!("https://s3.{region}.amazonaws.com/");
+        let mut endpoint = Url::parse(&env_value(&["S3_ENDPOINT_URL"]).unwrap_or(default))?;
+        if !matches!(endpoint.scheme(), "https" | "http")
+            || endpoint.host_str().is_none()
+            || !endpoint.username().is_empty()
+            || endpoint.password().is_some()
+            || endpoint.query().is_some()
+            || endpoint.fragment().is_some()
+        {
+            return Err(
+                "Expected an HTTP or HTTPS S3 endpoint without credentials, query, or fragment"
+                    .into(),
+            );
+        }
+        match env_value(&["S3_ADDRESSING_STYLE"])
+            .as_deref()
+            .unwrap_or("auto")
+        {
+            "auto" | "path" => {
+                endpoint
+                    .path_segments_mut()
+                    .map_err(|()| "Invalid S3 endpoint")?
+                    .pop_if_empty()
+                    .push(bucket);
+            }
+            "virtual" => {
+                if !bucket.bytes().all(|byte| {
+                    byte.is_ascii_lowercase()
+                        || byte.is_ascii_digit()
+                        || matches!(byte, b'-' | b'.')
+                }) {
+                    return Err("Expected a DNS-compatible S3 bucket name".into());
+                }
+                let host = format!(
+                    "{bucket}.{}",
+                    endpoint.host_str().expect("validated endpoint")
+                );
+                endpoint.set_host(Some(&host))?;
+            }
+            _ => return Err("Expected auto, path, or virtual S3 addressing".into()),
+        }
+        let access_key = env_value(&["S3_KEY", "AWS_ACCESS_KEY_ID"])
+            .ok_or("Set S3_KEY or AWS_ACCESS_KEY_ID for the avatar bucket")?;
+        let secret_key = env_value(&["S3_SECRET_KEY", "AWS_SECRET_ACCESS_KEY"])
+            .ok_or("Set S3_SECRET_KEY or AWS_SECRET_ACCESS_KEY for the avatar bucket")?;
+        Ok(Self {
+            endpoint,
+            region,
+            credentials: format!("{access_key}:{secret_key}"),
+            session_token: env_value(&["AWS_SESSION_TOKEN"]),
+        })
+    }
+
+    pub(super) fn read(&self, key: &str, try_fallback: bool) -> Result<Option<Object>> {
+        let headers = NamedTempFile::new()?;
+        let body = NamedTempFile::new()?;
+        let status = self.request(key, &headers, &body, &[], None)?;
+        if status == 404 || (status == 403 && try_fallback) {
+            return Ok(None);
+        }
+        if status != 200 {
+            return Err(format!("S3 could not read {key:?} (HTTP {status})").into());
+        }
+        let mut metadata = Vec::new();
+        for line in BufReader::new(headers.reopen()?).lines() {
+            let line = line?;
+            if line.starts_with("HTTP/") {
+                metadata.clear();
+            } else if let Some((name, _)) = line.split_once(':')
+                && name.to_ascii_lowercase().starts_with("x-amz-meta-")
+            {
+                metadata.push(line);
+            }
+        }
+        Ok(Some(Object {
+            bytes: fs::read(body.path())?,
+            metadata,
+        }))
+    }
+
+    pub(super) fn write_still(&self, key: &str, source: &Object, bytes: &[u8]) -> Result<()> {
+        let headers = NamedTempFile::new()?;
+        let body = NamedTempFile::new()?;
+        let mut upload = NamedTempFile::new()?;
+        upload.write_all(bytes)?;
+        let mut metadata = source.metadata.clone();
+        metadata.push("Content-Type: image/png".into());
+        metadata.push("Cache-Control: public, max-age=31536000, immutable".into());
+        let status = self.request(key, &headers, &body, &metadata, Some(&upload))?;
+        if !(200..300).contains(&status) {
+            return Err(format!("S3 could not write {key:?} (HTTP {status})").into());
+        }
+        Ok(())
+    }
+
+    fn request(
+        &self,
+        key: &str,
+        response_headers: &NamedTempFile,
+        body: &NamedTempFile,
+        request_headers: &[String],
+        upload: Option<&NamedTempFile>,
+    ) -> Result<u16> {
+        let mut url = self.endpoint.clone();
+        {
+            let mut path = url
+                .path_segments_mut()
+                .map_err(|()| "Invalid S3 endpoint")?;
+            path.pop_if_empty();
+            for component in key.split('/') {
+                local_files::check_component(component)?;
+                path.push(component);
+            }
+        }
+        // Keep credentials and session tokens off the command line.
+        let mut config = tempfile::tempfile()?;
+        write_option(
+            &mut config,
+            "aws-sigv4",
+            &format!("aws:amz:{}:s3", self.region),
+        )?;
+        write_option(&mut config, "user", &self.credentials)?;
+        if let Some(token) = &self.session_token {
+            write_option(
+                &mut config,
+                "header",
+                &format!("x-amz-security-token: {token}"),
+            )?;
+        }
+        for header in request_headers {
+            write_option(&mut config, "header", header)?;
+        }
+        config.rewind()?;
+
+        let mut curl = Command::new("curl");
+        curl.args([
+            "--disable",
+            "--silent",
+            "--show-error",
+            "--globoff",
+            "--proto",
+            "=https,http",
+            "--connect-timeout",
+            "10",
+            "--max-time",
+            "120",
+            "--write-out",
+            "%{response_code}",
+            "--config",
+            "-",
+            "--dump-header",
+        ])
+        .arg(response_headers.path())
+        .arg("--output")
+        .arg(body.path())
+        .arg("--url")
+        .arg(url.as_str())
+        .stdin(config)
+        .stderr(Stdio::inherit());
+        if let Some(upload) = upload {
+            curl.arg("--upload-file").arg(upload.path());
+        }
+        let output = curl.output()?;
+        check_status(curl.get_program(), output.status)?;
+        Ok(str::from_utf8(&output.stdout)?.parse()?)
+    }
+}
+
+fn env_value(names: &[&str]) -> Option<String> {
+    names
+        .iter()
+        .find_map(|name| env::var(name).ok().filter(|value| !value.is_empty()))
+}
+
+fn write_option(config: &mut impl Write, name: &str, value: &str) -> Result<()> {
+    if value.chars().any(char::is_control) {
+        return Err("Invalid control character in S3 request configuration".into());
+    }
+    writeln!(
+        config,
+        "{name} = \"{}\"",
+        value.replace('\\', "\\\\").replace('"', "\\\"")
+    )?;
+    Ok(())
+}

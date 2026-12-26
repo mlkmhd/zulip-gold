@@ -14,6 +14,7 @@ Set ZULIP_NATIVE_FILES to a new directory for prepare. For the other commands,
 also set ZULIP_NATIVE_HOST and ZULIP_NATIVE_BROWSER_ORIGIN.
 Use - as PASSWORD_FILE to read the password from standard input.
 Set ZULIP_NATIVE_LOCAL_AVATARS_DIR for a legacy upgrade that needs local emoji files.
+Set ZULIP_NATIVE_S3_AVATAR_BUCKET for a legacy upgrade that needs S3 emoji files.
 USAGE
 }
 
@@ -122,11 +123,22 @@ compose=(docker compose
     -f "$directory/compose.messaging-events.yaml"
     -f "$directory/compose.search-worker.yaml")
 avatar_upgrade=()
-if [ "$1" = upgrade ] && [ -n "${ZULIP_NATIVE_LOCAL_AVATARS_DIR:-}" ]; then
-    export ZULIP_NATIVE_LOCAL_AVATARS_DIR
-    ZULIP_NATIVE_LOCAL_AVATARS_DIR=$(CDPATH= cd -- "$ZULIP_NATIVE_LOCAL_AVATARS_DIR" && pwd)
-    avatar_upgrade=(-f "$directory/compose.local-avatar-upgrade.yaml")
-    "${compose[@]}" "${avatar_upgrade[@]}" config --quiet </dev/null
+avatar_bucket=${ZULIP_NATIVE_S3_AVATAR_BUCKET:-}
+if [ "$1" = upgrade ]; then
+    if [ -n "${ZULIP_NATIVE_LOCAL_AVATARS_DIR:-}" ]; then
+        if [ -n "$avatar_bucket" ]; then
+            echo "Choose either ZULIP_NATIVE_LOCAL_AVATARS_DIR or ZULIP_NATIVE_S3_AVATAR_BUCKET" >&2
+            exit 1
+        fi
+        export ZULIP_NATIVE_LOCAL_AVATARS_DIR
+        ZULIP_NATIVE_LOCAL_AVATARS_DIR=$(CDPATH= cd -- "$ZULIP_NATIVE_LOCAL_AVATARS_DIR" && pwd)
+        avatar_upgrade=(-f "$directory/compose.local-avatar-upgrade.yaml")
+    elif [ -n "$avatar_bucket" ]; then
+        avatar_upgrade=(-f "$directory/compose.s3-avatar-upgrade.yaml")
+    fi
+    if [ "${#avatar_upgrade[@]}" -ne 0 ]; then
+        "${compose[@]}" "${avatar_upgrade[@]}" config --quiet </dev/null
+    fi
 fi
 
 admin_with_input() {
@@ -166,7 +178,12 @@ case "$1" in
         ;;
     upgrade)
         "${compose[@]}" stop listener activity-worker event-notice-worker search-worker
-        if [ "${#avatar_upgrade[@]}" -ne 0 ]; then
+        if [ -n "$avatar_bucket" ]; then
+            "${compose[@]}" "${avatar_upgrade[@]}" run --build --rm --no-deps -T \
+                -e S3_ENDPOINT_URL -e S3_ADDRESSING_STYLE -e S3_REGION -e S3_KEY -e S3_SECRET_KEY \
+                -e AWS_REGION -e AWS_DEFAULT_REGION -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \
+                -e AWS_SESSION_TOKEN database-admin upgrade-s3 "$avatar_bucket" </dev/null
+        elif [ "${#avatar_upgrade[@]}" -ne 0 ]; then
             "${compose[@]}" "${avatar_upgrade[@]}" run --build --rm --no-deps -T \
                 database-admin upgrade /avatars </dev/null
         else

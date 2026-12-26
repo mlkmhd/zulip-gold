@@ -1,0 +1,6 @@
+services:
+  database-admin:
+    extends:
+      file: compose.media-upgrade.yaml
+      service: database-admin
+    network_mode: !reset null

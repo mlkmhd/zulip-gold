@@ -4,13 +4,13 @@ Baseline: `503bc9cda4`. Keep the existing `zulip-backend` library and
 `zulip-http` binary. Preserve Django as the default and reference until
 the corresponding behavior and side effects have been verified.
 
-| Order | Work                                                                                                   | Status                                                                                                 |
-| ----- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| 1     | Bare Content-Type parsing for thumbnail readiness                                                      | Verified for simple ASCII metadata. Complex headers still require Python                               |
-| 2     | Attachment authorization, visibility refresh and metadata, then thumbnail status GET/HEAD              | Verified for authenticated requests with supported metadata. Django handles remaining cases            |
-| 3     | Remaining API operations, including scheduled writes after Markdown, permissions and attachment parity | Verified for staged API routing and scheduled writes. Compatibility limits are recorded in the handoff |
-| 4     | Queue consumers, scheduled delivery, event ordering, long polling, notifications and integrations      | Verified for staged routing and supported jobs. Compatibility limits are recorded in the handoff       |
-| 5     | Remaining Django functionality, login and sessions, SSO, SCIM, pages and deployment-specific routes    | Verified for staged behavior. See [phase 5 coverage](#phase-5-coverage-and-verification).              |
+| Order | Work                                                                                                   | Status                                                                                                               |
+| ----- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| 1     | Bare Content-Type parsing for thumbnail readiness                                                      | Verified for simple ASCII metadata. Complex headers still require Python                                             |
+| 2     | Attachment authorization, visibility refresh and metadata, then thumbnail status GET/HEAD              | Verified for authenticated requests with supported metadata. Django handles remaining cases                          |
+| 3     | Remaining API operations, including scheduled writes after Markdown, permissions and attachment parity | Verified for staged API routing and scheduled writes. Compatibility limits are recorded in the handoff               |
+| 4     | Queue consumers, scheduled delivery, event ordering, long polling, notifications and integrations      | Verified for staged routing and supported jobs. Compatibility limits are recorded in the handoff                     |
+| 5     | Remaining Django functionality, login and sessions, SSO, SCIM, pages and deployment-specific routes    | Verified for staged behavior. See [phase 5 coverage](#phase-5-coverage-and-verification).                            |
 | 6     | Schema and data upgrades, installation, management, backup, import/export and test tooling             | In progress. Native staged listener installation, PostgreSQL backup and restore, and a schema upgrade are available. |
 
 For each supported unit, record the Python reference with error messages,
@@ -214,7 +214,8 @@ route families.
   applies pending zerver migrations from 0763 through 0822 and Zilencer
   migrations from 0068 through 0071. It records them in
   the existing migration ledger. Older schemas still need their existing
-  migration paths.
+  migration paths. The emoji image migration can read and write a local
+  avatar directory or its S3 counterpart.
 - [The embedded database baseline](README.md#regenerate-the-embedded-postgresql-baseline)
   creates the staged PostgreSQL schema, migration ledger, permissions and
   content types in an empty database through `zulip-db initialize`.

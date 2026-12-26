@@ -14,6 +14,8 @@ mod analytics;
 mod archive;
 #[path = "zulip-db/attachments.rs"]
 mod attachments;
+#[path = "zulip-db/emoji_s3.rs"]
+mod emoji_s3;
 #[path = "zulip-db/export_snapshot.rs"]
 mod export_snapshot;
 #[path = "zulip-db/first_realm.rs"]
@@ -77,6 +79,7 @@ const USAGE: &str = "Usage:
   PGDATABASE=NAME zulip-db import-public-realm DESTINATION_SUBDOMAIN EXPORT_DIRECTORY [LOCAL_FILES_DIR [LOCAL_AVATARS_DIR AVATAR_SALT_FILE]]
   PGDATABASE=NAME zulip-db process-search-batch
   PGDATABASE=NAME zulip-db upgrade [LOCAL_AVATARS_DIR]
+  PGDATABASE=NAME zulip-db upgrade-s3 AVATAR_BUCKET
 
 Set libpq connection parameters via PGHOST, PGPORT, PGUSER and other PG variables.
 Initialize installs the staged PostgreSQL baseline in an empty database.
@@ -239,6 +242,33 @@ fn write_copy_line(writer: &mut impl Write, name: &str, data: &str) -> Result<()
     Ok(())
 }
 
+fn upgrade_database(location: upgrade_emoji::Location<'_>) -> Result<()> {
+    let database = database_name()?;
+    let emoji = upgrade_emoji::prepare(&database, location)?;
+    run_sql(
+        &database,
+        &[
+            CHANNEL_POLICY_UPGRADE_SQL,
+            &emoji,
+            MEDIA_METADATA_UPGRADE_SQL,
+            CONVERT_PERSONAL_RECIPIENTS_SQL,
+            DELETE_UNUSED_GROUPS_SQL,
+            DEVICE_UPGRADE_SQL,
+            REMOTE_DEVICE_UPGRADE_SQL,
+            REALM_SETTINGS_UPGRADE_SQL,
+            DIRECT_MESSAGE_UPGRADE_SQL,
+            EMOJI_UPGRADE_SQL,
+            DELETE_ORPHAN_RECIPIENTS_SQL,
+            RECIPIENT_SCHEMA_UPGRADE_SQL,
+            PERSONAL_RECIPIENT_UPGRADE_SQL,
+            PUSH_AND_AUDIT_UPGRADE_SQL,
+            DATA_UPGRADE_SQL,
+            EARLY_UPGRADE_SQL,
+            UPGRADE_SQL,
+        ],
+    )
+}
+
 fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
@@ -384,31 +414,14 @@ fn main() -> Result<()> {
         [action] if action == "process-search-batch" => {
             run_sql(&database_name()?, &[PROCESS_SEARCH_BATCH_SQL])
         }
-        [action, options @ ..] if action == "upgrade" && options.len() <= 1 => {
-            let database = database_name()?;
-            let emoji = upgrade_emoji::prepare(&database, options.first().map(Path::new))?;
-            run_sql(
-                &database,
-                &[
-                    CHANNEL_POLICY_UPGRADE_SQL,
-                    &emoji,
-                    MEDIA_METADATA_UPGRADE_SQL,
-                    CONVERT_PERSONAL_RECIPIENTS_SQL,
-                    DELETE_UNUSED_GROUPS_SQL,
-                    DEVICE_UPGRADE_SQL,
-                    REMOTE_DEVICE_UPGRADE_SQL,
-                    REALM_SETTINGS_UPGRADE_SQL,
-                    DIRECT_MESSAGE_UPGRADE_SQL,
-                    EMOJI_UPGRADE_SQL,
-                    DELETE_ORPHAN_RECIPIENTS_SQL,
-                    RECIPIENT_SCHEMA_UPGRADE_SQL,
-                    PERSONAL_RECIPIENT_UPGRADE_SQL,
-                    PUSH_AND_AUDIT_UPGRADE_SQL,
-                    DATA_UPGRADE_SQL,
-                    EARLY_UPGRADE_SQL,
-                    UPGRADE_SQL,
-                ],
-            )
+        [action, options @ ..] if action == "upgrade" && options.len() <= 1 => upgrade_database(
+            upgrade_emoji::Location::Local(options.first().map(Path::new)),
+        ),
+        [action, bucket] if action == "upgrade-s3" => {
+            let bucket = bucket
+                .to_str()
+                .ok_or("Expected a UTF-8 avatar bucket name")?;
+            upgrade_database(upgrade_emoji::Location::S3(bucket))
         }
         [action] if action == "--help" || action == "-h" => {
             println!("{USAGE}");
