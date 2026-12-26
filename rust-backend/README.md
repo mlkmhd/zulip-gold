@@ -3779,7 +3779,7 @@ storage arguments and include media and metadata for their message scope.
 The S3 export checks object ownership and size against the attachment table
 and preserves the object's content type, modification time, ETag and metadata.
 Other organization metadata and database insertion are tracked in the
-[migration plan](MIGRATION_PLAN.md#phase-6-operational-tools).
+[migration plan](https://github.com/mlkmhd/zulip-gold/blob/main/rust-backend/MIGRATION_PLAN.md#phase-6-operational-tools).
 
 To extract the organization, user, and channel counts in Zulip's
 `analytics.json` format, use:
@@ -4209,7 +4209,7 @@ Apply the recovered files to the new deployment and then start the services.
 The profile runs without a Python runtime or an upstream Django service and
 covers the listener routes listed above. A full web and worker deployment
 remains part of
-[the migration plan](MIGRATION_PLAN.md#phase-6-operational-tools).
+[the migration plan](https://github.com/mlkmhd/zulip-gold/blob/main/rust-backend/MIGRATION_PLAN.md#phase-6-operational-tools).
 
 ### Enable native password authentication
 
