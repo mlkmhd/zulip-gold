@@ -1073,6 +1073,9 @@ SQL
     createdb --template=upgrade_0772 upgrade_0770
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0770 \
         -f "$(dirname "$0")/seed_native_upgrade_0770.sql"
+    createdb --template=upgrade_0770 upgrade_0769
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0769 \
+        -f "$(dirname "$0")/seed_native_upgrade_0769.sql"
     createdb --template=upgrade_0770 conflict_0770
     psql -X -v ON_ERROR_STOP=1 -d conflict_0770 \
         -c 'ALTER TABLE zulip.zerver_userprofile ADD COLUMN web_left_sidebar_show_avatars boolean'
@@ -1395,6 +1398,38 @@ FROM zulip.zerver_imageattachment WHERE path_id LIKE 'phase6-0772/%';
 SQL
     PGDATABASE=upgrade_0770 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0770-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0770-status.json"
+
+    # Reconstruct missing emoji from historical audit records before repairing their still images.
+    avatars="$scratch/upgrade-0769-avatars"
+    mkdir "$avatars"
+    if PGDATABASE=upgrade_0769 "$zulip_db" upgrade; then
+        echo "Expected reconstructed emoji to require the local avatar directory" >&2
+        exit 1
+    fi
+    if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
+        realm_id=$(psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0769 \
+            -c "SELECT realm_id FROM zulip.zerver_realmemoji WHERE name = 'active-owner-0771'")
+        images="$avatars/$realm_id/emoji/images"
+        mkdir -p "$images"
+        cp "$scratch/avatar-source/21/emoji/images/animated.gif" "$images/recovered.gif"
+    fi
+    PGDATABASE=upgrade_0769 "$zulip_db" upgrade "$avatars"
+    PGDATABASE=upgrade_0769 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0769 <<'SQL' | diff -u <(printf '%s\n' t t) -
+SELECT count(*) = 2 AND bool_and(owner.role = 100 AND owner.realm_id = emoji.realm_id
+    AND owner.is_active = (emoji.id = 769001) AND emoji.is_animated = (emoji.id = 769001)
+    AND emoji.deactivated = (emoji.id = 769001))
+FROM zulip.zerver_realmemoji AS emoji
+JOIN zulip.zerver_userprofile AS owner ON owner.id = emoji.author_id
+WHERE (emoji.id, emoji.name, emoji.file_name) IN (
+    (769001, 'recovered-0769', 'recovered.gif'), (769004, 'recovered-inactive-0769', 'fallback.png'));
+SELECT NOT EXISTS (SELECT FROM zulip.zerver_realmemoji WHERE id = 769003 OR name = 'already-present-id-0769');
+SQL
+    if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
+        test "$(od -An -tx1 -j16 -N8 "$images/still/recovered.png" | tr -d ' \n')" = 0000004000000040
+    fi
+    PGDATABASE=upgrade_0769 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0769-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0769-status.json"
 
     createdb occupied
     psql -X -v ON_ERROR_STOP=1 -d occupied <<'SQL'

@@ -62,7 +62,7 @@ pub(super) fn replace_still(root: &File, images: &str, name: &str, data: &[u8]) 
     let mut output = File::from(openat(
         &directory,
         temporary.as_str(),
-        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC,
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC, // codespell:ignore wronly
         Mode::from_bits_truncate(0o644),
     )?);
     let result = (|| -> Result<()> {
