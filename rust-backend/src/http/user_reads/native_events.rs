@@ -44,6 +44,7 @@ struct Queue {
     owner: Owner,
     rendered: bool,
     updates: bool,
+    deletes: bool,
     touched: Instant,
     through: i64,
     newest: i64,
@@ -61,6 +62,7 @@ struct Item {
 enum Notice {
     Message(i64),
     Update(i64),
+    Delete(i64),
 }
 
 impl Queue {
@@ -109,7 +111,13 @@ impl NativeEvents {
         })
     }
 
-    fn register(&self, owner: Owner, rendered: bool, updates: bool) -> Option<String> {
+    fn register(
+        &self,
+        owner: Owner,
+        rendered: bool,
+        updates: bool,
+        deletes: bool,
+    ) -> Option<String> {
         let mut queues = self.queues.lock().expect("event registry lock");
         queues.retain(|_, queue| queue.touched.elapsed() < IDLE_TIMEOUT);
         if queues.len() >= QUEUE_LIMIT
@@ -127,6 +135,7 @@ impl NativeEvents {
                 owner,
                 rendered,
                 updates,
+                deletes,
                 touched: Instant::now(),
                 through: -1,
                 newest: -1,
@@ -166,17 +175,36 @@ impl NativeEvents {
         let Some(event) = notice.get("event") else {
             return;
         };
-        let change = match event["type"].as_str() {
-            Some("message") => event["message"].as_i64().map(Notice::Message),
-            Some("update_message") => event["message_id"].as_i64().map(Notice::Update),
-            _ => None,
-        };
-        let (Some(change), Some(users)) = (change, notice["users"].as_array()) else {
+        let Some(users) = notice["users"].as_array() else {
             return;
+        };
+        let changes: Vec<_> = match event["type"].as_str() {
+            Some("message") => event["message"]
+                .as_i64()
+                .map(Notice::Message)
+                .into_iter()
+                .collect(),
+            Some("update_message") => event["message_id"]
+                .as_i64()
+                .map(Notice::Update)
+                .into_iter()
+                .collect(),
+            Some("delete_message") => {
+                let Some(ids) = event["message_ids"].as_array() else {
+                    return;
+                };
+                ids.iter()
+                    .filter_map(Value::as_i64)
+                    .take(EVENT_LIMIT + 1)
+                    .map(Notice::Delete)
+                    .collect()
+            }
+            _ => return,
         };
         let recipients: HashSet<_> = users
             .iter()
-            .filter_map(|user| i32::try_from(user["id"].as_i64()?).ok())
+            // Message sends include per-user flags. Other publishers send user IDs.
+            .filter_map(|user| i32::try_from(user.as_i64().or_else(|| user["id"].as_i64())?).ok())
             .collect();
         let mut queues = self.queues.lock().expect("event registry lock");
         queues.retain(|_, queue| {
@@ -186,11 +214,17 @@ impl NativeEvents {
             if !recipients.contains(&queue.owner.user) {
                 return true;
             }
-            let wanted = match change {
-                Notice::Message(_) => !queue.pending.iter().any(|item| item.notice == Some(change)),
-                Notice::Update(_) => queue.updates,
-            };
-            if wanted {
+            for &change in &changes {
+                let wanted = match change {
+                    Notice::Message(_) => {
+                        !queue.pending.iter().any(|item| item.notice == Some(change))
+                    }
+                    Notice::Update(_) => queue.updates,
+                    Notice::Delete(_) => queue.deletes,
+                };
+                if !wanted {
+                    continue;
+                }
                 if queue.pending.len() >= EVENT_LIMIT {
                     return false;
                 }
@@ -444,7 +478,7 @@ async fn register_queue(
     if !types.iter().any(|kind| kind == "message")
         || types.iter().any(|kind| match kind.as_str() {
             "message" | "heartbeat" => false,
-            "update_message" => !browser,
+            "update_message" | "delete_message" => !browser,
             _ => true,
         })
         || snapshot
@@ -459,13 +493,16 @@ async fn register_queue(
         .map_err(|_| unsupported())?
         .unwrap_or(false);
     let updates = types.iter().any(|kind| kind == "update_message");
-    let queue_id = events.register(owner, rendered, updates).ok_or_else(|| {
-        failure(
-            StatusCode::TOO_MANY_REQUESTS,
-            "RATE_LIMIT_HIT",
-            "Too many active event queues",
-        )
-    })?;
+    let deletes = types.iter().any(|kind| kind == "delete_message");
+    let queue_id = events
+        .register(owner, rendered, updates, deletes)
+        .ok_or_else(|| {
+            failure(
+                StatusCode::TOO_MANY_REQUESTS,
+                "RATE_LIMIT_HIT",
+                "Too many active event queues",
+            )
+        })?;
     // Queue messages before reading the initial state so a concurrent send
     // can still be fetched from the initial cursor.
     let state = initial_snapshot(database, owner, &snapshot).await;
@@ -561,6 +598,12 @@ async fn poll_events(
         if let Some(notice) = item.notice {
             let message = match notice {
                 Notice::Message(id) | Notice::Update(id) => id,
+                Notice::Delete(id) => {
+                    // The internal notice carries the audience selected before
+                    // the live message and its access receipts were archived.
+                    output.push(json!({"id":item.id,"type":"delete_message","message_ids":[id]}));
+                    continue;
+                }
             };
             let selection = read_message::Selection::for_row(message, rendered, false);
             let outcome = selection
@@ -586,6 +629,7 @@ async fn poll_events(
                     Notice::Update(id) => {
                         json!({"id":item.id,"type":"update_message","message_id":id,"message":message,"flags":flags})
                     }
+                    Notice::Delete(_) => unreachable!("deletions do not read archived messages"),
                 };
             }
         }
@@ -637,8 +681,8 @@ mod tests {
         let sender = Owner { realm: 1, user: 2 };
         let other_user = Owner { realm: 1, user: 3 };
         let other_realm = Owner { realm: 2, user: 2 };
-        let queue = registry.register(sender, false, false).unwrap();
-        let other = registry.register(other_user, false, true).unwrap();
+        let queue = registry.register(sender, false, false, false).unwrap();
+        let other = registry.register(other_user, false, true, true).unwrap();
         let notice = json!({"event":{"type":"message","message":42},"users":[{"id":2}]});
         registry.accept(&notice);
         registry.accept(&notice);
@@ -683,5 +727,21 @@ mod tests {
         let (_, edits) = registry.poll(other_user, &other, -1, false).await.unwrap();
         assert_eq!(edits.len(), 1);
         assert!(edits[0].notice == Some(Notice::Update(42)));
+
+        registry.accept(
+            &json!({"event":{"type":"delete_message","message_ids":[42,43]},"users":[2,3]}),
+        );
+        assert!(
+            registry
+                .poll(sender, &queue, 0, false)
+                .await
+                .unwrap()
+                .1
+                .is_empty()
+        );
+        let (_, deletes) = registry.poll(other_user, &other, 0, false).await.unwrap();
+        assert_eq!(deletes.len(), 2);
+        assert!(deletes[0].notice == Some(Notice::Delete(42)));
+        assert!(deletes[1].notice == Some(Notice::Delete(43)));
     }
 }

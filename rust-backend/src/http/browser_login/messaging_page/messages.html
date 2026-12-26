@@ -7,7 +7,7 @@
         <link rel="stylesheet" href="/native-messages.css">
         <script type="module" src="/native-messages.js"></script>
     </head>
-    <body class="workspace" data-user-id="{{ user_id }}" data-message-edits="{{ message_edits }}">
+    <body class="workspace" data-user-id="{{ user_id }}" data-message-edits="{{ message_edits }}" data-message-deletes="{{ message_deletes }}">
         <header class="topbar">
             <a class="brand" href="/messages/">Zulip Gold</a>
             <p class="connection" id="connection" role="status">Connecting…</p>
@@ -69,6 +69,18 @@
                 <div class="edit-actions">
                     <button class="dialog-cancel" id="edit-cancel" type="button">Cancel</button>
                     <button class="send" id="save-edit" type="submit">Save changes</button>
+                </div>
+            </form>
+        </dialog>
+        <dialog class="delete-dialog" id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-description">
+            <form class="delete-form" id="delete-form">
+                <h2 class="delete-title" id="delete-title">Delete message?</h2>
+                <p class="delete-description" id="delete-description">This removes the message for everyone in the conversation.</p>
+                <p class="delete-preview" id="delete-preview"></p>
+                <p class="notice" id="delete-status" role="status"></p>
+                <div class="delete-actions">
+                    <button class="dialog-cancel" id="delete-cancel" type="button" autofocus>Cancel</button>
+                    <button class="send delete-confirm" id="delete-confirm" type="submit">Delete message</button>
                 </div>
             </form>
         </dialog>

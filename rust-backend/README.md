@@ -4026,6 +4026,10 @@ you sent to change supported text within the organization's edit window.
 The editor checks that the message has not changed since it was opened,
 and browser queues that opt in receive the updated message live. The
 native editor covers the direct-message text [supported by the Rust writer](#edit-direct-message-content-through-rust).
+Use **Delete** on a channel or direct message you sent and confirm the
+action. The server checks organization and channel permissions, archives
+supported messages and their dependent records, and notifies browser
+queues that opt in so recipients see the removal live.
 
 ### Start only the base listener
 

@@ -35,6 +35,12 @@ use super::{
 
 mod messaging_page;
 
+#[derive(Clone, Copy)]
+pub struct NativeMessaging {
+    pub edits: bool,
+    pub deletes: bool,
+}
+
 const LOGIN: &str = "/accounts/login/";
 const SHORT_LOGIN: &str = "/login/";
 const LOGOUT: &str = "/accounts/logout/";
@@ -69,8 +75,7 @@ struct Login {
     realm_subdomain: String,
     session_age: u32,
     languages: HashSet<String>,
-    native_messaging: bool,
-    native_message_edits: bool,
+    native_messaging: Option<NativeMessaging>,
 }
 
 pub async fn router(
@@ -116,8 +121,7 @@ pub async fn router(
         realm_subdomain: policy.realm_subdomain,
         session_age: policy.session_age,
         languages: policy.languages,
-        native_messaging: false,
-        native_message_edits: false,
+        native_messaging: None,
     });
     let router = Router::new()
         .route(LOGIN, post(login))
@@ -138,8 +142,7 @@ pub async fn native_router(
     rate_limit: RateLimitConfig<'_>,
     canonical_origin: &str,
     password_policy: &Path,
-    native_messaging: bool,
-    native_message_edits: bool,
+    native_messaging: Option<NativeMessaging>,
 ) -> Result<Router, Box<dyn Error>> {
     let Some(host) = canonical_origin.strip_prefix("https://") else {
         return Err("Native browser login requires a canonical HTTPS origin".into());
@@ -175,7 +178,7 @@ pub async fn native_router(
         .route(LOGIN, get(native_login_page).post(login))
         .route(SHORT_LOGIN, get(native_login_page).post(login))
         .route(LOGOUT, post(native_logout));
-    let router = if native_messaging {
+    let router = if native_messaging.is_some() {
         router
             .route(messaging_page::PATH, get(native_messages))
             .route("/json/direct-message-recipients", get(native_recipients))
@@ -197,7 +200,6 @@ pub async fn native_router(
         session_age: DEFAULT_SESSION_AGE,
         languages: HashSet::new(),
         native_messaging,
-        native_message_edits,
     })))
 }
 
@@ -530,7 +532,7 @@ async fn native_login_page(State(state): State<Arc<Login>>, headers: HeaderMap) 
 
 async fn native_home(State(state): State<Arc<Login>>, headers: HeaderMap) -> Response {
     match native_session(&state, &headers).await {
-        Ok(Some(_)) if state.native_messaging => native_redirect(messaging_page::PATH),
+        Ok(Some(_)) if state.native_messaging.is_some() => native_redirect(messaging_page::PATH),
         Ok(Some(_)) => {
             let (token, cookie) = csrf_for_page(&state, &headers);
             native_page(
@@ -553,7 +555,10 @@ async fn native_messages(State(state): State<Arc<Login>>, headers: HeaderMap) ->
     match native_session(&state, &headers).await {
         Ok(Some(user_id)) => {
             let (token, cookie) = csrf_for_page(&state, &headers);
-            messaging_page::page(user_id, &token, state.native_message_edits, cookie)
+            let messaging = state
+                .native_messaging
+                .expect("native messages route configured");
+            messaging_page::page(user_id, &token, messaging, cookie)
         }
         Ok(None) => native_redirect(SHORT_LOGIN),
         Err(status) => status.into_response(),

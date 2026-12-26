@@ -5,18 +5,27 @@ use axum::{
 
 use crate::http::user_reads::NEVER_CACHE;
 
+use super::NativeMessaging;
+
 pub(super) const PATH: &str = "/messages/";
 
 pub(super) fn page(
     user_id: i32,
     token: &str,
-    edits: bool,
+    messaging: NativeMessaging,
     cookie: Option<HeaderValue>,
 ) -> Response {
     let html = include_str!("messaging_page/messages.html")
         .replace("{{ csrf_token }}", token)
         .replace("{{ user_id }}", &user_id.to_string())
-        .replace("{{ message_edits }}", if edits { "true" } else { "false" });
+        .replace(
+            "{{ message_edits }}",
+            if messaging.edits { "true" } else { "false" },
+        )
+        .replace(
+            "{{ message_deletes }}",
+            if messaging.deletes { "true" } else { "false" },
+        );
     let mut response = (
         [
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),

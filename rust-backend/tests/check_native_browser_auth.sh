@@ -75,6 +75,7 @@ expect_status "$(printf '%s' "$(cat "$password_file")" | submit_login "$origin" 
 grep -qi '^location: /' "$scratch/headers"
 grep -qi '^set-cookie: __Host-zulip-session=.*httponly.*path=/.*samesite=lax.*secure' "$scratch/headers"
 authenticated_csrf=$(awk '$6 == "__Host-zulip-csrf" { print $7 }' "$scratch/cookies")
+web_write=(--header "Origin: $origin" --header "X-CSRFToken: $authenticated_csrf")
 test "${#anonymous_csrf}" = 32
 test "${#authenticated_csrf}" = 32
 test "$anonymous_csrf" != "$authenticated_csrf"
@@ -184,6 +185,26 @@ if [ "$messaging_mode" = send ]; then
         ' "$scratch/body" >/dev/null
         echo 'Native HTTPS edited a direct message and rejected a missing CSRF token and stale hash.'
     fi
+    if [ "$home_status" = 302 ] && grep -Fq 'data-message-deletes="true"' "$scratch/home"; then
+        expect_status "$(request "${web_write[@]}" \
+            --data-urlencode 'event_types=["message","delete_message"]' \
+            --data-urlencode 'fetch_event_types=[]' "$origin/json/register")" 200
+        deletion_queue=$(jq -er '.queue_id | strings' "$scratch/body")
+        remove=(--request DELETE --header "Origin: $origin" --header 'X-Requested-With: XMLHttpRequest')
+        expect_status "$(request "${remove[@]}" "$origin/json/messages/$sent")" 403
+        expect_status "$(request "${remove[@]}" --header "X-CSRFToken: $authenticated_csrf" \
+            "$origin/json/messages/$sent")" 200
+        jq -e '.result == "success"' "$scratch/body" >/dev/null
+        expect_status "$(request --get --data-urlencode "queue_id=$deletion_queue" \
+            --data-urlencode last_event_id=-1 "$origin/json/events")" 200
+        jq -e --argjson sent "$sent" '
+            .events | any(.type == "delete_message" and .message_ids == [$sent])
+        ' "$scratch/body" >/dev/null
+        expect_status "$(request "${web_write[@]}" --request DELETE \
+            --data-urlencode "queue_id=$deletion_queue" "$origin/json/events")" 200
+        expect_status "$(request "$origin/json/messages/$sent?apply_markdown=false")" 400
+        echo 'Native HTTPS rejected a missing CSRF token, deleted a direct message, and delivered its event.'
+    fi
 
     private=$(jq -er '.private_channel | numbers' "$message_fixture")
     private_status=$(request --config "$scratch/api-auth" --data-urlencode type=channel \
@@ -198,7 +219,6 @@ fi
 if [ "$messaging_mode" = events ]; then
     register=(--data-urlencode 'event_types=["message","heartbeat"]'
               --data-urlencode 'fetch_event_types=["message","alert_words"]')
-    web_write=(--header "Origin: $origin" --header "X-CSRFToken: $authenticated_csrf")
     expect_status "$(request --header 'X-Requested-With: XMLHttpRequest' \
         --header "Origin: $origin" "${register[@]}" "$origin/json/register")" 403
     expect_status "$(request "${web_write[@]}" --data-urlencode 'event_types=["message","heartbeat"]' \

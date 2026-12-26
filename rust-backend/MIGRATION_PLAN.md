@@ -243,7 +243,8 @@ route families.
   The combined profile includes a root-organization messaging page for
   subscribed channels and direct conversations, with paginated history,
   member search to start conversations, replies, text edits on supported
-  direct messages, and live delivery of messages and edits.
+  direct messages, and deletion of supported messages. Native browser
+  queues can receive messages, edits, and deletions live.
   The full web client's initial state and other event types still require
   native implementations.
   [The combined installer](README.md#install-the-combined-native-compose-profile)

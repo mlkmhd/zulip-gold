@@ -15,6 +15,7 @@ const sendStatus = document.getElementById("send-status");
 const csrf = document.getElementById("sign-out").elements.csrfmiddlewaretoken.value;
 const userId = Number(document.body.dataset.userId);
 const messageEdits = document.body.dataset.messageEdits === "true";
+const messageDeletes = document.body.dataset.messageDeletes === "true";
 
 const lifecycle = new AbortController();
 const channelList = new Map();
@@ -35,7 +36,7 @@ async function request(path, {query, form, method = "GET", signal = lifecycle.si
         headers,
         signal,
         body: form === undefined ? undefined : new URLSearchParams(form),
-        keepalive: method === "DELETE",
+        keepalive: method === "DELETE" && path === "/json/events",
     });
     if (response.status === 401) {
         window.location.assign("/login/");
@@ -113,6 +114,14 @@ function displayMessage(item, view) {
         edit.setAttribute("aria-label", "Edit direct message");
         metadata.append(edit);
     }
+    if (messageDeletes && item.sender_id === userId) {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "delete-message";
+        remove.textContent = "Delete";
+        remove.setAttribute("aria-label", "Delete message");
+        metadata.append(remove);
+    }
 
     const body = document.createElement("p");
     body.className = "message-body";
@@ -126,13 +135,20 @@ function render(view, scroll) {
     const previousHeight = history.scrollHeight;
     const ordered = [...view.messages.values()].sort((left, right) => left.id - right.id);
     messages.replaceChildren(...ordered.map((item) => displayMessage(item, view)));
-    earlier.hidden = view.atStart || ordered.length === 0;
+    earlier.hidden = view.atStart || view.oldest === undefined;
     earlier.disabled = view.loading;
     if (scroll === "earlier") {
         history.scrollTop += history.scrollHeight - previousHeight;
     } else if (scroll === "latest" || nearEnd) {
         history.scrollTop = history.scrollHeight;
     }
+}
+
+function showEmptyHistory(view) {
+    const empty = view.conversation.kind === "channel"
+        ? "No messages in this channel yet."
+        : "No direct messages yet.";
+    notice.textContent = view.messages.size === 0 && view.atStart ? empty : "";
 }
 
 async function loadPage(view, before) {
@@ -153,13 +169,13 @@ async function loadPage(view, before) {
             return;
         }
         for (const item of page.messages) {
-            view.messages.set(item.id, item);
+            view.oldest = Math.min(view.oldest ?? Infinity, item.id);
+            if (!view.removed.has(item.id)) {
+                view.messages.set(item.id, item);
+            }
         }
         view.atStart = page.found_oldest;
-        const empty = view.conversation.kind === "channel"
-            ? "No messages in this channel yet."
-            : "No direct messages yet.";
-        notice.textContent = view.messages.size === 0 ? empty : "";
+        showEmptyHistory(view);
         render(view, before === undefined ? "latest" : "earlier");
     } catch (error) {
         if (active === view && !lifecycle.signal.aborted) {
@@ -177,7 +193,7 @@ async function openConversation(conversation, refresh = false) {
     if (!refresh && active?.conversation.key === conversation.key) {
         return;
     }
-    const view = {conversation, messages: new Map(), atStart: false, loading: false};
+    const view = {conversation, messages: new Map(), removed: new Set(), atStart: false, loading: false};
     active = view;
     for (const button of channels.querySelectorAll(".channel")) {
         button.setAttribute("aria-current", String(conversation.key === `channel:${button.dataset.channel}`));
@@ -199,7 +215,7 @@ async function openConversation(conversation, refresh = false) {
 
 function showIncoming(item, updated = false) {
     const view = active;
-    if (!view || view.messages.has(item.id) !== updated) {
+    if (!view || view.removed.has(item.id) || view.messages.has(item.id) !== updated) {
         return;
     }
     const {conversation} = view;
@@ -213,15 +229,41 @@ function showIncoming(item, updated = false) {
     render(view, "incoming");
 }
 
+function removeMessages(ids) {
+    const view = active;
+    if (!view) {
+        return;
+    }
+    let changed = false;
+    for (const id of ids) {
+        if (view.loading || view.messages.has(id)) {
+            view.removed.add(id);
+        }
+        if (view.messages.delete(id)) {
+            changed = true;
+        }
+    }
+    if (changed) {
+        showEmptyHistory(view);
+        render(view, "incoming");
+    }
+}
+
 async function listen() {
     while (!lifecycle.signal.aborted) {
         try {
             if (queue === undefined) {
+                const types = ["message", "heartbeat"];
+                if (messageEdits) {
+                    types.push("update_message");
+                }
+                if (messageDeletes) {
+                    types.push("delete_message");
+                }
                 const state = await request("/json/register", {
                     method: "POST",
                     form: {
-                        event_types: JSON.stringify(messageEdits
-                            ? ["message", "heartbeat", "update_message"] : ["message", "heartbeat"]),
+                        event_types: JSON.stringify(types),
                         fetch_event_types: "[]",
                         apply_markdown: false,
                     },
@@ -240,6 +282,8 @@ async function listen() {
                     showIncoming(event.message);
                 } else if (event.type === "update_message") {
                     showIncoming(event.message, true);
+                } else if (event.type === "delete_message") {
+                    removeMessages(event.message_ids);
                 }
                 queue.cursor = event.id;
             }
@@ -457,6 +501,55 @@ if (messageEdits) {
     configureMessageEditor();
 }
 
+function configureMessageDeletion() {
+    const dialog = document.getElementById("delete-dialog");
+    const form = document.getElementById("delete-form");
+    const preview = document.getElementById("delete-preview");
+    const status = document.getElementById("delete-status");
+    const confirm = document.getElementById("delete-confirm");
+    const cancel = document.getElementById("delete-cancel");
+    let target;
+
+    messages.addEventListener("click", (event) => {
+        const button = event.target.closest(".delete-message");
+        if (button) {
+            target = active.messages.get(Number(button.closest(".message").dataset.messageId));
+            preview.textContent = target.content;
+            status.textContent = "";
+            dialog.showModal();
+        }
+    });
+    cancel.addEventListener("click", () => dialog.close());
+    dialog.addEventListener("cancel", (event) => {
+        if (confirm.disabled) {
+            event.preventDefault();
+        }
+    });
+    form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (confirm.disabled) {
+            return;
+        }
+        const {id} = target;
+        confirm.disabled = cancel.disabled = true;
+        status.textContent = "Deleting…";
+        try {
+            await request(`/json/messages/${id}`, {method: "DELETE"});
+            dialog.close();
+            removeMessages([id]);
+            conversationName.focus();
+        } catch (error) {
+            status.textContent = error.message;
+        } finally {
+            confirm.disabled = cancel.disabled = false;
+        }
+    });
+}
+
+if (messageDeletes) {
+    configureMessageDeletion();
+}
+
 messages.addEventListener("click", (event) => {
     const button = event.target.closest(".open-direct");
     if (button && active?.conversation.kind === "inbox") {
@@ -470,12 +563,8 @@ messages.addEventListener("click", (event) => {
 });
 
 earlier.addEventListener("click", () => {
-    if (active && !active.loading && !active.atStart && active.messages.size) {
-        let first = Infinity;
-        for (const id of active.messages.keys()) {
-            first = Math.min(first, id);
-        }
-        void loadPage(active, first);
+    if (active && !active.loading && !active.atStart && active.oldest !== undefined) {
+        void loadPage(active, active.oldest);
     }
 });
 

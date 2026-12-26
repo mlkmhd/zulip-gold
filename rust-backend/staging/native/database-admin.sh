@@ -77,6 +77,25 @@ GRANT SELECT ON
     zulip.zerver_device, zulip.zerver_muteduser,
     zulip.zerver_pushdevicetoken, zulip.zerver_usergroup, zulip.zerver_userpresence
 TO zulip_listener;
+GRANT SELECT ON zulip.zerver_attachment_messages, zulip.zerver_scheduledmessage,
+    zulip.zerver_scheduledmessagenotificationemail, zulip.zerver_missedmessageemailaddress,
+    zulip.zerver_onboardingusermessage TO zulip_listener;
+GRANT INSERT (timestamp, restored, restored_timestamp, type, realm_id, protect_from_deletion),
+    SELECT (id) ON zulip.zerver_archivetransaction TO zulip_listener;
+GRANT INSERT (id, type, subject, content, rendered_content, rendered_content_version, date_sent,
+    last_edit_time, edit_history, has_attachment, has_image, has_link, sender_id,
+    sending_client_id, realm_id, recipient_id, is_channel_message, archive_transaction_id),
+    UPDATE (archive_transaction_id), SELECT (id, archive_transaction_id)
+    ON zulip.zerver_archivedmessage TO zulip_listener;
+GRANT INSERT (id, flags, message_id, user_profile_id), SELECT (id)
+    ON zulip.zerver_archivedusermessage TO zulip_listener;
+GRANT INSERT (id, emoji_name, emoji_code, reaction_type, message_id, user_profile_id), SELECT (id)
+    ON zulip.zerver_archivedreaction TO zulip_listener;
+GRANT INSERT (id, msg_type, content, message_id, sender_id), SELECT (id)
+    ON zulip.zerver_archivedsubmessage TO zulip_listener;
+GRANT DELETE ON zulip.zerver_message, zulip.zerver_usermessage, zulip.zerver_reaction,
+    zulip.zerver_submessage TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.zerver_archivetransaction_id_seq TO zulip_listener;
 GRANT INSERT (message_id) ON zulip.fts_update_log TO zulip_listener;
 GRANT INSERT (
     sender_id, recipient_id, realm_id, type, subject, content, rendered_content,

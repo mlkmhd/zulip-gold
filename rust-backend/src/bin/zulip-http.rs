@@ -836,6 +836,14 @@ async fn native_browser_login_router(
         && env::var_os("ZULIP_RUST_NATIVE_EVENTS_SECRET_FILE").is_some()
         && env::var_os("ZULIP_RUST_MESSAGE_SEND_CACHE").is_some()
         && optional_env("ZULIP_RUST_WEB_POST_SCHEME")?.as_deref() == Some("https");
+    let messaging = if messaging {
+        Some(_zulip_backend::http::browser_login::NativeMessaging {
+            edits: enabled("ZULIP_RUST_MESSAGE_CONTENT_WRITES")?,
+            deletes: env::var_os("ZULIP_RUST_MESSAGE_DELETE_MOBILE_SHARDS").is_some(),
+        })
+    } else {
+        None
+    };
     _zulip_backend::http::browser_login::native_router(
         database,
         SessionConfig {
@@ -854,7 +862,6 @@ async fn native_browser_login_router(
         origin,
         &policy,
         messaging,
-        messaging && enabled("ZULIP_RUST_MESSAGE_CONTENT_WRITES")?,
     )
     .await
 }

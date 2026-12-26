@@ -148,7 +148,8 @@
 }
 
 .open-direct,
-.edit-message {
+.edit-message,
+.delete-message {
     padding: 0;
     border: 0;
     color: #413284;
@@ -249,7 +250,8 @@
 }
 
 .recipient-dialog,
-.edit-dialog {
+.edit-dialog,
+.delete-dialog {
     box-sizing: border-box;
     inline-size: min(29rem, calc(100% - 2rem));
     max-block-size: calc(100dvh - 2rem);
@@ -262,18 +264,21 @@
 }
 
 .recipient-dialog::backdrop,
-.edit-dialog::backdrop {
+.edit-dialog::backdrop,
+.delete-dialog::backdrop {
     background: #20233e66;
 }
 
 .recipient-picker,
-.edit-form {
+.edit-form,
+.delete-form {
     display: grid;
     gap: .55rem;
 }
 
 .recipient-title,
-.edit-title {
+.edit-title,
+.delete-title {
     margin: 0 0 .3rem;
     font-size: 1.25rem;
 }
@@ -315,15 +320,41 @@
 
 .recipient-selection:not([hidden]),
 .recipient-actions,
-.edit-actions {
+.edit-actions,
+.delete-actions {
     display: flex;
     flex-wrap: wrap;
     gap: .45rem;
 }
 
 .recipient-actions,
-.edit-actions {
+.edit-actions,
+.delete-actions {
     justify-content: flex-end;
+}
+
+.delete-description,
+.delete-preview {
+    margin: 0;
+}
+
+.delete-preview {
+    max-block-size: 8rem;
+    overflow: auto;
+    padding: .5rem .65rem;
+    border-radius: .35rem;
+    background: #f5f6fb;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.delete-message {
+    color: #962e42;
+}
+
+.delete-confirm {
+    border-color: #962e42;
+    background: #962e42;
 }
 
 :focus-visible {
