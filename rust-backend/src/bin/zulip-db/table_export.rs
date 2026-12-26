@@ -1,7 +1,43 @@
-use std::io::{BufRead, BufReader, Seek, Write};
+use std::io::{BufRead, BufReader, BufWriter, Seek, Write};
+use std::path::Path;
 use std::process::{ChildStdout, Command, Stdio};
 
-use super::{Result, check_status};
+use tempfile::NamedTempFile;
+
+use super::{Result, check_status, output_parent};
+
+pub(super) fn export_table_file(
+    database: &str,
+    subdomain: &str,
+    destination: &Path,
+    sql: &[u8],
+    settings: &[String],
+    names: &'static [&'static str],
+) -> Result<()> {
+    if destination.symlink_metadata().is_ok() {
+        return Err(format!("Destination already exists: {}", destination.display()).into());
+    }
+    let mut temporary = NamedTempFile::new_in(output_parent(destination))?;
+    read_realm_query(database, subdomain, sql, settings, |reader| {
+        let mut tables = TableArrays::new(BufWriter::new(temporary.as_file_mut()), names)?;
+        for line in reader.lines() {
+            let line = line?;
+            let (kind, json) = line
+                .strip_prefix('\t')
+                .and_then(|row| row.split_once('\t'))
+                .ok_or("Invalid table result from PostgreSQL")?;
+            if json.is_empty() {
+                return Err(format!("Missing fields in PostgreSQL export of {kind}").into());
+            }
+            tables.write(kind, json)?;
+        }
+        tables.finish()?;
+        Ok(())
+    })?;
+    temporary.as_file().sync_all()?;
+    temporary.persist_noclobber(destination)?;
+    Ok(())
+}
 
 pub(super) fn read_realm_query<T>(
     database: &str,

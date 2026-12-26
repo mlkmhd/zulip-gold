@@ -251,8 +251,10 @@ route families.
   reactions, submessages and client records associated with those messages.
   The organization, channel and user count tables can be separately
   exported as `analytics.json`.
-  Remaining organization metadata, object storage uploads and organization
-  import still need native implementations.
+  [The settings export](README.md#export-organization-settings-and-channel-structure)
+  supplies organization settings, channel structure and group membership.
+  Account and remaining archive tables, object storage uploads and
+  organization import still need native implementations.
 
 The full fresh-install and upgrade gates still require support for older
 schemas, remaining service configuration, and application and worker behavior

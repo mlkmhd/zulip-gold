@@ -550,6 +550,74 @@ SQL
     PGDATABASE=second_server "$zulip_db" process-search-batch >"$scratch/empty-search-batch.log"
     grep -Eq '^ +0 +\| +0 *$' "$scratch/empty-search-batch.log"
 
+    psql -X -v ON_ERROR_STOP=1 -d second_server <<'SQL'
+INSERT INTO zulip.zerver_channelfolder
+    (name, description, rendered_description, date_created, is_archived, creator_id, realm_id, "order")
+VALUES ('Topics α', 'Folder description', '<p>Folder description</p>', '2030-01-02 03:04:05.123456+05:30',
+    false, 61, 21, 0);
+INSERT INTO zulip.zerver_customprofilefield
+    (name, hint, "order", display_in_profile_summary, required, field_type, field_data, realm_id)
+VALUES ('Region', 'Enter a region', 0, true, false, 1, '{}', 21);
+INSERT INTO zulip.zerver_realmdomain (domain, allow_subdomains, realm_id)
+SELECT 'foreign.example.invalid', false, id FROM zulip.zerver_realm WHERE string_id = 'system-test';
+INSERT INTO zulip.zerver_realmdomain (domain, allow_subdomains, realm_id)
+VALUES ('example.test', true, 21);
+INSERT INTO zulip.zerver_realmemoji (name, is_animated, deactivated, author_id, realm_id)
+VALUES ('example-emoji', false, true, 61, 21);
+INSERT INTO zulip.zerver_realmfilter
+    (pattern, url_template, "order", realm_id, example_input, alternative_url_templates)
+VALUES ('#(?P<issue>[0-9]+)', 'https://example.test/issue/{issue}', 0, 21, '#42', '[]');
+INSERT INTO zulip.zerver_realmplayground (url_template, name, pygments_language, realm_id)
+VALUES ('https://example.test/play/{code}', 'Example playground', 'rust', 21);
+SQL
+    PGDATABASE=second_server PGOPTIONS='-c TimeZone=Pacific/Auckland' \
+        "$zulip_db" export-realm-settings '' "$scratch/realm-settings.json"
+    test "$(stat -c %a "$scratch/realm-settings.json")" = 600
+    psql -XAt -v ON_ERROR_STOP=1 -d second_server -v settings="$scratch/realm-settings.json" <<'SQL' | grep -Fx t
+WITH exported AS (SELECT pg_read_file(:'settings')::jsonb AS data)
+SELECT jsonb_array_length(data->'zerver_realm') = 1
+    AND data->'zerver_realm'->0->>'name' = 'Test organization'
+    AND jsonb_typeof(data->'zerver_realm'->0->'date_created') = 'number'
+    AND NOT (data->'zerver_realm'->0 ? 'uuid_owner_secret')
+    AND NOT (data ? 'zerver_userprofile' OR data ? 'zerver_message')
+    AND data->'zerver_channelfolder'->0->>'name' = 'Topics α'
+    AND (data->'zerver_channelfolder'->0->>'date_created')::numeric =
+        extract(epoch FROM '2030-01-02 03:04:05.123456+05:30'::timestamptz)
+    AND data->'zerver_channelfolder'->0->'creator' = '61'::jsonb
+    AND data->'zerver_customprofilefield'->0->>'field_data' = '{}'
+    AND jsonb_array_length(data->'zerver_realmdomain') = 1
+    AND data->'zerver_realmdomain'->0->>'domain' = 'example.test'
+    AND data->'zerver_realmemoji'->0->'file_name' = 'null'::jsonb
+    AND data->'zerver_realmfilter'->0->'alternative_url_templates' = '[]'::jsonb
+    AND data->'zerver_realmplayground'->0->>'pygments_language' = 'rust'
+    AND jsonb_array_length(data->'zerver_defaultstream') = 3
+    AND jsonb_array_length(data->'zerver_recipient') = 4
+    AND NOT EXISTS (
+        SELECT FROM jsonb_array_elements(data->'zerver_recipient') r
+        WHERE (r->>'type')::integer <> 2
+    )
+    AND EXISTS (
+        SELECT FROM jsonb_array_elements(data->'zerver_stream') s
+        WHERE s->>'name' = 'native private fixture' AND (s->>'invite_only')::boolean
+            AND s->>'realm' = '21' AND NOT (s ? 'realm_id')
+    )
+    AND EXISTS (
+        SELECT FROM jsonb_array_elements(data->'zerver_namedusergroup') g
+        WHERE g->>'name' = 'role:owners' AND g->>'realm_for_sharding' = '21'
+            AND g->'id' = g->'usergroup_ptr'
+    )
+FROM exported;
+SQL
+    if PGDATABASE=second_server "$zulip_db" export-realm-settings missing "$scratch/missing-settings.json"; then
+        echo "Expected settings export to reject an unknown organization" >&2
+        exit 1
+    fi
+    test ! -e "$scratch/missing-settings.json"
+    if PGDATABASE=second_server "$zulip_db" export-realm-settings system-test "$scratch/realm-settings.json"; then
+        echo "Expected settings export to preserve its existing destination" >&2
+        exit 1
+    fi
+
     createdb --template=second_server upgrade_0803
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0803 \
         -f "$(dirname "$0")/seed_native_upgrade_0803.sql"

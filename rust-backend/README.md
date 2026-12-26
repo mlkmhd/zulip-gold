@@ -3770,6 +3770,23 @@ one database snapshot and writes a private file. Counts can include users
 and private channels of that organization. The public message export
 commands produce no analytics file.
 
+### Export organization settings and channel structure
+
+`zulip-db export-realm-settings REALM_SUBDOMAIN NEW_FILE` writes the
+organization, realm defaults, channel folders, channels and their
+recipients, group structure, group memberships, and related settings.
+Use an empty subdomain for the root organization.
+
+```sh
+PGDATABASE=zulip zulip-db export-realm-settings example settings.json
+```
+
+The JSON uses Zulip archive table names, field names, and epoch timestamps.
+It includes private channel structure and omits the realm owner secret,
+accounts, and message content. This file is one component of an
+administrative export. A complete organization archive also needs the
+other required tables and files.
+
 ## Upgrade a database from zerver migration 0803
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
