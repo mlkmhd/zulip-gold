@@ -15,7 +15,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::{
     RateLimitConfig, SessionConfig,
@@ -27,6 +27,7 @@ use super::{
     password_api_key,
     rate_limit::RateLimiter,
     session::{EMAIL_BACKEND, SessionCache, SessionLookup, Sessions},
+    user_directory::{DirectRecipient, search_direct_recipients},
     user_reads::NEVER_CACHE,
     user_settings_write::UserCache,
     video_call_create::origin,
@@ -174,6 +175,7 @@ pub async fn native_router(
     let router = if native_messaging {
         router
             .route(messaging_page::PATH, get(native_messages))
+            .route("/json/direct-message-recipients", get(native_recipients))
             .route("/native-messages.css", get(messaging_page::stylesheet))
             .route("/native-messages.js", get(messaging_page::script))
     } else {
@@ -552,6 +554,52 @@ async fn native_messages(State(state): State<Arc<Login>>, headers: HeaderMap) ->
         Ok(None) => native_redirect(SHORT_LOGIN),
         Err(status) => status.into_response(),
     }
+}
+
+async fn native_recipients(
+    State(state): State<Arc<Login>>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    #[derive(Serialize)]
+    struct Recipients {
+        result: &'static str,
+        recipients: Vec<DirectRecipient>,
+    }
+
+    let response = async {
+        let actor = native_session(&state, &headers)
+            .await?
+            .ok_or(StatusCode::UNAUTHORIZED)?;
+        let form = Form::from_query(uri.query()).map_err(|_| StatusCode::BAD_REQUEST)?;
+        let name = form.value("query").unwrap_or_default().trim();
+        if name.len() > 256 || name.contains('\0') {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        let database = state
+            .database
+            .client()
+            .await
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let recipients = search_direct_recipients(&*database, actor, state.realm_id, name)
+            .await
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let body = serde_json::to_string(&Recipients {
+            result: "success",
+            recipients,
+        })
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        Ok(([(header::CONTENT_TYPE, "application/json")], body))
+    }
+    .await;
+    let mut response = match response {
+        Ok(body) => body.into_response(),
+        Err(status) => status.into_response(),
+    };
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static(NEVER_CACHE));
+    response
 }
 
 async fn native_logout(State(state): State<Arc<Login>>, request: Request) -> Response {

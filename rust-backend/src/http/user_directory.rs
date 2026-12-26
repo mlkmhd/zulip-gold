@@ -1,7 +1,8 @@
 //! Independently select the visible IDs for the authenticated directory.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::LazyLock};
 
+use serde::Serialize;
 use tokio_postgres::{Error, GenericClient};
 
 use super::{
@@ -13,7 +14,7 @@ use super::{
     },
 };
 
-const AUTHENTICATED_IDS: &str = "
+const AUTHENTICATED_VISIBILITY: &str = "
     WITH RECURSIVE actor AS (
         SELECT id, realm_id, role
           FROM zulip.zerver_userprofile
@@ -33,8 +34,9 @@ const AUTHENTICATED_IDS: &str = "
           JOIN zulip.zerver_recipient AS recipient ON recipient.id = own.recipient_id
           JOIN zulip.zerver_subscription AS sub ON sub.recipient_id = own.recipient_id AND sub.active
          WHERE actor.role = 600 AND (recipient.type = 3 OR (recipient.type = 2 AND sub.is_user_active))
-    )
-    SELECT u.id
+    ), visible AS NOT MATERIALIZED (
+    SELECT u.id, u.full_name, u.role, u.is_active, u.is_bot, u.is_mirror_dummy,
+           actor.id AS viewer, actor.role AS viewer_role, realm.deactivated
       FROM zulip.zerver_userprofile AS u
       JOIN actor ON actor.realm_id = u.realm_id
       JOIN zulip.zerver_realm AS realm ON realm.id = actor.realm_id
@@ -44,14 +46,10 @@ const AUTHENTICATED_IDS: &str = "
        AND policy.name IN ('role:everyone', 'role:members')
       LEFT JOIN shared_users AS shared ON shared.id = u.id
      WHERE (
-        ($3::integer[] IS NOT NULL AND u.id = ANY($3))
-        OR ($3::integer[] IS NULL AND (NOT $4 OR u.is_bot OR u.id = actor.id))
-     ) AND (
-        actor.role <> 600 OR u.id = actor.id OR u.is_bot OR shared.id IS NOT NULL
-        OR policy.name = 'role:everyone'
-        OR EXISTS (SELECT 1 FROM member_groups AS g WHERE g.id = policy.usergroup_ptr_id)
-     )
-     ORDER BY u.id";
+         actor.role <> 600 OR u.id = actor.id OR u.is_bot OR shared.id IS NOT NULL
+         OR policy.name = 'role:everyone'
+         OR EXISTS (SELECT 1 FROM member_groups AS g WHERE g.id = policy.usergroup_ptr_id)
+     ))";
 
 /// IDs are stable and deduplicated. An explicit empty filter means no users,
 /// while a missing filter uses the server's full or bot-plus-self mode.
@@ -63,10 +61,55 @@ pub async fn authenticated_ids(
     ids: Option<&[i32]>,
     partial: bool,
 ) -> Result<Vec<i32>, Error> {
-    db.query(AUTHENTICATED_IDS, &[&actor, &realm, &ids, &partial])
+    static SQL: LazyLock<String> = LazyLock::new(|| {
+        format!(
+            "{AUTHENTICATED_VISIBILITY}
+            SELECT id FROM visible
+            WHERE ($3::integer[] IS NOT NULL AND id = ANY($3))
+               OR ($3::integer[] IS NULL AND (NOT $4 OR is_bot OR id = viewer))
+            ORDER BY id"
+        )
+    });
+    db.query(SQL.as_str(), &[&actor, &realm, &ids, &partial])
         .await?
         .iter()
         .map(|row| row.try_get(0))
+        .collect()
+}
+
+#[derive(Serialize)]
+pub(super) struct DirectRecipient {
+    id: i32,
+    full_name: String,
+}
+
+pub(super) async fn search_direct_recipients(
+    db: &impl GenericClient,
+    actor: i32,
+    realm: i32,
+    name: &str,
+) -> Result<Vec<DirectRecipient>, Error> {
+    // The native direct-send path currently handles active human members.
+    static SQL: LazyLock<String> = LazyLock::new(|| {
+        format!(
+            "{AUTHENTICATED_VISIBILITY}
+            SELECT id, full_name FROM visible
+            WHERE NOT deactivated AND viewer_role <> 600 AND role <> 600 AND is_active
+              AND NOT is_bot AND NOT is_mirror_dummy
+              AND ($3::text = '' OR strpos(lower(full_name), lower($3)) > 0)
+            ORDER BY starts_with(lower(full_name), lower($3)) DESC, lower(full_name), id
+            LIMIT 30"
+        )
+    });
+    db.query(SQL.as_str(), &[&actor, &realm, &name])
+        .await?
+        .iter()
+        .map(|row| {
+            Ok(DirectRecipient {
+                id: row.try_get(0)?,
+                full_name: row.try_get(1)?,
+            })
+        })
         .collect()
 }
 

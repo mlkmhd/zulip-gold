@@ -77,9 +77,32 @@
     background: #39375f;
 }
 
-.direct-inbox {
+.direct-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .35rem;
     margin-block-end: 1rem;
+}
+
+.direct-inbox {
+    width: auto;
     font-weight: 650;
+}
+
+.new-direct {
+    padding: .35rem .55rem;
+    border: 1px solid #9893b8;
+    border-radius: .35rem;
+    color: inherit;
+    background: transparent;
+    font: inherit;
+    font-size: .875rem;
+    cursor: pointer;
+}
+
+.new-direct:hover {
+    background: #39375f;
 }
 
 .conversation {
@@ -164,6 +187,7 @@
 }
 
 .topic-input,
+.recipient-search,
 .message-input {
     box-sizing: border-box;
     width: 100%;
@@ -198,7 +222,8 @@
 
 .send,
 .sign-out,
-.earlier {
+.earlier,
+.recipient-cancel {
     padding: .45rem .8rem;
     border: 1px solid var(--accent);
     border-radius: .35rem;
@@ -220,6 +245,78 @@
 .earlier:disabled {
     opacity: .65;
     cursor: default;
+}
+
+.recipient-dialog {
+    box-sizing: border-box;
+    inline-size: min(29rem, calc(100% - 2rem));
+    max-block-size: calc(100dvh - 2rem);
+    padding: 1.2rem;
+    border: 1px solid var(--border);
+    border-radius: .6rem;
+    color: inherit;
+    background: white;
+    box-shadow: 0 .75rem 2rem #20233e44;
+}
+
+.recipient-dialog::backdrop {
+    background: #20233e66;
+}
+
+.recipient-picker {
+    display: grid;
+    gap: .55rem;
+}
+
+.recipient-title {
+    margin: 0 0 .3rem;
+    font-size: 1.25rem;
+}
+
+.recipient-results,
+.recipient-selection {
+    padding: 0;
+    margin: 0;
+    list-style: none;
+}
+
+.recipient-results {
+    max-block-size: min(15rem, 42vh);
+    overflow: auto;
+}
+
+.recipient-option,
+.recipient-remove {
+    padding: .4rem .55rem;
+    border: 0;
+    border-radius: .35rem;
+    color: #413284;
+    background: #f5f6fb;
+    font: inherit;
+    overflow-wrap: anywhere;
+    text-align: start;
+    cursor: pointer;
+}
+
+.recipient-option {
+    inline-size: 100%;
+}
+
+.recipient-option:hover,
+.recipient-option[aria-pressed="true"],
+.recipient-remove:hover {
+    background: #e7e2fc;
+}
+
+.recipient-selection:not([hidden]),
+.recipient-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .45rem;
+}
+
+.recipient-actions {
+    justify-content: flex-end;
 }
 
 :focus-visible {
@@ -253,7 +350,7 @@
         max-width: 13rem;
     }
 
-    .direct-inbox {
+    .direct-actions {
         margin-block-end: .4rem;
     }
 }

@@ -4017,9 +4017,11 @@ After sign-in to the combined profile, the root organization opens a native
 messaging page. It lists subscribed channels, loads recent and older
 messages, and uses the native event queue for live delivery. The composer
 sends messages to a topic in the selected channel. Choose **Direct messages**
-to browse direct-message history and open an existing conversation to reply,
-including group conversations and notes to yourself. The history displays
-Markdown source as text.
+to browse direct-message history or **New message** to find active organization
+members by name and start a direct conversation. You can select one or several
+recipients, including yourself for notes. Recipient search returns names and
+IDs for accounts supported by the native member-to-member send path. The
+history displays Markdown source as text.
 
 ### Start only the base listener
 

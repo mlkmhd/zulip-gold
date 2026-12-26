@@ -53,8 +53,12 @@ function directConversation(item) {
         || !item.display_recipient.some(({id}) => id === userId)) {
         return;
     }
-    const peers = item.display_recipient.filter(({id}) => id !== userId);
-    const ids = peers.length ? peers.map(({id}) => id).sort((a, b) => a - b) : [userId];
+    return conversationFor(item.display_recipient);
+}
+
+function conversationFor(recipients) {
+    const peers = recipients.filter(({id}) => id !== userId).sort((left, right) => left.id - right.id);
+    const ids = peers.length ? peers.map(({id}) => id) : [userId];
     return {
         kind: "direct",
         key: `direct:${ids.join(",")}`,
@@ -243,6 +247,141 @@ channels.addEventListener("click", (event) => {
 });
 
 directInbox.addEventListener("click", () => { void openConversation(inbox); });
+
+function configureRecipientPicker() {
+    const trigger = document.getElementById("new-direct");
+    const dialog = document.getElementById("recipient-dialog");
+    const picker = document.getElementById("recipient-picker");
+    const search = document.getElementById("recipient-search");
+    const results = document.getElementById("recipient-results");
+    const selection = document.getElementById("recipient-selection");
+    const status = document.getElementById("recipient-status");
+    const confirm = document.getElementById("recipient-open");
+    const candidates = new Map();
+    const selected = new Map();
+    let pending;
+    let timer;
+
+    function name(person) {
+        return person.id === userId ? `${person.full_name} (you)` : person.full_name;
+    }
+
+    function recipientButton(person, className) {
+        const row = document.createElement("li");
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = className;
+        button.dataset.recipient = person.id;
+        button.textContent = name(person);
+        row.append(button);
+        return {row, button};
+    }
+
+    function updateSelection() {
+        selection.replaceChildren(...[...selected.values()].map((person) => {
+            const {row, button} = recipientButton(person, "recipient-remove");
+            button.setAttribute("aria-label", `Remove ${name(person)}`);
+            button.append(" ×");
+            return row;
+        }));
+        selection.hidden = selected.size === 0;
+        confirm.disabled = selected.size === 0;
+        for (const button of results.querySelectorAll(".recipient-option")) {
+            button.setAttribute("aria-pressed", String(selected.has(Number(button.dataset.recipient))));
+        }
+    }
+
+    function cancelSearch() {
+        clearTimeout(timer);
+        pending?.abort();
+        pending = undefined;
+    }
+
+    async function searchRecipients() {
+        const controller = new AbortController();
+        pending = controller;
+        status.textContent = "Searching…";
+        try {
+            const {recipients} = await request("/json/direct-message-recipients", {
+                query: {query: search.value},
+                signal: controller.signal,
+            });
+            if (controller.signal.aborted) {
+                return;
+            }
+            results.replaceChildren(...recipients.map((person) => {
+                candidates.set(person.id, person);
+                const {row, button} = recipientButton(person, "recipient-option");
+                button.setAttribute("aria-pressed", String(selected.has(person.id)));
+                return row;
+            }));
+            status.textContent = recipients.length ? "" : "No matching recipients.";
+        } catch (error) {
+            if (!controller.signal.aborted) {
+                status.textContent = error.message;
+            }
+        }
+    }
+
+    trigger.addEventListener("click", () => {
+        search.value = "";
+        results.replaceChildren();
+        candidates.clear();
+        selected.clear();
+        updateSelection();
+        dialog.showModal();
+        void searchRecipients();
+    });
+
+    search.addEventListener("input", () => {
+        cancelSearch();
+        candidates.clear();
+        results.replaceChildren();
+        status.textContent = "";
+        timer = setTimeout(searchRecipients, 180);
+    });
+
+    results.addEventListener("click", (event) => {
+        const button = event.target.closest(".recipient-option");
+        const person = candidates.get(Number(button?.dataset.recipient));
+        if (!person) {
+            return;
+        }
+        if (!selected.delete(person.id)) {
+            if (person.id === userId) {
+                selected.clear();
+            } else {
+                selected.delete(userId);
+            }
+            selected.set(person.id, person);
+        }
+        updateSelection();
+    });
+
+    selection.addEventListener("click", (event) => {
+        const button = event.target.closest(".recipient-remove");
+        if (button) {
+            selected.delete(Number(button.dataset.recipient));
+            updateSelection();
+            search.focus();
+        }
+    });
+
+    picker.addEventListener("submit", (event) => {
+        event.preventDefault();
+        if (!selected.size) {
+            return;
+        }
+        dialog.close();
+        void openConversation(conversationFor([...selected.values()]));
+        message.focus();
+    });
+    document.getElementById("recipient-cancel").addEventListener("click", () => dialog.close());
+    dialog.addEventListener("close", cancelSearch);
+    lifecycle.signal.addEventListener("abort", cancelSearch);
+}
+
+configureRecipientPicker();
 
 messages.addEventListener("click", (event) => {
     const button = event.target.closest(".open-direct");

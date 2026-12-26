@@ -87,6 +87,13 @@ if [ "$home_status" = 302 ]; then
     grep -qi "^content-security-policy: default-src 'none'; script-src 'self'" "$scratch/headers"
     grep -Fq '<script type="module" src="/native-messages.js">' "$scratch/body"
     cp "$scratch/body" "$scratch/home"
+    expect_status "$(request "$origin/json/direct-message-recipients")" 200
+    grep -qi '^cache-control: .*no-store' "$scratch/headers"
+    jq -e '
+        .result == "success" and (.recipients | type == "array" and length <= 30) and
+        (.recipients | all(keys == ["full_name", "id"]))
+    ' "$scratch/body" >/dev/null
+    expect_status "$(request "$origin/json/direct-message-recipients?query=%00")" 400
     expect_status "$(request "$origin/native-messages.js")" 200
     grep -qi '^content-type: text/javascript' "$scratch/headers"
     expect_status "$(request "$origin/native-messages.css")" 200
@@ -220,6 +227,9 @@ grep -qi '^set-cookie: __Host-zulip-session=.*max-age=0.*secure' "$scratch/heade
 cp "$scratch/before-logout" "$scratch/cookies"
 expect_status "$(request "$origin/")" 302
 grep -qi '^location: /login/' "$scratch/headers"
+if [ "$home_status" = 302 ]; then
+    expect_status "$(request "$origin/json/direct-message-recipients")" 401
+fi
 if [ "$messaging_mode" = events ]; then
     expect_status "$(request --header 'X-Requested-With: XMLHttpRequest' --get \
         --data-urlencode "queue_id=$queue" --data-urlencode last_event_id=-1 \

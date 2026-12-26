@@ -17,7 +17,10 @@
             </form>
         </header>
         <aside class="sidebar">
-            <button type="button" class="channel direct-inbox" id="direct-inbox">Direct messages</button>
+            <div class="direct-actions">
+                <button type="button" class="channel direct-inbox" id="direct-inbox">Direct messages</button>
+                <button type="button" class="new-direct" id="new-direct">New message</button>
+            </div>
             <h2 class="sidebar-title" id="channels-title">Channels</h2>
             <nav aria-labelledby="channels-title">
                 <ul class="channel-list" id="channels"></ul>
@@ -43,5 +46,19 @@
                 </div>
             </form>
         </main>
+        <dialog class="recipient-dialog" id="recipient-dialog" aria-labelledby="recipient-title">
+            <form class="recipient-picker" id="recipient-picker">
+                <h2 class="recipient-title" id="recipient-title">New direct message</h2>
+                <label class="compose-label" for="recipient-search">Recipient name</label>
+                <input class="recipient-search" id="recipient-search" type="search" maxlength="64" autocomplete="off" autofocus>
+                <ul class="recipient-selection" id="recipient-selection" aria-label="Selected recipients" hidden></ul>
+                <p class="notice" id="recipient-status" role="status"></p>
+                <ul class="recipient-results" id="recipient-results" aria-label="Matching recipients"></ul>
+                <div class="recipient-actions">
+                    <button class="recipient-cancel" id="recipient-cancel" type="button">Cancel</button>
+                    <button class="send" id="recipient-open" type="submit" disabled>Open conversation</button>
+                </div>
+            </form>
+        </dialog>
     </body>
 </html>
