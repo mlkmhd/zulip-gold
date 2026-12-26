@@ -4,14 +4,14 @@ Baseline: `503bc9cda4`. Keep the existing `zulip-backend` library and
 `zulip-http` binary. Preserve Django as the default and reference until
 the corresponding behavior and side effects have been verified.
 
-| Order | Work                                                                                                   | Status                                                                                                               |
-| ----- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
-| 1     | Bare Content-Type parsing for thumbnail readiness                                                      | Verified for simple ASCII metadata. Complex headers still require Python                                             |
-| 2     | Attachment authorization, visibility refresh and metadata, then thumbnail status GET/HEAD              | Verified for authenticated requests with supported metadata. Django handles remaining cases                          |
-| 3     | Remaining API operations, including scheduled writes after Markdown, permissions and attachment parity | Verified for staged API routing and scheduled writes. Compatibility limits are recorded in the handoff               |
-| 4     | Queue consumers, scheduled delivery, event ordering, long polling, notifications and integrations      | Verified for staged routing and supported jobs. Compatibility limits are recorded in the handoff                     |
-| 5     | Remaining Django functionality, login and sessions, SSO, SCIM, pages and deployment-specific routes    | Verified for staged behavior. See [phase 5 coverage](#phase-5-coverage-and-verification).                            |
-| 6     | Schema and data upgrades, installation, management, backup, import/export and test tooling             | In progress. Native staged listener installation, PostgreSQL backup and restore, and a schema upgrade are available. |
+| Order | Work                                                                                                   | Status                                                                                                 |
+| ----- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| 1     | Bare Content-Type parsing for thumbnail readiness                                                      | Verified for simple ASCII metadata. Complex headers still require Python                               |
+| 2     | Attachment authorization, visibility refresh and metadata, then thumbnail status GET/HEAD              | Verified for authenticated requests with supported metadata. Django handles remaining cases            |
+| 3     | Remaining API operations, including scheduled writes after Markdown, permissions and attachment parity | Verified for staged API routing and scheduled writes. Compatibility limits are recorded in the handoff |
+| 4     | Queue consumers, scheduled delivery, event ordering, long polling, notifications and integrations      | Verified for staged routing and supported jobs. Compatibility limits are recorded in the handoff       |
+| 5     | Remaining Django functionality, login and sessions, SSO, SCIM, pages and deployment-specific routes    | Verified for staged behavior. See [phase 5 coverage](#phase-5-coverage-and-verification).              |
+| 6     | Schema and data upgrades, installation, management, backup, import/export and test tooling             | Verified for the combined native Compose profile. Other deployments require further work.              |
 
 For each supported unit, record the Python reference with error messages,
 run diff, benchmark both sides, and run gate. Keep generated scaffolding
@@ -301,3 +301,10 @@ Compose profile and the supported database versions above. Extending them
 to other deployments requires earlier schema upgrades, additional service
 configuration, and native implementations of the remaining application and
 worker behavior.
+
+The [verification run](https://github.com/mlkmhd/zulip-gold/actions/runs/51964604467/job/160665367838)
+checks for Python interpreters, libraries, Django and Tornado in the native
+services. It exercises a fresh install and repeat, an upgrade from zerver
+migration 0818 to 0822, and recovery into a new deployment with newly
+generated service credentials. The database and organization archive tests
+run in the same workflow.
