@@ -1055,16 +1055,25 @@ SQL
     createdb --template=upgrade_0798 upgrade_0797
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0797 \
         -f "$(dirname "$0")/seed_native_upgrade_0797.sql"
-    createdb --template=upgrade_0797 conflict_0797
-    psql -X -v ON_ERROR_STOP=1 -d conflict_0797 \
+    createdb --template=upgrade_0797 upgrade_0792
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0792 \
+        -f "$(dirname "$0")/seed_native_upgrade_0792.sql"
+    createdb --template=upgrade_0792 conflict_0792
+    psql -X -v ON_ERROR_STOP=1 -d conflict_0792 \
         -c 'ALTER TABLE zulip.zerver_userprofile ADD COLUMN web_left_sidebar_show_avatars boolean'
-    if PGDATABASE=conflict_0797 "$zulip_db" upgrade; then
-        echo "Expected the 0797 upgrade to roll back after a late conflict" >&2
+    if PGDATABASE=conflict_0792 "$zulip_db" upgrade; then
+        echo "Expected the 0792 upgrade to roll back after a late conflict" >&2
         exit 1
     fi
-    psql -XAt -v ON_ERROR_STOP=1 -d conflict_0797 <<'SQL' | grep -Fx t
+    psql -XAt -v ON_ERROR_STOP=1 -d conflict_0792 <<'SQL' | grep -Fx t
 SELECT NOT EXISTS (SELECT FROM zulip.django_migrations WHERE app = 'zerver'
-    AND substring(name FROM '^[0-9]{4}') BETWEEN '0798' AND '0803')
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0793' AND '0803')
+  AND to_regclass('zulip.fixture_0792_huddle_hash') IS NOT NULL
+  AND EXISTS (SELECT FROM zulip.zerver_customprofilefield WHERE "order" = 901 AND name = 'Twitter')
+  AND EXISTS (SELECT FROM zulip.zerver_namedusergroup WHERE name = 'upgrade-0792 foreign creator'
+       AND creator_id IS NOT NULL)
+  AND NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'zulip'
+       AND table_name = 'zerver_userprofile' AND column_name = 'is_deleted')
   AND (SELECT count(*) FROM zulip.zerver_recipient WHERE type = 1) = 3
   AND EXISTS (SELECT FROM zulip.zerver_message WHERE subject = 'Upgrade 0797 fixture'
        AND content = 'remove orphan live')
@@ -1201,6 +1210,37 @@ SELECT NOT EXISTS (SELECT FROM zulip.zerver_message WHERE subject = 'Upgrade 079
 SQL
     PGDATABASE=upgrade_0797 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0797-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0797-status.json"
+
+    PGDATABASE=upgrade_0792 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0792 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0792 <<'SQL' | diff -u <(printf '%s\n' t t t t t) -
+SELECT to_regclass('zulip.fixture_0792_huddle_hash') IS NULL
+   AND to_regclass('zulip.fixture_0792_huddle_recipient') IS NULL
+   AND to_regclass('zulip.fixture_0792_stream_recipient') IS NULL
+   AND to_regclass('zulip.fixture_0792_huddle_composite') IS NOT NULL;
+SELECT count(*) = 3 FROM pg_constraint WHERE contype = 'u' AND (
+    (conrelid = 'zulip.zerver_huddle'::regclass
+        AND conname IN ('zerver_huddle_huddle_hash_key', 'zerver_huddle_recipient_id_e3e1fadc_uniq'))
+    OR (conrelid = 'zulip.zerver_stream'::regclass AND conname = 'zerver_stream_recipient_id_85263e1b_uniq')
+);
+SELECT array_agg(name ORDER BY "order") = ARRAY['X username','Twitter','Fixture account']::varchar[]
+   AND array_agg(hint ORDER BY "order") = ARRAY['','upgrade 0792 custom','upgrade 0792 custom']::varchar[]
+   AND array_agg(field_data ORDER BY "order") =
+       ARRAY['{"subtype":"x"}','{"subtype": "twitter"}','{"subtype":"twitter"}']
+FROM zulip.zerver_customprofilefield WHERE "order" BETWEEN 901 AND 903;
+SELECT count(*) = 2 AND bool_and(CASE WHEN named.name = 'upgrade-0792 foreign creator'
+    THEN named.creator_id IS NULL ELSE creator.realm_id = named.realm_id AND creator.id IS NOT NULL END)
+FROM zulip.zerver_namedusergroup AS named
+LEFT JOIN zulip.zerver_userprofile AS creator ON creator.id = named.creator_id
+WHERE named.name IN ('upgrade-0792 foreign creator', 'upgrade-0792 local creator');
+SELECT NOT is_deleted AND EXISTS (
+    SELECT FROM information_schema.columns WHERE table_schema = 'zulip' AND table_name = 'zerver_userprofile'
+    AND column_name = 'is_deleted' AND is_nullable = 'NO' AND column_default = 'false'
+)
+FROM zulip.zerver_userprofile WHERE delivery_email = 'peer-0792@example.test';
+SQL
+    PGDATABASE=upgrade_0792 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0792-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0792-status.json"
 
     createdb occupied
     psql -X -v ON_ERROR_STOP=1 -d occupied <<'SQL'

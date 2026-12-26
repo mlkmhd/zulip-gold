@@ -3902,21 +3902,23 @@ from an organization archive. It records a password-change audit event.
 Email password sign-in requires the organization's Email authentication
 method and a configured listener for the destination host.
 
-## Upgrade a database from zerver migration 0797
+## Upgrade a database from zerver migration 0792
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0797_userprofile_is_deleted` or a later migration in the
+`0792_fix_animated_emoji_still_images` or a later migration in the
 supported chain applied, then run:
 
 ```sh
 PGDATABASE=zulip zulip-db upgrade
 ```
 
-The command applies pending migrations from 0798 through 0822 and records them
-in the existing migration ledger. It converts personal recipients still
-referenced by messages, archived messages, scheduled messages, or drafts
+The command applies pending migrations from 0793 through 0822 and records them
+in the existing migration ledger. It updates recipient indexes, renames
+the built-in social profile field, repairs cross-organization group creator
+references, and adds account deletion status. It converts personal recipients
+still referenced by messages, archived messages, scheduled messages, or drafts
 into direct conversations. An upgrade from 0797 with such records uses
 PostgreSQL's `pgcrypto` extension to derive existing conversation identifiers.
 The upgrade installs the extension for that transaction if needed and removes
