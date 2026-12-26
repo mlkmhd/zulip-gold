@@ -125,7 +125,8 @@ jobs:
           install -m 644 puppet/zulip/files/postgresql/zulip_english.stop "$RUNNER_TEMP/zulip_english.stop"
           install -d -m 755 "$RUNNER_TEMP/native-database-tests"
           install -m 644 rust-backend/tests/check_native_{database_admin,realm_archives}.sh \
-            rust-backend/tests/seed_native_messaging_read.sql rust-backend/tests/seed_native_upgrade_*.sql \
+            rust-backend/tests/seed_native_messaging_read.sql rust-backend/tests/seed_native_private_*.sql \
+            rust-backend/tests/seed_native_upgrade_*.sql \
             "$RUNNER_TEMP/native-database-tests/"
           docker run --rm --network none --user postgres \
             --env ZULIP_TEST_DATABASE_BOOTSTRAP=1 \
