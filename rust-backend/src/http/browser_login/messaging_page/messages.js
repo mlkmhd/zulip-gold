@@ -1,18 +1,18 @@
-const channels = document.getElementById("channels");
-const directInbox = document.getElementById("direct-inbox");
-const conversationName = document.getElementById("conversation-name");
-const connection = document.getElementById("connection");
-const notice = document.getElementById("notice");
-const history = document.getElementById("history");
-const messages = document.getElementById("messages");
-const earlier = document.getElementById("earlier");
-const composer = document.getElementById("composer");
-const topicLabel = document.getElementById("topic-label");
-const topic = document.getElementById("topic");
-const message = document.getElementById("message");
+const channels = document.querySelector("#channels");
+const directInbox = document.querySelector("#direct-inbox");
+const conversationName = document.querySelector("#conversation-name");
+const connection = document.querySelector("#connection");
+const notice = document.querySelector("#notice");
+const history = document.querySelector("#history");
+const messages = document.querySelector("#messages");
+const earlier = document.querySelector("#earlier");
+const composer = document.querySelector("#composer");
+const topicLabel = document.querySelector("#topic-label");
+const topic = document.querySelector("#topic");
+const message = document.querySelector("#message");
 const send = composer.querySelector(".send");
-const sendStatus = document.getElementById("send-status");
-const csrf = document.getElementById("sign-out").elements.csrfmiddlewaretoken.value;
+const sendStatus = document.querySelector("#send-status");
+const csrf = document.querySelector("#sign-out").elements.csrfmiddlewaretoken.value;
 const userId = Number(document.body.dataset.userId);
 const messageEdits = document.body.dataset.messageEdits === "true";
 const messageDeletes = document.body.dataset.messageDeletes === "true";
@@ -20,14 +20,19 @@ const messageDeletes = document.body.dataset.messageDeletes === "true";
 const lifecycle = new AbortController();
 const channelList = new Map();
 const drafts = new Map();
-const inbox = {kind: "inbox", key: "inbox", name: "Direct messages", narrow: {operator: "is", operand: "dm"}};
+const inbox = {
+    kind: "inbox",
+    key: "inbox",
+    name: "Direct messages",
+    narrow: {operator: "is", operand: "dm"},
+};
 let active;
 let queue;
 
 async function request(path, {query, form, method = "GET", signal = lifecycle.signal} = {}) {
     const url = new URL(path, window.location.origin);
     url.search = new URLSearchParams(query);
-    const headers = {"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"};
+    const headers = {Accept: "application/json", "X-Requested-With": "XMLHttpRequest"};
     if (method !== "GET") {
         headers["X-CSRFToken"] = csrf;
     }
@@ -41,7 +46,12 @@ async function request(path, {query, form, method = "GET", signal = lifecycle.si
     if (response.status === 401) {
         window.location.assign("/login/");
     }
-    const data = await response.json().catch(() => undefined);
+    let data;
+    try {
+        data = await response.json();
+    } catch {
+        // A non-JSON response uses the generic request error.
+    }
     if (!response.ok || data?.result !== "success") {
         const error = new Error(data?.msg || "The server could not complete the request.");
         error.code = data?.code;
@@ -51,20 +61,25 @@ async function request(path, {query, form, method = "GET", signal = lifecycle.si
 }
 
 function directConversation(item) {
-    if (item?.type !== "private" || !Array.isArray(item.display_recipient)
-        || !item.display_recipient.some(({id}) => id === userId)) {
-        return;
+    if (
+        item?.type !== "private" ||
+        !Array.isArray(item.display_recipient) ||
+        item.display_recipient.every(({id}) => id !== userId)
+    ) {
+        return undefined;
     }
     return conversationFor(item.display_recipient);
 }
 
 function conversationFor(recipients) {
-    const peers = recipients.filter(({id}) => id !== userId).sort((left, right) => left.id - right.id);
-    const ids = peers.length ? peers.map(({id}) => id) : [userId];
+    const peers = recipients
+        .filter(({id}) => id !== userId)
+        .toSorted((left, right) => left.id - right.id);
+    const ids = peers.length > 0 ? peers.map(({id}) => id) : [userId];
     return {
         kind: "direct",
         key: `direct:${ids.join(",")}`,
-        name: peers.length ? peers.map(({full_name}) => full_name).join(", ") : "Notes to self",
+        name: peers.length > 0 ? peers.map(({full_name}) => full_name).join(", ") : "Notes to self",
         narrow: {operator: "dm", operand: ids},
     };
 }
@@ -98,7 +113,10 @@ function displayMessage(item, view) {
     date.className = "message-time";
     const timestamp = new Date(item.timestamp * 1000);
     date.dateTime = timestamp.toISOString();
-    date.textContent = timestamp.toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"});
+    date.textContent = timestamp.toLocaleString(undefined, {
+        dateStyle: "medium",
+        timeStyle: "short",
+    });
     metadata.append(sender, date);
     if (item.last_edit_timestamp !== undefined) {
         const edited = document.createElement("span");
@@ -133,7 +151,10 @@ function displayMessage(item, view) {
 function render(view, scroll) {
     const nearEnd = history.scrollHeight - history.scrollTop - history.clientHeight < 64;
     const previousHeight = history.scrollHeight;
-    const ordered = [...view.messages.values()].sort((left, right) => left.id - right.id);
+    const ordered = view.messages
+        .values()
+        .toArray()
+        .toSorted((left, right) => left.id - right.id);
     messages.replaceChildren(...ordered.map((item) => displayMessage(item, view)));
     earlier.hidden = view.atStart || view.oldest === undefined;
     earlier.disabled = view.loading;
@@ -145,9 +166,10 @@ function render(view, scroll) {
 }
 
 function showEmptyHistory(view) {
-    const empty = view.conversation.kind === "channel"
-        ? "No messages in this channel yet."
-        : "No direct messages yet.";
+    const empty =
+        view.conversation.kind === "channel"
+            ? "No messages in this channel yet."
+            : "No direct messages yet.";
     notice.textContent = view.messages.size === 0 && view.atStart ? empty : "";
 }
 
@@ -193,10 +215,19 @@ async function openConversation(conversation, refresh = false) {
     if (!refresh && active?.conversation.key === conversation.key) {
         return;
     }
-    const view = {conversation, messages: new Map(), removed: new Set(), atStart: false, loading: false};
+    const view = {
+        conversation,
+        messages: new Map(),
+        removed: new Set(),
+        atStart: false,
+        loading: false,
+    };
     active = view;
     for (const button of channels.querySelectorAll(".channel")) {
-        button.setAttribute("aria-current", String(conversation.key === `channel:${button.dataset.channel}`));
+        button.setAttribute(
+            "aria-current",
+            String(conversation.key === `channel:${button.dataset.channel}`),
+        );
     }
     directInbox.setAttribute("aria-current", String(conversation.kind !== "channel"));
     conversationName.textContent = conversation.name;
@@ -219,8 +250,10 @@ function showIncoming(item, updated = false) {
         return;
     }
     const {conversation} = view;
-    const key = item.type === "stream" ? `channel:${item.stream_id}` : directConversation(item)?.key;
-    const matches = conversation.kind === "inbox" ? item.type === "private" : conversation.key === key;
+    const key =
+        item.type === "stream" ? `channel:${item.stream_id}` : directConversation(item)?.key;
+    const matches =
+        conversation.kind === "inbox" ? item.type === "private" : conversation.key === key;
     if (!matches) {
         return;
     }
@@ -278,12 +311,18 @@ async function listen() {
                 query: {queue_id: queue.id, last_event_id: queue.cursor},
             });
             for (const event of events) {
-                if (event.type === "message") {
-                    showIncoming(event.message);
-                } else if (event.type === "update_message") {
-                    showIncoming(event.message, true);
-                } else if (event.type === "delete_message") {
-                    removeMessages(event.message_ids);
+                switch (event.type) {
+                    case "message":
+                        showIncoming(event.message);
+                        break;
+                    case "update_message":
+                        showIncoming(event.message, true);
+                        break;
+                    case "delete_message":
+                        removeMessages(event.message_ids);
+                        break;
+                    default:
+                        break;
                 }
                 queue.cursor = event.id;
             }
@@ -308,17 +347,19 @@ channels.addEventListener("click", (event) => {
     }
 });
 
-directInbox.addEventListener("click", () => { void openConversation(inbox); });
+directInbox.addEventListener("click", () => {
+    void openConversation(inbox);
+});
 
 function configureRecipientPicker() {
-    const trigger = document.getElementById("new-direct");
-    const dialog = document.getElementById("recipient-dialog");
-    const picker = document.getElementById("recipient-picker");
-    const search = document.getElementById("recipient-search");
-    const results = document.getElementById("recipient-results");
-    const selection = document.getElementById("recipient-selection");
-    const status = document.getElementById("recipient-status");
-    const confirm = document.getElementById("recipient-open");
+    const trigger = document.querySelector("#new-direct");
+    const dialog = document.querySelector("#recipient-dialog");
+    const picker = document.querySelector("#recipient-picker");
+    const search = document.querySelector("#recipient-search");
+    const results = document.querySelector("#recipient-results");
+    const selection = document.querySelector("#recipient-selection");
+    const status = document.querySelector("#recipient-status");
+    const confirm = document.querySelector("#recipient-open");
     const candidates = new Map();
     const selected = new Map();
     let pending;
@@ -340,16 +381,21 @@ function configureRecipientPicker() {
     }
 
     function updateSelection() {
-        selection.replaceChildren(...[...selected.values()].map((person) => {
-            const {row, button} = recipientButton(person, "recipient-remove");
-            button.setAttribute("aria-label", `Remove ${name(person)}`);
-            button.append(" ×");
-            return row;
-        }));
+        selection.replaceChildren(
+            ...selected.values().map((person) => {
+                const {row, button} = recipientButton(person, "recipient-remove");
+                button.setAttribute("aria-label", `Remove ${name(person)}`);
+                button.append(" ×");
+                return row;
+            }),
+        );
         selection.hidden = selected.size === 0;
         confirm.disabled = selected.size === 0;
         for (const button of results.querySelectorAll(".recipient-option")) {
-            button.setAttribute("aria-pressed", String(selected.has(Number(button.dataset.recipient))));
+            button.setAttribute(
+                "aria-pressed",
+                String(selected.has(Number(button.dataset.recipient))),
+            );
         }
     }
 
@@ -371,13 +417,15 @@ function configureRecipientPicker() {
             if (controller.signal.aborted) {
                 return;
             }
-            results.replaceChildren(...recipients.map((person) => {
-                candidates.set(person.id, person);
-                const {row, button} = recipientButton(person, "recipient-option");
-                button.setAttribute("aria-pressed", String(selected.has(person.id)));
-                return row;
-            }));
-            status.textContent = recipients.length ? "" : "No matching recipients.";
+            results.replaceChildren(
+                ...recipients.map((person) => {
+                    candidates.set(person.id, person);
+                    const {row, button} = recipientButton(person, "recipient-option");
+                    button.setAttribute("aria-pressed", String(selected.has(person.id)));
+                    return row;
+                }),
+            );
+            status.textContent = recipients.length > 0 ? "" : "No matching recipients.";
         } catch (error) {
             if (!controller.signal.aborted) {
                 status.textContent = error.message;
@@ -431,27 +479,38 @@ function configureRecipientPicker() {
 
     picker.addEventListener("submit", (event) => {
         event.preventDefault();
-        if (!selected.size) {
+        if (selected.size === 0) {
             return;
         }
         dialog.close();
-        void openConversation(conversationFor([...selected.values()]));
+        void openConversation(conversationFor(selected.values().toArray()));
         message.focus();
     });
-    document.getElementById("recipient-cancel").addEventListener("click", () => dialog.close());
+    document.querySelector("#recipient-cancel").addEventListener("click", () => dialog.close());
     dialog.addEventListener("close", cancelSearch);
     lifecycle.signal.addEventListener("abort", cancelSearch);
 }
 
 configureRecipientPicker();
 
+async function refreshMessage(id, edited = false) {
+    try {
+        const {message: updated} = await request(`/json/messages/${id}`, {
+            query: {apply_markdown: false},
+        });
+        showIncoming(updated, edited);
+    } catch {
+        // The event stream may still deliver the message after a failed refresh.
+    }
+}
+
 function configureMessageEditor() {
-    const dialog = document.getElementById("edit-dialog");
-    const form = document.getElementById("edit-form");
-    const content = document.getElementById("edit-content");
-    const status = document.getElementById("edit-status");
-    const save = document.getElementById("save-edit");
-    const cancel = document.getElementById("edit-cancel");
+    const dialog = document.querySelector("#edit-dialog");
+    const form = document.querySelector("#edit-form");
+    const content = document.querySelector("#edit-content");
+    const status = document.querySelector("#edit-status");
+    const save = document.querySelector("#save-edit");
+    const cancel = document.querySelector("#edit-cancel");
     let original;
 
     messages.addEventListener("click", (event) => {
@@ -483,12 +542,19 @@ function configureMessageEditor() {
         save.disabled = cancel.disabled = true;
         status.textContent = "Saving…";
         try {
-            const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(original.content));
-            const previous = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
-            await request(path, {method: "PATCH", form: {content: nextContent, prev_content_sha256: previous}});
+            const digest = await crypto.subtle.digest(
+                "SHA-256",
+                new TextEncoder().encode(original.content),
+            );
+            const previous = Array.from(new Uint8Array(digest), (byte) =>
+                byte.toString(16).padStart(2, "0"),
+            ).join("");
+            await request(path, {
+                method: "PATCH",
+                form: {content: nextContent, prev_content_sha256: previous},
+            });
             dialog.close();
-            void request(path, {query: {apply_markdown: false}})
-                .then(({message: edited}) => showIncoming(edited, true)).catch(() => {});
+            void refreshMessage(original.id, true);
         } catch (error) {
             status.textContent = error.message;
         } finally {
@@ -502,12 +568,12 @@ if (messageEdits) {
 }
 
 function configureMessageDeletion() {
-    const dialog = document.getElementById("delete-dialog");
-    const form = document.getElementById("delete-form");
-    const preview = document.getElementById("delete-preview");
-    const status = document.getElementById("delete-status");
-    const confirm = document.getElementById("delete-confirm");
-    const cancel = document.getElementById("delete-cancel");
+    const dialog = document.querySelector("#delete-dialog");
+    const form = document.querySelector("#delete-form");
+    const preview = document.querySelector("#delete-preview");
+    const status = document.querySelector("#delete-status");
+    const confirm = document.querySelector("#delete-confirm");
+    const cancel = document.querySelector("#delete-cancel");
     let target;
 
     messages.addEventListener("click", (event) => {
@@ -586,9 +652,10 @@ composer.addEventListener("submit", async (event) => {
     try {
         const {id} = await request("/json/messages", {
             method: "POST",
-            form: conversation.kind === "channel"
-                ? {type: "channel", to: conversation.narrow.operand, topic: subject, content}
-                : {type: "direct", to: JSON.stringify(conversation.narrow.operand), content},
+            form:
+                conversation.kind === "channel"
+                    ? {type: "channel", to: conversation.narrow.operand, topic: subject, content}
+                    : {type: "direct", to: JSON.stringify(conversation.narrow.operand), content},
         });
         const draft = drafts.get(conversation.key);
         if (draft?.content === content && draft.subject === subject) {
@@ -601,9 +668,7 @@ composer.addEventListener("submit", async (event) => {
             sendStatus.textContent = "Message sent.";
         }
         // Confirm the write independently of notification delivery.
-        void request(`/json/messages/${id}`, {query: {apply_markdown: false}})
-            .then(({message: sent}) => showIncoming(sent))
-            .catch(() => {});
+        void refreshMessage(id);
     } catch (error) {
         if (active === view) {
             sendStatus.textContent = error.message;
@@ -640,14 +705,18 @@ async function loadChannels() {
     }
 }
 
-window.addEventListener("pagehide", () => {
+window.addEventListener("pagehide", async () => {
     lifecycle.abort();
     if (queue) {
-        void request("/json/events", {
-            method: "DELETE",
-            form: {queue_id: queue.id},
-            signal: null,
-        }).catch(() => {});
+        try {
+            await request("/json/events", {
+                method: "DELETE",
+                form: {queue_id: queue.id},
+                signal: null,
+            });
+        } catch {
+            // An undelivered cleanup request leaves the queue to expire.
+        }
     }
 });
 window.addEventListener("pageshow", ({persisted}) => {
@@ -658,3 +727,5 @@ window.addEventListener("pageshow", ({persisted}) => {
 
 void loadChannels();
 void listen();
+
+export {};

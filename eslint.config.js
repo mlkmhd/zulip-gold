@@ -293,9 +293,15 @@ export default defineConfig(
         },
     },
     {
-        ignores: ["web/src/**"],
+        ignores: ["web/src/**", "rust-backend/src/http/browser_login/messaging_page/**/*.js"],
         languageOptions: {
             globals: globals.node,
+        },
+    },
+    {
+        files: ["rust-backend/src/http/browser_login/messaging_page/**/*.js"],
+        languageOptions: {
+            globals: globals.browser,
         },
     },
     {
