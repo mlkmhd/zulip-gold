@@ -95,7 +95,8 @@ jobs:
             -f rust-backend/staging/native/compose.browser-auth.yaml \
             -f rust-backend/staging/native/compose.messaging-read.yaml \
             -f rust-backend/staging/native/compose.messaging-write.yaml \
-            -f rust-backend/staging/native/compose.messaging-events.yaml config --quiet
+            -f rust-backend/staging/native/compose.messaging-events.yaml \
+            -f rust-backend/staging/native/compose.search-worker.yaml config --quiet
           sh -n rust-backend/staging/native/database-admin.sh
           sh -n rust-backend/staging/native/start-listener.sh
           sh -n rust-backend/staging/native/runtime-connections.sh
@@ -108,6 +109,7 @@ jobs:
           sh -n rust-backend/staging/native/start-event-notice-worker.sh
           sh -n rust-backend/staging/native/start-search-worker.sh
           bash -n rust-backend/tests/check_native_search_worker.sh
+          bash rust-backend/tests/check_native_installer_stdin.sh
       - name: Build the Rust database utility
         run: |
           cargo build --manifest-path rust-backend/Cargo.toml --locked --no-default-features --features database-admin --bin zulip-db

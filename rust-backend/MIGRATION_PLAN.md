@@ -241,6 +241,10 @@ route families.
   consumes message notices and delivers them to authenticated API queues.
   Browser event setup, initial snapshots, and additional event types
   still require native implementations.
+  [The combined installer](README.md#install-the-combined-native-compose-profile)
+  configures these overlays and the search worker from prepared runtime
+  files. It supports fresh installations, subsequent starts, and upgrades
+  of compatible database volumes.
 - [PostgreSQL search maintenance](README.md#process-pending-postgresql-search-updates)
   processes pending message index updates in bounded transactions. The native
   search worker drains the backlog at startup and wakes on PostgreSQL notices

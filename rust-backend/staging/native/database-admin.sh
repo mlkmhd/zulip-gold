@@ -4,6 +4,47 @@ set -eu
 export PGPASSWORD
 PGPASSWORD=$(cat /run/secrets/database_password)
 case "${1:-}" in
+    installation-state)
+        exec psql -X -w -A -t --set=ON_ERROR_STOP=1 \
+            --command="SELECT CASE WHEN to_regclass('zulip.zerver_realm') IS NULL THEN 'empty' ELSE 'initialized' END"
+        ;;
+    first-realm-state)
+        exec psql -X -w -A -t --set=ON_ERROR_STOP=1 --set=owner="$2" --file=- <<'SQL'
+SELECT CASE
+    WHEN NOT EXISTS (SELECT FROM zulip.zerver_realm WHERE string_id = '') THEN 'missing'
+    WHEN EXISTS (
+        SELECT FROM zulip.zerver_userprofile AS u JOIN zulip.zerver_realm AS r ON r.id = u.realm_id
+        WHERE r.string_id = '' AND u.role = 100 AND u.is_active
+            AND NOT u.is_bot AND NOT u.is_mirror_dummy AND upper(u.delivery_email) = upper(:'owner')
+    ) THEN 'installed'
+    ELSE 'different'
+END;
+SQL
+        ;;
+    root-browser-enabled)
+        exec psql -X -w -A -t --set=ON_ERROR_STOP=1 --command="
+            SELECT EXISTS (
+                SELECT FROM zulip.zerver_realm WHERE string_id = '' AND NOT deactivated
+            )::integer"
+        ;;
+    messaging-realm-urls)
+        exec psql -X -w -A -t --set=ON_ERROR_STOP=1 --set=origin="$2" \
+            --set=system_realm="${ZULIP_SYSTEM_BOT_REALM:-zulipinternal}" --file=- <<'SQL'
+SELECT coalesce(jsonb_object_agg(id, CASE
+    WHEN string_id = '' THEN :'origin'
+    ELSE 'https://' || string_id || '.' || substr(:'origin', 9)
+END), '{}'::jsonb)
+FROM zulip.zerver_realm
+WHERE NOT deactivated AND string_id <> :'system_realm'
+    AND (string_id = '' OR string_id ~ '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$');
+SQL
+        ;;
+    configure-runtime)
+        for operation in configure-listener configure-password-auth configure-browser-auth \
+            configure-messaging-read configure-messaging-write configure-search-worker; do
+            "$0" "$operation"
+        done
+        ;;
     configure-search-worker)
         export SEARCH_DATABASE_PASSWORD
         SEARCH_DATABASE_PASSWORD=$(cat /run/secrets/search_database_password)

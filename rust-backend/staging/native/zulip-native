@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# Install and run the native Compose profile from prepared runtime files.
+set -euo pipefail
+
+usage() {
+    cat <<'USAGE'
+Usage:
+  zulip-native install REALM_NAME OWNER_EMAIL OWNER_NAME PASSWORD_FILE
+  zulip-native start
+  zulip-native upgrade
+
+Set ZULIP_NATIVE_FILES, ZULIP_NATIVE_HOST, and ZULIP_NATIVE_BROWSER_ORIGIN.
+Use - as PASSWORD_FILE to read the password from standard input.
+USAGE
+}
+
+case "${1:-}" in
+    --help|-h)
+        usage
+        exit 0
+        ;;
+    install)
+        if [ "$#" -ne 5 ]; then usage >&2; exit 2; fi
+        if [ "$5" != - ] && [ ! -r "$5" ]; then
+            echo "Cannot read the owner password file" >&2
+            exit 1
+        fi
+        ;;
+    start|upgrade)
+        if [ "$#" -ne 1 ]; then usage >&2; exit 2; fi
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
+
+: "${ZULIP_NATIVE_FILES:?Set ZULIP_NATIVE_FILES}"
+: "${ZULIP_NATIVE_HOST:?Set ZULIP_NATIVE_HOST}"
+: "${ZULIP_NATIVE_BROWSER_ORIGIN:?Set ZULIP_NATIVE_BROWSER_ORIGIN}"
+if [[ ! "$ZULIP_NATIVE_BROWSER_ORIGIN" =~ ^https://[-a-zA-Z0-9.]+(:[0-9]+)?$ ]]; then
+    echo "Expected the canonical HTTPS origin for the native listener" >&2
+    exit 1
+fi
+
+directory=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+export ZULIP_NATIVE_FILES
+ZULIP_NATIVE_FILES=$(CDPATH= cd -- "$ZULIP_NATIVE_FILES" && pwd)
+umask 077
+exec 9>"$ZULIP_NATIVE_FILES/.zulip-native.lock"
+if ! flock -n 9; then
+    echo "Another native installation command is using this runtime directory" >&2
+    exit 1
+fi
+
+# Compose interpolates all overlays before it can bring up an individual service.
+# The placeholder is replaced with the database's organization URLs before start.
+configured_urls=${ZULIP_NATIVE_MESSAGE_REALM_URLS:-}
+export ZULIP_NATIVE_MESSAGE_REALM_URLS=${configured_urls:-"{}"}
+compose=(docker compose
+    -f "$directory/compose.yaml"
+    -f "$directory/compose.password-auth.yaml"
+    -f "$directory/compose.browser-auth.yaml"
+    -f "$directory/compose.messaging-read.yaml"
+    -f "$directory/compose.messaging-write.yaml"
+    -f "$directory/compose.messaging-events.yaml"
+    -f "$directory/compose.search-worker.yaml")
+admin_with_input() {
+    "${compose[@]}" run --rm --no-deps -T database-admin "$@"
+}
+admin() {
+    admin_with_input "$@" </dev/null
+}
+
+if [ "$1" = install ] && [ ! -e "$ZULIP_NATIVE_FILES/message-profile" ]; then
+    "$directory/prepare-message-assets.sh" "$ZULIP_NATIVE_FILES/message-profile"
+fi
+"${compose[@]}" config --quiet </dev/null
+"${compose[@]}" up -d --wait database </dev/null
+
+case "$1" in
+    install)
+        if [ "$(admin installation-state)" = empty ]; then
+            admin initialize-server
+        fi
+        admin export-realm-migration-status >/dev/null
+        case "$(admin first-realm-state "$3")" in
+            missing)
+                if [ "$5" = - ]; then
+                    admin_with_input create-first-realm "$ZULIP_NATIVE_HOST" "$2" "$3" "$4" -
+                else
+                    admin_with_input create-first-realm "$ZULIP_NATIVE_HOST" "$2" "$3" "$4" - <"$5"
+                fi
+                ;;
+            installed)
+                ;;
+            *)
+                echo "The root organization already exists with a different owner. Use start to run it." >&2
+                exit 1
+                ;;
+        esac
+        ;;
+    upgrade)
+        "${compose[@]}" stop listener activity-worker event-notice-worker search-worker
+        admin upgrade
+        admin export-realm-migration-status >/dev/null
+        ;;
+    start)
+        admin export-realm-migration-status >/dev/null
+        ;;
+esac
+
+admin configure-runtime
+ZULIP_NATIVE_ROOT_BROWSER_AUTH=$(admin root-browser-enabled)
+export ZULIP_NATIVE_ROOT_BROWSER_AUTH
+if [ -z "$configured_urls" ]; then
+    ZULIP_NATIVE_MESSAGE_REALM_URLS=$(admin messaging-realm-urls "$ZULIP_NATIVE_BROWSER_ORIGIN")
+    export ZULIP_NATIVE_MESSAGE_REALM_URLS
+fi
+"${compose[@]}" up -d --build --wait --wait-timeout 90

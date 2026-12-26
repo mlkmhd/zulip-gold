@@ -3957,6 +3957,41 @@ and the locale directories traversable by their service users. Set
 organization's subdomain in HTTP requests once an organization exists.
 Set `ZULIP_NATIVE_PORT` when you need a different local port.
 
+### Install the combined native Compose profile
+
+On a Linux host with Docker Compose and `flock`, `zulip-native` starts the
+password, browser, messaging, events and search overlays described below.
+Assemble their binaries, dictionaries,
+certificate and secret files in `ZULIP_NATIVE_FILES` first. Set
+`ZULIP_NATIVE_HOST` and `ZULIP_NATIVE_BROWSER_ORIGIN` for the deployment.
+Set `COMPOSE_PROJECT_NAME` to select an existing Compose installation.
+
+```sh
+rust-backend/staging/native/zulip-native install \
+    "Example organization" owner@example.com "Organization Owner" /path/to/owner-password
+```
+
+The installer prepares the message assets when their directory is absent.
+It initializes an empty database, creates the root organization and grants
+the native services their database permissions. Repeating installation for
+the same owner resumes setup with the existing organization. Use
+`zulip-native start` to start the services on the current schema.
+
+For a supported upgrade of an existing database or a database already
+restored into the Compose volume, prepare the original message assets and
+stop any external application writers. Then run
+`rust-backend/staging/native/zulip-native upgrade`. The command stops the
+profile's database writers, applies the schema migrations, and starts the
+services after the database passes the migration check. By default, the
+listener derives message origins for the active organizations from the
+canonical HTTPS origin. Set `ZULIP_NATIVE_MESSAGE_REALM_URLS` to supply
+installation-specific organization origins.
+The browser sign-in page is enabled when the database has an active root
+organization. Installations with only subdomain organizations still serve
+their API routes over HTTPS.
+
+### Start only the base listener
+
 From `rust-backend/staging/native`, create a fresh database volume,
 initialize it, and grant the listener its read permissions:
 

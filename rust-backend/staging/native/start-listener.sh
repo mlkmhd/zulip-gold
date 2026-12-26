@@ -1,6 +1,10 @@
 #!/bin/sh
 set -eu
 
+if [ "${ZULIP_NATIVE_ROOT_BROWSER_AUTH:-1}" = 0 ]; then
+    unset ZULIP_RUST_NATIVE_BROWSER_ORIGIN
+fi
+
 . /opt/zulip/runtime-connections.sh
 configure_database_url zulip_listener /run/secrets/listener_password
 if [ -n "${ZULIP_RUST_PASSWORD_API_KEY_CONFIG:-}" ] && [ -f /run/secrets/password_redis_password ]; then

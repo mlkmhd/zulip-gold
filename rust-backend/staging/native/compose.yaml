@@ -47,6 +47,7 @@ services:
       PGHOST: /var/run/postgresql
       PGUSER: postgres
       PGDATABASE: zulip
+      ZULIP_SYSTEM_BOT_REALM: ${ZULIP_SYSTEM_BOT_REALM:-zulipinternal}
     secrets:
       - database_password
       - listener_password
