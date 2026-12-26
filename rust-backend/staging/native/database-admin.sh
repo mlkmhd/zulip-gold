@@ -80,6 +80,7 @@ TO zulip_listener;
 GRANT SELECT ON zulip.zerver_attachment_messages, zulip.zerver_scheduledmessage,
     zulip.zerver_scheduledmessagenotificationemail, zulip.zerver_missedmessageemailaddress,
     zulip.zerver_onboardingusermessage TO zulip_listener;
+GRANT UPDATE (delivered, delivered_message_id) ON zulip.zerver_scheduledmessage TO zulip_listener;
 GRANT INSERT (timestamp, restored, restored_timestamp, type, realm_id, protect_from_deletion),
     SELECT (id) ON zulip.zerver_archivetransaction TO zulip_listener;
 GRANT INSERT (id, type, subject, content, rendered_content, rendered_content_version, date_sent,

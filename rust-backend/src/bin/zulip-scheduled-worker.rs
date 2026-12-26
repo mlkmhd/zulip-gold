@@ -2,7 +2,7 @@ use std::{
     collections::{HashMap, HashSet},
     env,
     error::Error,
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     path::PathBuf,
     process::ExitCode,
 };
@@ -10,7 +10,7 @@ use std::{
 use _zulip_backend::{
     http::{
         ActivityConfig, ScheduledWriteConfig,
-        scheduled_delivery::{Outcome, deliver_one, watch},
+        scheduled_delivery::{Outcome, deliver_one, watch, watch_native},
     },
     worker_signal::shutdown_signal,
 };
@@ -27,18 +27,23 @@ fn optional_env(variable: &str) -> Result<Option<String>, env::VarError> {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
     let mut args = env::args_os().skip(1);
-    let fallback = if let Some(first) = args.next() {
-        if first != "--watch" || args.next().as_deref() != Some(OsStr::new("--")) {
-            return Err("Use --watch -- DJANGO_COMMAND to run continuously".into());
+    let mode = match args.next() {
+        None => Mode::Once,
+        Some(first) if first == "--watch-native" && args.next().is_none() => Mode::Native,
+        Some(first) if first == "--watch" && args.next().as_deref() == Some(OsStr::new("--")) => {
+            let executable = args
+                .next()
+                .ok_or("Missing Django scheduled job processor")?;
+            Mode::Django {
+                executable,
+                arguments: args.collect(),
+            }
         }
-        let executable = args
-            .next()
-            .ok_or("Missing Django scheduled job processor")?;
-        let mut command = Command::new(executable);
-        command.args(args);
-        Some(command)
-    } else {
-        None
+        _ => {
+            return Err(
+                "Use --watch-native or --watch -- DJANGO_COMMAND to run continuously".into(),
+            );
+        }
     };
     let database = env::var("ZULIP_RUST_DATABASE_URL")?;
     let broker = env::var("ZULIP_RUST_AMQP_URL")?;
@@ -77,22 +82,51 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
         shards,
         tornado_routing_file: tornado_routing.as_deref(),
     };
-    if let Some(command) = fallback {
-        watch(
-            &database,
-            &config,
-            broker,
-            notification_bot.as_deref(),
-            command,
-            shutdown_signal()?,
-        )
-        .await?;
-        return Ok(ExitCode::SUCCESS);
+    match mode {
+        Mode::Native => {
+            watch_native(
+                &database,
+                &config,
+                broker,
+                notification_bot.as_deref(),
+                shutdown_signal()?,
+            )
+            .await?
+        }
+        Mode::Django {
+            executable,
+            arguments,
+        } => {
+            let mut command = Command::new(executable);
+            command.args(arguments);
+            watch(
+                &database,
+                &config,
+                broker,
+                notification_bot.as_deref(),
+                command,
+                shutdown_signal()?,
+            )
+            .await?
+        }
+        Mode::Once => {
+            let outcome =
+                deliver_one(&database, &config, broker, notification_bot.as_deref()).await?;
+            return Ok(match outcome {
+                Outcome::Delivered => ExitCode::SUCCESS,
+                Outcome::NoDueJob => ExitCode::from(3),
+                Outcome::Delegate(_) => ExitCode::from(4),
+            });
+        }
     }
-    let outcome = deliver_one(&database, &config, broker, notification_bot.as_deref()).await?;
-    Ok(match outcome {
-        Outcome::Delivered => ExitCode::SUCCESS,
-        Outcome::NoDueJob => ExitCode::from(3),
-        Outcome::Delegate => ExitCode::from(4),
-    })
+    Ok(ExitCode::SUCCESS)
+}
+
+enum Mode {
+    Once,
+    Native,
+    Django {
+        executable: OsString,
+        arguments: Vec<OsString>,
+    },
 }

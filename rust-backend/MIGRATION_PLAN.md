@@ -255,9 +255,11 @@ route families.
   TLS files and generates the service credentials for a new deployment.
   The installer supports fresh installations, subsequent starts, and
   upgrades of compatible database volumes.
+  When prepared with the native scheduled-message worker, it also delivers
+  supported scheduled messages and publishes their events to RabbitMQ.
   The GitHub workflow also runs the combined installer from Debian without
-  Python and checks the services, authentication, messaging, search, backup
-  and restart against a disposable database.
+  Python and checks the services, authentication, messaging, scheduled delivery,
+  search, backup and restart against a disposable database.
 - [PostgreSQL search maintenance](README.md#process-pending-postgresql-search-updates)
   processes pending message index updates in bounded transactions. The native
   search worker drains the backlog at startup and wakes on PostgreSQL notices

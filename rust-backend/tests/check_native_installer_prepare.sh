@@ -42,6 +42,7 @@ prepare "$scratch/key"
 test "$(stat -c '%a' "$ZULIP_NATIVE_FILES")" = 700
 test "$(stat -c '%a' "$ZULIP_NATIVE_FILES/secrets")" = 700
 test -x "$ZULIP_NATIVE_FILES/bin/zulip-search-worker"
+test ! -e "$ZULIP_NATIVE_FILES/bin/zulip-scheduled-worker"
 test -d "$ZULIP_NATIVE_FILES/locale"
 test -d "$ZULIP_NATIVE_FILES/backups"
 cmp "$scratch/hunspell/en_US.dic" "$ZULIP_NATIVE_FILES/tsearch_data/en_us.dict"
@@ -63,6 +64,7 @@ grep -Fxq 'The native runtime directory already exists' "$scratch/output"
 cmp "$scratch/expected" "$ZULIP_NATIVE_FILES/secrets/session_key"
 
 ZULIP_NATIVE_FILES="$scratch/concurrent"
+install -m 755 "$scratch/bin/zulip-search-worker" "$scratch/bin/zulip-scheduled-worker"
 prepare "$scratch/key" >"$scratch/first-output" 2>&1 &
 first=$!
 prepare "$scratch/key" >"$scratch/second-output" 2>&1 &
@@ -75,4 +77,5 @@ for job in "$first" "$second"; do
 done
 test "$successes" -eq 1
 test -s "$ZULIP_NATIVE_FILES/secrets/session_key"
+test -x "$ZULIP_NATIVE_FILES/bin/zulip-scheduled-worker"
 test -z "$(find "$scratch" -maxdepth 1 -name '.zulip-native.*' -print -quit)"

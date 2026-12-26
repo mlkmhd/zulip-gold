@@ -1,0 +1,25 @@
+services:
+  scheduled-worker:
+    build: .
+    init: true
+    restart: on-failure
+    network_mode: service:gateway
+    entrypoint: ["/bin/sh", "/opt/zulip/start-scheduled-worker.sh"]
+    environment:
+      ZULIP_RUST_MESSAGE_SEND_CACHE: '{"address":"127.0.0.1:11211","prefix":"zulip-native:1:","offline_threshold_secs":200}'
+      ZULIP_RUST_MAX_MESSAGE_LENGTH: "10000"
+      ZULIP_RUST_SCHEDULED_REALM_URLS: "${ZULIP_NATIVE_MESSAGE_REALM_URLS:?Set ZULIP_NATIVE_MESSAGE_REALM_URLS}"
+    secrets:
+      - listener_password
+      - activity_broker_password
+    volumes:
+      - database-socket:/var/run/postgresql:ro
+      - ./start-scheduled-worker.sh:/opt/zulip/start-scheduled-worker.sh:ro
+      - ${ZULIP_NATIVE_FILES}/bin/zulip-scheduled-worker:/opt/zulip/zulip-scheduled-worker:ro
+    depends_on:
+      listener:
+        condition: service_healthy
+      message-cache:
+        condition: service_healthy
+      auth-broker:
+        condition: service_healthy

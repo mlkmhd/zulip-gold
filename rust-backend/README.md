@@ -4110,7 +4110,7 @@ toolchain, `pkg-config`, and OpenSSL and libcurl development libraries.
 cargo build --release --locked --manifest-path rust-backend/Cargo.toml \
     --no-default-features --features http,database-admin,event-notice-worker,search-worker \
     --bin zulip-http --bin zulip-db --bin zulip-activity-worker \
-    --bin zulip-event-notice-worker --bin zulip-search-worker
+    --bin zulip-event-notice-worker --bin zulip-search-worker --bin zulip-scheduled-worker
 export ZULIP_NATIVE_FILES=/path/to/new-runtime-directory
 rust-backend/staging/native/zulip-native prepare \
     rust-backend/target/release /usr/share/hunspell /path/to/fullchain.pem /path/to/privkey.pem
@@ -4121,6 +4121,12 @@ container architecture and libraries. `prepare` copies the input files,
 generates separate service credentials, and creates the backup and locale
 directories. Add compiled catalogs to `locale/` if needed. The command
 requires a new destination and preserves existing runtime files on a retry.
+
+When supplied, `prepare` also installs `zulip-scheduled-worker`. The combined
+profile starts it to deliver supported channel and direct messages that are
+already scheduled in the database. Jobs that require unsupported delivery
+behavior remain pending and are reported by ID in the worker log. The worker
+continues processing subsequent jobs.
 
 Set `ZULIP_NATIVE_HOST` and `ZULIP_NATIVE_BROWSER_ORIGIN` for the deployment.
 Set `COMPOSE_PROJECT_NAME` to select an existing Compose installation.

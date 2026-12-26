@@ -50,6 +50,9 @@ prepare() (
         fi
         install -m 755 -- "$binaries/$binary" "$staging/bin/"
     done
+    if [ -f "$binaries/zulip-scheduled-worker" ] && [ -x "$binaries/zulip-scheduled-worker" ]; then
+        install -m 755 -- "$binaries/zulip-scheduled-worker" "$staging/bin/"
+    fi
     install -m 644 -- "$dictionary/en_US.dic" "$staging/tsearch_data/en_us.dict"
     install -m 644 -- "$dictionary/en_US.aff" "$staging/tsearch_data/en_us.affix"
     install -m 644 -- "$directory/../../../puppet/zulip/files/postgresql/zulip_english.stop" "$staging/tsearch_data/"
@@ -131,6 +134,11 @@ compose=(docker compose
     -f "$directory/compose.messaging-write.yaml"
     -f "$directory/compose.messaging-events.yaml"
     -f "$directory/compose.search-worker.yaml")
+workers=(listener activity-worker event-notice-worker search-worker)
+if [ -x "$ZULIP_NATIVE_FILES/bin/zulip-scheduled-worker" ]; then
+    compose+=(-f "$directory/compose.scheduled-worker.yaml")
+    workers+=(scheduled-worker)
+fi
 avatar_upgrade=()
 avatar_bucket=${ZULIP_NATIVE_S3_AVATAR_BUCKET:-}
 if [ "$1" = upgrade ]; then
@@ -186,7 +194,7 @@ case "$1" in
         esac
         ;;
     upgrade)
-        "${compose[@]}" stop listener activity-worker event-notice-worker search-worker
+        "${compose[@]}" stop "${workers[@]}"
         if [ -n "$avatar_bucket" ]; then
             "${compose[@]}" "${avatar_upgrade[@]}" run --build --rm --no-deps -T \
                 -e S3_ENDPOINT_URL -e S3_ADDRESSING_STYLE -e S3_REGION -e S3_KEY -e S3_SECRET_KEY \

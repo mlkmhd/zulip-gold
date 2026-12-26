@@ -16,6 +16,7 @@ export ZULIP_NATIVE_PORT=${ZULIP_NATIVE_TEST_HTTP_PORT:-18119}
 export ZULIP_NATIVE_HTTPS_PORT=${ZULIP_NATIVE_TEST_HTTPS_PORT:-18460}
 export ZULIP_NATIVE_BROWSER_ORIGIN="https://$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT"
 export COMPOSE_FILE=rust-backend/staging/native/compose.yaml:rust-backend/staging/native/compose.password-auth.yaml:rust-backend/staging/native/compose.browser-auth.yaml:rust-backend/staging/native/compose.messaging-read.yaml:rust-backend/staging/native/compose.messaging-write.yaml:rust-backend/staging/native/compose.messaging-events.yaml:rust-backend/staging/native/compose.search-worker.yaml
+COMPOSE_FILE+=:rust-backend/staging/native/compose.scheduled-worker.yaml
 docker_socket=${ZULIP_NATIVE_TEST_DOCKER_SOCKET:-/var/run/docker.sock}
 
 cleanup() {
@@ -103,7 +104,7 @@ bash rust-backend/tests/check_native_browser_auth.sh "${test_arguments[@]}" '' e
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}"
 bash rust-backend/tests/check_native_search_worker.sh "${test_arguments[@]}"
 
-for service in database listener gateway auth-redis auth-broker activity-worker message-cache event-notice-worker search-worker; do
+for service in database listener gateway auth-redis auth-broker activity-worker message-cache event-notice-worker search-worker scheduled-worker; do
     docker compose exec -T "$service" sh -ec '
         for executable in python python2 python3 pypy; do if command -v "$executable"; then exit 1; fi; done
         for directory in /usr/lib /usr/local/lib /opt; do
@@ -113,9 +114,46 @@ for service in database listener gateway auth-redis auth-broker activity-worker 
         done
     '
 done
+
+query <<'SQL' >/dev/null
+INSERT INTO zulip.zerver_scheduledmessage
+    (sender_id, recipient_id, realm_id, sending_client_id, subject, content, rendered_content,
+     scheduled_timestamp, request_timestamp, read_by_sender, delivery_type,
+     delivered, failed, has_attachment, stream_id)
+SELECT u.id, s.recipient_id, r.id, c.id, 'Native schedule fixture', fixture.content,
+    '<p>' || fixture.content || '</p>', now() - fixture.delay, now() - interval '1 day',
+    true, 1, false, false, false, s.id
+FROM zulip.zerver_realm r
+JOIN zulip.zerver_userprofile u ON u.realm_id = r.id AND u.role = 100
+JOIN zulip.zerver_stream s ON s.realm_id = r.id AND s.name = 'general'
+JOIN zulip.zerver_client c ON c.name = 'website'
+CROSS JOIN (VALUES
+    (1, 'Expired native scheduled message', interval '15 minutes'),
+    (2, 'On-time native scheduled message', interval '1 second')
+) AS fixture(position, content, delay)
+WHERE r.string_id = ''
+ORDER BY fixture.position;
+SQL
+delivered=
+for _ in {1..75}; do
+    delivered=$(query -c "
+        SELECT count(*) FROM zulip.zerver_scheduledmessage s
+        JOIN zulip.zerver_message m ON m.id = s.delivered_message_id
+        WHERE s.subject = 'Native schedule fixture' AND s.delivered AND NOT s.failed
+          AND s.content = 'On-time native scheduled message' AND s.content = m.content
+          AND s.sender_id = m.sender_id AND s.recipient_id = m.recipient_id")
+    if [ "$delivered" = 1 ]; then
+        break
+    fi
+    sleep 1
+done
+test "$delivered" = 1
+test "$(query -c "SELECT count(*) FROM zulip.zerver_message WHERE content = 'Expired native scheduled message'")" = 0
+
 native upgrade
 native start
 test "$(query -c "$owner_query")" = "$installed_owner"
+test "$(query -c "SELECT count(*) FROM zulip.zerver_message WHERE content = 'On-time native scheduled message'")" = 1
 docker compose run --rm --no-deps -T database-admin backup /backups/fixture.dump
 test -s "$ZULIP_NATIVE_FILES/backups/fixture.dump"
-echo 'Native installation, restart, browser authentication, messaging, search, and backup passed without Python.'
+echo 'Native installation, restart, browser authentication, messaging, scheduled delivery, search, and backup passed without Python.'

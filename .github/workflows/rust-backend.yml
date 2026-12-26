@@ -143,6 +143,7 @@ jobs:
         run: |
           cargo build --manifest-path rust-backend/Cargo.toml --locked --no-default-features \
             --features http,database-admin,activity-worker,event-notice-worker,search-worker \
-            --bin zulip-http --bin zulip-db --bin zulip-activity-worker --bin zulip-event-notice-worker --bin zulip-search-worker
+            --bin zulip-http --bin zulip-db --bin zulip-activity-worker --bin zulip-event-notice-worker \
+            --bin zulip-search-worker --bin zulip-scheduled-worker
       - name: Test native installation and operation without Python
         run: bash rust-backend/tests/check_native_compose_install.sh rust-backend/target/debug /usr/share/hunspell

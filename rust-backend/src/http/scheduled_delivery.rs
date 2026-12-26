@@ -86,7 +86,7 @@ impl<'a> Removal<'a> {
 pub enum Outcome {
     Delivered,
     NoDueJob,
-    Delegate,
+    Delegate(i64),
 }
 
 /// Attempt the oldest due job, using the same row lock as the Django worker.
@@ -101,7 +101,7 @@ pub async fn deliver_one(
     let database = postgres_connection::local_config(dsn, "zulip-scheduled-worker")
         .map_err(|error| error.to_string())?;
     let mut database = postgres_connection::open(&database, false).await?;
-    deliver(&mut database, config, broker, notification_bot).await
+    deliver(&mut database, config, broker, notification_bot, None).await
 }
 
 pub async fn watch(
@@ -112,16 +112,47 @@ pub async fn watch(
     mut django: Command,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), DeliveryError> {
-    config.validate().map_err(|error| error.to_string())?;
-    let connection = postgres_connection::local_config(dsn, "zulip-scheduled-worker")
-        .map_err(|error| error.to_string())?;
-    let mut database = postgres_connection::open(&connection, false).await?;
     #[cfg(unix)]
     django.process_group(0);
     django
         .env_remove("ZULIP_RUST_AMQP_URL")
         .env_remove("ZULIP_RUST_DATABASE_URL")
         .kill_on_drop(true);
+
+    watch_jobs(
+        dsn,
+        config,
+        broker,
+        notification_bot,
+        Some(django),
+        shutdown,
+    )
+    .await
+}
+
+pub async fn watch_native(
+    dsn: &str,
+    config: &ScheduledWriteConfig,
+    broker: ActivityConfig<'_>,
+    notification_bot: Option<&str>,
+    shutdown: impl Future<Output = ()>,
+) -> Result<(), DeliveryError> {
+    watch_jobs(dsn, config, broker, notification_bot, None, shutdown).await
+}
+
+async fn watch_jobs(
+    dsn: &str,
+    config: &ScheduledWriteConfig,
+    broker: ActivityConfig<'_>,
+    notification_bot: Option<&str>,
+    mut django: Option<Command>,
+    shutdown: impl Future<Output = ()>,
+) -> Result<(), DeliveryError> {
+    config.validate().map_err(|error| error.to_string())?;
+    let connection = postgres_connection::local_config(dsn, "zulip-scheduled-worker")
+        .map_err(|error| error.to_string())?;
+    let mut database = postgres_connection::open(&connection, false).await?;
+    let mut after_id = None;
 
     tokio::pin!(shutdown);
     loop {
@@ -133,9 +164,14 @@ pub async fn watch(
         if database.is_closed() {
             database = postgres_connection::open(&connection, false).await?;
         }
-        match deliver(&mut database, config, broker, notification_bot).await? {
+        match deliver(&mut database, config, broker, notification_bot, after_id).await? {
             Outcome::Delivered => continue,
-            Outcome::Delegate => {
+            Outcome::Delegate(job_id) => {
+                let Some(django) = &mut django else {
+                    eprintln!("Scheduled job {job_id} is pending native delivery support");
+                    after_id = Some(job_id);
+                    continue;
+                };
                 let status = django.status().await?;
                 match status.code() {
                     Some(0) => continue,
@@ -150,6 +186,7 @@ pub async fn watch(
             Outcome::NoDueJob => {}
         }
         let elapsed = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?;
+        after_id = None;
         let seconds = Duration::new(elapsed.as_secs() % 60, elapsed.subsec_nanos());
         tokio::select! {
             _ = &mut shutdown => return Ok(()),
@@ -163,6 +200,7 @@ async fn deliver(
     config: &ScheduledWriteConfig,
     broker: ActivityConfig<'_>,
     notification_bot: Option<&str>,
+    after_id: Option<i64>,
 ) -> Result<Outcome, DeliveryError> {
     let cache = config
         .send_cache
@@ -177,6 +215,7 @@ async fn deliver(
                     scheduled_timestamp, reminder_target_message_id, reminder_note
              FROM zulip.zerver_scheduledmessage
              WHERE NOT delivered AND NOT failed AND scheduled_timestamp <= statement_timestamp()
+               AND ($1::bigint IS NULL OR id > $1)
              ORDER BY id LIMIT 1 FOR NO KEY UPDATE
          )
          SELECT due.id::bigint AS job_id, due.*, recipient.type AS recipient_type, client.name,
@@ -184,7 +223,7 @@ async fn deliver(
          FROM due
          JOIN zulip.zerver_recipient recipient ON recipient.id = due.recipient_id
          JOIN zulip.zerver_client client ON client.id = due.sending_client_id",
-            &[],
+            &[&after_id],
         )
         .await?
     else {
@@ -197,7 +236,7 @@ async fn deliver(
     let kind = match job.try_get::<_, i16>("delivery_type")? {
         kind if kind == JobKind::Message as i16 => JobKind::Message,
         kind if kind == JobKind::Reminder as i16 => JobKind::Reminder,
-        _ => return Ok(Outcome::Delegate),
+        _ => return Ok(Outcome::Delegate(job_id)),
     };
     let completion = Completion {
         id: job_id,
@@ -208,16 +247,16 @@ async fn deliver(
         JobKind::Message => prepare_message(transaction, config, &job, completion, realm).await?,
         JobKind::Reminder => {
             if job.try_get::<_, bool>("has_attachment")? {
-                return Ok(Outcome::Delegate);
+                return Ok(Outcome::Delegate(job_id));
             }
             let Some(bot_email) = notification_bot else {
-                return Ok(Outcome::Delegate);
+                return Ok(Outcome::Delegate(job_id));
             };
             prepare_reminder(transaction, config, &job, completion, realm, bot_email).await?
         }
     };
     let Some((input, prepared, client)) = prepared else {
-        return Ok(Outcome::Delegate);
+        return Ok(Outcome::Delegate(job_id));
     };
     let activity =
         ActivityPublisher::connect(broker, true, false, false, None, None, (false, false))
