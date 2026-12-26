@@ -39,6 +39,17 @@ pub(super) fn export_scoped(
     uploads: Option<attachments::Location<'_>>,
     destination: &Path,
 ) -> Result<()> {
+    export_with_options(database, subdomain, scope, uploads, false, destination)
+}
+
+pub(super) fn export_with_options(
+    database: ExportDatabase<'_>,
+    subdomain: &str,
+    scope: Scope,
+    uploads: Option<attachments::Location<'_>>,
+    include_scheduled: bool,
+    destination: &Path,
+) -> Result<()> {
     if destination.symlink_metadata().is_ok() {
         return Err(format!("Destination already exists: {}", destination.display()).into());
     }
@@ -56,6 +67,7 @@ pub(super) fn export_scoped(
         &[
             format!("--set=system_bot_realm={system_realm}"),
             format!("--set=include_content={}", uploads.is_some()),
+            format!("--set=include_scheduled={include_scheduled}"),
             format!("--set=export_scope={}", scope.setting()),
         ],
         |reader| write_content(reader, staging.path(), uploads),

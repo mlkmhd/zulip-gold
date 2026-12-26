@@ -28,6 +28,7 @@ impl Uploads {
         source_realm: i64,
         files: Option<&Path>,
         realm_id: &mut Option<i32>,
+        allow_private: bool,
     ) -> Result<Option<Self>> {
         let mut attachment: BTreeMap<String, Vec<Map<String, Value>>> =
             realm::read_json(&source.join("attachment.json"))?;
@@ -77,10 +78,11 @@ impl Uploads {
             {
                 return Err("Upload record does not match the attachment metadata".into());
             }
-            if row
-                .get("scheduled_messages")
-                .and_then(Value::as_array)
-                .is_some_and(|links| !links.is_empty())
+            if !allow_private
+                && row
+                    .get("scheduled_messages")
+                    .and_then(Value::as_array)
+                    .is_some_and(|links| !links.is_empty())
             {
                 return Err(
                     "Public imports support attachments linked to published messages".into(),

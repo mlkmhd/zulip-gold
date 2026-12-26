@@ -3898,6 +3898,18 @@ PGDATABASE=zulip zulip-db export-public-realm-s3 example \
     example-uploads example-avatars /path/to/avatar-salt example-export.tar.gz
 ```
 
+For local storage, `export-consented-realm` and `export-full-realm` accept
+the same arguments as `export-public-realm`. The consent archive includes
+eligible private account data, direct conversations and scheduled messages
+from consenting members. The full archive uses the whole organization's
+scope. Both include the uploads linked to the messages they carry.
+
+```sh
+PGDATABASE=zulip zulip-db export-consented-realm example \
+    /path/to/uploads/files /path/to/uploads/avatars \
+    /path/to/avatar-salt consented-export.tar.gz
+```
+
 ### Import a public organization archive
 
 Initialize the destination server and unpack a trusted Zulip public archive.
@@ -3957,11 +3969,11 @@ existing objects before writing. If PostgreSQL rejects the transaction, the
 importer removes the objects it created. If PostgreSQL disconnects before the
 commit result is known, the tool retains the objects and prints their prefixes.
 
-Use `import-private-realm` to restore an archive of published messages that
-includes private channels and direct conversations. It accepts the same local
-storage arguments and rebuilds direct conversation identifiers from the imported
-profiles. Archives containing scheduled messages or other private account data
-require their corresponding import support.
+Use `import-private-realm` to restore a consent-based or full archive to local
+storage. It accepts the same local storage arguments and restores private
+account data, private channel and direct messages, scheduled messages and their
+attachments. It rebuilds conversation identifiers from the imported profiles and
+regenerates service tokens.
 
 ### Set a local account password
 

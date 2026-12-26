@@ -31,4 +31,15 @@ members AS MATERIALIZED (
                 )
             ))
         )
+), scheduled AS MATERIALIZED (
+    SELECT a.id, a.sending_client_id FROM zulip.zerver_scheduledmessage a
+    JOIN realm r ON r.id = a.realm_id
+    JOIN zulip.zerver_recipient recipient ON recipient.id = a.recipient_id
+    WHERE :'include_scheduled'::boolean
+        AND (:'export_scope' = 'full' OR a.sender_id IN (SELECT id FROM consenting))
+        AND a.sender_id IN (SELECT id FROM exported_profiles)
+        AND ((recipient.type = 2 AND EXISTS (
+            SELECT FROM zulip.zerver_stream channel
+            WHERE channel.id = recipient.type_id AND channel.realm_id = r.id
+        )) OR recipient.id IN (SELECT recipient_id FROM direct_groups))
 )

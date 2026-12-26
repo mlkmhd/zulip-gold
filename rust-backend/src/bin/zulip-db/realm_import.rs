@@ -17,7 +17,7 @@ use super::{
 };
 
 const IMPORT_SQL: &[u8] = include_bytes!("../../../sql/import_public_realm.sql");
-const UNAVAILABLE_TABLES: &[&str] = &[
+const PRIVATE_TABLES: &[&str] = &[
     "zerver_alertword",
     "zerver_botconfigdata",
     "zerver_botstoragedata",
@@ -57,7 +57,7 @@ pub(super) fn import(
     if report.import_source != "zulip" {
         return Err("Expected a Zulip organization archive".into());
     }
-    let mut data = read_realm_tables(directory)?;
+    let mut data = read_realm_tables(directory, allow_private)?;
     let has_direct_groups = match data.get("zerver_huddle") {
         Some(Value::Array(rows)) => !rows.is_empty(),
         None => false,
@@ -83,7 +83,14 @@ pub(super) fn import(
         }
     };
     let mut realm_id = None;
-    let uploads = Uploads::stage(database, directory, report.realm_id, files, &mut realm_id)?;
+    let uploads = Uploads::stage(
+        database,
+        directory,
+        report.realm_id,
+        files,
+        &mut realm_id,
+        allow_private,
+    )?;
     let media = Media::stage(
         database,
         directory,
@@ -267,14 +274,16 @@ fn remove_published(directories: &[&ImportDirectory]) -> Result<()> {
     Ok(())
 }
 
-fn read_realm_tables(directory: &Path) -> Result<Map<String, Value>> {
+fn read_realm_tables(directory: &Path, allow_private: bool) -> Result<Map<String, Value>> {
     let mut data: Map<String, Value> = realm::read_json(&directory.join("realm.json"))?;
     data.remove("import_source");
-    for table in UNAVAILABLE_TABLES {
-        if let Some(value) = data.remove(*table)
-            && value.as_array().is_none_or(|rows| !rows.is_empty())
-        {
-            return Err(format!("Import of nonempty {table} is unavailable").into());
+    if !allow_private {
+        for table in PRIVATE_TABLES {
+            if let Some(value) = data.remove(*table)
+                && value.as_array().is_none_or(|rows| !rows.is_empty())
+            {
+                return Err(format!("Public archives cannot import nonempty {table}").into());
+            }
         }
     }
     let Some(Value::Array(dummies)) = data.remove("zerver_userprofile_mirrordummy") else {

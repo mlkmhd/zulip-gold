@@ -17,6 +17,13 @@ CREATE TEMP TABLE zulip_import_attachment_links (
     PRIMARY KEY (message_id, attachment_id)
 ) ON COMMIT DROP;
 CREATE INDEX ON pg_temp.zulip_import_attachment_links (attachment_id);
+CREATE TEMP TABLE zulip_import_scheduled_links (
+    attachment_id bigint NOT NULL,
+    scheduled_id bigint NOT NULL,
+    old_path text NOT NULL,
+    new_path text NOT NULL,
+    PRIMARY KEY (scheduled_id, attachment_id)
+) ON COMMIT DROP;
 
 CREATE FUNCTION pg_temp.import_identifier(target text, original bigint)
 RETURNS bigint LANGUAGE plpgsql STABLE STRICT AS $lookup$
@@ -62,6 +69,12 @@ $rewrite$;
 
 DO $import$
 DECLARE
+    private_tables constant text[] := ARRAY[
+        'zerver_alertword', 'zerver_botconfigdata', 'zerver_botstoragedata', 'zerver_externalauthid',
+        'zerver_muteduser', 'zerver_navigationview', 'zerver_onboardingstep', 'zerver_savedsnippet',
+        'zerver_scheduledmessage', 'zerver_service', 'zerver_useractivity', 'zerver_useractivityinterval',
+        'zerver_userstatus', 'zerver_usertopic'
+    ];
     tables constant text[] := ARRAY[
         'zerver_realm', 'zerver_realmuserdefault', 'zerver_usergroup',
         'zerver_namedusergroup', 'zerver_groupgroupmembership', 'zerver_channelfolder',
@@ -73,7 +86,7 @@ DECLARE
         'zerver_attachment', 'zerver_reaction', 'zerver_submessage', 'zerver_onboardingusermessage',
         'zerver_realmauditlog', 'zerver_realmexport', 'zerver_userpresence',
         'analytics_realmcount', 'analytics_streamcount', 'analytics_usercount'
-    ];
+    ] || private_tables;
     table_name text;
     target_table regclass;
     source jsonb;
@@ -119,6 +132,11 @@ BEGIN
         WHERE NOT (name = ANY(tables)) AND name <> 'zerver_userprofile_crossrealm'
     ) THEN
         RAISE EXCEPTION 'Archive contains an unsupported import table';
+    END IF;
+    IF NOT allow_private AND EXISTS (
+        SELECT FROM pg_temp.zulip_import_rows WHERE name = 'zerver_huddle' OR name = ANY(private_tables)
+    ) THEN
+        RAISE EXCEPTION 'Public archives cannot import private organization data';
     END IF;
 
     FOREACH table_name IN ARRAY tables LOOP
@@ -177,10 +195,23 @@ BEGIN
     FROM pg_temp.zulip_import_rows AS a
     CROSS JOIN LATERAL jsonb_array_elements_text(a.data->'messages') AS archived_message(id)
     WHERE a.name = 'zerver_attachment';
+
+    IF allow_private THEN
+        INSERT INTO pg_temp.zulip_import_scheduled_links
+        SELECT (a.data->>'id')::bigint, scheduled.id::bigint, a.data->>'source_path_id', a.data->>'path_id'
+        FROM pg_temp.zulip_import_rows a
+        CROSS JOIN LATERAL jsonb_array_elements_text(
+            coalesce(nullif(a.data->'scheduled_messages', 'null'::jsonb), '[]'::jsonb)
+        ) AS scheduled(id)
+        WHERE a.name = 'zerver_attachment';
+    END IF;
     IF EXISTS (
         SELECT FROM pg_temp.zulip_import_rows AS a WHERE a.name = 'zerver_attachment'
         AND NOT EXISTS (
             SELECT FROM pg_temp.zulip_import_attachment_links AS l WHERE l.attachment_id = (a.data->>'id')::bigint
+        )
+        AND NOT EXISTS (
+            SELECT FROM pg_temp.zulip_import_scheduled_links AS l WHERE l.attachment_id = (a.data->>'id')::bigint
         )
     ) THEN
         RAISE EXCEPTION 'Every imported attachment must be linked to a message';
@@ -298,7 +329,30 @@ BEGIN
                     END IF;
                 WHEN 'zerver_attachment' THEN
                     source := source || jsonb_build_object('is_realm_public', false, 'is_web_public', false);
-                WHEN 'zerver_reaction' THEN
+                WHEN 'zerver_scheduledmessage' THEN
+                    source := source || jsonb_build_object('has_attachment', EXISTS (
+                        SELECT FROM pg_temp.zulip_import_scheduled_links link
+                        WHERE link.scheduled_id = (source->>'id')::bigint
+                    ));
+                    IF source->>'rendered_content' IS NOT NULL THEN
+                        source := jsonb_set(source, '{rendered_content}', to_jsonb(replace(
+                            source->>'rendered_content', old_avatar_urls || 'emoji/', new_avatar_urls || 'emoji/'
+                        )));
+                    END IF;
+                    FOR upload_link IN SELECT old_path, new_path FROM pg_temp.zulip_import_scheduled_links link
+                        WHERE link.scheduled_id = (source->>'id')::bigint ORDER BY char_length(old_path) DESC
+                    LOOP
+                        FOREACH text_field IN ARRAY ARRAY['content', 'rendered_content'] LOOP
+                            IF source->>text_field IS NOT NULL THEN
+                                source := jsonb_set(source, ARRAY[text_field], to_jsonb(
+                                    pg_temp.import_upload_link(source->>text_field, upload_link.old_path, upload_link.new_path)
+                                ));
+                            END IF;
+                        END LOOP;
+                    END LOOP;
+                WHEN 'zerver_service' THEN
+                    source := source || jsonb_build_object('token', replace(gen_random_uuid()::text, '-', ''));
+                WHEN 'zerver_reaction', 'zerver_userstatus' THEN
                     IF source->>'reaction_type' = 'realm_emoji' THEN
                         source := jsonb_set(source, '{emoji_code}', to_jsonb(
                             pg_temp.import_identifier('zerver_realmemoji', (source->>'emoji_code')::bigint)::text
@@ -401,6 +455,11 @@ BEGIN
     SELECT pg_temp.import_identifier('zerver_attachment', attachment_id),
         pg_temp.import_identifier('zerver_message', message_id)
     FROM pg_temp.zulip_import_attachment_links;
+
+    INSERT INTO zulip.zerver_attachment_scheduled_messages (attachment_id, scheduledmessage_id)
+    SELECT pg_temp.import_identifier('zerver_attachment', attachment_id),
+        pg_temp.import_identifier('zerver_scheduledmessage', scheduled_id)
+    FROM pg_temp.zulip_import_scheduled_links;
 
     UPDATE zulip.zerver_attachment AS a SET
         is_realm_public = visibility.realm_public, is_web_public = visibility.web_public

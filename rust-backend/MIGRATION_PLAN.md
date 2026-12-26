@@ -287,10 +287,9 @@ route families.
   restores public data, local message attachments, avatars, custom emoji and
   organization icons into an initialized server. Public archives can be
   restored to local storage or written to configured S3 buckets with remapped
-  organization and profile IDs. The local private importer also restores
-  published private messages and rebuilds direct conversation groups.
-  Consent-based and full organization archives
-  still need native implementations.
+  organization and profile IDs. The local consent-based and full archive tools
+  also transfer private settings, direct conversations, scheduled messages and
+  their uploads.
 
 The full fresh-install and upgrade gates still require support for older
 schemas, remaining service configuration, and application and worker behavior

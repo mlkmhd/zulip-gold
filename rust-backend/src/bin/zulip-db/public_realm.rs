@@ -11,8 +11,10 @@ use serde::{
 };
 
 use super::{
-    Result, analytics, archive, attachments, export_snapshot::Snapshot, messages, output_parent,
-    realm, realm_accounts, realm_media, realm_settings, table_export::export_table_file,
+    Result, analytics, archive, attachments,
+    export_snapshot::{Scope, Snapshot},
+    messages, output_parent, realm, realm_accounts, realm_media, realm_settings,
+    table_export::export_table_file,
 };
 
 const HISTORY_SQL: &[u8] = concat!(
@@ -26,6 +28,18 @@ const HISTORY_TABLES: &[&str] = &[
     "zerver_realmexport",
     "zerver_userpresence",
 ];
+const PRIVATE_HISTORY_SQL: &[u8] = concat!(
+    include_str!("../../../sql/export_consent_scope.sql"),
+    include_str!("../../../sql/export_private_message_scope.sql"),
+    include_str!("../../../sql/export_public_history.sql"),
+)
+.as_bytes();
+const PRIVATE_STATE_SQL: &[u8] = concat!(
+    include_str!("../../../sql/export_consent_scope.sql"),
+    include_str!("../../../sql/export_private_message_scope.sql"),
+    include_str!("../../../sql/export_private_realm_state.sql"),
+)
+.as_bytes();
 const MEDIA_DIRS: &[&str] = &["avatars", "emoji", "realm_icons", "uploads"];
 // The importer expects these keys even when public exports withhold the data.
 const EMPTY_TABLES: &[&str] = &[
@@ -49,6 +63,7 @@ const EMPTY_TABLES: &[&str] = &[
 pub(super) fn export(
     database: &str,
     subdomain: &str,
+    scope: Scope,
     uploads: attachments::Location<'_>,
     avatars: realm_media::Location<'_>,
     salt: &Path,
@@ -62,25 +77,58 @@ pub(super) fn export(
     let settings = staging.path().join("settings.json");
     let accounts = staging.path().join("accounts.json");
     let history = staging.path().join("history.json");
+    let private_state = staging.path().join("private-state.json");
     let media = staging.path().join("media");
 
     let snapshot = Snapshot::new(database)?;
     let database = snapshot.database();
     let status = realm::local_status_in(database)?;
-    messages::export(database, subdomain, Some(uploads), &directory)?;
-    realm_settings::export(database, subdomain, &settings)?;
-    realm_accounts::export(database, subdomain, &accounts)?;
+    let private = !matches!(scope, Scope::Public);
+    messages::export_with_options(
+        database,
+        subdomain,
+        scope,
+        Some(uploads),
+        private,
+        &directory,
+    )?;
+    realm_settings::export_scoped(database, subdomain, scope, &settings)?;
+    realm_accounts::export_scoped(database, subdomain, scope, &accounts)?;
     analytics::export(database, subdomain, &directory.join("analytics.json"))?;
     let system_realm =
         env::var("ZULIP_SYSTEM_BOT_REALM").unwrap_or_else(|_| "zulipinternal".into());
+    let variables = [
+        format!("--set=system_bot_realm={system_realm}"),
+        format!("--set=export_scope={}", scope.setting()),
+        format!("--set=include_scheduled={private}"),
+    ];
     export_table_file(
         database,
         subdomain,
         &history,
-        HISTORY_SQL,
-        &[format!("--set=system_bot_realm={system_realm}")],
+        if private {
+            PRIVATE_HISTORY_SQL
+        } else {
+            HISTORY_SQL
+        },
+        &variables,
         HISTORY_TABLES,
     )?;
+    if private {
+        let names: Vec<_> = EMPTY_TABLES
+            .iter()
+            .copied()
+            .filter(|name| *name != "zerver_huddle")
+            .collect();
+        export_table_file(
+            database,
+            subdomain,
+            &private_state,
+            PRIVATE_STATE_SQL,
+            &variables,
+            &names,
+        )?;
+    }
     realm_media::export_from(database, subdomain, avatars, salt, &media)?;
     drop(snapshot);
 
@@ -88,17 +136,25 @@ pub(super) fn export(
         fs::rename(media.join(category), directory.join(category))?;
     }
     let metadata = directory.join("message-metadata.json");
-    write_realm(&directory, &[&settings, &accounts, &metadata, &history])?;
+    let mut fragments = vec![settings.as_path(), &accounts, &metadata, &history];
+    if private {
+        fragments.push(&private_state);
+    }
+    write_realm(
+        &directory,
+        &fragments,
+        if private { &[] } else { EMPTY_TABLES },
+    )?;
     fs::remove_file(metadata)?;
     write_json(&directory.join("migration_status.json"), &status)?;
     write_stats(&directory)?;
     realm::pack(&directory, output)
 }
 
-fn write_realm(directory: &Path, fragments: &[&Path]) -> Result<()> {
+fn write_realm(directory: &Path, fragments: &[&Path], empty_tables: &[&str]) -> Result<()> {
     let mut output = BufWriter::new(File::create_new(directory.join("realm.json"))?);
     output.write_all(br#"{"import_source":"zulip""#)?;
-    for name in EMPTY_TABLES {
+    for name in empty_tables {
         write!(output, ",\"{name}\":[]")?;
     }
     // TableArrays generates compact objects with disjoint keys. Copy their

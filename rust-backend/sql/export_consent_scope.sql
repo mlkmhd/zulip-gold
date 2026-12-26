@@ -24,6 +24,10 @@ bot_addresses(email) AS (
 ), realm_profiles AS MATERIALIZED (
     SELECT u.id FROM zulip.zerver_userprofile u JOIN realm r ON r.id = u.realm_id
     WHERE lower(u.email) NOT IN (SELECT email FROM bot_addresses)
+), private_profiles AS MATERIALIZED (
+    SELECT u.id FROM zulip.zerver_userprofile u JOIN realm_profiles p ON p.id = u.id
+    WHERE NOT u.is_mirror_dummy AND (:'export_scope' = 'full' OR (:'export_scope' = 'consent'
+        AND u.id IN (SELECT id FROM consenting)))
 ), exported_profiles AS MATERIALIZED (
     SELECT id FROM realm_profiles
     UNION ALL

@@ -25,4 +25,10 @@ WITH realm AS (
     JOIN zulip.zerver_stream AS s ON s.id = recipient.type_id AND s.realm_id = r.id
     WHERE recipient.type = 2 AND NOT s.invite_only
       AND m.sender_id IN (SELECT id FROM senders)
+), consenting AS (
+    SELECT id FROM members WHERE false
+), private_profiles AS (
+    SELECT id FROM members WHERE false
+), scheduled AS (
+    SELECT NULL::bigint AS id, NULL::integer AS sending_client_id WHERE false
 )

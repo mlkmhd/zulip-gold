@@ -20,8 +20,8 @@ SELECT batch, kind, body FROM (
     FROM zulip.zerver_realmauditlog AS a
     JOIN realm AS r ON r.id = a.realm_id
     LEFT JOIN zulip.zerver_userprofile AS actor ON actor.id = a.acting_user_id
-    -- Public exports preserve organization-level and subscription lifecycle events.
-    WHERE a.modified_user_id IS NULL OR a.event_type IN (301, 302, 303)
+    WHERE :'export_scope' = 'full' OR a.modified_user_id IS NULL OR a.event_type IN (301, 302, 303)
+        OR (:'export_scope' = 'consent' AND a.modified_user_id IN (SELECT id FROM consenting))
     UNION ALL
     SELECT NULL, 'zerver_realmexport', e.id, json_build_object(
         'id', e.id, 'realm', e.realm_id, 'type', e.type,

@@ -71,6 +71,8 @@ const USAGE: &str = "Usage:
   zulip-db pack-realm EXPORT_DIRECTORY ARCHIVE
   zulip-db unpack-realm ARCHIVE NEW_DIRECTORY
   PGDATABASE=NAME zulip-db export-public-realm REALM_SUBDOMAIN LOCAL_FILES_DIR LOCAL_AVATARS_DIR AVATAR_SALT_FILE NEW_ARCHIVE
+  PGDATABASE=NAME zulip-db export-consented-realm REALM_SUBDOMAIN LOCAL_FILES_DIR LOCAL_AVATARS_DIR AVATAR_SALT_FILE NEW_ARCHIVE
+  PGDATABASE=NAME zulip-db export-full-realm REALM_SUBDOMAIN LOCAL_FILES_DIR LOCAL_AVATARS_DIR AVATAR_SALT_FILE NEW_ARCHIVE
   PGDATABASE=NAME zulip-db export-public-realm-s3 REALM_SUBDOMAIN UPLOADS_BUCKET AVATARS_BUCKET AVATAR_SALT_FILE NEW_ARCHIVE
   PGDATABASE=NAME zulip-db export-public-messages REALM_SUBDOMAIN NEW_DIRECTORY
   PGDATABASE=NAME zulip-db export-consented-messages REALM_SUBDOMAIN NEW_DIRECTORY
@@ -338,9 +340,17 @@ fn main() -> Result<()> {
             realm::unpack(Path::new(archive), Path::new(directory))
         }
         [action, subdomain, files, avatars, salt, archive]
-            if action == "export-public-realm" || action == "export-public-realm-s3" =>
+            if matches!(
+                action.to_str(),
+                Some(
+                    "export-public-realm"
+                        | "export-consented-realm"
+                        | "export-full-realm"
+                        | "export-public-realm-s3"
+                )
+            ) =>
         {
-            let (uploads, media) = if action == "export-public-realm" {
+            let (uploads, media) = if action != "export-public-realm-s3" {
                 (
                     attachments::Location::Local(Path::new(files)),
                     realm_media::Location::Local(Path::new(avatars)),
@@ -359,11 +369,17 @@ fn main() -> Result<()> {
                     ),
                 )
             };
+            let scope = match action.to_str() {
+                Some("export-consented-realm") => export_snapshot::Scope::Consent,
+                Some("export-full-realm") => export_snapshot::Scope::Full,
+                _ => export_snapshot::Scope::Public,
+            };
             public_realm::export(
                 &database_name()?,
                 subdomain
                     .to_str()
                     .ok_or("Expected a UTF-8 realm subdomain")?,
+                scope,
                 uploads,
                 media,
                 Path::new(salt),
