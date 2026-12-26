@@ -65,6 +65,7 @@ const USAGE: &str = "Usage:
   PGDATABASE=NAME zulip-db create-first-realm HOST REALM_NAME OWNER_EMAIL OWNER_NAME PASSWORD_FILE
   PGDATABASE=NAME zulip-db set-user-password REALM_SUBDOMAIN DELIVERY_EMAIL PASSWORD_FILE
   PGDATABASE=NAME zulip-db backup ARCHIVE
+  PGDATABASE=NAME zulip-db backup-stdout
   PGDATABASE=NAME zulip-db restore ARCHIVE_OR_DIRECTORY
   PGDATABASE=NAME zulip-db restore-empty ARCHIVE_OR_DIRECTORY
   PGDATABASE=NAME zulip-db backup-site ARCHIVE SETTINGS_DIR UPLOADS_DIR
@@ -333,6 +334,11 @@ fn main() -> Result<()> {
             )
         }
         [action, archive] if action == "backup" => backup(&database_name()?, Path::new(archive)),
+        [action] if action == "backup-stdout" => {
+            let mut command = dump_command(&database_name()?, "custom");
+            let status = command.status()?;
+            check_status(command.get_program(), status)
+        }
         [action, archive] if action == "restore" => {
             restore(&database_name()?, Path::new(archive), false)
         }

@@ -193,7 +193,16 @@ admin_with_password() {
 }
 
 if [ "$1" = backup ]; then
-    admin backup "/backups/$2"
+    archive_path="$ZULIP_NATIVE_FILES/backups/$2"
+    if [[ -e "$archive_path" || -L "$archive_path" ]]; then
+        echo "Archive already exists: $archive_path" >&2
+        exit 1
+    fi
+    temporary_archive=$(mktemp "$ZULIP_NATIVE_FILES/backups/.zulip-backup.XXXXXX")
+    trap 'rm -f -- "$temporary_archive"' EXIT
+    admin backup-stdout >"$temporary_archive"
+    sync -d -- "$temporary_archive"
+    ln -T -- "$temporary_archive" "$archive_path"
     exit 0
 fi
 if [ "$1" = set-user-password ]; then
@@ -203,8 +212,8 @@ fi
 
 if [ "$1" = restore ]; then
     archive_path="$ZULIP_NATIVE_FILES/backups/$2"
-    if [[ -L "$archive_path" || ! -r "$archive_path" || (! -f "$archive_path" && ! -d "$archive_path") ]]; then
-        echo "Expected a readable archive file or directory within the prepared backups directory" >&2
+    if [[ -L "$archive_path" || (! -f "$archive_path" && ! -d "$archive_path") ]]; then
+        echo "Expected an archive file or directory within the prepared backups directory" >&2
         exit 1
     fi
 fi

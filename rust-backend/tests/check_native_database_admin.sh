@@ -301,7 +301,7 @@ psql -X -v ON_ERROR_STOP=1 -d source <<'SQL' >/dev/null
 CREATE ROLE fixture_backup_source_reader;
 GRANT SELECT ON zulip.zerver_realm TO fixture_backup_source_reader;
 SQL
-PGDATABASE=source "$zulip_db" backup "$scratch/with-source-grants.dump"
+PGDATABASE=source "$zulip_db" backup-stdout >"$scratch/with-source-grants.dump"
 psql -X -v ON_ERROR_STOP=1 -d source <<'SQL' >/dev/null
 REVOKE SELECT ON zulip.zerver_realm FROM fixture_backup_source_reader;
 DROP ROLE fixture_backup_source_reader;
