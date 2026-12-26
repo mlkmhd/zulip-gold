@@ -3902,34 +3902,36 @@ from an organization archive. It records a password-change audit event.
 Email password sign-in requires the organization's Email authentication
 method and a configured listener for the destination host.
 
-## Upgrade a database from zerver migration 0791
+## Upgrade a database from zerver migration 0788
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0791_alter_archivedusermessage_user_profile_and_more` or a later migration in the
+`0788_realmfilter_alternative_url_templates` or a later migration in the
 supported chain applied, then run:
 
 ```sh
 PGDATABASE=zulip zulip-db upgrade
 ```
 
-The command applies pending migrations from 0792 through 0822 and records them
-in the existing migration ledger. For a database at 0791 with organization
+The command applies pending migrations from 0789 through 0822 and records them
+in the existing migration ledger. For a database before 0792 with organization
 emoji in local storage, run `zulip-db upgrade LOCAL_AVATARS_DIR` with libvips
 42 available. It regenerates the still PNGs before applying the database
 migrations. A repeated upgrade can regenerate those PNGs after a database
 rollback. For object storage, first apply migration 0792 using the existing
 deployment's migration runner.
 
-The upgrade updates recipient indexes, renames
-the built-in social profile field, repairs cross-organization group creator
-references, and adds account deletion status. It converts personal recipients
-still referenced by messages, archived messages, scheduled messages, or drafts
-into direct conversations. An upgrade from 0797 with such records uses
-PostgreSQL's `pgcrypto` extension to derive existing conversation identifiers.
-The upgrade installs the extension for that transaction if needed and removes
-it after use. It removes redundant emoji audit data and
+The upgrade adds external authentication fields to pending registrations and
+drops superseded single-column message history indexes. It moves messages,
+archived messages, scheduled messages, and drafts from legacy personal
+recipients into direct conversations. It uses PostgreSQL's `pgcrypto` extension
+to derive the conversation identifiers. If needed, it installs the extension
+for that transaction and removes it after use.
+
+The upgrade updates recipient indexes, renames the built-in social profile
+field, repairs cross-organization group creator references, and adds account
+deletion status. It removes redundant emoji audit data and
 matched legacy APNs registrations. It corrects organization export status and
 cleans up orphan message recipients and their dependent data. It backfills
 audit records, updates the message indexes, and removes unused anonymous
@@ -4025,7 +4027,7 @@ listener derives message origins for the active organizations from the
 canonical HTTPS origin. Set `ZULIP_NATIVE_MESSAGE_REALM_URLS` to supply
 installation-specific organization origins.
 
-For a database at 0791 with organization emoji in local storage, set
+For a database before 0792 with organization emoji in local storage, set
 `ZULIP_NATIVE_LOCAL_AVATARS_DIR` to the existing avatar directory before
 running `zulip-native upgrade`. This mounts the directory in the
 maintenance container with libvips for the legacy emoji migration.

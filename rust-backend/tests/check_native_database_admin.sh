@@ -1061,16 +1061,25 @@ SQL
     createdb --template=upgrade_0792 upgrade_0791
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0791 \
         -c "DELETE FROM zulip.django_migrations WHERE app = 'zerver' AND name = '0792_fix_animated_emoji_still_images'"
-    createdb --template=upgrade_0792 conflict_0792
-    psql -X -v ON_ERROR_STOP=1 -d conflict_0792 \
+    createdb --template=upgrade_0791 upgrade_0788
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0788 \
+        -f "$(dirname "$0")/seed_native_upgrade_0788.sql"
+    createdb --template=upgrade_0788 conflict_0788
+    psql -X -v ON_ERROR_STOP=1 -d conflict_0788 \
         -c 'ALTER TABLE zulip.zerver_userprofile ADD COLUMN web_left_sidebar_show_avatars boolean'
-    if PGDATABASE=conflict_0792 "$zulip_db" upgrade; then
-        echo "Expected the 0792 upgrade to roll back after a late conflict" >&2
+    if PGDATABASE=conflict_0788 "$zulip_db" upgrade; then
+        echo "Expected the 0788 upgrade to roll back after a late conflict" >&2
         exit 1
     fi
-    psql -XAt -v ON_ERROR_STOP=1 -d conflict_0792 <<'SQL' | grep -Fx t
+    psql -XAt -v ON_ERROR_STOP=1 -d conflict_0788 <<'SQL' | grep -Fx t
 SELECT NOT EXISTS (SELECT FROM zulip.django_migrations WHERE app = 'zerver'
-    AND substring(name FROM '^[0-9]{4}') BETWEEN '0793' AND '0803')
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0789' AND '0803')
+  AND to_regclass('zulip.fixture_0788_live_profile') IS NOT NULL
+  AND NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'zulip'
+       AND table_name = 'zerver_preregistrationuser' AND column_name = 'external_auth_id')
+  AND EXISTS (SELECT FROM zulip.zerver_message AS message
+       JOIN zulip.zerver_recipient AS recipient ON recipient.id = message.recipient_id
+       WHERE message.subject = 'Upgrade 0797 fixture' AND message.content = 'preserve self' AND recipient.type = 1)
   AND to_regclass('zulip.fixture_0792_huddle_hash') IS NOT NULL
   AND EXISTS (SELECT FROM zulip.zerver_customprofilefield WHERE "order" = 901 AND name = 'Twitter')
   AND EXISTS (SELECT FROM zulip.zerver_namedusergroup WHERE name = 'upgrade-0792 foreign creator'
@@ -1272,6 +1281,26 @@ GIF
     PGDATABASE=upgrade_0791 "$zulip_db" upgrade
     PGDATABASE=upgrade_0791 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0791-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0791-status.json"
+
+    PGDATABASE=upgrade_0788 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0788 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0788 <<'SQL' | diff -u <(printf '%s\n' t t t) -
+SELECT to_regclass('zulip.fixture_0788_live_profile') IS NULL
+   AND to_regclass('zulip.fixture_0788_archived_profile') IS NULL
+   AND to_regclass('zulip.fixture_0788_live_pair') IS NOT NULL
+   AND to_regclass('zulip.fixture_0788_archived_pair') IS NOT NULL;
+SELECT external_auth_id IS NULL AND external_auth_method_name IS NULL
+FROM zulip.zerver_preregistrationuser WHERE email = 'upgrade-0788-invite@example.test';
+SELECT NOT EXISTS (SELECT FROM zulip.zerver_recipient WHERE type = 1)
+  AND EXISTS (SELECT FROM zulip.zerver_message AS message
+       JOIN zulip.zerver_recipient AS recipient ON recipient.id = message.recipient_id
+       JOIN zulip.zerver_huddle AS huddle ON huddle.recipient_id = recipient.id
+       JOIN zulip.zerver_usermessage AS receipt ON receipt.message_id = message.id
+       WHERE message.subject = 'Upgrade 0797 fixture' AND message.content = 'preserve self'
+       AND recipient.type = 3 AND huddle.group_size = 1 AND receipt.flags = 2049);
+SQL
+    PGDATABASE=upgrade_0788 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0788-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0788-status.json"
 
     createdb occupied
     psql -X -v ON_ERROR_STOP=1 -d occupied <<'SQL'

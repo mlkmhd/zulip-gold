@@ -25,7 +25,12 @@ pub(super) fn prepare(database: &str, avatars: Option<&Path>) -> Result<Vec<u8>>
         database.into(),
         br"SELECT EXISTS (
                SELECT FROM zulip.django_migrations
-               WHERE app = 'zerver' AND name = '0791_alter_archivedusermessage_user_profile_and_more'
+               WHERE app = 'zerver' AND name IN (
+                   '0788_realmfilter_alternative_url_templates',
+                   '0789_add_external_auth_fields_to_preregistrationuser',
+                   '0790_backfill_update_recipient_type_of_personal_messages_to_dm_group',
+                   '0791_alter_archivedusermessage_user_profile_and_more'
+               )
            ) AND NOT EXISTS (
                SELECT FROM zulip.django_migrations WHERE app = 'zerver' AND name IN (
                    '0792_fix_animated_emoji_still_images',
@@ -48,7 +53,8 @@ pub(super) fn prepare(database: &str, avatars: Option<&Path>) -> Result<Vec<u8>>
             if rows.peek().is_none() {
                 return Ok(());
             }
-            let path = avatars.ok_or("Pass LOCAL_AVATARS_DIR to upgrade legacy organization emoji")?;
+            let path =
+                avatars.ok_or("Pass LOCAL_AVATARS_DIR to upgrade legacy organization emoji")?;
             let root = local_files::open_root(path)?;
             for row in rows {
                 let emoji: LegacyEmoji = serde_json::from_str(&row?)?;

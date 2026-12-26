@@ -82,10 +82,12 @@ Set libpq connection parameters via PGHOST, PGPORT, PGUSER and other PG variable
 Initialize installs the staged PostgreSQL baseline in an empty database.
 Initialize-server also creates the internal organization and system bots.
 Restore into a separately provisioned database using a trusted PostgreSQL archive.
-Upgrade applies zerver migrations 0792 through 0822 to an existing database.";
+Upgrade applies zerver migrations 0789 through 0822 to an existing database.";
 
 const EARLY_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0803_to_0812.sql");
 const DATA_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0800_to_0803.sql");
+const DIRECT_MESSAGE_UPGRADE_SQL: &[u8] =
+    include_bytes!("../../sql/upgrade_zerver_0788_to_0791.sql");
 const EMOJI_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0791_to_0792.sql");
 const PUSH_AND_AUDIT_UPGRADE_SQL: &[u8] =
     include_bytes!("../../sql/upgrade_zerver_0798_to_0800.sql");
@@ -95,6 +97,8 @@ const RECIPIENT_SCHEMA_UPGRADE_SQL: &[u8] =
     include_bytes!("../../sql/upgrade_zerver_0792_to_0797.sql");
 const DELETE_ORPHAN_RECIPIENTS_SQL: &[u8] =
     include_bytes!("../../sql/delete_orphan_recipients.sql");
+const CONVERT_PERSONAL_RECIPIENTS_SQL: &[u8] =
+    include_bytes!("../../sql/convert_personal_recipients.sql");
 const UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0812_to_0822.sql");
 const CHECK_EMPTY_DATABASE_SQL: &[u8] = include_bytes!("../../sql/check_empty_database.sql");
 const BOOTSTRAP_SQL: &[u8] = include_bytes!("../../sql/bootstrap_postgresql.sql");
@@ -376,6 +380,8 @@ fn main() -> Result<()> {
                 &database,
                 &[
                     &emoji,
+                    CONVERT_PERSONAL_RECIPIENTS_SQL,
+                    DIRECT_MESSAGE_UPGRADE_SQL,
                     EMOJI_UPGRADE_SQL,
                     DELETE_ORPHAN_RECIPIENTS_SQL,
                     RECIPIENT_SCHEMA_UPGRADE_SQL,
