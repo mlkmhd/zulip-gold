@@ -1,22 +1,78 @@
 #!/usr/bin/env bash
-# Install and run the native Compose profile from prepared runtime files.
+# Prepare, install and run the native Compose profile.
 set -euo pipefail
 
 usage() {
     cat <<'USAGE'
 Usage:
+  zulip-native prepare BINARY_DIR HUNSPELL_DIR TLS_CERTIFICATE TLS_KEY
   zulip-native install REALM_NAME OWNER_EMAIL OWNER_NAME PASSWORD_FILE
   zulip-native start
   zulip-native upgrade
 
-Set ZULIP_NATIVE_FILES, ZULIP_NATIVE_HOST, and ZULIP_NATIVE_BROWSER_ORIGIN.
+Set ZULIP_NATIVE_FILES to a new directory for prepare. For the other commands,
+also set ZULIP_NATIVE_HOST and ZULIP_NATIVE_BROWSER_ORIGIN.
 Use - as PASSWORD_FILE to read the password from standard input.
 USAGE
 }
 
+prepare() (
+    binaries=$1
+    dictionary=$2
+    certificate=$3
+    key=$4
+    destination=$(dirname -- "$ZULIP_NATIVE_FILES")/$(basename -- "$ZULIP_NATIVE_FILES")
+    if [ -e "$destination" ] || [ -L "$destination" ]; then
+        echo "The native runtime directory already exists" >&2
+        exit 1
+    fi
+
+    umask 077
+    staging=$(mktemp -d "$(dirname -- "$destination")/.zulip-native.XXXXXX")
+    trap 'rm -rf -- "$staging"' EXIT
+    install -d -m 755 "$staging/bin" "$staging/locale" "$staging/tsearch_data"
+    install -d -m 700 "$staging/backups" "$staging/secrets"
+    install -m 600 -- "$certificate" "$staging/secrets/browser_tls_certificate"
+    install -m 600 -- "$key" "$staging/secrets/browser_tls_key"
+    certificate_public_key=$(openssl x509 -in "$staging/secrets/browser_tls_certificate" -noout -pubkey)
+    tls_public_key=$(openssl pkey -in "$staging/secrets/browser_tls_key" -passin pass: -pubout)
+    if [ "$certificate_public_key" != "$tls_public_key" ]; then
+        echo "The TLS certificate and private key do not match" >&2
+        exit 1
+    fi
+
+    for binary in zulip-http zulip-db zulip-activity-worker zulip-event-notice-worker zulip-search-worker; do
+        if [ ! -f "$binaries/$binary" ] || [ ! -x "$binaries/$binary" ]; then
+            printf 'Expected an executable at %s\n' "$binaries/$binary" >&2
+            exit 1
+        fi
+        install -m 755 -- "$binaries/$binary" "$staging/bin/"
+    done
+    install -m 644 -- "$dictionary/en_US.dic" "$staging/tsearch_data/en_us.dict"
+    install -m 644 -- "$dictionary/en_US.aff" "$staging/tsearch_data/en_us.affix"
+    install -m 644 -- "$directory/../../../puppet/zulip/files/postgresql/zulip_english.stop" "$staging/tsearch_data/"
+    for secret in database_password listener_password session_key activity_broker_password \
+        password_redis_password activity_database_password search_database_password event_notice_secret; do
+        openssl rand -hex 32 >"$staging/secrets/$secret"
+    done
+
+    mv -T -n -- "$staging" "$destination"
+    if [ -d "$staging" ]; then
+        echo "The native runtime directory already exists" >&2
+        exit 1
+    fi
+)
+
+directory=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 case "${1:-}" in
     --help|-h)
         usage
+        exit 0
+        ;;
+    prepare)
+        if [ "$#" -ne 5 ]; then usage >&2; exit 2; fi
+        : "${ZULIP_NATIVE_FILES:?Set ZULIP_NATIVE_FILES}"
+        prepare "$2" "$3" "$4" "$5"
         exit 0
         ;;
     install)
@@ -43,7 +99,6 @@ if [[ ! "$ZULIP_NATIVE_BROWSER_ORIGIN" =~ ^https://[-a-zA-Z0-9.]+(:[0-9]+)?$ ]];
     exit 1
 fi
 
-directory=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 export ZULIP_NATIVE_FILES
 ZULIP_NATIVE_FILES=$(CDPATH= cd -- "$ZULIP_NATIVE_FILES" && pwd)
 umask 077

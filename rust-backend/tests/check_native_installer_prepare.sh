@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Verify the combined installer's runtime files before invoking Compose.
+set -euo pipefail
+
+installer=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../staging/native" && pwd)/zulip-native
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+export ZULIP_NATIVE_FILES="$scratch/native site"
+unset ZULIP_NATIVE_HOST ZULIP_NATIVE_BROWSER_ORIGIN
+mkdir "$scratch/bin" "$scratch/hunspell"
+for binary in zulip-http zulip-db zulip-activity-worker zulip-event-notice-worker zulip-search-worker; do
+    printf '#!/bin/sh\nexit 0\n' >"$scratch/bin/$binary"
+    chmod 755 "$scratch/bin/$binary"
+done
+printf '1\nexample\n' >"$scratch/hunspell/en_US.dic"
+printf 'SET UTF-8\n' >"$scratch/hunspell/en_US.aff"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc \
+    -days 1 -subj '/CN=example.test' -out "$scratch/cert" -keyout "$scratch/key" 2>/dev/null
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 -out "$scratch/other-key"
+
+prepare() {
+    "$installer" prepare "$scratch/bin" "$scratch/hunspell" "$scratch/cert" "$1"
+}
+
+if prepare "$scratch/other-key" >"$scratch/output" 2>&1; then
+    echo "Expected a mismatched TLS key to be rejected" >&2
+    exit 1
+fi
+grep -Fxq 'The TLS certificate and private key do not match' "$scratch/output"
+test ! -e "$ZULIP_NATIVE_FILES"
+
+mv "$scratch/hunspell/en_US.aff" "$scratch/affix"
+if prepare "$scratch/key" >"$scratch/output" 2>&1; then
+    echo "Expected a missing dictionary file to be rejected" >&2
+    exit 1
+fi
+test ! -e "$ZULIP_NATIVE_FILES"
+test -z "$(find "$scratch" -maxdepth 1 -name '.zulip-native.*' -print -quit)"
+mv "$scratch/affix" "$scratch/hunspell/en_US.aff"
+
+prepare "$scratch/key"
+test "$(stat -c '%a' "$ZULIP_NATIVE_FILES")" = 700
+test "$(stat -c '%a' "$ZULIP_NATIVE_FILES/secrets")" = 700
+test -x "$ZULIP_NATIVE_FILES/bin/zulip-search-worker"
+test -d "$ZULIP_NATIVE_FILES/locale"
+test -d "$ZULIP_NATIVE_FILES/backups"
+cmp "$scratch/hunspell/en_US.dic" "$ZULIP_NATIVE_FILES/tsearch_data/en_us.dict"
+cmp "$scratch/hunspell/en_US.aff" "$ZULIP_NATIVE_FILES/tsearch_data/en_us.affix"
+test -s "$ZULIP_NATIVE_FILES/tsearch_data/zulip_english.stop"
+cmp "$scratch/cert" "$ZULIP_NATIVE_FILES/secrets/browser_tls_certificate"
+cmp "$scratch/key" "$ZULIP_NATIVE_FILES/secrets/browser_tls_key"
+for secret in "$ZULIP_NATIVE_FILES"/secrets/*; do
+    test "$(stat -c '%a' "$secret")" = 600
+done
+test "$(find "$ZULIP_NATIVE_FILES/secrets" -type f | wc -l)" -eq 10
+test "$(grep -hlEx '[0-9a-f]{64}' "$ZULIP_NATIVE_FILES"/secrets/* | wc -l)" -eq 8
+cp "$ZULIP_NATIVE_FILES/secrets/session_key" "$scratch/expected"
+if prepare "$scratch/key" >"$scratch/output" 2>&1; then
+    echo "Expected an existing runtime directory to be rejected" >&2
+    exit 1
+fi
+grep -Fxq 'The native runtime directory already exists' "$scratch/output"
+cmp "$scratch/expected" "$ZULIP_NATIVE_FILES/secrets/session_key"
+
+ZULIP_NATIVE_FILES="$scratch/concurrent"
+prepare "$scratch/key" >"$scratch/first-output" 2>&1 &
+first=$!
+prepare "$scratch/key" >"$scratch/second-output" 2>&1 &
+second=$!
+successes=0
+for job in "$first" "$second"; do
+    if wait "$job"; then
+        successes=$((successes + 1))
+    fi
+done
+test "$successes" -eq 1
+test -s "$ZULIP_NATIVE_FILES/secrets/session_key"
+test -z "$(find "$scratch" -maxdepth 1 -name '.zulip-native.*' -print -quit)"

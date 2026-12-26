@@ -3961,9 +3961,31 @@ Set `ZULIP_NATIVE_PORT` when you need a different local port.
 
 On a Linux host with Docker Compose and `flock`, `zulip-native` starts the
 password, browser, messaging, events and search overlays described below.
-Assemble their binaries, dictionaries,
-certificate and secret files in `ZULIP_NATIVE_FILES` first. Set
-`ZULIP_NATIVE_HOST` and `ZULIP_NATIVE_BROWSER_ORIGIN` for the deployment.
+For a fresh deployment, set `ZULIP_NATIVE_FILES` to a new directory outside
+the Compose build context. Pass a directory containing the five native
+executables, the Hunspell directory containing `en_US.dic` and `en_US.aff`,
+and the deployment's PEM certificate chain and unencrypted private key.
+The host needs OpenSSL to prepare the files and generate credentials.
+Build the executables on a compatible Linux system with a Rust and C
+toolchain, `pkg-config`, and OpenSSL and libcurl development libraries.
+
+```sh
+cargo build --release --locked --manifest-path rust-backend/Cargo.toml \
+    --no-default-features --features http,database-admin,event-notice-worker,search-worker \
+    --bin zulip-http --bin zulip-db --bin zulip-activity-worker \
+    --bin zulip-event-notice-worker --bin zulip-search-worker
+export ZULIP_NATIVE_FILES=/path/to/new-runtime-directory
+rust-backend/staging/native/zulip-native prepare \
+    rust-backend/target/release /usr/share/hunspell /path/to/fullchain.pem /path/to/privkey.pem
+```
+
+You can also supply prebuilt executables compatible with the deployment's
+container architecture and libraries. `prepare` copies the input files,
+generates separate service credentials, and creates the backup and locale
+directories. Add compiled catalogs to `locale/` if needed. The command
+requires a new destination and preserves existing runtime files on a retry.
+
+Set `ZULIP_NATIVE_HOST` and `ZULIP_NATIVE_BROWSER_ORIGIN` for the deployment.
 Set `COMPOSE_PROJECT_NAME` to select an existing Compose installation.
 
 ```sh

@@ -109,6 +109,7 @@ jobs:
           sh -n rust-backend/staging/native/start-event-notice-worker.sh
           sh -n rust-backend/staging/native/start-search-worker.sh
           bash -n rust-backend/tests/check_native_search_worker.sh
+          bash rust-backend/tests/check_native_installer_prepare.sh
           bash rust-backend/tests/check_native_installer_stdin.sh
       - name: Build the Rust database utility
         run: |
