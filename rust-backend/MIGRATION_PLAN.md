@@ -259,8 +259,11 @@ route families.
   supplies uploaded avatars, custom emoji and organization icons.
   [The public organization archive](README.md#export-a-public-organization-archive)
   combines these components and public organization history into one archive
-  using a shared PostgreSQL snapshot. Object storage uploads, consent-based and
-  full exports, and organization import still need native implementations.
+  using a shared PostgreSQL snapshot.
+  [The public organization importer](README.md#import-a-file-free-public-organization-archive)
+  restores file-free archives into an initialized server and remaps IDs in a
+  transaction. Local media restore, object storage, consent-based and full
+  exports and imports still need native implementations.
 
 The full fresh-install and upgrade gates still require support for older
 schemas, remaining service configuration, and application and worker behavior

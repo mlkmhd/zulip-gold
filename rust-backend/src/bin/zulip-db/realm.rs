@@ -62,13 +62,13 @@ struct MessageBatch {
 }
 
 #[derive(Serialize)]
-struct ExportReport {
+pub(super) struct ExportReport {
     zulip_version: String,
-    import_source: String,
+    pub(super) import_source: String,
     realm_id: i64,
     users: usize,
-    attachments: usize,
-    message_batches: usize,
+    pub(super) attachments: usize,
+    pub(super) message_batches: usize,
     messages: usize,
     user_messages: usize,
 }
@@ -121,9 +121,13 @@ pub(super) fn unpack(input: &Path, destination: &Path) -> Result<()> {
 }
 
 pub(super) fn check_import(directory: &Path, server: MigrationStatus) -> Result<()> {
+    print_report(&validate_import(directory, server)?)
+}
+
+pub(super) fn validate_import(directory: &Path, server: MigrationStatus) -> Result<ExportReport> {
     let (report, exported) = inspect(directory)?;
     check_migrations(&exported, &server)?;
-    print_report(&report)
+    Ok(report)
 }
 
 pub(super) fn read_status(path: &Path) -> Result<MigrationStatus> {

@@ -3847,6 +3847,22 @@ one read-only PostgreSQL snapshot. The command validates the archive contents
 before publishing the new file with mode `0600`. Use `unpack-realm` and
 `check-realm-import` to check the archive against the target database.
 
+### Import a file-free public organization archive
+
+Initialize the destination server and unpack a trusted Zulip public archive.
+Pass the extracted directory and an unused subdomain to the importer.
+
+```sh
+zulip-db unpack-realm example-export.tar.gz example-export
+PGDATABASE=zulip zulip-db import-public-realm imported example-export
+```
+
+The importer checks migration compatibility, assigns new database IDs and
+commits the organization and its public content in one transaction. Accounts
+receive new API keys and start with unusable passwords. The archive's stored
+HTML is retained. Use a trusted archive from a Zulip installation you control.
+This command supports archives whose uploads and media records are empty.
+
 ## Upgrade a database from zerver migration 0803
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.

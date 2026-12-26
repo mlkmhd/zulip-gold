@@ -692,6 +692,55 @@ SQL
     fi
     test ! -e "$scratch/missing-accounts.json"
 
+    mkdir "$scratch/no-uploads" "$scratch/no-avatars"
+    printf '%s' 'fixture-avatar-salt' >"$scratch/import-avatar-salt"
+    export PGDATABASE=account_export_fixture ZULIP_SYSTEM_BOT_REALM=system-test
+    "$zulip_db" export-public-realm '' "$scratch/no-uploads" "$scratch/no-avatars" \
+        "$scratch/import-avatar-salt" "$scratch/import-source.tar.gz"
+    "$zulip_db" unpack-realm "$scratch/import-source.tar.gz" "$scratch/import-source"
+    "$zulip_db" import-public-realm imported "$scratch/import-source"
+    psql -XAt -v ON_ERROR_STOP=1 <<'SQL' | grep -Fx t
+WITH imported AS (
+    SELECT id, uuid_owner_secret FROM zulip.zerver_realm WHERE string_id = 'imported'
+)
+SELECT imported.id <> 21
+    AND imported.uuid_owner_secret <> (SELECT uuid_owner_secret FROM zulip.zerver_realm WHERE id = 21)
+    AND (
+        SELECT count(*) = 1 AND bool_and(m.content = 'Native visible message' AND s.first_message_id = m.id)
+        FROM zulip.zerver_message AS m JOIN zulip.zerver_stream AS s ON s.recipient_id = m.recipient_id
+        WHERE m.realm_id = imported.id AND s.realm_id = imported.id
+    )
+    AND (
+        SELECT count(*) = 2 AND bool_and(u.id <> 61 AND u.password LIKE '!%'
+            AND NOT u.is_staff AND NOT u.is_superuser AND length(u.api_key) = 32)
+        FROM zulip.zerver_userprofile AS u WHERE u.realm_id = imported.id
+    )
+    AND (
+        SELECT count(*) = 1 FROM zulip.zerver_customprofilefieldvalue AS v
+        JOIN zulip.zerver_customprofilefield AS f ON f.id = v.field_id AND f.realm_id = imported.id
+        JOIN zulip.zerver_userprofile AS u ON u.id = v.user_profile_id AND u.realm_id = imported.id
+        WHERE u.is_mirror_dummy AND NOT u.is_active AND v.value = 'Public profile value'
+    )
+    AND (SELECT count(*) = 2 FROM zulip.zerver_message WHERE realm_id = 21
+        AND content IN ('Native visible message', 'Native private message'))
+FROM imported;
+SQL
+    if "$zulip_db" import-public-realm imported "$scratch/import-source"; then
+        echo "Expected the import to reject an existing organization" >&2
+        exit 1
+    fi
+    cp -R "$scratch/import-source" "$scratch/bad-import"
+    psql -XAt -v ON_ERROR_STOP=1 -v file="$scratch/import-source/messages-000001.json" <<'SQL' \
+        >"$scratch/bad-import/messages-000001.json"
+SELECT jsonb_set(pg_read_file(:'file')::jsonb, '{zerver_message,0,sender}', '2147483647'::jsonb);
+SQL
+    if "$zulip_db" import-public-realm invalid-import "$scratch/bad-import"; then
+        echo "Expected the import to reject an unmapped sender" >&2
+        exit 1
+    fi
+    test "$(psql -XAt -c "SELECT count(*) FROM zulip.zerver_realm WHERE string_id = 'invalid-import'")" = 0
+    unset PGDATABASE ZULIP_SYSTEM_BOT_REALM
+
     createdb --template=second_server media_export_fixture
     psql -X -v ON_ERROR_STOP=1 -d media_export_fixture <<'SQL'
 UPDATE zulip.zerver_userprofile SET avatar_source = 'U', avatar_version = 7 WHERE id = 61;

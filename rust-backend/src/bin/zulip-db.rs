@@ -30,6 +30,8 @@ mod public_realm;
 mod realm;
 #[path = "zulip-db/realm_accounts.rs"]
 mod realm_accounts;
+#[path = "zulip-db/realm_import.rs"]
+mod realm_import;
 #[path = "zulip-db/realm_media.rs"]
 mod realm_media;
 #[path = "zulip-db/realm_settings.rs"]
@@ -61,6 +63,7 @@ const USAGE: &str = "Usage:
   PGDATABASE=NAME zulip-db export-realm-migration-status
   PGDATABASE=NAME zulip-db check-realm-import EXPORT_DIRECTORY
   zulip-db check-realm-import EXPORT_DIRECTORY SERVER_MIGRATION_STATUS
+  PGDATABASE=NAME zulip-db import-public-realm DESTINATION_SUBDOMAIN EXPORT_DIRECTORY
   PGDATABASE=NAME zulip-db process-search-batch
   PGDATABASE=NAME zulip-db upgrade
 
@@ -143,8 +146,9 @@ fn restore(database: &str, archive: &Path) -> Result<()> {
     check_status(command.get_program(), status)
 }
 
-fn run_sql(database: &str, scripts: &[&[u8]]) -> Result<()> {
-    let mut child = Command::new("psql")
+fn sql_command(database: &str) -> Command {
+    let mut command = Command::new("psql");
+    command
         .args([
             "--no-password",
             "--no-psqlrc",
@@ -152,9 +156,18 @@ fn run_sql(database: &str, scripts: &[&[u8]]) -> Result<()> {
             "--set=ON_ERROR_STOP=1",
             "--file=-",
         ])
-        .arg(format!("--dbname={database}"))
-        .stdin(Stdio::piped())
-        .spawn()?;
+        .arg(format!("--dbname={database}"));
+    command
+}
+
+fn run_sql_file(database: &str, sql: File) -> Result<()> {
+    let mut command = sql_command(database);
+    let status = command.stdin(sql).status()?;
+    check_status(command.get_program(), status)
+}
+
+fn run_sql(database: &str, scripts: &[&[u8]]) -> Result<()> {
+    let mut child = sql_command(database).stdin(Stdio::piped()).spawn()?;
     let written = {
         let mut stdin = child.stdin.take().expect("psql has piped stdin");
         scripts
@@ -275,6 +288,13 @@ fn main() -> Result<()> {
         [action, directory] if action == "check-realm-import" => realm::check_import(
             Path::new(directory),
             realm::local_status(&database_name()?)?,
+        ),
+        [action, subdomain, directory] if action == "import-public-realm" => realm_import::import(
+            &database_name()?,
+            subdomain
+                .to_str()
+                .ok_or("Expected a UTF-8 realm subdomain")?,
+            Path::new(directory),
         ),
         [action, directory, server_status] if action == "check-realm-import" => {
             realm::check_import(
