@@ -1,4 +1,6 @@
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Seek, Write};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::{env, fs};
 
@@ -8,10 +10,36 @@ use url::Url;
 use super::{Result, check_status, local_files};
 
 pub(super) struct Bucket {
+    pub(super) name: String,
     endpoint: Url,
     region: String,
     credentials: String,
     session_token: Option<String>,
+}
+
+pub(super) struct Download {
+    body: NamedTempFile,
+    pub(super) headers: BTreeMap<String, String>,
+}
+
+impl Download {
+    pub(super) fn len(&self) -> Result<u64> {
+        Ok(self.body.as_file().metadata()?.len())
+    }
+
+    pub(super) fn persist(self, destination: &Path) -> Result<()> {
+        fs::create_dir_all(destination.parent().expect("file has a staging parent"))?;
+        self.body.as_file().sync_all()?;
+        self.body.persist_noclobber(destination)?;
+        Ok(())
+    }
+
+    pub(super) fn metadata(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.headers.iter().filter_map(|(name, value)| {
+            name.strip_prefix("x-amz-meta-")
+                .map(|name| (name, value.as_str()))
+        })
+    }
 }
 
 pub(super) struct Object {
@@ -85,6 +113,7 @@ impl Bucket {
         let secret_key = env_value(&["S3_SECRET_KEY", "AWS_SECRET_ACCESS_KEY"])
             .ok_or("Set S3_SECRET_KEY or AWS_SECRET_ACCESS_KEY for the avatar bucket")?;
         Ok(Self {
+            name: bucket.to_owned(),
             endpoint,
             region,
             credentials: format!("{access_key}:{secret_key}"),
@@ -93,8 +122,26 @@ impl Bucket {
     }
 
     pub(super) fn read(&self, key: &str, try_fallback: bool) -> Result<Option<Object>> {
+        let Some(download) = self.download(key, try_fallback, None)? else {
+            return Ok(None);
+        };
+        Ok(Some(Object {
+            bytes: fs::read(download.body.path())?,
+            metadata: download
+                .metadata()
+                .map(|(name, value)| format!("x-amz-meta-{name}: {value}"))
+                .collect(),
+        }))
+    }
+
+    pub(super) fn download(
+        &self,
+        key: &str,
+        try_fallback: bool,
+        staging: Option<&Path>,
+    ) -> Result<Option<Download>> {
         let headers = NamedTempFile::new()?;
-        let body = NamedTempFile::new()?;
+        let body = staging.map_or_else(NamedTempFile::new, NamedTempFile::new_in)?;
         let status = self.request(key, &headers, &body, &[], None)?;
         if status == 404 || (status == 403 && try_fallback) {
             return Ok(None);
@@ -102,20 +149,18 @@ impl Bucket {
         if status != 200 {
             return Err(format!("S3 could not read {key:?} (HTTP {status})").into());
         }
-        let mut metadata = Vec::new();
+        let mut fields = BTreeMap::new();
         for line in BufReader::new(headers.reopen()?).lines() {
             let line = line?;
             if line.starts_with("HTTP/") {
-                metadata.clear();
-            } else if let Some((name, _)) = line.split_once(':')
-                && name.to_ascii_lowercase().starts_with("x-amz-meta-")
-            {
-                metadata.push(line);
+                fields.clear();
+            } else if let Some((name, value)) = line.split_once(':') {
+                fields.insert(name.to_ascii_lowercase(), value.trim().to_owned());
             }
         }
-        Ok(Some(Object {
-            bytes: fs::read(body.path())?,
-            metadata,
+        Ok(Some(Download {
+            body,
+            headers: fields,
         }))
     }
 

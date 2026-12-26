@@ -5,7 +5,7 @@ use std::path::Path;
 use _zulip_backend::local_image_resize::{self, EmojiStill};
 use serde::Deserialize;
 
-use super::{Result, emoji_s3, local_files, table_export, write_copy_line};
+use super::{Result, local_files, s3, table_export, write_copy_line};
 
 const UNRESTORED_EMOJI: &str = include_str!("../../../sql/select_unrestored_legacy_emoji.sql");
 const RECREATE_REQUIRED: &str = "EXISTS (
@@ -31,7 +31,7 @@ pub(super) enum Location<'a> {
 
 enum Storage {
     Local(File),
-    S3(emoji_s3::Bucket),
+    S3(s3::Bucket),
 }
 
 impl Storage {
@@ -42,15 +42,13 @@ impl Storage {
                     path.ok_or("Pass LOCAL_AVATARS_DIR to upgrade legacy organization emoji")?;
                 Ok(Self::Local(local_files::open_root(path)?))
             }
-            Location::S3(bucket) => Ok(Self::S3(emoji_s3::Bucket::from_environment(bucket)?)),
+            Location::S3(bucket) => Ok(Self::S3(s3::Bucket::from_environment(bucket)?)),
         }
     }
 
-    fn read(&self, path: &str, try_fallback: bool) -> Result<Option<emoji_s3::Object>> {
+    fn read(&self, path: &str, try_fallback: bool) -> Result<Option<s3::Object>> {
         match self {
-            Self::Local(root) => {
-                Ok(local_files::read_optional(root, path)?.map(emoji_s3::Object::local))
-            }
+            Self::Local(root) => Ok(local_files::read_optional(root, path)?.map(s3::Object::local)),
             Self::S3(bucket) => bucket.read(path, try_fallback),
         }
     }
@@ -59,7 +57,7 @@ impl Storage {
         &self,
         images: &str,
         name: &str,
-        source: &emoji_s3::Object,
+        source: &s3::Object,
         data: &[u8],
     ) -> Result<()> {
         match self {

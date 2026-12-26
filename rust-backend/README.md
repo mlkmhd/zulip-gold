@@ -3754,8 +3754,16 @@ their paths must be regular files reached without symbolic links. Keep those
 files stable while exporting. The arrays in `message-metadata.json` have the
 same format as the client, reaction and submessage tables in Zulip's
 `realm.json`. The client list only includes clients used by the exported
-messages. Other organization metadata, object storage uploads and database
-insertion are tracked in the
+messages. For an S3 upload bucket, use `export-public-content-s3` with the
+[S3 connection settings](#upgrade-a-database-from-zerver-migration-0762):
+
+```sh
+PGDATABASE=zulip zulip-db export-public-content-s3 example-org uploads-bucket /path/to/new-content-directory
+```
+
+The S3 export checks object ownership and size against the attachment table
+and preserves the object's content type, modification time, ETag and metadata.
+Other organization metadata and database insertion are tracked in the
 [migration plan](MIGRATION_PLAN.md#phase-6-operational-tools).
 
 To extract the organization, user, and channel counts in Zulip's

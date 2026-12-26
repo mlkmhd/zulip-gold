@@ -20,7 +20,7 @@ const METADATA_TABLES: &[&str] = &["zerver_client", "zerver_reaction", "zerver_s
 pub(super) fn export(
     database: ExportDatabase<'_>,
     subdomain: &str,
-    local_files: Option<&Path>,
+    uploads: Option<attachments::Location<'_>>,
     destination: &Path,
 ) -> Result<()> {
     if destination.symlink_metadata().is_ok() {
@@ -35,15 +35,19 @@ pub(super) fn export(
         EXPORT_SQL,
         &[
             format!("--set=system_bot_realm={system_realm}"),
-            format!("--set=include_content={}", local_files.is_some()),
+            format!("--set=include_content={}", uploads.is_some()),
         ],
-        |reader| write_content(reader, staging.path(), local_files),
+        |reader| write_content(reader, staging.path(), uploads),
     )?;
     archive::publish_directory(&staging, destination)
 }
 
-fn write_content(reader: impl BufRead, directory: &Path, local_files: Option<&Path>) -> Result<()> {
-    let mut uploads = local_files
+fn write_content(
+    reader: impl BufRead,
+    directory: &Path,
+    location: Option<attachments::Location<'_>>,
+) -> Result<()> {
+    let mut uploads = location
         .map(|source| attachments::Export::new(source, directory))
         .transpose()?;
     let mut metadata = if uploads.is_some() {

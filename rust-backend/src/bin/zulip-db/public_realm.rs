@@ -11,8 +11,8 @@ use serde::{
 };
 
 use super::{
-    Result, analytics, archive, export_snapshot::Snapshot, messages, output_parent, realm,
-    realm_accounts, realm_media, realm_settings, table_export::export_table_file,
+    Result, analytics, archive, attachments, export_snapshot::Snapshot, messages, output_parent,
+    realm, realm_accounts, realm_media, realm_settings, table_export::export_table_file,
 };
 
 const HISTORY_SQL: &[u8] = concat!(
@@ -67,7 +67,12 @@ pub(super) fn export(
     let snapshot = Snapshot::new(database)?;
     let database = snapshot.database();
     let status = realm::local_status_in(database)?;
-    messages::export(database, subdomain, Some(uploads), &directory)?;
+    messages::export(
+        database,
+        subdomain,
+        Some(attachments::Location::Local(uploads)),
+        &directory,
+    )?;
     realm_settings::export(database, subdomain, &settings)?;
     realm_accounts::export(database, subdomain, &accounts)?;
     analytics::export(database, subdomain, &directory.join("analytics.json"))?;

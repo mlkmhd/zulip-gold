@@ -14,8 +14,6 @@ mod analytics;
 mod archive;
 #[path = "zulip-db/attachments.rs"]
 mod attachments;
-#[path = "zulip-db/emoji_s3.rs"]
-mod emoji_s3;
 #[path = "zulip-db/export_snapshot.rs"]
 mod export_snapshot;
 #[path = "zulip-db/first_realm.rs"]
@@ -46,6 +44,8 @@ mod realm_import;
 mod realm_media;
 #[path = "zulip-db/realm_settings.rs"]
 mod realm_settings;
+#[path = "zulip-db/s3.rs"]
+mod s3;
 #[path = "zulip-db/site.rs"]
 mod site;
 #[path = "zulip-db/table_export.rs"]
@@ -69,6 +69,7 @@ const USAGE: &str = "Usage:
   PGDATABASE=NAME zulip-db export-public-realm REALM_SUBDOMAIN LOCAL_FILES_DIR LOCAL_AVATARS_DIR AVATAR_SALT_FILE NEW_ARCHIVE
   PGDATABASE=NAME zulip-db export-public-messages REALM_SUBDOMAIN NEW_DIRECTORY
   PGDATABASE=NAME zulip-db export-public-content REALM_SUBDOMAIN LOCAL_FILES_DIR NEW_DIRECTORY
+  PGDATABASE=NAME zulip-db export-public-content-s3 REALM_SUBDOMAIN UPLOADS_BUCKET NEW_DIRECTORY
   PGDATABASE=NAME zulip-db export-public-accounts REALM_SUBDOMAIN NEW_FILE
   PGDATABASE=NAME zulip-db export-realm-analytics REALM_SUBDOMAIN NEW_FILE
   PGDATABASE=NAME zulip-db export-realm-settings REALM_SUBDOMAIN NEW_FILE
@@ -344,7 +345,21 @@ fn main() -> Result<()> {
                 subdomain
                     .to_str()
                     .ok_or("Expected a UTF-8 realm subdomain")?,
-                Some(Path::new(files)),
+                Some(attachments::Location::Local(Path::new(files))),
+                Path::new(directory),
+            )
+        }
+        [action, subdomain, bucket, directory] if action == "export-public-content-s3" => {
+            messages::export(
+                database_name()?.as_str().into(),
+                subdomain
+                    .to_str()
+                    .ok_or("Expected a UTF-8 realm subdomain")?,
+                Some(attachments::Location::S3(
+                    bucket
+                        .to_str()
+                        .ok_or("Expected a UTF-8 uploads bucket name")?,
+                )),
                 Path::new(directory),
             )
         }
