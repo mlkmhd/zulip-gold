@@ -1052,16 +1052,22 @@ SQL
     createdb --template=upgrade_0800 upgrade_0798
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0798 \
         -f "$(dirname "$0")/seed_native_upgrade_0798.sql"
-    createdb --template=upgrade_0798 conflict_0798
-    psql -X -v ON_ERROR_STOP=1 -d conflict_0798 \
+    createdb --template=upgrade_0798 upgrade_0797
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0797 \
+        -f "$(dirname "$0")/seed_native_upgrade_0797.sql"
+    createdb --template=upgrade_0797 conflict_0797
+    psql -X -v ON_ERROR_STOP=1 -d conflict_0797 \
         -c 'ALTER TABLE zulip.zerver_userprofile ADD COLUMN web_left_sidebar_show_avatars boolean'
-    if PGDATABASE=conflict_0798 "$zulip_db" upgrade; then
-        echo "Expected the 0798 upgrade to roll back after a late conflict" >&2
+    if PGDATABASE=conflict_0797 "$zulip_db" upgrade; then
+        echo "Expected the 0797 upgrade to roll back after a late conflict" >&2
         exit 1
     fi
-    psql -XAt -v ON_ERROR_STOP=1 -d conflict_0798 <<'SQL' | grep -Fx t
+    psql -XAt -v ON_ERROR_STOP=1 -d conflict_0797 <<'SQL' | grep -Fx t
 SELECT NOT EXISTS (SELECT FROM zulip.django_migrations WHERE app = 'zerver'
-    AND substring(name FROM '^[0-9]{4}') BETWEEN '0799' AND '0803')
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0798' AND '0803')
+  AND (SELECT count(*) FROM zulip.zerver_recipient WHERE type = 1) = 3
+  AND EXISTS (SELECT FROM zulip.zerver_message WHERE subject = 'Upgrade 0797 fixture'
+       AND content = 'remove orphan live')
   AND (SELECT count(*) FROM zulip.zerver_pushdevicetoken WHERE ios_app_id = 'native.upgrade.0798') = 8
   AND (SELECT count(*) FROM zulip.zerver_realmauditlog WHERE extra_data ? 'upgrade_0798'
        AND extra_data ? 'realm_emoji') = 3
@@ -1162,6 +1168,39 @@ FROM zulip.zerver_realmauditlog WHERE extra_data ? 'upgrade_0798';
 SQL
     PGDATABASE=upgrade_0798 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0798-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0798-status.json"
+
+    PGDATABASE=upgrade_0797 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0797 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0797 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+SELECT NOT EXISTS (SELECT FROM zulip.zerver_recipient WHERE type = 1)
+  AND NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'zulip'
+                  AND table_name = 'zerver_userprofile' AND column_name = 'recipient_id')
+  AND NOT EXISTS (SELECT FROM pg_extension WHERE extname = 'pgcrypto');
+WITH preserved AS (
+    SELECT recipient_id FROM zulip.zerver_message WHERE subject = 'Upgrade 0797 fixture'
+        AND content IN ('preserve incoming', 'preserve outgoing')
+    UNION ALL SELECT recipient_id FROM zulip.zerver_archivedmessage WHERE subject = 'Upgrade 0797 fixture'
+    UNION ALL SELECT recipient_id FROM zulip.zerver_scheduledmessage WHERE subject = 'Upgrade 0797 fixture'
+    UNION ALL SELECT recipient_id FROM zulip.zerver_draft WHERE topic = 'Upgrade 0797 fixture'
+        AND content = 'preserve draft'
+)
+SELECT count(*) = 5
+    AND bool_and(recipient_id = (SELECT recipient_id FROM zulip.zerver_subscription
+                                 WHERE color = '#079700' AND is_muted))
+FROM preserved;
+SELECT h.group_size = 1 AND s.user_profile_id = message.sender_id AND receipt.flags = 2049
+FROM zulip.zerver_message AS message
+JOIN zulip.zerver_huddle AS h ON h.recipient_id = message.recipient_id
+JOIN zulip.zerver_subscription AS s ON s.recipient_id = h.recipient_id
+JOIN zulip.zerver_usermessage AS receipt ON receipt.message_id = message.id
+WHERE message.subject = 'Upgrade 0797 fixture' AND message.content = 'preserve self';
+SELECT NOT EXISTS (SELECT FROM zulip.zerver_message WHERE subject = 'Upgrade 0797 fixture'
+                   AND content = 'remove orphan live')
+  AND EXISTS (SELECT FROM zulip.zerver_draft WHERE topic = 'Upgrade 0797 fixture'
+              AND content = 'retain orphan draft' AND recipient_id IS NULL);
+SQL
+    PGDATABASE=upgrade_0797 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0797-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0797-status.json"
 
     createdb occupied
     psql -X -v ON_ERROR_STOP=1 -d occupied <<'SQL'
