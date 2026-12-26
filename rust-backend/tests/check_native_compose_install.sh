@@ -112,9 +112,9 @@ schedule_request() {
         "$@" "$ZULIP_NATIVE_BROWSER_ORIGIN/api/v1/$path"
 }
 
-printf '%s' "$(cat "$password")" |
-    schedule_request fetch_api_key --data-urlencode "username=$owner" --data-urlencode 'password@-' |
-    jq -er --arg owner "$owner" '
+printf '%s' "$(cat "$password")" \
+    | schedule_request fetch_api_key --data-urlencode "username=$owner" --data-urlencode 'password@-' \
+    | jq -er --arg owner "$owner" '
         select(.email == $owner and (.api_key | test("^[A-Za-z0-9]{32}$")))
         | "user = \"" + .email + ":" + .api_key + "\""
     ' >"$scratch/schedule-auth"
@@ -129,15 +129,15 @@ job=$(schedule_request scheduled_messages "${schedule_auth[@]}" \
 future=$((future + 60))
 schedule_request "scheduled_messages/$job" "${schedule_auth[@]}" --request PATCH \
     --data-urlencode "scheduled_delivery_timestamp=$future" | jq -e '.result == "success"' >/dev/null
-schedule_request scheduled_messages "${schedule_auth[@]}" |
-    jq -e --argjson job "$job" --argjson future "$future" '
+schedule_request scheduled_messages "${schedule_auth[@]}" \
+    | jq -e --argjson job "$job" --argjson future "$future" '
         any(.scheduled_messages[]; .scheduled_message_id == $job
             and .scheduled_delivery_timestamp == $future and .content == "Scheduled API message")
     ' >/dev/null
-schedule_request "scheduled_messages/$job" "${schedule_auth[@]}" --request DELETE |
-    jq -e '.result == "success"' >/dev/null
-schedule_request scheduled_messages "${schedule_auth[@]}" |
-    jq -e --argjson job "$job" 'all(.scheduled_messages[]; .scheduled_message_id != $job)' >/dev/null
+schedule_request "scheduled_messages/$job" "${schedule_auth[@]}" --request DELETE \
+    | jq -e '.result == "success"' >/dev/null
+schedule_request scheduled_messages "${schedule_auth[@]}" \
+    | jq -e --argjson job "$job" 'all(.scheduled_messages[]; .scheduled_message_id != $job)' >/dev/null
 
 for service in database listener gateway auth-redis auth-broker activity-worker message-cache event-notice-worker search-worker scheduled-worker; do
     docker compose exec -T "$service" sh -ec '
@@ -209,16 +209,16 @@ fi
 
 openssl rand -hex 16 >"$scratch/replacement-password"
 native set-user-password '' "$owner" - <"$scratch/replacement-password"
-printf '%s' "$(cat "$scratch/replacement-password")" |
-    schedule_request fetch_api_key --data-urlencode "username=$owner" --data-urlencode 'password@-' |
-    jq -e --arg owner "$owner" '.result == "success" and .email == $owner' >/dev/null
+printf '%s' "$(cat "$scratch/replacement-password")" \
+    | schedule_request fetch_api_key --data-urlencode "username=$owner" --data-urlencode 'password@-' \
+    | jq -e --arg owner "$owner" '.result == "success" and .email == $owner' >/dev/null
 
 docker compose down -v
 native restore fixture.dump
 native start
 test "$(query -c "$owner_query")" = "$installed_owner"
 test "$(query -c "SELECT count(*) FROM zulip.zerver_message WHERE content = 'On-time native scheduled message'")" = 1
-printf '%s' "$(cat "$password")" |
-    schedule_request fetch_api_key --data-urlencode "username=$owner" --data-urlencode 'password@-' |
-    jq -e --arg owner "$owner" '.result == "success" and .email == $owner' >/dev/null
+printf '%s' "$(cat "$password")" \
+    | schedule_request fetch_api_key --data-urlencode "username=$owner" --data-urlencode 'password@-' \
+    | jq -e --arg owner "$owner" '.result == "success" and .email == $owner' >/dev/null
 echo 'Native installation, upgrade, restart, browser authentication, messaging, scheduled delivery, search, backup, restore, and password reset passed without Python.'

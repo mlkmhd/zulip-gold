@@ -173,7 +173,7 @@ def tokenize(text: str, template_format: str | None = None) -> list[Token]:
 
                 tag = tag_parts[0]
 
-                if tag == "!DOCTYPE":
+                if tag.upper() == "!DOCTYPE":
                     kind = "html_doctype"
                 elif s.endswith("/>"):
                     kind = "html_singleton"
