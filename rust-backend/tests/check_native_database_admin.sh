@@ -618,6 +618,30 @@ FROM jsonb_array_elements(pg_read_file(:'accounts')::jsonb->'zerver_subscription
 JOIN jsonb_array_elements(pg_read_file(:'consented')::jsonb->'zerver_huddle') AS huddle
     ON subscription->>'recipient' = huddle->>'recipient';
 SQL
+
+    mkdir -p "$scratch/scoped-uploads/21/scoped-fixture"
+    for scope in public consented full; do
+        case "$scope" in
+            public) file=public.txt ;;
+            consented) file=consented.txt ;;
+            full) file=hidden.txt ;;
+        esac
+        printf '%s' "$file" >"$scratch/scoped-uploads/21/scoped-fixture/$file"
+        PGDATABASE=private_export_fixture ZULIP_SYSTEM_BOT_REALM=system-test \
+            "$zulip_db" "export-$scope-content" '' "$scratch/scoped-uploads" "$scratch/scope-$scope-content"
+        cmp "$scratch/scoped-uploads/21/scoped-fixture/$file" "$scratch/scope-$scope-content/uploads/21/scoped-fixture/$file"
+    done
+    psql -XAt -v ON_ERROR_STOP=1 -d private_export_fixture \
+        -v public="$scratch/scope-public-content/attachment.json" \
+        -v consented="$scratch/scope-consented-content/attachment.json" \
+        -v full="$scratch/scope-full-content/attachment.json" <<'SQL' | diff -u <(printf '%s\n' t t t) -
+SELECT ARRAY(SELECT a->>'file_name' FROM jsonb_array_elements(pg_read_file(:'public')::jsonb->'zerver_attachment') AS a)
+    = ARRAY['public.txt'];
+SELECT ARRAY(SELECT a->>'file_name' FROM jsonb_array_elements(pg_read_file(:'consented')::jsonb->'zerver_attachment') AS a
+    ORDER BY a->>'file_name') = ARRAY['consented.txt', 'public.txt'];
+SELECT ARRAY(SELECT a->>'file_name' FROM jsonb_array_elements(pg_read_file(:'full')::jsonb->'zerver_attachment') AS a
+    ORDER BY a->>'file_name') = ARRAY['consented.txt', 'hidden.txt', 'public.txt'];
+SQL
     dropdb private_export_fixture
 
     psql -X -v ON_ERROR_STOP=1 -d second_server <<'SQL'

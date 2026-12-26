@@ -3773,6 +3773,9 @@ messages. For an S3 upload bucket, use `export-public-content-s3` with the
 PGDATABASE=zulip zulip-db export-public-content-s3 example-org uploads-bucket /path/to/new-content-directory
 ```
 
+`export-consented-content` and `export-full-content` use the same local
+storage arguments and include media and metadata for their message scope.
+
 The S3 export checks object ownership and size against the attachment table
 and preserves the object's content type, modification time, ETag and metadata.
 Other organization metadata and database insertion are tracked in the

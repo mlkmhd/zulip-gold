@@ -74,6 +74,8 @@ const USAGE: &str = "Usage:
   PGDATABASE=NAME zulip-db export-consented-messages REALM_SUBDOMAIN NEW_DIRECTORY
   PGDATABASE=NAME zulip-db export-full-messages REALM_SUBDOMAIN NEW_DIRECTORY
   PGDATABASE=NAME zulip-db export-public-content REALM_SUBDOMAIN LOCAL_FILES_DIR NEW_DIRECTORY
+  PGDATABASE=NAME zulip-db export-consented-content REALM_SUBDOMAIN LOCAL_FILES_DIR NEW_DIRECTORY
+  PGDATABASE=NAME zulip-db export-full-content REALM_SUBDOMAIN LOCAL_FILES_DIR NEW_DIRECTORY
   PGDATABASE=NAME zulip-db export-public-content-s3 REALM_SUBDOMAIN UPLOADS_BUCKET NEW_DIRECTORY
   PGDATABASE=NAME zulip-db export-public-accounts REALM_SUBDOMAIN NEW_FILE
   PGDATABASE=NAME zulip-db export-consented-accounts REALM_SUBDOMAIN NEW_FILE
@@ -390,12 +392,23 @@ fn main() -> Result<()> {
                 Path::new(directory),
             )
         }
-        [action, subdomain, files, directory] if action == "export-public-content" => {
-            messages::export(
+        [action, subdomain, files, directory]
+            if matches!(
+                action.to_str(),
+                Some("export-public-content" | "export-consented-content" | "export-full-content")
+            ) =>
+        {
+            let scope = match action.to_str() {
+                Some("export-consented-content") => export_snapshot::Scope::Consent,
+                Some("export-full-content") => export_snapshot::Scope::Full,
+                _ => export_snapshot::Scope::Public,
+            };
+            messages::export_scoped(
                 database_name()?.as_str().into(),
                 subdomain
                     .to_str()
                     .ok_or("Expected a UTF-8 realm subdomain")?,
+                scope,
                 Some(attachments::Location::Local(Path::new(files))),
                 Path::new(directory),
             )

@@ -105,6 +105,28 @@ BEGIN
         INSERT INTO zerver_usermessage (user_profile_id, message_id, flags)
         VALUES (first_participant, sample_id, 1), (second_participant, sample_id, 1);
     END LOOP;
+
+    WITH sample AS (
+        SELECT message.id, message.realm_id, message.sender_id, fixture.filename
+        FROM zerver_message AS message
+        JOIN (VALUES ('Native visible message', 'public.txt'),
+            ('Native private message', 'consented.txt'),
+            ('Protected message without receipt', 'hidden.txt'),
+            ('Foreign direct conversation', 'foreign.txt')) AS fixture(content, filename)
+            ON fixture.content = message.content
+        WHERE message.realm_id = root_realm
+    ), attachments AS (
+        INSERT INTO zerver_attachment (file_name, path_id, create_time, size, content_type, owner_id, realm_id)
+        SELECT filename, realm_id || '/scoped-fixture/' || filename, now(), octet_length(filename),
+            'text/plain', sender_id, realm_id
+        FROM sample
+        RETURNING id, file_name
+    ), linked AS (
+        INSERT INTO zerver_attachment_messages (attachment_id, message_id)
+        SELECT attachments.id, sample.id FROM attachments JOIN sample ON sample.filename = attachments.file_name
+        RETURNING message_id
+    )
+    UPDATE zerver_message SET has_attachment = true WHERE id IN (SELECT message_id FROM linked);
 END
 $seed$;
 COMMIT;

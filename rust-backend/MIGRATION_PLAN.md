@@ -264,7 +264,7 @@ route families.
   message batches and migration compatibility. Public channel message
   batches and their eligible user flags can be extracted from PostgreSQL.
   Operators can also extract published message batches with member consent
-  or full organization scope.
+  or full organization scope. These scopes can include their local attachments.
   The local storage exporter includes attachments and uploaded files,
   reactions, submessages and client records associated with those messages.
   The organization, channel and user count tables can be separately
