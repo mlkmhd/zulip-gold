@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 
 use super::{
     Result, check_status, import_directory::ImportDirectory, import_media::Media,
-    import_uploads::Uploads, realm, run_sql_file,
+    import_uploads::Uploads, realm, run_sql_file, write_copy_line,
 };
 
 const IMPORT_SQL: &[u8] = include_bytes!("../../../sql/import_public_realm.sql");
@@ -209,17 +209,5 @@ fn copy_tables(writer: &mut impl Write, path: &Path) -> Result<()> {
             write_copy_line(writer, &table, &serde_json::to_string(&row)?)?;
         }
     }
-    Ok(())
-}
-
-fn write_copy_line(writer: &mut impl Write, name: &str, data: &str) -> Result<()> {
-    fn escape(value: &str) -> String {
-        value
-            .replace('\\', "\\\\")
-            .replace('\t', "\\t")
-            .replace('\n', "\\n")
-            .replace('\r', "\\r")
-    }
-    writeln!(writer, "{}\t{}", escape(name), escape(data))?;
     Ok(())
 }

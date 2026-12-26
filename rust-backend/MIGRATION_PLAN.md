@@ -221,6 +221,8 @@ route families.
   authentication methods and bots with credentials generated at install time.
   `zulip-db create-first-realm` creates the root organization, its owner,
   permissions and default channel subscriptions.
+  [The local password tool](README.md#set-a-local-account-password)
+  sets an active account's password and records the change in the audit log.
 - [The native Compose profile](README.md#run-the-native-listener-with-postgresql-and-nginx)
   initializes or restores PostgreSQL and runs the staged HTTP service behind
   nginx. It exposes the compatibility, readiness, and authenticated alert-word

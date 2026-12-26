@@ -1,18 +1,14 @@
 use std::env;
-use std::fs::File;
-use std::io::{self, Read};
 use std::path::Path;
 
-use _zulip_backend::{
-    account_identity::{standard_domain, standard_email},
-    password_verification::encode_current,
-};
+use _zulip_backend::account_identity::{standard_domain, standard_email};
 use rand::distr::{Alphanumeric, SampleString};
 use serde_json::{Map, Value};
 
 use super::{
     Result,
     initialize::{Template, encode_template},
+    password::hash_from_file,
     run_sql,
 };
 
@@ -46,11 +42,8 @@ pub(super) fn create(
         .split_once('@')
         .expect("validated email contains @");
     let delivery_email = format!("{local}@{}", domain.to_ascii_lowercase());
-    let password = read_password(password_file)?;
+    let hash = hash_from_file(password_file)?;
     let mut rng = rand::rng();
-    let salt = Alphanumeric.sample_string(&mut rng, 22);
-    let hash = encode_current(password.trim(), salt.as_bytes())
-        .ok_or("Could not encode owner password")?;
     let system_realm =
         env::var("ZULIP_SYSTEM_BOT_REALM").unwrap_or_else(|_| "zulipinternal".into());
 
@@ -82,22 +75,6 @@ fn checked_name(name: &str, max_length: usize) -> Result<&str> {
         return Err(format!("Expected a nonempty name of up to {max_length} characters").into());
     }
     Ok(name)
-}
-
-fn read_password(path: &Path) -> Result<String> {
-    let mut password = String::new();
-    let read = if path == Path::new("-") {
-        io::stdin()
-            .lock()
-            .take(4097)
-            .read_to_string(&mut password)?
-    } else {
-        File::open(path)?.take(4097).read_to_string(&mut password)?
-    };
-    if read > 4096 || !(8..=100).contains(&password.trim().chars().count()) {
-        return Err("Expected an owner password of 8 to 100 characters".into());
-    }
-    Ok(password)
 }
 
 fn template_row<'a>(tables: &'a mut Template, name: &str) -> Result<&'a mut Map<String, Value>> {

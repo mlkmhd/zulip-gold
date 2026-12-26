@@ -30,6 +30,8 @@ mod initialize;
 mod local_files;
 #[path = "zulip-db/messages.rs"]
 mod messages;
+#[path = "zulip-db/password.rs"]
+mod password;
 #[path = "zulip-db/public_realm.rs"]
 mod public_realm;
 #[path = "zulip-db/realm.rs"]
@@ -53,6 +55,7 @@ const USAGE: &str = "Usage:
   PGDATABASE=NAME zulip-db initialize
   PGDATABASE=NAME zulip-db initialize-server
   PGDATABASE=NAME zulip-db create-first-realm HOST REALM_NAME OWNER_EMAIL OWNER_NAME PASSWORD_FILE
+  PGDATABASE=NAME zulip-db set-user-password REALM_SUBDOMAIN DELIVERY_EMAIL PASSWORD_FILE
   PGDATABASE=NAME zulip-db backup ARCHIVE
   PGDATABASE=NAME zulip-db restore ARCHIVE_OR_DIRECTORY
   PGDATABASE=NAME zulip-db backup-site ARCHIVE SETTINGS_DIR UPLOADS_DIR
@@ -197,6 +200,18 @@ fn run_sql(database: &str, scripts: &[&[u8]]) -> Result<()> {
     Ok(())
 }
 
+fn write_copy_line(writer: &mut impl Write, name: &str, data: &str) -> Result<()> {
+    fn escape(value: &str) -> String {
+        value
+            .replace('\\', "\\\\")
+            .replace('\t', "\\t")
+            .replace('\n', "\\n")
+            .replace('\r', "\\r")
+    }
+    writeln!(writer, "{}\t{}", escape(name), escape(data))?;
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
@@ -216,6 +231,16 @@ fn main() -> Result<()> {
                     .ok_or("Expected a UTF-8 organization name")?,
                 email.to_str().ok_or("Expected a UTF-8 email address")?,
                 owner_name.to_str().ok_or("Expected a UTF-8 owner name")?,
+                Path::new(password_file),
+            )
+        }
+        [action, subdomain, email, password_file] if action == "set-user-password" => {
+            password::set(
+                &database_name()?,
+                subdomain
+                    .to_str()
+                    .ok_or("Expected a UTF-8 realm subdomain")?,
+                email.to_str().ok_or("Expected a UTF-8 email address")?,
                 Path::new(password_file),
             )
         }

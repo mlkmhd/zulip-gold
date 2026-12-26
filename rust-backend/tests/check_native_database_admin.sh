@@ -725,6 +725,30 @@ SELECT imported.id <> 21
         AND content IN ('Native visible message', 'Native private message'))
 FROM imported;
 SQL
+    "$zulip_db" set-user-password imported 'OWNER@example.test' - <"$scratch/owner-password"
+    psql -XAt -v ON_ERROR_STOP=1 <<'SQL' | grep -Fx t
+SELECT u.password LIKE 'argon2$argon2id$%' AND u.password <> source.password
+    AND (
+        SELECT count(*) = 1 FROM zulip.zerver_realmauditlog AS a
+        WHERE a.realm_id = r.id AND a.modified_user_id = u.id AND a.event_type = 122
+            AND a.acting_user_id IS NULL
+    )
+FROM zulip.zerver_realm AS r
+JOIN zulip.zerver_userprofile AS u ON u.realm_id = r.id
+JOIN zulip.zerver_userprofile AS source ON source.id = 61
+WHERE r.string_id = 'imported' AND u.delivery_email = 'Owner@example.test';
+SQL
+    for email in welcome-bot@zulip.com nonexistent@example.test; do
+        if "$zulip_db" set-user-password system-test "$email" "$scratch/owner-password"; then
+            echo "Expected the password command to reject a bot or missing account" >&2
+            exit 1
+        fi
+    done
+    printf 'short' >"$scratch/short-password"
+    if "$zulip_db" set-user-password imported Owner@example.test "$scratch/short-password"; then
+        echo "Expected the password command to reject a short password" >&2
+        exit 1
+    fi
     if "$zulip_db" import-public-realm imported "$scratch/import-source"; then
         echo "Expected the import to reject an existing organization" >&2
         exit 1

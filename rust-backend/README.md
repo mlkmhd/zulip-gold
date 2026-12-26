@@ -3886,6 +3886,22 @@ outcome is uncertain, the utility reports the path of the retained files.
 Accounts receive new API keys and start with unusable passwords. Use a
 trusted archive from a Zulip installation you control.
 
+### Set a local account password
+
+Use the account's delivery email and the organization subdomain. Pass an
+empty subdomain for the root organization. The command accepts a private
+password file or reads the password on standard input when the last
+argument is `-`.
+
+```sh
+PGDATABASE=zulip zulip-db set-user-password imported owner@example.test /path/to/private-password
+```
+
+The command supports active human accounts, including an owner restored
+from an organization archive. It records a password-change audit event.
+Email password sign-in requires the organization's Email authentication
+method and a configured listener for the destination host.
+
 ## Upgrade a database from zerver migration 0803
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
