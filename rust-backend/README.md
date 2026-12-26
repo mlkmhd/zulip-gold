@@ -3787,6 +3787,26 @@ accounts, and message content. This file is one component of an
 administrative export. A complete organization archive also needs the
 other required tables and files.
 
+### Export public organization accounts
+
+`zulip-db export-public-accounts REALM_SUBDOMAIN NEW_FILE` writes five
+account tables for a public archive. It includes ordinary and mirror-dummy
+profiles, public custom profile values, channel subscriptions, and the IDs
+of available cross-realm system bots. Configure `ZULIP_SYSTEM_BOT_REALM`
+when the system organization uses a custom subdomain.
+
+```sh
+PGDATABASE=zulip zulip-db export-public-accounts example accounts.json
+```
+
+The export resets preferences with organization defaults to those defaults
+and clears channel notification overrides. It assigns subscriptions a
+neutral color. Profiles that hide their email from everyone are exported
+as inactive mirror dummies with a fresh address under `example.invalid`.
+The export preserves the email visibility choice, omits login credentials,
+and updates exported subscription activity to match the scrubbed profiles.
+Use this file as one component of an organization archive.
+
 ## Upgrade a database from zerver migration 0803
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.

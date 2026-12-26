@@ -253,8 +253,10 @@ route families.
   exported as `analytics.json`.
   [The settings export](README.md#export-organization-settings-and-channel-structure)
   supplies organization settings, channel structure and group membership.
-  Account and remaining archive tables, object storage uploads and
-  organization import still need native implementations.
+  [The public account export](README.md#export-public-organization-accounts)
+  supplies scrubbed account profiles and channel subscriptions.
+  Remaining archive tables, object storage uploads and organization import
+  still need native implementations.
 
 The full fresh-install and upgrade gates still require support for older
 schemas, remaining service configuration, and application and worker behavior

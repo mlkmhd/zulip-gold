@@ -2,7 +2,11 @@ use std::path::Path;
 
 use super::{Result, table_export::export_table_file};
 
-const EXPORT_SQL: &[u8] = include_bytes!("../../../sql/export_realm_settings.sql");
+const EXPORT_SQL: &[u8] = concat!(
+    include_str!("../../../sql/export_realm_settings.sql"),
+    include_str!("../../../sql/export_table_projection.sql"),
+)
+.as_bytes();
 const FIELD_MAP: &str = include_str!("../../../sql/export_realm_settings_fields.json");
 const TABLES: &[&str] = &[
     "zerver_channelfolder",

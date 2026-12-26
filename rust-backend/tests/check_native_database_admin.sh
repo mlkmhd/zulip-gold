@@ -618,6 +618,80 @@ SQL
         exit 1
     fi
 
+    createdb --template=second_server account_export_fixture
+    psql -X -v ON_ERROR_STOP=1 -d account_export_fixture <<'SQL'
+UPDATE zulip.zerver_realmuserdefault SET enter_sends = false WHERE realm_id = 21;
+UPDATE zulip.zerver_userprofile SET enter_sends = true WHERE id = 61;
+UPDATE zulip.zerver_subscription SET is_muted = true, pin_to_top = true,
+    color = '#ff00ff', desktop_notifications = true WHERE user_profile_id = 61;
+WITH hidden AS (
+    INSERT INTO zulip.zerver_userprofile
+    SELECT hidden_profile.*
+    FROM zulip.zerver_userprofile AS p
+    CROSS JOIN LATERAL jsonb_populate_record(
+        NULL::zulip.zerver_userprofile, to_jsonb(p) || jsonb_build_object(
+            'id', nextval('zulip.zerver_userprofile_id_seq'), 'uuid', gen_random_uuid(),
+            'email', 'hidden@private.example.test', 'delivery_email', 'hidden@private.example.test',
+            'api_key', repeat('h', 32), 'full_name', 'Hidden address fixture',
+            'role', 400, 'email_address_visibility', 4
+        )
+    ) AS hidden_profile WHERE p.id = 61
+    RETURNING id
+), profile_value AS (
+    INSERT INTO zulip.zerver_customprofilefieldvalue (user_profile_id, field_id, value, rendered_value)
+    SELECT hidden.id, field.id, 'Public profile value', NULL
+    FROM hidden CROSS JOIN zulip.zerver_customprofilefield AS field
+    WHERE field.realm_id = 21 AND field.name = 'Region'
+)
+INSERT INTO zulip.zerver_subscription
+    (user_profile_id, recipient_id, active, is_user_active, is_muted, color, pin_to_top, email_notifications)
+SELECT hidden.id, channel.recipient_id, true, true, true, '#ff00ff', true, true
+FROM hidden CROSS JOIN zulip.zerver_stream AS channel
+WHERE channel.realm_id = 21 AND channel.name = 'general';
+SQL
+    for output in public-accounts public-accounts-again; do
+        PGDATABASE=account_export_fixture ZULIP_SYSTEM_BOT_REALM=system-test \
+            "$zulip_db" export-public-accounts '' "$scratch/$output.json"
+    done
+    test "$(stat -c %a "$scratch/public-accounts.json")" = 600
+    psql -XAt -v ON_ERROR_STOP=1 -d account_export_fixture \
+        -v accounts="$scratch/public-accounts.json" -v repeated="$scratch/public-accounts-again.json" <<'SQL' | grep -Fx t
+WITH exported AS (
+    SELECT pg_read_file(:'accounts')::jsonb AS data, pg_read_file(:'repeated')::jsonb AS repeated
+), profiles AS (
+    SELECT data->'zerver_userprofile'->0 AS owner, data->'zerver_userprofile_mirrordummy'->0 AS hidden,
+        data, repeated FROM exported
+)
+SELECT jsonb_array_length(data->'zerver_userprofile') = 1
+    AND jsonb_array_length(data->'zerver_userprofile_mirrordummy') = 1
+    AND NOT (owner ?| ARRAY['uuid', 'api_key', 'password'] OR hidden ?| ARRAY['uuid', 'api_key', 'password'])
+    AND owner->'groups' = '[]'::jsonb AND owner->'user_permissions' = '[]'::jsonb
+    AND owner->>'delivery_email' = 'Owner@example.test'
+    AND owner->'enter_sends' = 'false'::jsonb
+    AND hidden->'is_mirror_dummy' = 'true'::jsonb AND hidden->'is_active' = 'false'::jsonb
+    AND hidden->'email_address_visibility' = '4'::jsonb
+    AND hidden->>'delivery_email' ~ '^exported-user-[0-9a-f]{32}@example[.]invalid$'
+    AND hidden->'delivery_email' = hidden->'email'
+    AND hidden->'delivery_email' <> repeated->'zerver_userprofile_mirrordummy'->0->'delivery_email'
+    AND position('hidden@private.example.test' IN data::text) = 0
+    AND jsonb_array_length(data->'zerver_userprofile_crossrealm') = 3
+    AND data->'zerver_customprofilefieldvalue'->0->>'value' = 'Public profile value'
+    AND data->'zerver_customprofilefieldvalue'->0->'user_profile' = hidden->'id'
+    AND jsonb_array_length(data->'zerver_subscription') = 4
+    AND NOT EXISTS (
+        SELECT FROM jsonb_array_elements(data->'zerver_subscription') AS s
+        WHERE (s->>'is_muted')::boolean OR (s->>'pin_to_top')::boolean OR s->>'color' <> '#c2c2c2'
+            OR s->>'desktop_notifications' IS NOT NULL OR s->>'email_notifications' IS NOT NULL
+            OR (s->>'is_user_active')::boolean IS DISTINCT FROM (s->'user_profile' = owner->'id')
+    )
+FROM profiles;
+SQL
+    if PGDATABASE=account_export_fixture "$zulip_db" export-public-accounts missing "$scratch/missing-accounts.json"; then
+        echo "Expected account export to reject an unknown organization" >&2
+        exit 1
+    fi
+    test ! -e "$scratch/missing-accounts.json"
+
     createdb --template=second_server upgrade_0803
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0803 \
         -f "$(dirname "$0")/seed_native_upgrade_0803.sql"

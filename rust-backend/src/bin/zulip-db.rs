@@ -22,6 +22,8 @@ mod initialize;
 mod messages;
 #[path = "zulip-db/realm.rs"]
 mod realm;
+#[path = "zulip-db/realm_accounts.rs"]
+mod realm_accounts;
 #[path = "zulip-db/realm_settings.rs"]
 mod realm_settings;
 #[path = "zulip-db/site.rs"]
@@ -43,6 +45,7 @@ const USAGE: &str = "Usage:
   zulip-db unpack-realm ARCHIVE NEW_DIRECTORY
   PGDATABASE=NAME zulip-db export-public-messages REALM_SUBDOMAIN NEW_DIRECTORY
   PGDATABASE=NAME zulip-db export-public-content REALM_SUBDOMAIN LOCAL_FILES_DIR NEW_DIRECTORY
+  PGDATABASE=NAME zulip-db export-public-accounts REALM_SUBDOMAIN NEW_FILE
   PGDATABASE=NAME zulip-db export-realm-analytics REALM_SUBDOMAIN NEW_FILE
   PGDATABASE=NAME zulip-db export-realm-settings REALM_SUBDOMAIN NEW_FILE
   PGDATABASE=NAME zulip-db export-realm-migration-status
@@ -208,6 +211,15 @@ fn main() -> Result<()> {
                     .ok_or("Expected a UTF-8 realm subdomain")?,
                 Some(Path::new(files)),
                 Path::new(directory),
+            )
+        }
+        [action, subdomain, output] if action == "export-public-accounts" => {
+            realm_accounts::export(
+                &database_name()?,
+                subdomain
+                    .to_str()
+                    .ok_or("Expected a UTF-8 realm subdomain")?,
+                Path::new(output),
             )
         }
         [action, subdomain, output] if action == "export-realm-analytics" => analytics::export(
