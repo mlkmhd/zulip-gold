@@ -240,8 +240,9 @@ route families.
   Browser event setup, initial snapshots, and additional event types
   still require native implementations.
 - [PostgreSQL search maintenance](README.md#process-pending-postgresql-search-updates)
-  processes pending message index updates in bounded transactions.
-  Continuous processing is still needed for a running installation.
+  processes pending message index updates in bounded transactions. The native
+  search worker drains the backlog at startup and wakes on PostgreSQL notices
+  while the installation is running.
 - [Organization archive preparation](README.md#package-and-check-an-organization-export)
   packages and unpacks existing Zulip exports and checks files,
   message batches and migration compatibility. Public channel message

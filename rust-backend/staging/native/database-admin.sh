@@ -4,6 +4,26 @@ set -eu
 export PGPASSWORD
 PGPASSWORD=$(cat /run/secrets/database_password)
 case "${1:-}" in
+    configure-search-worker)
+        export SEARCH_DATABASE_PASSWORD
+        SEARCH_DATABASE_PASSWORD=$(cat /run/secrets/search_database_password)
+        if [ -z "$SEARCH_DATABASE_PASSWORD" ]; then
+            echo "The search worker database password is empty" >&2
+            exit 1
+        fi
+        exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
+\getenv search_password SEARCH_DATABASE_PASSWORD
+SELECT 'CREATE ROLE zulip_search LOGIN'
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'zulip_search') \gexec
+ALTER ROLE zulip_search PASSWORD :'search_password';
+GRANT USAGE ON SCHEMA zulip TO zulip_search;
+-- The worker locks queue rows and messages before indexing.
+GRANT SELECT (id, message_id), UPDATE (message_id), DELETE
+    ON zulip.fts_update_log TO zulip_search;
+GRANT SELECT (id, subject, rendered_content), UPDATE (search_tsvector)
+    ON zulip.zerver_message TO zulip_search;
+SQL
+        ;;
     root-realm-id)
         exec psql -X -w -A -t --set=ON_ERROR_STOP=1 \
             --command="SELECT id FROM zulip.zerver_realm WHERE string_id = ''"

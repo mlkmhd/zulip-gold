@@ -83,6 +83,8 @@ jobs:
           export ZULIP_NATIVE_FILES="$RUNNER_TEMP/zulip-native"
           docker compose -f rust-backend/staging/native/compose.yaml config --quiet
           docker compose -f rust-backend/staging/native/compose.yaml \
+            -f rust-backend/staging/native/compose.search-worker.yaml config --quiet
+          docker compose -f rust-backend/staging/native/compose.yaml \
             -f rust-backend/staging/native/compose.password-auth.yaml config --quiet
           docker compose -f rust-backend/staging/native/compose.yaml \
             -f rust-backend/staging/native/compose.password-auth.yaml \
@@ -104,10 +106,13 @@ jobs:
           bash -n rust-backend/tests/check_native_messaging_read.sh
           bash -n rust-backend/tests/check_native_messaging_events.sh
           sh -n rust-backend/staging/native/start-event-notice-worker.sh
+          sh -n rust-backend/staging/native/start-search-worker.sh
+          bash -n rust-backend/tests/check_native_search_worker.sh
       - name: Build the Rust database utility
         run: |
           cargo build --manifest-path rust-backend/Cargo.toml --locked --no-default-features --features database-admin --bin zulip-db
           install -m 755 rust-backend/target/debug/zulip-db "$RUNNER_TEMP/zulip-db"
+          cargo build --manifest-path rust-backend/Cargo.toml --locked --no-default-features --features search-worker --bin zulip-search-worker
       - name: Test database, site and organization data tools
         run: |
           sudo apt-get update

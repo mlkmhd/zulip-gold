@@ -4058,6 +4058,30 @@ in the same transaction. An entry for a deleted message is consumed without
 indexing a message. The command can be run again until the queue is empty.
 It uses the embedded schema's PostgreSQL text-search configuration.
 
+For continuous indexing, build `zulip-search-worker` with
+`cargo build --locked --no-default-features --features search-worker --bin zulip-search-worker`
+from `rust-backend` and install the executable as
+`$ZULIP_NATIVE_FILES/bin/zulip-search-worker`. Append
+`compose.search-worker.yaml` to the active Compose profile. From
+`rust-backend/staging/native`, create a distinct database credential and
+start the worker:
+
+```sh
+test -s "$ZULIP_NATIVE_FILES/secrets/search_database_password" ||
+  (umask 077; openssl rand -hex 32 > "$ZULIP_NATIVE_FILES/secrets/search_database_password")
+export COMPOSE_FILE="${COMPOSE_FILE:-compose.yaml}:compose.search-worker.yaml"
+docker compose run --rm database-admin configure-search-worker
+docker compose up -d --wait search-worker
+```
+
+The worker connects over the PostgreSQL socket with a dedicated role, drains
+existing queue entries at startup, and wakes on new writes. It rechecks
+periodically for work skipped while another transaction held a lock.
+On a disposable native messaging installation, run
+`rust-backend/tests/check_native_search_worker.sh` with the HTTPS origin,
+trusted certificate or CA bundle, owner email, and password file. It sends
+two messages and restarts the worker to exercise startup recovery.
+
 ### Regenerate the embedded PostgreSQL baseline
 
 Use the release's source checkout and an isolated reference database

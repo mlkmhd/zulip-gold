@@ -25,7 +25,11 @@ pub mod missed_email_worker;
 #[cfg(feature = "activity-worker")]
 pub mod queue_worker;
 
-#[cfg(any(feature = "activity-worker", feature = "http"))]
+#[cfg(any(
+    feature = "activity-worker",
+    feature = "http",
+    feature = "search-worker"
+))]
 pub mod worker_signal;
 
 #[cfg(feature = "activity-worker")]
@@ -46,8 +50,15 @@ pub mod mobile_notification_worker;
 #[cfg(any(feature = "http", feature = "activity-worker"))]
 mod user_profile_cache;
 
-#[cfg(any(feature = "http", feature = "activity-worker"))]
+#[cfg(any(
+    feature = "http",
+    feature = "activity-worker",
+    feature = "search-worker"
+))]
 mod postgres_connection;
+
+#[cfg(feature = "search-worker")]
+pub mod search_worker;
 
 #[cfg(any(feature = "http", feature = "python"))]
 mod api_jwt_token;

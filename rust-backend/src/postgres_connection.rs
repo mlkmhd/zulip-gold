@@ -1,6 +1,11 @@
-use std::{error::Error, io, net::IpAddr, time::Duration};
+use std::{error::Error, net::IpAddr, time::Duration};
 
-use tokio_postgres::{Client, Config, NoTls, config::Host};
+use tokio_postgres::{Config, config::Host};
+#[cfg(any(feature = "http", feature = "activity-worker"))]
+use {
+    std::io,
+    tokio_postgres::{Client, NoTls},
+};
 
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -23,6 +28,7 @@ pub(crate) fn local_config(dsn: &str, process: &str) -> Result<Config, Box<dyn E
     Ok(config)
 }
 
+#[cfg(any(feature = "http", feature = "activity-worker"))]
 pub(crate) async fn open(config: &Config, read_only: bool) -> io::Result<Client> {
     tokio::time::timeout(CONNECT_TIMEOUT, async {
         let (client, connection) = config.connect(NoTls).await?;

@@ -14,6 +14,7 @@ crate-type = ["cdylib", "rlib"]
 native-markdown = ["dep:libc", "dep:regex"]
 standalone-bundle = ["dep:flate2", "dep:serde", "dep:serde_json", "dep:sha2", "dep:tar", "dep:tempfile"]
 database-admin = ["dep:argon2", "dep:flate2", "dep:rand", "dep:rustix", "dep:serde", "dep:serde_json", "dep:sha2", "dep:tar", "dep:tempfile"]
+search-worker = ["dep:tokio", "dep:tokio-postgres", "tokio/signal"]
 python = ["dep:aho-corasick", "dep:base64", "dep:ctutils", "dep:flate2", "dep:hmac", "dep:jiter", "dep:pyo3", "dep:rand", "dep:serde", "dep:serde_json", "dep:sha2", "native-markdown"]
 summary-provider = ["python", "dep:curl"]
 outgoing-webhook = ["python", "dep:curl"]
@@ -56,6 +57,11 @@ required-features = ["database-admin"]
 name = "zulip-activity-worker"
 path = "src/bin/zulip-activity-worker.rs"
 required-features = ["activity-worker"]
+
+[[bin]]
+name = "zulip-search-worker"
+path = "src/bin/zulip-search-worker.rs"
+required-features = ["search-worker"]
 
 [[bin]]
 name = "zulip-scheduled-worker"

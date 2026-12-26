@@ -1,0 +1,40 @@
+services:
+  database-admin:
+    secrets:
+      - search_database_password
+
+  search-worker:
+    image: postgres:17-trixie@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
+    init: true
+    network_mode: none
+    restart: on-failure
+    entrypoint: ["/opt/zulip/start-search-worker.sh"]
+    environment:
+      PGHOST: /var/run/postgresql
+      PGUSER: zulip_search
+      PGDATABASE: zulip
+    secrets:
+      - search_database_password
+    volumes:
+      - database-socket:/var/run/postgresql:ro
+      - ./runtime-connections.sh:/opt/zulip/runtime-connections.sh:ro
+      - ./start-search-worker.sh:/opt/zulip/start-search-worker.sh:ro
+      - ${ZULIP_NATIVE_FILES}/bin/zulip-search-worker:/opt/zulip/zulip-search-worker:ro
+    depends_on:
+      database:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          PGPASSWORD=$$(cat /run/secrets/search_database_password)
+          psql -XAtw --set=ON_ERROR_STOP=1
+          -c "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE usename = current_user AND application_name = 'zulip-search-worker')"
+          | grep -Fxq t
+      interval: 3s
+      timeout: 2s
+      retries: 10
+
+secrets:
+  search_database_password:
+    file: ${ZULIP_NATIVE_FILES}/secrets/search_database_password
