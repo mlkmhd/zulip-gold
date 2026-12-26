@@ -10,10 +10,12 @@ Usage:
   zulip-native start
   zulip-native upgrade
   zulip-native backup FILE_NAME
+  zulip-native set-user-password SUBDOMAIN EMAIL PASSWORD_FILE
 
 Set ZULIP_NATIVE_FILES to a new directory for prepare. For the other commands,
 also set ZULIP_NATIVE_HOST and ZULIP_NATIVE_BROWSER_ORIGIN.
 Use - as PASSWORD_FILE to read the password from standard input.
+Use an empty SUBDOMAIN for the root organization.
 Set ZULIP_NATIVE_LOCAL_AVATARS_DIR for a legacy upgrade that needs local emoji files.
 Set ZULIP_NATIVE_S3_AVATAR_BUCKET for a legacy upgrade that needs S3 emoji files.
 USAGE
@@ -89,10 +91,14 @@ case "${1:-}" in
             usage >&2
             exit 2
         fi
-        if [ "$5" != - ] && [ ! -r "$5" ]; then
-            echo "Cannot read the owner password file" >&2
-            exit 1
+        password_file=$5
+        ;;
+    set-user-password)
+        if [ "$#" -ne 4 ]; then
+            usage >&2
+            exit 2
         fi
+        password_file=$4
         ;;
     start | upgrade)
         if [ "$#" -ne 1 ]; then
@@ -111,6 +117,11 @@ case "${1:-}" in
         exit 2
         ;;
 esac
+
+if [ "${password_file:--}" != - ] && [ ! -r "$password_file" ]; then
+    echo "Cannot read the password file" >&2
+    exit 1
+fi
 
 : "${ZULIP_NATIVE_FILES:?Set ZULIP_NATIVE_FILES}"
 : "${ZULIP_NATIVE_HOST:?Set ZULIP_NATIVE_HOST}"
@@ -172,9 +183,20 @@ admin_with_input() {
 admin() {
     admin_with_input "$@" </dev/null
 }
+admin_with_password() {
+    if [ "$password_file" = - ]; then
+        admin_with_input "$@" -
+    else
+        admin_with_input "$@" - <"$password_file"
+    fi
+}
 
 if [ "$1" = backup ]; then
     admin backup "/backups/$2"
+    exit 0
+fi
+if [ "$1" = set-user-password ]; then
+    admin_with_password set-user-password "$2" "$3"
     exit 0
 fi
 
@@ -192,11 +214,7 @@ case "$1" in
         admin export-realm-migration-status >/dev/null
         case "$(admin first-realm-state "$3")" in
             missing)
-                if [ "$5" = - ]; then
-                    admin_with_input create-first-realm "$ZULIP_NATIVE_HOST" "$2" "$3" "$4" -
-                else
-                    admin_with_input create-first-realm "$ZULIP_NATIVE_HOST" "$2" "$3" "$4" - <"$5"
-                fi
+                admin_with_password create-first-realm "$ZULIP_NATIVE_HOST" "$2" "$3" "$4"
                 ;;
             installed)
                 ;;

@@ -202,4 +202,10 @@ test "$(query -c "SELECT count(*) FROM zulip.zerver_message WHERE content = 'On-
 test "$(query -c "SELECT max(substring(name FROM '^[0-9]{4}')) FROM zulip.django_migrations WHERE app = 'zerver'")" = 0822
 native backup fixture.dump
 test -s "$ZULIP_NATIVE_FILES/backups/fixture.dump"
-echo 'Native installation, upgrade, restart, browser authentication, messaging, scheduled delivery, search, and backup passed without Python.'
+
+openssl rand -hex 16 >"$scratch/replacement-password"
+native set-user-password '' "$owner" - <"$scratch/replacement-password"
+printf '%s' "$(cat "$scratch/replacement-password")" |
+    schedule_request fetch_api_key --data-urlencode "username=$owner" --data-urlencode 'password@-' |
+    jq -e --arg owner "$owner" '.result == "success" and .email == $owner' >/dev/null
+echo 'Native installation, upgrade, restart, browser authentication, messaging, scheduled delivery, search, backup, and password reset passed without Python.'
