@@ -31,7 +31,8 @@
                 <h1 class="conversation-name" id="conversation-name" tabindex="-1">Messages</h1>
                 <p class="notice" id="notice" role="status"></p>
             </div>
-            <div class="history" id="history" tabindex="0" aria-label="Message history">
+            <div class="history" id="history" tabindex="0" role="region" aria-labelledby="history-label">
+                <span class="visually-hidden" id="history-label">Message history</span>
                 <button type="button" class="earlier" id="earlier" hidden>Load earlier messages</button>
                 <ol class="messages" id="messages"></ol>
             </div>
@@ -51,9 +52,11 @@
                 <h2 class="recipient-title" id="recipient-title">New direct message</h2>
                 <label class="compose-label" for="recipient-search">Recipient name</label>
                 <input class="recipient-search" id="recipient-search" type="search" maxlength="64" autocomplete="off" autofocus>
-                <ul class="recipient-selection" id="recipient-selection" aria-label="Selected recipients" hidden></ul>
+                <span class="visually-hidden" id="recipient-selection-label">Selected recipients</span>
+                <ul class="recipient-selection" id="recipient-selection" aria-labelledby="recipient-selection-label" hidden></ul>
                 <p class="notice" id="recipient-status" role="status"></p>
-                <ul class="recipient-results" id="recipient-results" aria-label="Matching recipients"></ul>
+                <span class="visually-hidden" id="recipient-results-label">Matching recipients</span>
+                <ul class="recipient-results" id="recipient-results" aria-labelledby="recipient-results-label"></ul>
                 <div class="recipient-actions">
                     <button class="dialog-cancel" id="recipient-cancel" type="button">Cancel</button>
                     <button class="send" id="recipient-open" type="submit" disabled>Open conversation</button>

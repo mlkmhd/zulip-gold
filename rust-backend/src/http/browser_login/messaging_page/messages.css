@@ -3,11 +3,12 @@
     font:
         1rem/1.5 system-ui,
         sans-serif;
-    color: #242947;
-    background: #f5f6fb;
-    --sidebar: #20233e;
-    --border: #dadeec;
-    --accent: #5544be;
+    color: hsl(231.429deg 32.71% 20.98%);
+    background: hsl(230deg 42.857% 97.255%);
+
+    --sidebar: hsl(234deg 31.915% 18.431%);
+    --border: hsl(226.667deg 32.143% 89.02%);
+    --accent: hsl(248.361deg 48.413% 50.588%);
 }
 
 .workspace {
@@ -17,6 +18,15 @@
     margin: 0;
 }
 
+.visually-hidden {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
 .topbar {
     display: flex;
     grid-column: 1 / -1;
@@ -24,11 +34,11 @@
     gap: 1rem;
     padding: 0.8rem 1.5rem;
     border-bottom: 1px solid var(--border);
-    background: white;
+    background: hsl(0deg 0% 100%);
 }
 
 .brand {
-    color: #302761;
+    color: hsl(249.31deg 42.647% 26.667%);
     font-size: 1.125rem;
     font-weight: 750;
     text-decoration: none;
@@ -37,7 +47,7 @@
 .connection {
     flex: 1;
     margin: 0;
-    color: #535b74;
+    color: hsl(225.455deg 16.583% 39.02%);
     font-size: 0.875rem;
     text-align: end;
 }
@@ -45,7 +55,7 @@
 .sidebar {
     overflow: auto;
     padding: 1.4rem 1rem;
-    color: #f2f1ff;
+    color: hsl(244.286deg 100% 97.255%);
     background: var(--sidebar);
 }
 
@@ -76,7 +86,7 @@
 
 .channel:hover,
 .channel[aria-current="true"] {
-    background: #39375f;
+    background: hsl(243deg 26.667% 29.412%);
 }
 
 .direct-actions {
@@ -94,7 +104,7 @@
 
 .new-direct {
     padding: 0.35rem 0.55rem;
-    border: 1px solid #9893b8;
+    border: 1px solid hsl(248.108deg 20.67% 64.902%);
     border-radius: 0.35rem;
     color: inherit;
     background: transparent;
@@ -104,7 +114,7 @@
 }
 
 .new-direct:hover {
-    background: #39375f;
+    background: hsl(243deg 26.667% 29.412%);
 }
 
 .conversation {
@@ -116,7 +126,7 @@
 .conversation-head {
     padding: 1.1rem clamp(1rem, 4vw, 2.5rem);
     border-bottom: 1px solid var(--border);
-    background: white;
+    background: hsl(0deg 0% 100%);
 }
 
 .conversation-name {
@@ -145,7 +155,7 @@
 }
 
 .message-topic {
-    color: #5a488e;
+    color: hsl(255.429deg 32.71% 41.961%);
     font-weight: 650;
 }
 
@@ -154,7 +164,7 @@
 .delete-message {
     padding: 0;
     border: 0;
-    color: #413284;
+    color: hsl(250.976deg 45.055% 35.686%);
     background: transparent;
     font: inherit;
     font-weight: 650;
@@ -165,7 +175,7 @@
 }
 
 .message-time {
-    color: #565e73;
+    color: hsl(223.448deg 14.428% 39.412%);
 }
 
 .message-body {
@@ -178,7 +188,7 @@
     gap: 0.35rem;
     padding: 0.85rem clamp(1rem, 4vw, 2.5rem);
     border-top: 1px solid var(--border);
-    background: white;
+    background: hsl(0deg 0% 100%);
 }
 
 .composer[hidden] {
@@ -196,10 +206,10 @@
     box-sizing: border-box;
     width: 100%;
     padding: 0.45rem 0.6rem;
-    border: 1px solid #aeb5ce;
+    border: 1px solid hsl(226.875deg 24.615% 74.51%);
     border-radius: 0.35rem;
     color: inherit;
-    background: white;
+    background: hsl(0deg 0% 100%);
     font: inherit;
 }
 
@@ -219,7 +229,7 @@
 
 .notice {
     margin: 0;
-    color: #5b365a;
+    color: hsl(301.622deg 25.517% 28.431%);
     font-size: 0.875rem;
     overflow-wrap: anywhere;
 }
@@ -231,15 +241,15 @@
     padding: 0.45rem 0.8rem;
     border: 1px solid var(--accent);
     border-radius: 0.35rem;
-    color: #413284;
-    background: white;
+    color: hsl(250.976deg 45.055% 35.686%);
+    background: hsl(0deg 0% 100%);
     font: inherit;
     font-size: 0.875rem;
     cursor: pointer;
 }
 
 .send {
-    color: white;
+    color: hsl(0deg 0% 100%);
     background: var(--accent);
     font-weight: 650;
     white-space: nowrap;
@@ -261,14 +271,14 @@
     border: 1px solid var(--border);
     border-radius: 0.6rem;
     color: inherit;
-    background: white;
-    box-shadow: 0 0.75rem 2rem #20233e44;
+    background: hsl(0deg 0% 100%);
+    box-shadow: 0 0.75rem 2rem hsl(234deg 31.915% 18.431% / 26.667%);
 }
 
 .recipient-dialog::backdrop,
 .edit-dialog::backdrop,
 .delete-dialog::backdrop {
-    background: #20233e66;
+    background: hsl(234deg 31.915% 18.431% / 40%);
 }
 
 .recipient-picker,
@@ -302,8 +312,8 @@
     padding: 0.4rem 0.55rem;
     border: 0;
     border-radius: 0.35rem;
-    color: #413284;
-    background: #f5f6fb;
+    color: hsl(250.976deg 45.055% 35.686%);
+    background: hsl(230deg 42.857% 97.255%);
     font: inherit;
     overflow-wrap: anywhere;
     text-align: start;
@@ -317,7 +327,7 @@
 .recipient-option:hover,
 .recipient-option[aria-pressed="true"],
 .recipient-remove:hover {
-    background: #e7e2fc;
+    background: hsl(251.538deg 81.25% 93.725%);
 }
 
 .recipient-selection:not([hidden]),
@@ -345,26 +355,26 @@
     overflow: auto;
     padding: 0.5rem 0.65rem;
     border-radius: 0.35rem;
-    background: #f5f6fb;
+    background: hsl(230deg 42.857% 97.255%);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
 
 .delete-message {
-    color: #962e42;
+    color: hsl(348.462deg 53.061% 38.431%);
 }
 
 .delete-confirm {
-    border-color: #962e42;
-    background: #962e42;
+    border-color: hsl(348.462deg 53.061% 38.431%);
+    background: hsl(348.462deg 53.061% 38.431%);
 }
 
 :focus-visible {
-    outline: 0.15rem solid #a256ca;
+    outline: 0.15rem solid hsl(279.31deg 52.252% 56.471%);
     outline-offset: 0.15rem;
 }
 
-@media (max-width: 42rem) {
+@media (width <= 42rem) {
     .workspace {
         grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr);
     }
