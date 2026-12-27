@@ -11,6 +11,8 @@ services:
       ZULIP_RUST_ATTACHMENT_DELETE_CONFIG: /run/zulip-attachment-storage.json
       ZULIP_RUST_ATTACHMENT_URLS: "1"
       ZULIP_RUST_EMOJI_URL_BASE: /user_avatars/
+      ZULIP_RUST_REALM_EMOJI_UPLOAD_CONFIG: /run/zulip-avatar-storage.json
+      ZULIP_RUST_REALM_EMOJI_CACHE_MANIFEST: /run/zulip-message-cache.json
       ZULIP_RUST_AVATAR_UPLOAD_CONFIG: /run/zulip-avatar-storage.json
       ZULIP_RUST_AVATAR_UPLOAD_CACHE_MANIFEST: /run/zulip-realm-settings-cache.json
       ZULIP_RUST_AVATAR_RESET_CACHE_MANIFEST: /run/zulip-realm-settings-cache.json

@@ -506,6 +506,17 @@ INSERT INTO zulip.zerver_realmemoji (realm_id, author_id, name, file_name, is_an
 SELECT realm_id,id,'native-recovery-emoji','abcdef12.gif',true,false FROM zulip.zerver_userprofile
 WHERE realm_id=:'realm_id' AND delivery_email=:'owner';
 SQL
+schedule_request realm/emoji/native-fixture-emoji "${schedule_auth[@]}" \
+    --form "file=@$repository/static/images/default-avatar.png;type=image/png" \
+    | jq -e '.result == "success"' >/dev/null
+custom_emoji_path=$(schedule_request realm/emoji "${schedule_auth[@]}" | jq -er '
+    .emoji[] | select(.name == "native-fixture-emoji" and (.deactivated | not)) | .source_url
+')
+[[ "$custom_emoji_path" = "/user_avatars/$realm_id/emoji/images/"*.png ]]
+curl --silent --show-error --fail --max-time 35 --noproxy '*' \
+    --cacert "$certificate" --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \
+    "$ZULIP_NATIVE_BROWSER_ORIGIN$custom_emoji_path" > "$scratch/recovery-custom-emoji.png"
+file -b "$scratch/recovery-custom-emoji.png" | grep -q '64 x 64'
 mkdir "$ZULIP_NATIVE_FILES/backups/fixture-settings"
 printf 'Native settings fixture\n' > "$ZULIP_NATIVE_FILES/backups/fixture-settings/settings.txt"
 native backup-site fixture-site.tar.gz fixture-settings
@@ -556,6 +567,13 @@ for path in abcdef12.gif still/abcdef12.png; do
         "$ZULIP_NATIVE_BROWSER_ORIGIN$emoji_root/$path" | cmp - "$bytes"
 done
 schedule_request events "${schedule_auth[@]}" --request DELETE --data-urlencode "queue_id=$emoji_queue" >/dev/null
+schedule_request realm/emoji/native-fixture-emoji "${schedule_auth[@]}" --request DELETE \
+    | jq -e '.result == "success"' >/dev/null
+schedule_request realm/emoji "${schedule_auth[@]}" \
+    | jq -e 'any(.emoji[]; .name == "native-fixture-emoji" and .deactivated)' >/dev/null
+curl --silent --show-error --fail --max-time 35 --noproxy '*' \
+    --cacert "$certificate" --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \
+    "$ZULIP_NATIVE_BROWSER_ORIGIN$custom_emoji_path" | cmp - "$scratch/recovery-custom-emoji.png"
 restored_avatar=$(schedule_request users/me "${schedule_auth[@]}" | jq -er '.avatar_url | strings')
 test "$avatar_path" = "$restored_avatar"
 for variant in "$avatar_path" "${avatar_path%.png}-medium.png"; do
