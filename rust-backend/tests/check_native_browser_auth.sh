@@ -246,6 +246,23 @@ if [ "$messaging_mode" = events ]; then
         .events[0].id == 0 and .events[0].type == "message"
         and .events[0].message.id == $sent and .events[0].message.content == $content
     ' "$scratch/body" >/dev/null
+    actor=$(jq -er '.events[0].message.sender_id | numbers' "$scratch/body")
+
+    expect_status "$(request "${web_write[@]}" --data-urlencode 'event_types=["typing"]' \
+        --data-urlencode 'fetch_event_types=[]' "$origin/json/register")" 200
+    typing_queue=$(jq -er '.queue_id | strings' "$scratch/body")
+    typing=(--data-urlencode op=start --data-urlencode "to=[$actor]")
+    expect_status "$(request --header 'X-Requested-With: XMLHttpRequest' \
+        --header "Origin: $origin" "${typing[@]}" "$origin/json/typing")" 403
+    expect_status "$(request "${web_write[@]}" "${typing[@]}" "$origin/json/typing")" 200
+    expect_status "$(request --get --data-urlencode "queue_id=$typing_queue" \
+        --data-urlencode last_event_id=-1 "$origin/json/events")" 200
+    jq -e --argjson actor "$actor" '
+        .events[0] | .id == 0 and .type == "typing" and .op == "start"
+        and .message_type == "direct" and .sender.user_id == $actor
+    ' "$scratch/body" >/dev/null
+    expect_status "$(request "${web_write[@]}" --request DELETE \
+        --data-urlencode "queue_id=$typing_queue" "$origin/json/events")" 200
 
     expect_status "$(request --request DELETE --header "Origin: $origin" \
         --data-urlencode "queue_id=$queue" "$origin/json/events")" 403
@@ -257,7 +274,7 @@ if [ "$messaging_mode" = events ]; then
 
     expect_status "$(request "${web_write[@]}" "${register[@]}" "$origin/json/register")" 200
     queue=$(jq -er --argjson sent "$sent" 'select(.max_message_id == $sent) | .queue_id | strings' "$scratch/body")
-    echo 'Native browser sessions registered an event queue, received a message, and read the updated snapshot.'
+    echo 'Native browser sessions received message and typing events and read the updated snapshot.'
 fi
 
 expect_status "$(request --header "Origin: $origin" --data-urlencode csrfmiddlewaretoken=invalid \

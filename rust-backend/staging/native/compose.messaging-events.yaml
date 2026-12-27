@@ -4,6 +4,8 @@ services:
       - ./nginx-messaging-events.conf:/etc/nginx/zulip-native/tls/messaging-events.conf:ro
 
   listener:
+    environment:
+      ZULIP_RUST_TYPING_CHANNEL_LIMIT: "100"
     secrets:
       - event_notice_secret
 

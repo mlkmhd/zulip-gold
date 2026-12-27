@@ -242,6 +242,8 @@ route families.
   The [messaging-events overlay](README.md#enable-native-api-message-events)
   consumes message notices and delivers them to authenticated API and browser
   queues. Registration can include the user's message cursor and alert words.
+  The overlay also delivers direct and channel composition typing notices to
+  subscribed queues using the recipients selected by the Rust typing endpoint.
   The combined profile includes a root-organization messaging page for
   subscribed channels and direct conversations, with paginated history,
   member search to start conversations, replies, text edits on supported

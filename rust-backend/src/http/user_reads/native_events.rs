@@ -42,7 +42,7 @@ struct Owner {
     user: i32,
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Subscription {
     rendered: bool,
     messages: bool,
@@ -50,6 +50,9 @@ struct Subscription {
     deletes: bool,
     scheduled_messages: bool,
     reminders: bool,
+    typing: bool,
+    stream_typing_notifications: bool,
+    empty_topic_name: bool,
 }
 
 struct Queue {
@@ -62,18 +65,19 @@ struct Queue {
     changed: watch::Sender<()>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Item {
     id: i64,
     notice: Option<Notice>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Notice {
     Message(i64),
     Update(i64),
     Delete(i64),
     Scheduled(JobKind, ScheduledChange, i64),
+    Typing(Arc<Value>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -186,7 +190,7 @@ impl NativeEvents {
         id: &str,
         through: i64,
         blocking: bool,
-    ) -> Result<(bool, Vec<Item>), QueueError> {
+    ) -> Result<(Subscription, Vec<Item>), QueueError> {
         let mut heartbeat = false;
         loop {
             let mut changed = {
@@ -197,10 +201,7 @@ impl NativeEvents {
                     queue.push(None);
                 }
                 if !blocking || !queue.pending.is_empty() {
-                    return Ok((
-                        queue.subscription.rendered,
-                        queue.pending.iter().copied().collect(),
-                    ));
+                    return Ok((queue.subscription, queue.pending.iter().cloned().collect()));
                 }
                 queue.changed.subscribe()
             };
@@ -238,6 +239,7 @@ impl NativeEvents {
             }
             Some("scheduled_messages") => scheduled_changes(JobKind::Message, event),
             Some("reminders") => scheduled_changes(JobKind::Reminder, event),
+            Some("typing") => vec![Notice::Typing(Arc::new(event.clone()))],
             _ => return,
         };
         let recipients: HashSet<_> = users
@@ -253,11 +255,14 @@ impl NativeEvents {
             if !recipients.contains(&queue.owner.user) {
                 return true;
             }
-            for &change in &changes {
+            for change in &changes {
                 let wanted = match change {
                     Notice::Message(_) => {
                         queue.subscription.messages
-                            && !queue.pending.iter().any(|item| item.notice == Some(change))
+                            && !queue
+                                .pending
+                                .iter()
+                                .any(|item| item.notice.as_ref() == Some(change))
                     }
                     Notice::Update(_) => queue.subscription.updates,
                     Notice::Delete(_) => queue.subscription.deletes,
@@ -265,6 +270,11 @@ impl NativeEvents {
                         queue.subscription.scheduled_messages
                     }
                     Notice::Scheduled(JobKind::Reminder, _, _) => queue.subscription.reminders,
+                    Notice::Typing(event) => {
+                        queue.subscription.typing
+                            && (event.get("stream_id").is_none()
+                                || queue.subscription.stream_typing_notifications)
+                    }
                 };
                 if !wanted {
                     continue;
@@ -272,7 +282,7 @@ impl NativeEvents {
                 if queue.pending.len() >= EVENT_LIMIT {
                     return false;
                 }
-                queue.push(Some(change));
+                queue.push(Some(change.clone()));
             }
             true
         });
@@ -515,6 +525,7 @@ async fn register_queue(
         "apply_markdown",
         "event_types",
         "fetch_event_types",
+        "client_capabilities",
     ];
     if browser {
         fields.push("csrfmiddlewaretoken");
@@ -522,16 +533,17 @@ async fn register_queue(
     let messages = types.iter().any(|kind| kind == "message");
     let scheduled_messages = types.iter().any(|kind| kind == "scheduled_messages");
     let reminders = types.iter().any(|kind| kind == "reminders");
-    if !(messages || scheduled_messages || reminders)
+    let typing = types.iter().any(|kind| kind == "typing");
+    if !(messages || scheduled_messages || reminders || typing)
         || types.iter().any(|kind| match kind.as_str() {
-            "message" | "heartbeat" | "scheduled_messages" | "reminders" => false,
+            "message" | "heartbeat" | "scheduled_messages" | "reminders" | "typing" => false,
             "update_message" | "delete_message" => !browser,
             _ => true,
         })
         || snapshot.iter().any(|kind| {
             !matches!(
                 kind.as_str(),
-                "message" | "alert_words" | "scheduled_messages" | "reminders"
+                "message" | "alert_words" | "scheduled_messages" | "reminders" | "typing"
             )
         })
         || !form.ignored_parameters(&fields).is_empty()
@@ -542,6 +554,12 @@ async fn register_queue(
         .json_bool("apply_markdown")
         .map_err(|_| unsupported())?
         .unwrap_or(false);
+    let capabilities = match form.value("client_capabilities") {
+        Some(raw) => {
+            serde_json::from_str::<HashMap<String, bool>>(raw).map_err(|_| unsupported())?
+        }
+        None => HashMap::new(),
+    };
     let subscription = Subscription {
         rendered,
         messages,
@@ -549,6 +567,9 @@ async fn register_queue(
         deletes: types.iter().any(|kind| kind == "delete_message"),
         scheduled_messages,
         reminders,
+        typing,
+        stream_typing_notifications: capabilities.get("stream_typing_notifications") == Some(&true),
+        empty_topic_name: capabilities.get("empty_topic_name") == Some(&true),
     };
     let queue_id = events.register(owner, subscription).ok_or_else(|| {
         failure(
@@ -647,7 +668,7 @@ async fn poll_events(
             )
         })?
         .unwrap_or(false);
-    let (rendered, items) = events.poll(owner, id, through, blocking).await?;
+    let (subscription, items) = events.poll(owner, id, through, blocking).await?;
     let avatars = state
         .own_profile_rehearsal
         .as_deref()
@@ -694,8 +715,17 @@ async fn poll_events(
                     output.push(event);
                     continue;
                 }
+                Notice::Typing(payload) => {
+                    let mut event = payload.as_ref().clone();
+                    if !subscription.empty_topic_name && event["topic"].as_str() == Some("") {
+                        event["topic"] = "general chat".into();
+                    }
+                    event["id"] = item.id.into();
+                    output.push(event);
+                    continue;
+                }
             };
-            let selection = read_message::Selection::for_row(message, rendered, false);
+            let selection = read_message::Selection::for_row(message, subscription.rendered, false);
             let outcome = selection
                 .read(database, owner.user, owner.realm, "API", avatars)
                 .await
@@ -723,6 +753,7 @@ async fn poll_events(
                     Notice::Scheduled(_, _, _) => {
                         unreachable!("scheduled events have their own lookup")
                     }
+                    Notice::Typing(_) => unreachable!("typing events use the published payload"),
                 };
             }
         }
@@ -945,6 +976,40 @@ mod tests {
                     41
                 ))
         );
+        let (_, peer_events) = registry.poll(peer, &peer_queue, -1, false).await.unwrap();
+        assert!(peer_events.is_empty());
+    }
+
+    #[tokio::test]
+    async fn typing_notifications_are_only_queued_for_the_published_audience() {
+        let registry = NativeEvents {
+            secret: "".into(),
+            queues: Arc::default(),
+        };
+        let target = Owner { realm: 1, user: 2 };
+        let peer = Owner { realm: 1, user: 3 };
+        let subscription = Subscription {
+            typing: true,
+            ..Subscription::default()
+        };
+        let target_queue = registry.register(target, subscription).unwrap();
+        let peer_queue = registry.register(peer, subscription).unwrap();
+        let event = json!({
+            "type": "typing", "op": "start", "message_type": "direct",
+            "sender": {"email": "sender@example.test", "user_id": 1},
+            "recipients": [
+                {"email": "sender@example.test", "user_id": 1},
+                {"email": "target@example.test", "user_id": 2}
+            ]
+        });
+        registry.accept(&json!({"event": event, "users": [2]}));
+
+        let (_, target_events) = registry
+            .poll(target, &target_queue, -1, false)
+            .await
+            .unwrap();
+        assert_eq!(target_events.len(), 1);
+        assert!(target_events[0].notice == Some(Notice::Typing(Arc::new(event))));
         let (_, peer_events) = registry.poll(peer, &peer_queue, -1, false).await.unwrap();
         assert!(peer_events.is_empty());
     }

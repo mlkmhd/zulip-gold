@@ -78,9 +78,63 @@ expect_status "$(request acknowledged "${poll[@]}" --data-urlencode last_event_i
 jq -e '.events == []' "$scratch/acknowledged.json" >/dev/null
 expect_status "$(request stale "${poll[@]}" --data-urlencode last_event_id=-1 \
     --data-urlencode dont_block=true)" 400
+
+register_typing() {
+    local name=$1 capabilities=$2
+    expect_status "$(request "$name" /api/v1/register "${auth[@]}" \
+        --data-urlencode 'event_types=["typing"]' --data-urlencode 'fetch_event_types=["typing"]' \
+        --data-urlencode "client_capabilities=$capabilities")" 200
+    jq -er 'select(.last_event_id == -1) | .queue_id | strings' "$scratch/$name.json"
+}
+
+poll_typing() {
+    local name=$1 typing_queue=$2 cursor=$3
+    shift 3
+    expect_status "$(request "$name" /api/v1/events "${auth[@]}" --get \
+        --data-urlencode "queue_id=$typing_queue" --data-urlencode "last_event_id=$cursor" "$@")" 200
+}
+
+modern_queue=$(register_typing modern '{"stream_typing_notifications":true,"empty_topic_name":true}')
+legacy_queue=$(register_typing legacy '{"stream_typing_notifications":true}')
+direct_queue=$(register_typing direct '{}')
+channel=$(jq -er '.events[0].message.stream_id | numbers' "$scratch/waited.json")
+actor=$(jq -er '.events[0].message.sender_id | numbers' "$scratch/waited.json")
+actor_email=$(jq -er '.events[0].message.sender_email | strings' "$scratch/waited.json")
+expect_status "$(request channel_typing /api/v1/typing "${auth[@]}" --data-urlencode op=start \
+    --data-urlencode type=channel --data-urlencode "stream_id=$channel" --data-urlencode 'topic=')" 200
+poll_typing channel_modern "$modern_queue" -1
+poll_typing channel_legacy "$legacy_queue" -1
+for profile in modern legacy; do
+    topic=''
+    if [ "$profile" = legacy ]; then topic='general chat'; fi
+    jq -e --arg topic "$topic" --arg email "$actor_email" --argjson channel "$channel" --argjson actor "$actor" '
+        .events == [{
+            id: 0, type: "typing", op: "start", message_type: "stream", topic: $topic,
+            stream_id: $channel, sender: {user_id: $actor, email: $email}
+        }]
+    ' "$scratch/channel_$profile.json" >/dev/null
+done
+poll_typing channel_direct "$direct_queue" -1 --data-urlencode dont_block=true
+jq -e '.events == []' "$scratch/channel_direct.json" >/dev/null
+
+expect_status "$(request direct_typing /api/v1/typing "${auth[@]}" --data-urlencode op=stop \
+    --data-urlencode "to=[$actor]")" 200
+poll_typing direct_event "$direct_queue" -1
+jq -e --arg email "$actor_email" --argjson actor "$actor" '
+    .events == [{
+        id: 0, type: "typing", op: "stop", message_type: "direct",
+        sender: {user_id: $actor, email: $email}, recipients: [{user_id: $actor, email: $email}]
+    }]
+' "$scratch/direct_event.json" >/dev/null
+poll_typing message_queue "$queue" 0 --data-urlencode dont_block=true
+jq -e '.events == []' "$scratch/message_queue.json" >/dev/null
+for typing_queue in "$modern_queue" "$legacy_queue" "$direct_queue"; do
+    expect_status "$(request typing_deleted /api/v1/events "${auth[@]}" --request DELETE \
+        --data-urlencode "queue_id=$typing_queue")" 200
+done
 expect_status "$(request deleted /api/v1/events "${auth[@]}" --request DELETE \
     --data-urlencode "queue_id=$queue")" 200
 expect_status "$(request missing "${poll[@]}" --data-urlencode last_event_id=0 \
     --data-urlencode dont_block=true)" 400
 jq -e '.code == "BAD_EVENT_QUEUE_ID"' "$scratch/missing.json" >/dev/null
-echo "Native long polling, message delivery, acknowledgment and queue deletion passed."
+echo "Native long polling, message and typing delivery, acknowledgment and queue deletion passed."

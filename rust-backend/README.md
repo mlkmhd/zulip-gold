@@ -4422,6 +4422,11 @@ accepts `dont_block=true`. Delete a queue with `DELETE /api/v1/events`.
 Clients of the scheduling APIs can request `scheduled_messages` and
 `reminders` in `event_types` and `fetch_event_types` to receive their
 pending jobs and subsequent changes.
+Subscribe to `typing` for direct-message composition notifications. To also
+receive channel typing notifications, set `stream_typing_notifications` in
+`client_capabilities`. Clients can set `empty_topic_name` there to receive
+the empty channel topic as an empty string. Publish composition changes with
+`POST /api/v1/typing` or the signed-session `POST /json/typing`.
 Browser sessions can use the corresponding `/json/register` and
 `/json/events` endpoints. Queue registration and deletion require CSRF.
 Queues expire after ten idle minutes or when they exceed 256 pending events.
