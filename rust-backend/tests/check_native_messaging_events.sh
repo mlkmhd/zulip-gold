@@ -697,6 +697,13 @@ if [ "$check_mode" = directory ]; then
             and any(.cross_realm_bots[]; .email == "notification-bot@zulip.com" and .is_system_bot))
         | .queue_id | strings
     ' "$scratch/initial_directory.json")
+    expect_status "$(request default_avatar /static/images/default-avatar.png)" 200
+    for field in avatar_url avatar_url_medium; do
+        avatar=$(jq -er --arg field "$field" '.[$field] | select(startswith("/user_avatars/"))' \
+            "$scratch/initial_directory.json")
+        expect_status "$(request stored_avatar "$avatar")" 200
+        cmp "$scratch/stored_avatar.json" "$scratch/default_avatar.json"
+    done
     expect_status "$(request directory_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
         --data-urlencode "queue_id=$directory_queue")" 200
     guest_auth=${7:?Pass the disposable guest authorization file}
