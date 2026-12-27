@@ -18,7 +18,7 @@ use tokio::{sync::watch, time::timeout};
 
 use super::{
     ApiError, Form, Locales, NEVER_CACHE, SessionLookup, UserReads, alert_words, drafts,
-    error_response, event_register, read_message, saved_snippets,
+    error_response, event_register, navigation_views, read_message, saved_snippets,
     scheduled_messages::{self, JobKind},
     subdomain,
 };
@@ -52,6 +52,7 @@ struct Subscription {
     reminders: bool,
     saved_snippets: bool,
     drafts: bool,
+    navigation_view: bool,
     typing: bool,
     stream_typing_notifications: bool,
     empty_topic_name: bool,
@@ -81,6 +82,7 @@ enum Notice {
     Scheduled(JobKind, ScheduledChange, i64),
     SavedSnippets(Arc<Value>),
     Drafts(Arc<Value>),
+    NavigationView(Arc<Value>),
     Typing(Arc<Value>),
 }
 
@@ -245,6 +247,7 @@ impl NativeEvents {
             Some("reminders") => scheduled_changes(JobKind::Reminder, event),
             Some("saved_snippets") => vec![Notice::SavedSnippets(Arc::new(event.clone()))],
             Some("drafts") => vec![Notice::Drafts(Arc::new(event.clone()))],
+            Some("navigation_view") => vec![Notice::NavigationView(Arc::new(event.clone()))],
             Some("typing") => vec![Notice::Typing(Arc::new(event.clone()))],
             _ => return,
         };
@@ -278,6 +281,7 @@ impl NativeEvents {
                     Notice::Scheduled(JobKind::Reminder, _, _) => queue.subscription.reminders,
                     Notice::SavedSnippets(_) => queue.subscription.saved_snippets,
                     Notice::Drafts(_) => queue.subscription.drafts,
+                    Notice::NavigationView(_) => queue.subscription.navigation_view,
                     Notice::Typing(event) => {
                         queue.subscription.typing
                             && (event.get("stream_id").is_none()
@@ -543,11 +547,18 @@ async fn register_queue(
     let reminders = types.iter().any(|kind| kind == "reminders");
     let saved_snippets = types.iter().any(|kind| kind == "saved_snippets");
     let drafts = types.iter().any(|kind| kind == "drafts");
+    let navigation_view = types.iter().any(|kind| kind == "navigation_view");
     let typing = types.iter().any(|kind| kind == "typing");
-    if !(messages || scheduled_messages || reminders || saved_snippets || drafts || typing)
+    if !(messages
+        || scheduled_messages
+        || reminders
+        || saved_snippets
+        || drafts
+        || navigation_view
+        || typing)
         || types.iter().any(|kind| match kind.as_str() {
             "message" | "heartbeat" | "scheduled_messages" | "reminders" | "saved_snippets"
-            | "drafts" | "typing" => false,
+            | "drafts" | "navigation_view" | "typing" => false,
             "update_message" | "delete_message" => !browser,
             _ => true,
         })
@@ -560,6 +571,7 @@ async fn register_queue(
                     | "reminders"
                     | "saved_snippets"
                     | "drafts"
+                    | "navigation_views"
                     | "typing"
             )
         })
@@ -586,6 +598,7 @@ async fn register_queue(
         reminders,
         saved_snippets,
         drafts,
+        navigation_view,
         typing,
         stream_typing_notifications: capabilities.get("stream_typing_notifications") == Some(&true),
         empty_topic_name: capabilities.get("empty_topic_name") == Some(&true),
@@ -639,6 +652,9 @@ async fn initial_snapshot(
     }
     if types.iter().any(|kind| kind == "drafts") {
         state["drafts"] = json!(drafts::recent(database, owner.user).await?);
+    }
+    if types.iter().any(|kind| kind == "navigation_views") {
+        state["navigation_views"] = json!(navigation_views::list(database, owner.user).await?);
     }
     for kind in [JobKind::Message, JobKind::Reminder] {
         if types.iter().any(|requested| requested == kind.collection()) {
@@ -742,6 +758,7 @@ async fn poll_events(
                 }
                 Notice::SavedSnippets(payload)
                 | Notice::Drafts(payload)
+                | Notice::NavigationView(payload)
                 | Notice::Typing(payload) => {
                     let mut event = payload.as_ref().clone();
                     if !subscription.empty_topic_name
@@ -783,7 +800,10 @@ async fn poll_events(
                     Notice::Scheduled(_, _, _) => {
                         unreachable!("scheduled events have their own lookup")
                     }
-                    Notice::SavedSnippets(_) | Notice::Drafts(_) | Notice::Typing(_) => {
+                    Notice::SavedSnippets(_)
+                    | Notice::Drafts(_)
+                    | Notice::NavigationView(_)
+                    | Notice::Typing(_) => {
                         unreachable!("these events use the published payload")
                     }
                 };

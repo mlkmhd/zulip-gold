@@ -129,6 +129,8 @@ GRANT SELECT (id, user_profile_id, title, content, date_created),
     ON zulip.zerver_savedsnippet TO zulip_listener;
 GRANT SELECT, INSERT (id, user_profile_id, recipient_id, topic, content, last_edit_time),
     UPDATE (recipient_id, topic, content, last_edit_time), DELETE ON zulip.zerver_draft TO zulip_listener;
+GRANT SELECT (user_id, fragment, name, is_pinned), INSERT (user_id, fragment, name, is_pinned),
+    UPDATE (name, is_pinned), DELETE ON zulip.zerver_navigationview TO zulip_listener;
 GRANT INSERT (realm_id, acting_user_id, modified_user_id, event_type, event_time, extra_data, backfilled),
     SELECT (id) ON zulip.zerver_realmauditlog TO zulip_listener;
 GRANT UPDATE (first_message_id, is_recently_active) ON zulip.zerver_stream TO zulip_listener;
@@ -140,7 +142,8 @@ GRANT INSERT (user_profile_id, stream_id, recipient_id, topic_name, last_updated
     UPDATE (last_updated, visibility_policy) ON zulip.zerver_usertopic TO zulip_listener;
 GRANT USAGE ON SEQUENCE
     zulip.fts_update_log_id_seq, zulip.zerver_draft_id_seq, zulip.zerver_huddle_id_seq,
-    zulip.zerver_message_id_seq, zulip.zerver_realmauditlog_id_seq, zulip.zerver_recipient_id_seq,
+    zulip.zerver_message_id_seq, zulip.zerver_navigationview_id_seq, zulip.zerver_realmauditlog_id_seq,
+    zulip.zerver_recipient_id_seq,
     zulip.zerver_savedsnippet_id_seq, zulip.zerver_subscription_id_seq,
     zulip.zerver_usermessage_id_seq, zulip.zerver_usertopic_id_seq
 TO zulip_listener;

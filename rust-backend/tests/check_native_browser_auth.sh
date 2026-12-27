@@ -303,6 +303,42 @@ if [ "$messaging_mode" = events ]; then
             --data-urlencode "queue_id=$queue_to_delete" "$origin/json/events")" 200
     done
 
+    view_registration=(--data-urlencode 'event_types=["navigation_view"]'
+        --data-urlencode 'fetch_event_types=["navigation_views"]')
+    expect_status "$(request "${web_write[@]}" "${view_registration[@]}" "$origin/json/register")" 200
+    view_queue=$(jq -er 'select(.navigation_views | type == "array") | .queue_id | strings' "$scratch/body")
+    fragment=narrow/is/read
+    detail="$origin/json/navigation_views/narrow%2Fis%2Fread"
+    expect_status "$(request "${web_write[@]}" --data-urlencode "fragment=$fragment" \
+        --data-urlencode is_pinned=true --data-urlencode 'name=Read messages' "$origin/json/navigation_views")" 200
+    view_events=(--get --data-urlencode "queue_id=$view_queue")
+    expect_status "$(request "${view_events[@]}" --data-urlencode last_event_id=-1 "$origin/json/events")" 200
+    jq -e --arg fragment "$fragment" '
+        .events[0] == {
+            id: 0, type: "navigation_view", op: "add",
+            navigation_view: {fragment: $fragment, name: "Read messages", is_pinned: true}
+        }
+    ' "$scratch/body" >/dev/null
+    expect_status "$(request "${web_write[@]}" "${view_registration[@]}" "$origin/json/register")" 200
+    view_snapshot_queue=$(jq -er --arg fragment "$fragment" '
+        select(any(.navigation_views[]; .fragment == $fragment and .name == "Read messages"))
+        | .queue_id | strings
+    ' "$scratch/body")
+    expect_status "$(request "${web_write[@]}" --request PATCH --data-urlencode is_pinned=false "$detail")" 200
+    expect_status "$(request "${view_events[@]}" --data-urlencode last_event_id=0 "$origin/json/events")" 200
+    jq -e --arg fragment "$fragment" '
+        .events[0] == {id: 1, type: "navigation_view", op: "update", fragment: $fragment, data: {is_pinned: false}}
+    ' "$scratch/body" >/dev/null
+    expect_status "$(request "${web_write[@]}" --request DELETE "$detail")" 200
+    expect_status "$(request "${view_events[@]}" --data-urlencode last_event_id=1 "$origin/json/events")" 200
+    jq -e --arg fragment "$fragment" '
+        .events[0] == {id: 2, type: "navigation_view", op: "remove", fragment: $fragment}
+    ' "$scratch/body" >/dev/null
+    for queue_to_delete in "$view_queue" "$view_snapshot_queue"; do
+        expect_status "$(request "${web_write[@]}" --request DELETE \
+            --data-urlencode "queue_id=$queue_to_delete" "$origin/json/events")" 200
+    done
+
     expect_status "$(request --request DELETE --header "Origin: $origin" \
         --data-urlencode "queue_id=$queue" "$origin/json/events")" 403
     expect_status "$(request "${web_write[@]}" --request DELETE \
@@ -313,7 +349,7 @@ if [ "$messaging_mode" = events ]; then
 
     expect_status "$(request "${web_write[@]}" "${register[@]}" "$origin/json/register")" 200
     queue=$(jq -er --argjson sent "$sent" 'select(.max_message_id == $sent) | .queue_id | strings' "$scratch/body")
-    echo 'Native browser sessions received message, typing, and saved snippet events and read the updated snapshots.'
+    echo 'Native browser sessions received message, typing, saved snippet, and navigation view events and read the updated snapshots.'
 fi
 
 expect_status "$(request --header "Origin: $origin" --data-urlencode csrfmiddlewaretoken=invalid \
