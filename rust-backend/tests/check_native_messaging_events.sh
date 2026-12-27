@@ -792,6 +792,18 @@ if [ "$check_mode" = directory ]; then
         --data-urlencode "queue_id=$directory_queue")" 200
     guest_auth=${7:?Pass the disposable guest authorization file}
     owner_id=$(jq -er '.user_id | numbers' "$scratch/initial_directory.json")
+    expect_status "$(request users_unauthenticated /api/v1/users)" 401
+    expect_status "$(request users_owner /api/v1/users "${auth[@]}")" 200
+    jq -e --argjson owner "$owner_id" --argjson peer "$peer" '
+        any(.members[]; .user_id == $owner) and any(.members[]; .user_id == $peer)
+    ' "$scratch/users_owner.json" >/dev/null
+    expect_status "$(request users_guest /api/v1/users --config "$guest_auth")" 200
+    jq -e --argjson owner "$owner_id" --argjson peer "$peer" '
+        all(.members[]; .user_id != $owner) and any(.members[]; .user_id == $peer)
+    ' "$scratch/users_guest.json" >/dev/null
+    expect_status "$(request users_filtered /api/v1/users --config "$guest_auth" --get \
+        --data-urlencode "user_ids=[$owner_id]")" 200
+    jq -e '.members == []' "$scratch/users_filtered.json" >/dev/null
     expect_status "$(request modern_guest /api/v1/register --config "$guest_auth" \
         --data-urlencode 'event_types=["realm_user"]' \
         --data-urlencode 'client_capabilities={"user_list_incomplete":true}')" 200

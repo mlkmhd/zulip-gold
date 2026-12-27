@@ -44,6 +44,7 @@ if [ -d /run/secrets/messaging-read ]; then
     for file in policy.json avatar-salt lowercase.json tzdata.zi staticfiles.json; do
         install -m 600 -o nobody -g nogroup "/run/secrets/messaging-read/$file" "$profile/$file"
     done
+    install -m 600 -o nobody -g nogroup /run/secrets/native-directory "$profile/directory-options.json"
     ln -sfn /run/zulip-public-static "$profile/static"
 fi
 
