@@ -145,8 +145,8 @@ GRANT INSERT (realm_id, acting_user_id, modified_user_id, event_type, event_time
 GRANT UPDATE (first_message_id, is_recently_active) ON zulip.zerver_stream TO zulip_listener;
 GRANT INSERT (huddle_hash, group_size), UPDATE (recipient_id) ON zulip.zerver_huddle TO zulip_listener;
 GRANT INSERT (type_id, type) ON zulip.zerver_recipient TO zulip_listener;
-GRANT INSERT (recipient_id, user_profile_id, active, is_user_active, is_muted, color, pin_to_top)
-    ON zulip.zerver_subscription TO zulip_listener;
+GRANT INSERT (recipient_id, user_profile_id, active, is_user_active, is_muted, color, pin_to_top),
+    UPDATE (pin_to_top) ON zulip.zerver_subscription TO zulip_listener;
 GRANT INSERT (user_profile_id, stream_id, recipient_id, topic_name, last_updated, visibility_policy),
     UPDATE (last_updated, visibility_policy), DELETE ON zulip.zerver_usertopic TO zulip_listener;
 GRANT USAGE ON SEQUENCE

@@ -274,6 +274,37 @@ for queue_to_delete in "$flag_queue" "$unread_queue"; do
         --data-urlencode "queue_id=$queue_to_delete")" 200
 done
 
+expect_status "$(request send_self /api/v1/messages "${auth[@]}" --data-urlencode type=direct \
+    --data-urlencode "to=[$actor]" --data-urlencode 'content=Native recent direct message' \
+    --data-urlencode read_by_sender=true)" 200
+self_dm=$(jq -er '.id | numbers' "$scratch/send_self.json")
+conversation_registration=(--data-urlencode 'event_types=["direct_message_conversation"]'
+    --data-urlencode 'fetch_event_types=["recent_private_conversations"]')
+expect_status "$(request conversations /api/v1/register "${auth[@]}" "${conversation_registration[@]}")" 200
+conversation_queue=$(jq -er --argjson message "$self_dm" '
+    select(.recent_private_conversations[0] == {user_ids: [], max_message_id: $message, pinned: false})
+    | .queue_id | strings
+' "$scratch/conversations.json")
+expect_status "$(request pin_conversation /api/v1/users/me/dm_conversations/pin "${auth[@]}" \
+    --data-urlencode 'user_ids=[]' --data-urlencode pinned=true)" 200
+poll_queue conversation_pinned "$conversation_queue" -1
+jq -e '.events == [{id: 0, type: "direct_message_conversation", user_ids: [], pinned: true}]' \
+    "$scratch/conversation_pinned.json" >/dev/null
+expect_status "$(request pinned_snapshot /api/v1/register "${auth[@]}" "${conversation_registration[@]}")" 200
+pinned_queue=$(jq -er --argjson message "$self_dm" '
+    select(any(.recent_private_conversations[]; .user_ids == [] and .max_message_id == $message and .pinned))
+    | .queue_id | strings
+' "$scratch/pinned_snapshot.json")
+expect_status "$(request unpin_conversation /api/v1/users/me/dm_conversations/pin "${auth[@]}" \
+    --data-urlencode 'user_ids=[]' --data-urlencode pinned=false)" 200
+poll_queue conversation_unpinned "$conversation_queue" 0
+jq -e '.events == [{id: 1, type: "direct_message_conversation", user_ids: [], pinned: false}]' \
+    "$scratch/conversation_unpinned.json" >/dev/null
+for queue_to_delete in "$conversation_queue" "$pinned_queue"; do
+    expect_status "$(request conversation_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+        --data-urlencode "queue_id=$queue_to_delete")" 200
+done
+
 draft_registration=(--data-urlencode 'event_types=["drafts"]'
     --data-urlencode 'fetch_event_types=["drafts"]')
 expect_status "$(request draft_register /api/v1/register "${auth[@]}" "${draft_registration[@]}")" 200
@@ -317,4 +348,4 @@ expect_status "$(request deleted /api/v1/events "${auth[@]}" --request DELETE \
 expect_status "$(request missing "${poll[@]}" --data-urlencode last_event_id=0 \
     --data-urlencode dont_block=true)" 400
 jq -e '.code == "BAD_EVENT_QUEUE_ID"' "$scratch/missing.json" >/dev/null
-echo 'Native long polling, message, typing, presence, topic preferences, message flags and draft delivery, acknowledgment and queue deletion passed.'
+echo 'Native long polling, message, typing, presence, topic preferences, message flags, direct conversations and draft delivery, acknowledgment and queue deletion passed.'

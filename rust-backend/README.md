@@ -4424,6 +4424,9 @@ starred message IDs, and subscribed clients receive their flag changes.
 Clients can also set topic visibility through `/api/v1/user_topics`
 and `/json/user_topics`. Both current and legacy clients can receive their
 stored preferences and subsequent updates from the event queue.
+Event registration can also list recent direct conversations, including
+older pinned conversations. The pin endpoint updates the list across a
+user's subscribed clients.
 
 ### Enable native API message events
 

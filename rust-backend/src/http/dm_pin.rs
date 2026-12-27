@@ -5,7 +5,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use jiter::JsonValue;
-use tokio_postgres::{Error, Transaction};
+use serde::Serialize;
+use tokio_postgres::{Client, Error, Transaction};
 
 use crate::direct_message_group::{PIN_EXISTING_SQL, member_hash};
 
@@ -17,6 +18,60 @@ use super::{
 
 pub(super) const PATH: &str = "/api/v1/users/me/dm_conversations/pin";
 pub(super) const SESSION_PATH: &str = "/json/users/me/dm_conversations/pin";
+
+#[derive(Serialize)]
+pub(super) struct Conversation {
+    user_ids: Vec<i32>,
+    max_message_id: i32,
+    pinned: bool,
+}
+
+pub(super) async fn recent(database: &Client, user: i32) -> Result<Vec<Conversation>, Error> {
+    let rows = database
+        .query(
+            "WITH recent_ids AS MATERIALIZED (
+                SELECT message_id FROM zulip.zerver_usermessage
+                WHERE user_profile_id = $1 AND (flags & 2048) <> 0
+                ORDER BY message_id DESC LIMIT 1000
+             ), recent AS (
+                SELECT m.recipient_id, max(m.id) AS max_message_id
+                FROM recent_ids JOIN zulip.zerver_message AS m ON m.id = recent_ids.message_id
+                GROUP BY m.recipient_id
+             ), pinned AS (
+                SELECT sub.recipient_id FROM zulip.zerver_subscription AS sub
+                JOIN zulip.zerver_recipient AS recipient ON recipient.id = sub.recipient_id
+                WHERE sub.user_profile_id = $1 AND sub.pin_to_top AND recipient.type = 3
+             ), conversations AS (
+                SELECT * FROM recent
+                UNION ALL
+                SELECT pinned.recipient_id, latest.id FROM pinned
+                JOIN LATERAL (
+                    SELECT m.id FROM zulip.zerver_message AS m
+                    JOIN zulip.zerver_usermessage AS own ON own.message_id = m.id
+                    WHERE m.recipient_id = pinned.recipient_id AND own.user_profile_id = $1
+                    ORDER BY m.id DESC LIMIT 1
+                ) AS latest ON NOT EXISTS (SELECT 1 FROM recent WHERE recipient_id = pinned.recipient_id)
+             )
+             SELECT ARRAY(
+                SELECT member.user_profile_id FROM zulip.zerver_subscription AS member
+                WHERE member.recipient_id = conversations.recipient_id AND member.user_profile_id <> $1
+                ORDER BY member.user_profile_id
+             ), conversations.max_message_id, pinned.recipient_id IS NOT NULL
+             FROM conversations LEFT JOIN pinned USING (recipient_id)
+             ORDER BY conversations.max_message_id DESC",
+            &[&user],
+        )
+        .await?;
+    rows.iter()
+        .map(|row| {
+            Ok(Conversation {
+                user_ids: row.try_get(0)?,
+                max_message_id: row.try_get(1)?,
+                pinned: row.try_get(2)?,
+            })
+        })
+        .collect()
+}
 
 pub(super) struct Pin {
     member_ids: Option<Vec<i32>>,

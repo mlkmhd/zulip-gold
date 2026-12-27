@@ -17,7 +17,8 @@ use serde_json::{Value, json};
 use tokio::{sync::watch, time::timeout};
 
 use super::super::{
-    message_unread_details, realm_presence, unicode_lowercase::UnicodeLowercase, user_topics,
+    dm_pin, message_unread_details, realm_presence, unicode_lowercase::UnicodeLowercase,
+    user_topics,
 };
 use super::{
     ApiError, Form, Locales, NEVER_CACHE, PresenceWritePolicy, SessionLookup, UserReads,
@@ -60,6 +61,7 @@ struct Subscription {
     navigation_view: bool,
     user_topic: bool,
     muted_topics: bool,
+    direct_conversation: bool,
     presence: Option<PresenceFormat>,
     typing: bool,
     stream_typing_notifications: bool,
@@ -93,6 +95,7 @@ enum Notice {
     Drafts(Arc<Value>),
     NavigationView(Arc<Value>),
     TopicPreference(Arc<Value>),
+    DirectConversation(Arc<Value>),
     Presence(Arc<Value>),
     Typing(Arc<Value>),
 }
@@ -286,6 +289,9 @@ impl NativeEvents {
             Some("saved_snippets") => vec![Notice::SavedSnippets(Arc::new(event.clone()))],
             Some("drafts") => vec![Notice::Drafts(Arc::new(event.clone()))],
             Some("navigation_view") => vec![Notice::NavigationView(Arc::new(event.clone()))],
+            Some("direct_message_conversation") => {
+                vec![Notice::DirectConversation(Arc::new(event.clone()))]
+            }
             Some("user_topic" | "muted_topics") => {
                 vec![Notice::TopicPreference(Arc::new(event.clone()))]
             }
@@ -327,6 +333,7 @@ impl NativeEvents {
                     Notice::SavedSnippets(_) => queue.subscription.saved_snippets,
                     Notice::Drafts(_) => queue.subscription.drafts,
                     Notice::NavigationView(_) => queue.subscription.navigation_view,
+                    Notice::DirectConversation(_) => queue.subscription.direct_conversation,
                     Notice::TopicPreference(event) => {
                         if event["type"] == "user_topic" {
                             queue.subscription.user_topic
@@ -611,6 +618,9 @@ async fn register_queue(
     let navigation_view = types.iter().any(|kind| kind == "navigation_view");
     let user_topic = types.iter().any(|kind| kind == "user_topic");
     let muted_topics = types.iter().any(|kind| kind == "muted_topics");
+    let direct_conversation = types
+        .iter()
+        .any(|kind| kind == "direct_message_conversation");
     let presence = presence_policy.is_some() && types.iter().any(|kind| kind == "presence");
     let typing = types.iter().any(|kind| kind == "typing");
     if !(messages
@@ -623,6 +633,10 @@ async fn register_queue(
         || navigation_view
         || user_topic
         || muted_topics
+        || direct_conversation
+        || types
+            .iter()
+            .any(|kind| kind == "recent_private_conversations")
         || presence
         || typing)
         || types.iter().any(|kind| match kind.as_str() {
@@ -637,7 +651,10 @@ async fn register_queue(
             | "update_message_flags"
             | "starred_messages" => false,
             "presence" => presence_policy.is_none(),
-            "user_topic" | "muted_topics" => false,
+            "user_topic"
+            | "muted_topics"
+            | "recent_private_conversations"
+            | "direct_message_conversation" => false,
             "update_message" | "delete_message" => !browser,
             _ => true,
         })
@@ -655,7 +672,10 @@ async fn register_queue(
             | "starred_messages"
             | "update_message_flags" => false,
             "presence" => presence_policy.is_none(),
-            "user_topic" | "muted_topics" => false,
+            "user_topic"
+            | "muted_topics"
+            | "recent_private_conversations"
+            | "direct_message_conversation" => false,
             "update_message" | "delete_message" => !browser,
             _ => true,
         })
@@ -711,6 +731,7 @@ async fn register_queue(
         navigation_view,
         user_topic,
         muted_topics,
+        direct_conversation,
         presence: presence.then_some(if simplified {
             PresenceFormat::Simplified
         } else if slim {
@@ -822,6 +843,12 @@ async fn initial_snapshot(
         state["user_topics"] = json!(topics);
     } else if types.iter().any(|kind| kind == "muted_topics") {
         state["muted_topics"] = json!(user_topics::muted_topics(database, owner.user).await?);
+    }
+    if types
+        .iter()
+        .any(|kind| kind == "recent_private_conversations")
+    {
+        state["recent_private_conversations"] = json!(dm_pin::recent(database, owner.user).await?);
     }
     if let Some((policy, selection)) = presence {
         let timing = realm_presence::Timing::now(policy.legacy_offset_seconds)
@@ -959,6 +986,7 @@ async fn poll_events(
                 | Notice::Drafts(payload)
                 | Notice::NavigationView(payload)
                 | Notice::TopicPreference(payload)
+                | Notice::DirectConversation(payload)
                 | Notice::Flags(payload)
                 | Notice::Typing(payload) => {
                     let mut event = payload.as_ref().clone();
@@ -1018,6 +1046,7 @@ async fn poll_events(
                     | Notice::Presence(_)
                     | Notice::Flags(_)
                     | Notice::TopicPreference(_)
+                    | Notice::DirectConversation(_)
                     | Notice::Typing(_) => {
                         unreachable!("these events use the published payload")
                     }
