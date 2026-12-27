@@ -79,6 +79,41 @@ prepare() (
     fi
 )
 
+default_account_creation_policy() (
+    authority=${ZULIP_NATIVE_BROWSER_ORIGIN#https://}
+    host=${authority%%:*}
+    policy="$ZULIP_NATIVE_FILES/generated-account-policy.${authority//:/_}.json"
+    temporary=$(mktemp "$ZULIP_NATIVE_FILES/.account-policy.XXXXXX")
+    trap 'rm -f -- "$temporary"' EXIT
+    cat > "$temporary" <<EOF
+{
+    "corporate_enabled": false,
+    "billing_enabled": false,
+    "ldap_enabled": false,
+    "development_log_emails": false,
+    "standard_password_hasher": true,
+    "minimum_length": 8,
+    "maximum_length": 100,
+    "minimum_guesses": 10000,
+    "root_url": "$ZULIP_NATIVE_BROWSER_ORIGIN",
+    "external_host": "$authority",
+    "external_url_scheme": "https://",
+    "email_sender_name": null,
+    "email_sender_address": "account-service@$host",
+    "profile_cache_manifest": "/run/zulip-message-cache.json",
+    "welcome_bot_email": "welcome-bot@zulip.com",
+    "navigation_video_url": "https://static.zulipchat.com/static/navigation-tour-video/zulip-10.mp4",
+    "default_avatar_uri": "/static/images/default-avatar.png",
+    "gravatar_enabled": false,
+    "gravatar_realm_overrides": {}
+}
+EOF
+    if ! cmp -s -- "$temporary" "$policy"; then
+        mv -fT -- "$temporary" "$policy"
+    fi
+    printf '%s\n' "$policy"
+)
+
 valid_archive_name() {
     [[ "$1" != */* && "$1" != . && "$1" != .. && -n "$1" ]]
 }
@@ -226,6 +261,13 @@ if [ -n "${ZULIP_NATIVE_MAIL_CONFIG:-}" ]; then
     compose+=(-f "$directory/compose.mail-worker.yaml")
     workers+=(mail-worker)
 fi
+if [ "${ZULIP_NATIVE_ENABLE_SIGNUP:-0}" = 1 ] && [ -z "${ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG:-}" ]; then
+    if [ -z "${ZULIP_NATIVE_MAIL_CONFIG:-}" ]; then
+        echo "Configure the native mail worker before enabling browser signup" >&2
+        exit 1
+    fi
+    ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG=$(default_account_creation_policy)
+fi
 if [ -n "${ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG:-}" ]; then
     if [ -z "${ZULIP_NATIVE_MAIL_CONFIG:-}" ]; then
         echo "Configure the native mail worker before enabling account creation" >&2
@@ -244,10 +286,6 @@ if [ "${ZULIP_NATIVE_ENABLE_PASSWORD_RECOVERY:-0}" = 1 ]; then
     compose+=(-f "$directory/compose.password-recovery.yaml")
 fi
 if [ "${ZULIP_NATIVE_ENABLE_SIGNUP:-0}" = 1 ]; then
-    if [ -z "${ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG:-}" ]; then
-        echo "Configure the native account policy before enabling browser signup" >&2
-        exit 1
-    fi
     compose+=(-f "$directory/compose.signup.yaml")
     packaged_signup_policy="$ZULIP_NATIVE_FILES/web-assets/current/policies/signup-domains.json"
     if [ -z "${ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG:-}" ] && [ -f "$packaged_signup_policy" ]; then

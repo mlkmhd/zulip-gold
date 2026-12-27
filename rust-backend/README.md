@@ -8541,9 +8541,12 @@ using the organization's UUID and the account ID. The profile uses the standard
 welcome direct message and requires signup announcements and the welcome email
 series to be disabled.
 
-Set `ZULIP_NATIVE_ENABLE_SIGNUP=1` alongside the native SMTP and account
-creation policies to enable browser signup for an open root organization
-that accepts email and password authentication and allows duplicate full names.
+Set `ZULIP_NATIVE_ENABLE_SIGNUP=1` alongside the native SMTP settings to enable
+browser signup for an open root organization that accepts email and password
+authentication and allows duplicate full names. The installer generates an
+account creation policy with the standard password settings and the native
+site's HTTPS origin. Set `ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG` to supply a
+custom policy.
 Native signup checks allowed email domains and subdomains, including the
 restriction on plus-addresses in organizations with an allowed-domain list.
 Configure `ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG` with the effective disposable-domain
