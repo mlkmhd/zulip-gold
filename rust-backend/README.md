@@ -4181,6 +4181,11 @@ Jobs that require unsupported delivery behavior remain pending and are reported 
 in the worker log while subsequent jobs continue processing.
 
 Set `ZULIP_NATIVE_HOST` and `ZULIP_NATIVE_BROWSER_ORIGIN` for the deployment.
+The HTTPS gateway listens on `127.0.0.1:8443` by default. To serve browsers
+directly, set `ZULIP_NATIVE_HTTPS_BIND_IP` to the host's listening address
+and `ZULIP_NATIVE_HTTPS_PORT` to the public port, typically `443`. Include a
+nonstandard public port in `ZULIP_NATIVE_BROWSER_ORIGIN` and use a certificate
+valid for its hostname. The separate HTTP endpoint uses a loopback address.
 Set `COMPOSE_PROJECT_NAME` to select an existing Compose installation.
 
 ```sh

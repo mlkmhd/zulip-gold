@@ -7,6 +7,7 @@ on:
       - "corporate/urls.py"
       - "puppet/zulip/files/nginx/zulip-include-common/proxy"
       - "rust-backend/**"
+      - "scripts/setup/install"
       - "zerver/lib/documentation_redirects.json"
       - "zerver/lib/stream_color.py"
       - "zerver/lib/url_redirects.py"
@@ -17,6 +18,7 @@ on:
       - "corporate/urls.py"
       - "puppet/zulip/files/nginx/zulip-include-common/proxy"
       - "rust-backend/**"
+      - "scripts/setup/install"
       - "zerver/lib/documentation_redirects.json"
       - "zerver/lib/stream_color.py"
       - "zerver/lib/url_redirects.py"
@@ -97,6 +99,11 @@ jobs:
             -f rust-backend/staging/native/compose.messaging-write.yaml \
             -f rust-backend/staging/native/compose.messaging-events.yaml \
             -f rust-backend/staging/native/compose.search-worker.yaml config --quiet
+          ZULIP_NATIVE_HTTPS_BIND_IP=127.0.0.2 docker compose \
+            -f rust-backend/staging/native/compose.yaml \
+            -f rust-backend/staging/native/compose.password-auth.yaml \
+            -f rust-backend/staging/native/compose.browser-auth.yaml config --format json \
+            | jq -e 'any(.services.gateway.ports[]; .target == 8443 and .host_ip == "127.0.0.2")'
           sh -n rust-backend/staging/native/database-admin.sh
           sh -n rust-backend/staging/native/start-listener.sh
           sh -n rust-backend/staging/native/runtime-connections.sh
