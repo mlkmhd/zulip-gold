@@ -221,6 +221,11 @@ fi
 if [[ "$1" = install || "$1" = restore ]] && [ ! -e "$ZULIP_NATIVE_FILES/message-profile" ]; then
     "$directory/prepare-message-assets.sh" "$ZULIP_NATIVE_FILES/message-profile"
 fi
+profile_images="$ZULIP_NATIVE_FILES/message-profile/static/images"
+unknown_avatar="$profile_images/unknown-user-avatar.png"
+if [ -d "$profile_images" ] && [ ! -e "$unknown_avatar" ] && [ ! -L "$unknown_avatar" ]; then
+    install -m 644 "$directory/../../../static/images/unknown-user-avatar.png" "$unknown_avatar"
+fi
 "${compose[@]}" config --quiet </dev/null
 "${compose[@]}" up -d --wait database </dev/null
 

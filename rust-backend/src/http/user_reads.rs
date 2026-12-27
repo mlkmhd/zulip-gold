@@ -1194,6 +1194,7 @@ pub(super) async fn ready(State(state): State<UserReads>) -> Response {
 pub(super) mod native_events;
 mod realm_metadata_snapshot;
 mod settings_snapshot;
+mod user_directory_snapshot;
 
 #[derive(Clone)]
 pub(super) struct UserReads {

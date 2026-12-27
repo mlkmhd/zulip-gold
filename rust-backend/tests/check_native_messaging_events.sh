@@ -225,6 +225,47 @@ if [ "$presence_mode" = preferences ]; then
     exit 0
 fi
 
+if [ "$presence_mode" = directory ]; then
+    peer=${6:?Pass the disposable directory peer}
+    expect_status "$(request initial_directory /api/v1/register "${auth[@]}" \
+        --data-urlencode 'event_types=["realm_user"]' \
+        --data-urlencode 'client_capabilities={"user_list_incomplete":true}' \
+        --data-urlencode client_gravatar=true)" 200
+    directory_queue=$(jq -er --arg owner "$owner" --argjson peer "$peer" '
+        select(.delivery_email == $owner and .is_owner and .is_admin and .is_moderator and (.is_guest | not)
+            and (.avatar_url | strings | length > 0) and (.avatar_url_medium | strings | length > 0)
+            and (.can_create_streams | type == "boolean")
+            and any(.realm_users[]; .user_id == $peer and .full_name == "Mute fixture user")
+            and all(.realm_users[]; has("is_active") | not)
+            and (.realm_non_active_users | type == "array")
+            and any(.cross_realm_bots[]; .email == "notification-bot@zulip.com" and .is_system_bot))
+        | .queue_id | strings
+    ' "$scratch/initial_directory.json")
+    expect_status "$(request directory_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+        --data-urlencode "queue_id=$directory_queue")" 200
+    guest_auth=${7:?Pass the disposable guest authorization file}
+    owner_id=$(jq -er '.user_id | numbers' "$scratch/initial_directory.json")
+    expect_status "$(request modern_guest /api/v1/register --config "$guest_auth" \
+        --data-urlencode 'event_types=["realm_user"]' \
+        --data-urlencode 'client_capabilities={"user_list_incomplete":true}')" 200
+    guest_queue=$(jq -er --argjson owner "$owner_id" --argjson peer "$peer" '
+        select(.is_guest and any(.realm_users[]; .user_id == $peer)
+            and all(.realm_users[]; .user_id != $owner)) | .queue_id | strings
+    ' "$scratch/modern_guest.json")
+    expect_status "$(request legacy_guest /api/v1/register --config "$guest_auth" \
+        --data-urlencode 'event_types=["realm_user"]')" 200
+    legacy_guest_queue=$(jq -er --argjson owner "$owner_id" '
+        select(.is_guest and any(.realm_users[]; .user_id == $owner and .delivery_email == null
+            and .full_name == "Unknown user" and .profile_data == {})) | .queue_id | strings
+    ' "$scratch/legacy_guest.json")
+    for guest_queue_to_delete in "$guest_queue" "$legacy_guest_queue"; do
+        expect_status "$(request directory_guest_queue_deleted /api/v1/events --config "$guest_auth" --request DELETE \
+            --data-urlencode "queue_id=$guest_queue_to_delete")" 200
+    done
+    echo 'Native event registration included the visible user directory and account permissions over HTTPS.'
+    exit 0
+fi
+
 if [ "$presence_mode" = disabled ]; then
     disabled_queue=$(register_presence presence_disabled \
         --data-urlencode 'client_capabilities={"simplified_presence_events":true}')

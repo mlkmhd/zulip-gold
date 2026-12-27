@@ -17,7 +17,8 @@ trap 'rm -rf -- "$staging"' EXIT
 
 static="$staging/static/images"
 install -d -m 755 "$staging/static" "$static" "$static/static_avatars"
-install -m 644 "$source_root/static/images/default-avatar.png" "$static/"
+install -m 644 "$source_root/static/images/default-avatar.png" \
+    "$source_root/static/images/unknown-user-avatar.png" "$static/"
 for bot in emailgateway notification-bot welcome-bot; do
     install -m 644 "$source_root/static/images/static_avatars/$bot.png" "$static/static_avatars/"
 done
@@ -51,6 +52,7 @@ cat >"$staging/staticfiles.json" <<'JSON'
     "version": "1.1",
     "paths": {
         "images/default-avatar.png": "images/default-avatar.png",
+        "images/unknown-user-avatar.png": "images/unknown-user-avatar.png",
         "images/static_avatars/emailgateway.png": "images/static_avatars/emailgateway.png",
         "images/static_avatars/notification-bot.png": "images/static_avatars/notification-bot.png",
         "images/static_avatars/welcome-bot.png": "images/static_avatars/welcome-bot.png"

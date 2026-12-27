@@ -152,6 +152,38 @@ bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" 
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" realm_metadata
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" preferences
 
+# The disposable peer has no shared recipients with the owner.
+peer_id=$(jq -er '.peer' <<<"$mute_fixture")
+directory_guest=$(query --set=peer="$peer_id" <<'SQL'
+WITH previous AS MATERIALIZED (
+    SELECT r.id, r.can_access_all_users_group_id AS access_group
+    FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id = u.realm_id
+    WHERE u.id = :peer
+), restricted AS (
+    UPDATE zulip.zerver_realm r SET can_access_all_users_group_id = g.usergroup_ptr_id
+    FROM previous p JOIN zulip.zerver_namedusergroup g ON g.realm_id = p.id
+    WHERE r.id = p.id AND g.name = 'role:members' AND g.is_system_group
+    RETURNING r.id
+), guest AS (
+    UPDATE zulip.zerver_userprofile u SET role = 600 FROM restricted r
+    WHERE u.id = :peer AND u.realm_id = r.id
+    RETURNING u.delivery_email, u.api_key, u.realm_id
+)
+SELECT json_build_object('email', guest.delivery_email, 'key', guest.api_key,
+                         'access_group', previous.access_group)
+FROM guest JOIN previous ON guest.realm_id = previous.id;
+SQL
+)
+directory_guest_auth="$scratch/directory-guest-auth"
+(umask 077; jq -er '"user = \"" + .email + ":" + .key + "\""' <<<"$directory_guest" > "$directory_guest_auth")
+bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" directory \
+    "$peer_id" "$directory_guest_auth"
+query --set=peer="$peer_id" --set=access_group="$(jq -er '.access_group | numbers' <<<"$directory_guest")" <<'SQL' >/dev/null
+UPDATE zulip.zerver_realm r SET can_access_all_users_group_id = :access_group
+FROM zulip.zerver_userprofile u WHERE u.id = :peer AND u.realm_id = r.id;
+UPDATE zulip.zerver_userprofile SET role = 400 WHERE id = :peer;
+SQL
+
 activity_query=$(cat <<'SQL'
 SELECT count(*) FROM zulip.zerver_useractivityinterval i
 JOIN zulip.zerver_userprofile u ON u.id = i.user_profile_id
@@ -331,8 +363,12 @@ DELETE FROM zulip.django_migrations WHERE app = 'zerver'
     AND substring(name FROM '^[0-9]{4}') BETWEEN '0819' AND '0822';
 SQL
 test "$(query -c "SELECT max(substring(name FROM '^[0-9]{4}')) FROM zulip.django_migrations WHERE app = 'zerver'")" = 0818
+# Older native installations may lack the directory placeholder asset.
+unknown_avatar="$ZULIP_NATIVE_FILES/message-profile/static/images/unknown-user-avatar.png"
+rm -- "$unknown_avatar"
 native upgrade
 native start
+test -r "$unknown_avatar"
 test "$(query -c "$owner_query")" = "$installed_owner"
 test "$(query -c "SELECT count(*) FROM zulip.zerver_message WHERE content = 'On-time native scheduled message'")" = 1
 test "$(query -c "SELECT max(substring(name FROM '^[0-9]{4}')) FROM zulip.django_migrations WHERE app = 'zerver'")" = 0822

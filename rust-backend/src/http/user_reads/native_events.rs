@@ -19,7 +19,7 @@ use tokio::{sync::watch, time::timeout};
 use super::super::{
     channel_details::{self, OwnRoster},
     channel_folders, dm_pin, message_unread_details, muted_user_write,
-    own_profile_presentation::TimezoneAliases,
+    own_profile::ProfileReadRehearsal,
     realm_presence,
     unicode_lowercase::UnicodeLowercase,
     user_status_read, user_topics,
@@ -29,7 +29,7 @@ use super::{
     alert_words, drafts, error_response, event_register, navigation_views, read_message,
     realm_metadata_snapshot, saved_snippets,
     scheduled_messages::{self, JobKind},
-    settings_snapshot, subdomain,
+    settings_snapshot, subdomain, user_directory_snapshot,
 };
 use crate::group_listing::load_user_group_listing;
 
@@ -77,6 +77,9 @@ struct Subscription {
     realm_domains: bool,
     realm_linkifiers: bool,
     realm_playgrounds: bool,
+    realm_user: bool,
+    incomplete_users: bool,
+    client_gravatar: bool,
     linkifier_url_template: bool,
     realm_defaults: bool,
     channel_subscription: bool,
@@ -125,6 +128,7 @@ enum Notice {
     MutedUsers(Arc<Value>),
     UserStatus(Arc<Value>),
     RealmMetadata(Arc<Value>),
+    RealmUser(Arc<Value>),
     ChannelSubscription(Arc<Value>),
     Presence(Arc<Value>),
     Typing(Arc<Value>),
@@ -336,6 +340,7 @@ impl NativeEvents {
             Some("alert_words") => vec![Notice::AlertWords(Arc::new(event.clone()))],
             Some("muted_users") => vec![Notice::MutedUsers(Arc::new(event.clone()))],
             Some("user_status") => vec![Notice::UserStatus(Arc::new(event.clone()))],
+            Some("realm_user") => vec![Notice::RealmUser(Arc::new(event.clone()))],
             Some("realm_domains" | "realm_linkifiers" | "realm_playgrounds") => {
                 vec![Notice::RealmMetadata(Arc::new(event.clone()))]
             }
@@ -401,6 +406,11 @@ impl NativeEvents {
                     Notice::AlertWords(_) => queue.subscription.alert_words,
                     Notice::MutedUsers(_) => queue.subscription.muted_users,
                     Notice::UserStatus(_) => queue.subscription.user_status,
+                    Notice::RealmUser(event) => {
+                        queue.subscription.realm_user
+                            && !(queue.subscription.incomplete_users
+                                && event["inaccessible_user"] == true)
+                    }
                     Notice::RealmMetadata(event) => match event["type"].as_str() {
                         Some("realm_domains") => queue.subscription.realm_domains,
                         Some("realm_linkifiers") => {
@@ -691,6 +701,7 @@ async fn register_queue(
         "event_types",
         "fetch_event_types",
         "client_capabilities",
+        "client_gravatar",
         "include_subscribers",
     ];
     if browser {
@@ -715,6 +726,7 @@ async fn register_queue(
     let alert_words = types.iter().any(|kind| kind == "alert_words");
     let muted_users = types.iter().any(|kind| kind == "muted_users");
     let user_status = types.iter().any(|kind| kind == "user_status");
+    let realm_user = types.iter().any(|kind| kind == "realm_user");
     let realm_domains = types.iter().any(|kind| kind == "realm_domains");
     let realm_linkifiers = types.iter().any(|kind| kind == "realm_linkifiers");
     let realm_playgrounds = types.iter().any(|kind| kind == "realm_playgrounds");
@@ -748,6 +760,7 @@ async fn register_queue(
         || realm_domains
         || realm_linkifiers
         || realm_playgrounds
+        || realm_user
         || snapshot.iter().any(|kind| kind == "realm_filters")
         || channel_subscription
         || default_channels
@@ -782,6 +795,7 @@ async fn register_queue(
             "alert_words" => false,
             "subscription" | "default_streams" | "muted_users" | "user_status" => false,
             "realm_domains" | "realm_linkifiers" | "realm_filters" | "realm_playgrounds" => false,
+            "realm_user" => false,
             _ => true,
         })
         || snapshot.iter().any(|kind| match kind.as_str() {
@@ -807,6 +821,7 @@ async fn register_queue(
             "user_settings" | "realm_user_settings_defaults" => false,
             "subscription" | "default_streams" | "muted_users" | "user_status" => false,
             "realm_domains" | "realm_linkifiers" | "realm_filters" | "realm_playgrounds" => false,
+            "realm_user" => false,
             _ => true,
         })
         || !form.ignored_parameters(&fields).is_empty()
@@ -880,6 +895,12 @@ async fn register_queue(
         realm_domains,
         realm_linkifiers,
         realm_playgrounds,
+        realm_user,
+        incomplete_users: capabilities.get("user_list_incomplete") == Some(&true),
+        client_gravatar: form
+            .json_bool("client_gravatar")
+            .map_err(|_| unsupported())?
+            .unwrap_or(false),
         linkifier_url_template: capabilities.get("linkifier_url_template") == Some(&true),
         realm_defaults,
         channel_subscription,
@@ -913,13 +934,15 @@ async fn register_queue(
     } else {
         None
     };
-    let timezone_aliases = if snapshot.iter().any(|kind| kind == "user_settings") {
+    let profile = if snapshot
+        .iter()
+        .any(|kind| matches!(kind.as_str(), "user_settings" | "realm_user"))
+    {
         Some(
-            &runtime
+            runtime
                 .own_profile_rehearsal
-                .as_ref()
-                .ok_or_else(unsupported)?
-                .aliases,
+                .as_deref()
+                .ok_or_else(unsupported)?,
         )
     } else {
         None
@@ -940,7 +963,7 @@ async fn register_queue(
         presence_snapshot,
         unread,
         subscription,
-        timezone_aliases,
+        profile.map(|profile| (profile, runtime.external_host.as_ref())),
     )
     .await;
     let Ok(mut state) = state else {
@@ -970,7 +993,7 @@ async fn initial_snapshot(
     presence: Option<(&PresenceWritePolicy, realm_presence::Selection)>,
     unread: Option<&UnicodeLowercase>,
     subscription: Subscription,
-    timezone_aliases: Option<&TimezoneAliases>,
+    profile: Option<(&ProfileReadRehearsal, &str)>,
 ) -> Result<Value, ApiError> {
     let empty_topic_name = subscription.empty_topic_name;
     let mut state = json!({});
@@ -1075,9 +1098,27 @@ async fn initial_snapshot(
         state["realm_default_streams"] =
             json!(channel_details::default_channel_ids(database, owner.user, owner.realm).await?);
     }
-    if let Some(aliases) = timezone_aliases {
-        state["user_settings"] =
-            settings_snapshot::personal(database, owner.user, owner.realm, aliases).await?;
+    if let Some((profile, external_host)) = profile {
+        if types.iter().any(|kind| kind == "user_settings") {
+            state["user_settings"] =
+                settings_snapshot::personal(database, owner.user, owner.realm, &profile.aliases)
+                    .await?;
+        }
+        if types.iter().any(|kind| kind == "realm_user") {
+            user_directory_snapshot::add(
+                &mut state,
+                database,
+                owner.user,
+                owner.realm,
+                user_directory_snapshot::DirectoryProfile {
+                    profile,
+                    client_gravatar: subscription.client_gravatar,
+                    incomplete_users: subscription.incomplete_users,
+                    external_host,
+                },
+            )
+            .await?;
+        }
     }
     if types
         .iter()
@@ -1229,6 +1270,7 @@ async fn poll_events(
                 | Notice::MutedUsers(payload)
                 | Notice::UserStatus(payload)
                 | Notice::RealmMetadata(payload)
+                | Notice::RealmUser(payload)
                 | Notice::ChannelSubscription(payload)
                 | Notice::Flags(payload)
                 | Notice::Typing(payload) => {
@@ -1308,6 +1350,7 @@ async fn poll_events(
                     | Notice::MutedUsers(_)
                     | Notice::UserStatus(_)
                     | Notice::RealmMetadata(_)
+                    | Notice::RealmUser(_)
                     | Notice::ChannelSubscription(_)
                     | Notice::UserGroup(_)
                     | Notice::Typing(_) => {

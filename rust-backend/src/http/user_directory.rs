@@ -7,10 +7,10 @@ use tokio_postgres::{Error, GenericClient};
 
 use super::{
     own_profile::ProfileReadRehearsal,
-    own_profile_presentation::system_bot,
+    own_profile_presentation::{AvatarKind, avatar_kind, gravatar_url, system_bot},
     peer_profile_card::{
-        CardPresentation, ProfileCard, ProfileField, ReadError, project_card,
-        resolve_runtime_avatar,
+        AvatarInput, AvatarResult, CardPresentation, ProfileCard, ProfileField, ReadError,
+        project_card, resolve_runtime_avatar,
     },
 };
 
@@ -300,6 +300,97 @@ pub async fn read_directory(
         )?);
     }
     Ok(Some(result))
+}
+
+pub(super) async fn own_avatar(
+    db: &impl GenericClient,
+    id: i32,
+    realm: i32,
+    policy: &ProfileReadRehearsal,
+) -> Result<Option<(String, String)>, ReadError> {
+    let Some(row) = db
+        .query_opt(
+            "SELECT avatar_source, avatar_version, delivery_email FROM zulip.zerver_userprofile
+         WHERE id = $1 AND realm_id = $2 AND is_active",
+            &[&id, &realm],
+        )
+        .await?
+    else {
+        return Ok(None);
+    };
+    let source = row.try_get("avatar_source")?;
+    let version = row.try_get("avatar_version")?;
+    let delivery_email = row.try_get("delivery_email")?;
+    let input = AvatarInput {
+        id,
+        realm,
+        source,
+        version,
+        delivery_email,
+        may_use_client_gravatar: false,
+    };
+    let Some(AvatarResult::ServerUrl(small)) = resolve_runtime_avatar(input, policy) else {
+        return Err(ReadError::AvatarUnavailable);
+    };
+    let medium = match avatar_kind(delivery_email, source, &policy.system_bot_emails) {
+        AvatarKind::Stored => {
+            let base = small
+                .strip_suffix(".png")
+                .ok_or(ReadError::AvatarUnavailable)?;
+            format!("{base}-medium.png")
+        }
+        AvatarKind::Default
+            if policy
+                .gravatar_overrides
+                .get(&realm)
+                .copied()
+                .unwrap_or(policy.gravatar_enabled) =>
+        {
+            gravatar_url(&policy.lowercase.lower(delivery_email), version, Some(500))
+        }
+        _ => small.clone(),
+    };
+    Ok(Some((small, medium)))
+}
+
+pub(super) async fn system_bots(
+    db: &impl GenericClient,
+    policy: &ProfileReadRehearsal,
+) -> Result<Vec<ProfileCard>, ReadError> {
+    let emails: Vec<_> = policy
+        .system_bot_emails
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let mut result = Vec::new();
+    for row in db
+        .query(
+            r#"SELECT u.email, u.id, u.avatar_source, u.avatar_version, u.role,
+                  u.is_bot, u.full_name, u.timezone, u.is_active,
+                  to_char(u.date_joined AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI') || '+00:00',
+                  u.delivery_email, u.is_imported_stub, u.is_deleted, u.bot_type, NULL::integer,
+                  u.email_address_visibility, u.role, u.realm_id
+           FROM zulip.zerver_userprofile AS u JOIN zulip.zerver_realm AS r ON r.id = u.realm_id
+           WHERE r.string_id = 'zulipinternal' AND u.is_bot
+             AND lower(u.email) = ANY($1::text[]) ORDER BY u.id"#,
+            &[&emails],
+        )
+        .await?
+    {
+        result.push(project_card(
+            &row,
+            CardPresentation {
+                viewer: Some(row.try_get(1)?),
+                realm: row.try_get(17)?,
+                client_gravatar: false,
+                aliases: &policy.aliases,
+            },
+            None,
+            |input| resolve_runtime_avatar(input, policy),
+            |email| system_bot(email, &policy.system_bot_emails),
+        )?);
+    }
+    Ok(result)
 }
 
 #[derive(Debug, PartialEq, Eq)]

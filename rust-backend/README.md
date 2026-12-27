@@ -4448,6 +4448,8 @@ and code playgrounds. Clients can request their current values and updates at
 registration. Linkifiers require `linkifier_url_template` in `client_capabilities`.
 Clients can change supported personal notification and display preferences.
 Changes to general preferences are delivered to the account's event queues.
+Request `realm_user` at event registration for the visible user directory,
+shared system bots and the current account's channel and invitation permissions.
 
 ### Enable native API message events
 
