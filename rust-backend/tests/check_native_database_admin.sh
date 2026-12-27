@@ -1268,6 +1268,9 @@ SQL
     createdb --template=upgrade_0743 upgrade_0739
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0739 \
         -f "$(dirname "$0")/seed_native_upgrade_0739.sql"
+    createdb --template=upgrade_0739 upgrade_0733
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0733 \
+        -f "$(dirname "$0")/seed_native_upgrade_0733.sql"
     createdb --template=upgrade_0770 conflict_0770
     psql -X -v ON_ERROR_STOP=1 -d conflict_0770 \
         -c 'ALTER TABLE zulip.zerver_userprofile ADD COLUMN web_left_sidebar_show_avatars boolean'
@@ -1763,6 +1766,23 @@ SELECT to_regclass('zulip.zerver_usermessage_is_private_unread_message_id') IS N
 SQL
     PGDATABASE=upgrade_0739 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0739-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0739-status.json"
+
+    ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false PGDATABASE=upgrade_0733 "$zulip_db" upgrade "$avatars"
+    PGDATABASE=upgrade_0733 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0733 <<'SQL' | diff -u <(printf '%s\n' t t t) -
+SELECT count(*) > 0 AND bool_and((named.name = 'role:nobody' AND named.is_system_group
+    AND named.realm_id = stream.realm_id) IS TRUE)
+FROM zulip.zerver_stream stream
+LEFT JOIN zulip.zerver_namedusergroup named ON named.usergroup_ptr_id = stream.can_delete_own_message_group_id;
+SELECT count(*) > 0 AND bool_and((named.name = 'role:moderators' AND named.is_system_group
+    AND base.realm_id = realm.id) IS TRUE)
+FROM zulip.zerver_realm realm
+LEFT JOIN zulip.zerver_usergroup base ON base.id = realm.can_set_delete_message_policy_group_id
+LEFT JOIN zulip.zerver_namedusergroup named ON named.usergroup_ptr_id = base.id;
+SELECT count(*) > 0 AND bool_and(NOT require_e2ee_push_notifications) FROM zulip.zerver_realm;
+SQL
+    PGDATABASE=upgrade_0733 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0733-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0733-status.json"
 
     createdb occupied
     psql -X -v ON_ERROR_STOP=1 -d occupied <<'SQL'
