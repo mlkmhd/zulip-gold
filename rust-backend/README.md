@@ -4116,6 +4116,10 @@ Set `ZULIP_NATIVE_PORT` when you need a different local port.
 
 On a Linux host with Docker Compose and `flock`, `zulip-native` starts the
 password, browser, messaging, events and search overlays described below.
+From the repository root, `scripts/setup/install --native` accepts the same
+subcommands as `rust-backend/staging/native/zulip-native`. Run it as a user
+with access to the Docker daemon and to the deployment files.
+
 For a fresh deployment, set `ZULIP_NATIVE_FILES` to a new directory outside
 the Compose build context. Pass a directory containing the native executables
 listed below, the Hunspell directory containing `en_US.dic` and `en_US.aff`,
@@ -4135,7 +4139,7 @@ cargo build --release --locked --manifest-path rust-backend/Cargo.toml \
     --bin zulip-http --bin zulip-activity-worker --bin zulip-event-notice-worker \
     --bin zulip-scheduled-worker
 export ZULIP_NATIVE_FILES=/path/to/new-runtime-directory
-rust-backend/staging/native/zulip-native prepare \
+scripts/setup/install --native prepare \
     rust-backend/target/release /usr/share/hunspell /path/to/fullchain.pem /path/to/privkey.pem
 ```
 
@@ -4159,7 +4163,7 @@ Set `ZULIP_NATIVE_HOST` and `ZULIP_NATIVE_BROWSER_ORIGIN` for the deployment.
 Set `COMPOSE_PROJECT_NAME` to select an existing Compose installation.
 
 ```sh
-rust-backend/staging/native/zulip-native install \
+scripts/setup/install --native install \
     "Example organization" owner@example.com "Organization Owner" /path/to/owner-password
 ```
 

@@ -75,7 +75,7 @@ native() {
         bash -euc '
             for executable in python python2 python3 pypy; do if command -v "$executable"; then exit 1; fi; done
             test -z "$(find /usr/lib /usr/local/lib /stage-libs \( -name "python*" -o -name "libpython*" -o -iname django \) -print -quit)"
-            exec rust-backend/staging/native/zulip-native "$@"
+            exec scripts/setup/install --native "$@"
         ' bash "$@"
 }
 

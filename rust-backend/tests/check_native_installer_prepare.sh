@@ -2,7 +2,7 @@
 # Verify the combined installer's runtime files before invoking Compose.
 set -euo pipefail
 
-installer=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../staging/native" && pwd)/zulip-native
+installer=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)/scripts/setup/install
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 export ZULIP_NATIVE_FILES="$scratch/native site"
@@ -19,7 +19,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc \
 openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 -out "$scratch/other-key"
 
 prepare() {
-    "$installer" prepare "$scratch/bin" "$scratch/hunspell" "$scratch/cert" "$1"
+    "$installer" --native prepare "$scratch/bin" "$scratch/hunspell" "$scratch/cert" "$1"
 }
 
 if prepare "$scratch/other-key" >"$scratch/output" 2>&1; then

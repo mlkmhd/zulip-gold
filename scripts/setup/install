@@ -5,6 +5,11 @@
 # to /var/log/zulip/install.log for easy debugging.
 
 set -e
+if [ "${1:-}" = --native ]; then
+    shift
+    exec "$(dirname -- "$0")/../../rust-backend/staging/native/zulip-native" "$@"
+fi
+
 if [ "$EUID" -ne 0 ]; then
     echo "Error: The installation script must be run as root." >&2
     exit 1
