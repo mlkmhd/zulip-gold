@@ -79,7 +79,7 @@ touch "$jar"
 get=(--cookie "$jar" --cookie-jar "$jar")
 post=("${get[@]}" -H "Origin: $origin")
 request 200 "$origin/login/"
-rg -q 'href="/register/"' "$scratch/body"
+grep -Fq 'href="/register/"' "$scratch/body"
 request 200 "${get[@]}" "$origin/register/"
 token=$(csrf)
 test "${#token}" = 64
