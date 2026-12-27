@@ -34,6 +34,21 @@ const SENT: &str = "/accounts/send_confirm/";
 const ACCEPT: &str = "/accounts/do_confirm/";
 const FINISH: &str = "/accounts/finish-registration/";
 const CHECKPOINT: &str = "__Host-zulip-signup";
+const REUSABLE_INVITE: &str = "
+    SELECT i.id, i.invited_as, i.include_realm_default_subscriptions
+    FROM zulip.confirmation_confirmation c
+    JOIN zulip.django_content_type t ON t.id=c.content_type_id
+    JOIN zulip.zerver_multiuseinvite i ON i.id=c.object_id AND i.realm_id=c.realm_id
+    WHERE c.realm_id=$1 AND c.type=6 AND c.confirmation_key=$2 AND i.status=0
+      AND (c.expiry_date IS NULL OR c.expiry_date >= statement_timestamp())
+      AND t.app_label='zerver' AND t.model='multiuseinvite'
+      AND i.invited_as IN (100,200,300,400,600)
+      AND coalesce(i.welcome_message_custom_text,'')=''
+      AND NOT EXISTS (SELECT 1 FROM zulip.zerver_multiuseinvite_groups g WHERE g.multiuseinvite_id=i.id)
+      AND NOT EXISTS (SELECT 1 FROM zulip.zerver_multiuseinvite_streams s
+          LEFT JOIN zulip.zerver_stream channel ON channel.id=s.stream_id AND channel.realm_id=i.realm_id
+          WHERE s.multiuseinvite_id=i.id
+            AND (channel.id IS NULL OR channel.invite_only OR channel.deactivated))";
 pub(in crate::http) const VALID_REALM: &str = "
     NOT r.deactivated AND NOT r.require_unique_names
     AND r.default_language='en' AND r.default_avatar_source='G' AND r.waiting_period_threshold=0
@@ -53,11 +68,11 @@ const SIGNUP: &str = "
       AND (c.expiry_date IS NULL OR c.expiry_date >= statement_timestamp())
       AND p.realm_id=$1 AND p.status=0
       AND t.app_label='zerver' AND t.model='preregistrationuser'
-      AND p.created_user_id IS NULL AND p.multiuse_invite_id IS NULL
+      AND p.created_user_id IS NULL
       AND NOT p.realm_creation AND NOT p.is_realm_importer
       AND p.password_required AND p.external_auth_id IS NULL
       AND ((c.type=1 AND NOT r.invite_required AND c.expiry_date IS NOT NULL
-              AND p.referred_by_id IS NULL AND p.invited_as=400
+              AND p.referred_by_id IS NULL AND p.multiuse_invite_id IS NULL AND p.invited_as=400
               AND p.include_realm_default_subscriptions
               AND NOT EXISTS (SELECT 1 FROM zulip.zerver_preregistrationuser i
                   JOIN zulip.confirmation_confirmation invite ON invite.object_id=i.id
@@ -66,9 +81,13 @@ const SIGNUP: &str = "
                     AND (invite.expiry_date IS NULL OR invite.expiry_date >= statement_timestamp())
                   WHERE i.realm_id=r.id AND upper(i.email::text)=upper(p.email::text)
                     AND i.status=0 AND i.referred_by_id IS NOT NULL))
-          OR (c.type=2 AND p.invited_as IN (100,200,300,400,600)
-              AND EXISTS (SELECT 1 FROM zulip.zerver_userprofile u WHERE u.id=p.referred_by_id
-                  AND u.realm_id=r.id AND NOT u.is_bot)
+          OR (((c.type=2 AND p.multiuse_invite_id IS NULL
+                  AND EXISTS (SELECT 1 FROM zulip.zerver_userprofile u WHERE u.id=p.referred_by_id
+                      AND u.realm_id=r.id AND NOT u.is_bot))
+                OR (c.type=1 AND c.expiry_date IS NOT NULL AND p.referred_by_id IS NULL
+                  AND EXISTS (SELECT 1 FROM zulip.zerver_multiuseinvite i
+                      WHERE i.id=p.multiuse_invite_id AND i.realm_id=r.id)))
+              AND p.invited_as IN (100,200,300,400,600)
               AND NOT p.full_name_validated AND coalesce(p.welcome_message_custom_text,'')=''
               AND NOT EXISTS (SELECT 1 FROM zulip.zerver_preregistrationuser_streams s
                   LEFT JOIN zulip.zerver_stream channel ON channel.id=s.stream_id AND channel.realm_id=r.id
@@ -81,6 +100,7 @@ pub(in crate::http) fn routes(router: Router<UserReads>) -> Router<UserReads> {
     router
         .route(REGISTER, get(form).post(request_confirmation))
         .route(REQUEST, get(form).post(request_confirmation))
+        .route("/join/{key}/", get(join_form).post(join_request))
         .route(SENT, get(sent))
         .route("/accounts/do_confirm/{key}", get(accept))
         .route(FINISH, get(finish).post(create))
@@ -169,10 +189,37 @@ async fn form(State(state): State<UserReads>, headers: HeaderMap) -> Response {
     if let Err(status) = available(realm(&state, &headers, true).await) {
         return status.into_response();
     }
-    email_form(&state, &headers, StatusCode::OK)
+    email_form(&state, &headers, StatusCode::OK, REQUEST)
 }
 
-fn email_form(state: &UserReads, headers: &HeaderMap, status: StatusCode) -> Response {
+async fn join_form(
+    State(state): State<UserReads>,
+    Path(key): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let realm = match available(realm(&state, &headers, false).await) {
+        Ok(realm) => realm,
+        Err(status) => return status.into_response(),
+    };
+    if !valid_key(&key) {
+        return invalid_link();
+    }
+    let Ok(db) = state.database.client().await else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    match db.query_opt(REUSABLE_INVITE, &[&realm.id, &key]).await {
+        Ok(Some(_)) => email_form(&state, &headers, StatusCode::OK, &format!("/join/{key}/")),
+        Ok(None) => invalid_link(),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+
+fn email_form(
+    state: &UserReads,
+    headers: &HeaderMap,
+    status: StatusCode,
+    action: &str,
+) -> Response {
     let Some(sessions) = &state.sessions else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
@@ -186,7 +233,7 @@ fn email_form(state: &UserReads, headers: &HeaderMap, status: StatusCode) -> Res
         status,
         "Create an account",
         &format!(
-            r#"{error}<form method="post" action="{REQUEST}">
+            r#"{error}<form method="post" action="{action}">
                 <input type="hidden" name="csrfmiddlewaretoken" value="{token}">
                 <label>Email <input type="email" name="email" autocomplete="email" maxlength="254" required></label>
                 <button type="submit">Send confirmation link</button>
@@ -201,20 +248,43 @@ async fn request_confirmation(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     request: Request,
 ) -> Response {
-    let realm = match available(realm(&state, request.headers(), true).await) {
+    send_confirmation(&state, peer, request, None).await
+}
+
+async fn join_request(
+    State(state): State<UserReads>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Path(key): Path<String>,
+    request: Request,
+) -> Response {
+    if !valid_key(&key) {
+        return invalid_link();
+    }
+    send_confirmation(&state, peer, request, Some(&key)).await
+}
+
+async fn send_confirmation(
+    state: &UserReads,
+    peer: SocketAddr,
+    request: Request,
+    invite: Option<&str>,
+) -> Response {
+    let realm = match available(realm(state, request.headers(), invite.is_none()).await) {
         Ok(realm) => realm,
         Err(status) => return status.into_response(),
     };
-    let (headers, form) = match parse_form(&state, request).await {
+    let (headers, form) = match parse_form(state, request).await {
         Ok(values) => values,
         Err(status) => return status.into_response(),
     };
+    let join_action = invite.map(|key| format!("/join/{key}/"));
+    let action = join_action.as_deref().unwrap_or(REQUEST);
     let Some(email) = form
         .post_value("email")
         .map(str::trim)
         .filter(|value| value.len() <= 254 && standard_email(value))
     else {
-        return email_form(&state, &headers, StatusCode::BAD_REQUEST);
+        return email_form(state, &headers, StatusCode::BAD_REQUEST, action);
     };
     let Some(limiter) = state.rate_limiter.as_ref() else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
@@ -227,9 +297,7 @@ async fn request_confirmation(
             let mut response = native_page(
                 StatusCode::TOO_MANY_REQUESTS,
                 "Too many signup requests",
-                &format!(
-                    r#"<p>Try again later.</p><p><a href="{REGISTER}">Back to signup</a></p>"#
-                ),
+                &format!(r#"<p>Try again later.</p><p><a href="{action}">Back to signup</a></p>"#),
                 None,
             );
             response.headers_mut().insert(
@@ -241,8 +309,10 @@ async fn request_confirmation(
         Ok(None) => {}
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
-    let confirmation = match request_signup_key(&state, realm.id, email).await {
-        Ok(confirmation) => confirmation,
+    let confirmation = match request_signup_key(state, realm.id, email, invite).await {
+        Ok(SignupKey::Key(key)) => Some(key),
+        Ok(SignupKey::Skipped) => None,
+        Ok(SignupKey::InvalidInvitation) => return invalid_link(),
         Err(error) => {
             eprintln!("Could not prepare native account signup: {error}");
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
@@ -268,11 +338,18 @@ async fn request_confirmation(
     native_redirect(SENT)
 }
 
+enum SignupKey {
+    Key(String),
+    Skipped,
+    InvalidInvitation,
+}
+
 async fn request_signup_key(
     state: &UserReads,
     realm: i32,
     email: &str,
-) -> Result<Option<String>, Box<dyn std::error::Error + Send + Sync>> {
+    invite: Option<&str>,
+) -> Result<SignupKey, Box<dyn std::error::Error + Send + Sync>> {
     let mut db = state.database.writer().await?;
     let tx = db.transaction().await?;
     tx.query_one(
@@ -280,10 +357,34 @@ async fn request_signup_key(
         &[&realm, &email],
     )
     .await?;
+    if tx
+        .query_opt(
+            &format!(
+                "SELECT r.id FROM zulip.zerver_realm r WHERE r.id=$1 AND {VALID_REALM}
+            AND ($2 OR NOT r.invite_required) FOR SHARE OF r"
+            ),
+            &[&realm, &invite.is_some()],
+        )
+        .await?
+        .is_none()
+    {
+        return Ok(SignupKey::Skipped);
+    }
+    let (invite_id, role, include_defaults): (Option<i64>, i16, bool) = if let Some(key) = invite {
+        let Some(row) = tx.query_opt(REUSABLE_INVITE, &[&realm, &key]).await? else {
+            return Ok(SignupKey::InvalidInvitation);
+        };
+        (
+            Some(row.get("id")),
+            row.get("invited_as"),
+            row.get("include_realm_default_subscriptions"),
+        )
+    } else {
+        (None, 400, true)
+    };
     let Some(settings) = tx.query_opt(
-        &format!("SELECT t.id FROM zulip.zerver_realm r CROSS JOIN zulip.django_content_type t
+        "SELECT t.id FROM zulip.zerver_realm r CROSS JOIN zulip.django_content_type t
             WHERE r.id=$1 AND t.app_label='zerver' AND t.model='preregistrationuser'
-              AND {VALID_REALM} AND NOT r.invite_required
               AND NOT EXISTS (SELECT 1 FROM zulip.zerver_userprofile u
                    WHERE u.realm_id=r.id AND upper(u.delivery_email::text)=upper($2::text))
               AND NOT EXISTS (SELECT 1 FROM zulip.zerver_preregistrationuser i
@@ -291,11 +392,11 @@ async fn request_signup_key(
                        AND c.content_type_id=t.id AND c.type IN (1,2)
                        AND (c.expiry_date IS NULL OR c.expiry_date >= statement_timestamp())
                    WHERE i.realm_id=r.id AND upper(i.email::text)=upper($2::text)
-                     AND i.status=0 AND (i.referred_by_id IS NOT NULL OR i.multiuse_invite_id IS NOT NULL))
-            FOR SHARE OF r"),
-        &[&realm, &email],
+                     AND i.status=0 AND (i.referred_by_id IS NOT NULL OR
+                        (i.multiuse_invite_id IS NOT NULL AND i.multiuse_invite_id IS DISTINCT FROM $3)))",
+        &[&realm, &email, &invite_id],
     ).await? else {
-        return Ok(None);
+        return Ok(SignupKey::Skipped);
     };
     let content_type: i32 = settings.get(0);
     let policy = state
@@ -303,7 +404,7 @@ async fn request_signup_key(
         .as_ref()
         .ok_or("signup requires account creation")?;
     if policy.check_realm_email(&tx, realm, email).await?.is_none() {
-        return Ok(None);
+        return Ok(SignupKey::Skipped);
     }
     let previous = tx
         .query_opt(
@@ -311,11 +412,11 @@ async fn request_signup_key(
          JOIN zulip.zerver_preregistrationuser p ON p.id=c.object_id
          WHERE c.realm_id=$1 AND p.realm_id=$1 AND c.type=1 AND c.content_type_id=$3
            AND upper(p.email::text)=upper($2::text) AND p.status=0 AND p.created_user_id IS NULL
-           AND p.referred_by_id IS NULL AND p.multiuse_invite_id IS NULL AND NOT p.realm_creation
-           AND p.password_required AND p.invited_as=400 AND p.include_realm_default_subscriptions
+           AND p.referred_by_id IS NULL AND p.multiuse_invite_id IS NOT DISTINCT FROM $4 AND NOT p.realm_creation
+           AND p.password_required AND p.invited_as=$5 AND p.include_realm_default_subscriptions=$6
            AND p.external_auth_id IS NULL
          ORDER BY c.id DESC LIMIT 1 FOR UPDATE OF c, p",
-            &[&realm, &email, &content_type],
+            &[&realm, &email, &content_type, &invite_id, &role, &include_defaults],
         )
         .await?;
     let key = confirmation_key();
@@ -332,11 +433,18 @@ async fn request_signup_key(
             "INSERT INTO zulip.zerver_preregistrationuser
                  (email, full_name, full_name_validated, notify_referrer_on_join, invited_at,
                   realm_creation, password_required, status, invited_as, include_realm_default_subscriptions,
-                  realm_id, is_realm_importer)
-             VALUES ($1, '', false, false, transaction_timestamp(), false, true, 0, 400, true, $2, false)
+                  realm_id, is_realm_importer, multiuse_invite_id)
+             VALUES ($1, '', false, false, transaction_timestamp(), false, true, 0, $4, $5, $2, false, $3)
              RETURNING id",
-            &[&email, &realm],
+            &[&email, &realm, &invite_id, &role, &include_defaults],
         ).await?.get(0);
+        if let Some(invite_id) = invite_id {
+            tx.execute(
+                "INSERT INTO zulip.zerver_preregistrationuser_streams (preregistrationuser_id,stream_id)
+                 SELECT $1, stream_id FROM zulip.zerver_multiuseinvite_streams WHERE multiuseinvite_id=$2",
+                &[&signup, &invite_id],
+            ).await?;
+        }
         tx.execute(
             "INSERT INTO zulip.confirmation_confirmation
                 (object_id,date_sent,confirmation_key,content_type_id,type,realm_id,expiry_date)
@@ -345,11 +453,11 @@ async fn request_signup_key(
         ).await?;
     }
     tx.commit().await?;
-    Ok(Some(key))
+    Ok(SignupKey::Key(key))
 }
 
 async fn sent(State(state): State<UserReads>, headers: HeaderMap) -> Response {
-    if let Err(status) = available(realm(&state, &headers, true).await) {
+    if let Err(status) = available(realm(&state, &headers, false).await) {
         return status.into_response();
     }
     native_page(

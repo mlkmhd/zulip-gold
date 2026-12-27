@@ -1038,7 +1038,11 @@ impl Endpoint {
                     .expect("invitation route configured");
                 let entries =
                     invitation_reads::read_with_origin(database, user_id, realm_id, |realm| {
-                        policy.realm_url(realm)
+                        if realm.is_empty() && state.native_invitations() {
+                            policy.root_domain_uri.clone()
+                        } else {
+                            policy.realm_url(realm)
+                        }
                     })
                     .await
                     .map_err(ApiError::database_unavailable)?;
@@ -1282,6 +1286,12 @@ pub(super) struct UserReads {
 }
 
 impl UserReads {
+    fn native_invitations(&self) -> bool {
+        self.invite_resend_policy
+            .as_ref()
+            .is_some_and(|policy| policy.uses_native_mail())
+    }
+
     pub(super) async fn connect(
         settings: UserReadConfig<'_>,
         locales: Locales,
@@ -7665,7 +7675,7 @@ async fn respond_with_target(
             } else if let Some(WriteOperation::CreateMultiuseInvite(change)) = write {
                 let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 let policy = state.invitation_policy.as_deref().expect("multiuse invite writes require branding policy");
-                prepared_multiuse_invite = change.prepare(writer.transaction().await?, user.id, user.realm_id, policy).await?;
+                prepared_multiuse_invite = change.prepare(writer.transaction().await?, user.id, user.realm_id, policy, state.native_invitations()).await?;
                 if prepared_multiuse_invite.is_none() {
                     delegate = true;
                     return Ok(String::new());
@@ -8258,7 +8268,7 @@ async fn respond_with_target(
             } else if let Some(WriteOperation::CreateMultiuseInvite(change)) = write {
                 let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 let policy = state.invitation_policy.as_deref().expect("multiuse invite writes require branding policy");
-                prepared_multiuse_invite = change.prepare(writer.transaction().await?, user.id, user.realm_id, policy).await?;
+                prepared_multiuse_invite = change.prepare(writer.transaction().await?, user.id, user.realm_id, policy, state.native_invitations()).await?;
                 if prepared_multiuse_invite.is_none() {
                     delegate = true;
                     return Ok(String::new());

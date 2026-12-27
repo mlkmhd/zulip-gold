@@ -169,7 +169,7 @@ GRANT SELECT (id, email, realm_id, status, created_user_id, referred_by_id, mult
               welcome_message_custom_text),
     INSERT (email, full_name, full_name_validated, notify_referrer_on_join, invited_at,
             realm_creation, password_required, status, invited_as, include_realm_default_subscriptions,
-            realm_id, is_realm_importer),
+            realm_id, is_realm_importer, multiuse_invite_id),
     UPDATE (status, created_user_id) ON zulip.zerver_preregistrationuser TO zulip_listener;
 GRANT SELECT (id, realm_id, type, content_type_id, object_id, expiry_date, confirmation_key),
     INSERT (object_id, date_sent, confirmation_key, content_type_id, type, realm_id, expiry_date),
@@ -178,7 +178,14 @@ GRANT USAGE ON SEQUENCE zulip.zerver_preregistrationuser_id_seq, zulip.confirmat
     TO zulip_listener;
 GRANT SELECT (preregistrationuser_id, stream_id) ON
     zulip.zerver_preregistrationuser_streams TO zulip_listener;
+GRANT INSERT (preregistrationuser_id, stream_id) ON
+    zulip.zerver_preregistrationuser_streams TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.zerver_preregistrationuser_streams_id_seq TO zulip_listener;
 GRANT SELECT (preregistrationuser_id) ON zulip.zerver_preregistrationuser_groups TO zulip_listener;
+GRANT SELECT (id, realm_id, invited_as, include_realm_default_subscriptions, welcome_message_custom_text, status)
+    ON zulip.zerver_multiuseinvite TO zulip_listener;
+GRANT SELECT (multiuseinvite_id, stream_id) ON zulip.zerver_multiuseinvite_streams TO zulip_listener;
+GRANT SELECT (multiuseinvite_id) ON zulip.zerver_multiuseinvite_groups TO zulip_listener;
 GRANT SELECT (id), UPDATE (scheduled_timestamp), DELETE ON zulip.zerver_scheduledemail TO zulip_listener;
 GRANT SELECT (scheduledemail_id), DELETE ON zulip.zerver_scheduledemail_users TO zulip_listener;
 SQL
@@ -187,12 +194,13 @@ SQL
         exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
 GRANT SELECT (invited_at), INSERT (referred_by_id, welcome_message_custom_text)
     ON zulip.zerver_preregistrationuser TO zulip_listener;
-GRANT SELECT (id, referred_by_id, invited_as, realm_id, status)
+GRANT SELECT (referred_by_id), INSERT (referred_by_id, realm_id, invited_as,
+    include_realm_default_subscriptions, welcome_message_custom_text, status), UPDATE (status)
     ON zulip.zerver_multiuseinvite TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.zerver_multiuseinvite_id_seq TO zulip_listener;
 GRANT SELECT (date_sent) ON zulip.confirmation_confirmation TO zulip_listener;
-GRANT INSERT (preregistrationuser_id, stream_id)
-    ON zulip.zerver_preregistrationuser_streams TO zulip_listener;
-GRANT USAGE ON SEQUENCE zulip.zerver_preregistrationuser_streams_id_seq TO zulip_listener;
+GRANT INSERT (multiuseinvite_id, stream_id) ON zulip.zerver_multiuseinvite_streams TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.zerver_multiuseinvite_streams_id_seq TO zulip_listener;
 GRANT INSERT (realm_id, property, subgroup, end_time, value), UPDATE (value)
     ON zulip.analytics_realmcount TO zulip_listener;
 GRANT USAGE ON SEQUENCE zulip.analytics_realmcount_id_seq TO zulip_listener;

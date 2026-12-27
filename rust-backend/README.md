@@ -8566,6 +8566,13 @@ lifetime under four days. The native SMTP worker delivers single-recipient
 invitations with the standard welcome message and public channel assignments.
 See [the email invitation policy](#create-email-invitations-through-rust).
 
+The native invitation profile also creates, lists, and revokes reusable invitation
+links for an eligible root organization. A recipient opens `/join/` using the
+shared link, confirms their own email address, and signs up with the link's role
+and public channel assignments. The shared link remains valid for additional
+recipients until its expiry or revocation. Set `ZULIP_NATIVE_INVITATION_LINK_MINUTES`
+to change the default lifetime from 2,880 minutes.
+
 ## Send message summary requests through Rust
 
 Build the Python extension with the `summary-provider` feature and set

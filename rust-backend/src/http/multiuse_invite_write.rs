@@ -88,8 +88,9 @@ impl Change {
         actor: i32,
         realm: i32,
         branding: &BrandingPolicy,
+        native: bool,
     ) -> Result<Option<Prepared<'a>>, Error> {
-        self.prepare_kind(tx, actor, realm, branding, Kind::Multiuse)
+        self.prepare_kind(tx, actor, realm, branding, Kind::Multiuse, native)
             .await
     }
 
@@ -100,6 +101,7 @@ impl Change {
         realm: i32,
         branding: &BrandingPolicy,
         kind: Kind,
+        native: bool,
     ) -> Result<Option<Prepared<'a>>, Error> {
         let write = RealmWrite::lock(tx, actor, realm).await?;
         if !write.has_actor()
@@ -126,6 +128,18 @@ impl Change {
         ).await? else {
             return Ok(None);
         };
+        let subdomain: &str = row.try_get("string_id")?;
+        if native && (!subdomain.is_empty()
+            || !self.groups.is_empty()
+            || self.welcome_text.as_ref().is_some_and(|text| !text.is_empty())
+            || self.expires.is_some_and(|minutes| minutes <= 0)
+            || write.transaction.query_one(
+                "SELECT EXISTS (SELECT 1 FROM zulip.zerver_stream s
+                 WHERE s.id=ANY($1::bigint[]) AND (s.realm_id<>$2 OR s.invite_only OR s.deactivated))",
+                &[&self.channels, &realm],
+            ).await?.try_get::<_, bool>(0)?) {
+            return Ok(None);
+        }
         let groups: HashSet<i64> = write
             .transaction
             .query(&postgres_sql(RECURSIVE_GROUP_IDS_SQL), &[&actor])
@@ -155,7 +169,11 @@ impl Change {
         }
         Ok(Some(Prepared {
             write,
-            origin: branding.realm_url(row.try_get("string_id")?),
+            origin: if native {
+                branding.root_domain_uri.clone()
+            } else {
+                branding.realm_url(subdomain)
+            },
             content_type: row.try_get("content_type")?,
         }))
     }
