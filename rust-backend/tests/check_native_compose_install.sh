@@ -319,11 +319,11 @@ channel=$(query -c "SELECT s.id FROM zulip.zerver_stream s
 schedule_auth=(--config "$scratch/schedule-auth")
 profile_field=$(schedule_request realm/profile_fields "${schedule_auth[@]}" \
     --data-urlencode 'name=Native profile fixture' --data-urlencode field_type=1 | jq -er '.id | numbers')
-profile_data=$(jq -cn --argjson field "$profile_field" '[{id:$field,value:"Native engineering"}]')
+profile_data=$(jq -cn --argjson field "$profile_field" '[{id:$field,value:"مهندسی نرم‌افزار"}]')
 schedule_request users/me/profile_data "${schedule_auth[@]}" --request PATCH --data-urlencode "data=$profile_data" \
     | jq -e '.result == "success"' >/dev/null
 [[ "$profile_field" =~ ^[0-9]+$ ]]
-test "$(query -c "SELECT value FROM zulip.zerver_customprofilefieldvalue WHERE field_id=$profile_field;")" = 'Native engineering'
+test "$(query -c "SELECT value FROM zulip.zerver_customprofilefieldvalue WHERE field_id=$profile_field;")" = 'مهندسی نرم‌افزار'
 schedule_request users/me/profile_data "${schedule_auth[@]}" --request DELETE --data-urlencode "data=[$profile_field]" \
     | jq -e '.result == "success"' >/dev/null
 test "$(query -c "SELECT count(*) FROM zulip.zerver_customprofilefieldvalue WHERE field_id=$profile_field;")" = 0

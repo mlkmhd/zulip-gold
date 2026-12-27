@@ -7,6 +7,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_postgres::{Error, Row, Transaction};
+use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 
 use super::{form::Form, visible_target};
 
@@ -258,11 +259,13 @@ fn text_value(value: &str, kind: i16, field: &Row) -> Result<Option<Option<Strin
     let rendered = match kind {
         SHORT_TEXT | PARAGRAPH => {
             let limit = if kind == SHORT_TEXT { 50 } else { 500 };
-            if value.len() > limit
+            if value.chars().count() > limit
                 || value.trim() != value
-                || !value
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || c == b' ')
+                || !value.chars().all(|c| {
+                    c.is_alphanumeric()
+                        || matches!(c, ' ' | '\u{200c}' | '\u{200d}')
+                        || c.general_category_group() == GeneralCategoryGroup::Mark
+                })
             {
                 return Ok(None);
             }
