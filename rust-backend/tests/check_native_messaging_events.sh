@@ -804,6 +804,12 @@ if [ "$check_mode" = directory ]; then
     expect_status "$(request users_filtered /api/v1/users --config "$guest_auth" --get \
         --data-urlencode "user_ids=[$owner_id]")" 200
     jq -e '.members == []' "$scratch/users_filtered.json" >/dev/null
+    expect_status "$(request guest_profile "/api/v1/users/$peer" "${auth[@]}")" 200
+    jq -e --argjson peer "$peer" '.user.user_id == $peer and .user.role == 600' \
+        "$scratch/guest_profile.json" >/dev/null
+    expect_status "$(request guest_own_profile "/api/v1/users/$peer" --config "$guest_auth")" 200
+    expect_status "$(request restricted_profile "/api/v1/users/$owner_id" --config "$guest_auth")" 400
+    jq -e '.msg == "Insufficient permission"' "$scratch/restricted_profile.json" >/dev/null
     expect_status "$(request modern_guest /api/v1/register --config "$guest_auth" \
         --data-urlencode 'event_types=["realm_user"]' \
         --data-urlencode 'client_capabilities={"user_list_incomplete":true}')" 200

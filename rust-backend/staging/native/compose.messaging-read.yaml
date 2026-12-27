@@ -8,6 +8,7 @@ services:
     environment:
       ZULIP_RUST_OWN_PROFILE_PILOT_DIR: /run/zulip-message-profile
       ZULIP_RUST_USER_DIRECTORY_PILOT_DIR: /run/zulip-message-profile
+      ZULIP_RUST_PEER_PROFILE_PILOT_DIR: /run/zulip-message-profile
       ZULIP_RUST_CHANNEL_LIST_READ_PILOT: "1"
       ZULIP_RUST_CHANNEL_DETAILS_READ_PILOT: "1"
       ZULIP_RUST_USER_GROUP_READ_PILOT: "1"
