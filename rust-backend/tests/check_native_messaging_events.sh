@@ -130,6 +130,13 @@ if [ "$check_mode" = channel_join ]; then
         "$scratch/joined_again.json" >/dev/null
     expect_status "$(request channel_info "/api/v1/streams/$channel" "${auth[@]}")" 200
     jq -e '.stream.subscriber_count == 1' "$scratch/channel_info.json" >/dev/null
+    expect_status "$(request joined_status "/api/v1/users/$owner_id/subscriptions/$channel" "${auth[@]}")" 200
+    jq -e '.is_subscribed == true' "$scratch/joined_status.json" >/dev/null
+    expect_status "$(request joined_channels "/api/v1/users/$owner_id/channels" "${auth[@]}")" 200
+    jq -e --argjson channel "$channel" '.subscribed_channel_ids | index($channel) != null' \
+        "$scratch/joined_channels.json" >/dev/null
+    expect_status "$(request joined_members "/api/v1/streams/$channel/members" "${auth[@]}")" 200
+    jq -e --argjson owner "$owner_id" '.subscribers == [$owner]' "$scratch/joined_members.json" >/dev/null
     expect_status "$(request joined_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
         --data-urlencode "queue_id=$queue")" 200
     echo 'Native public channel joining updated the subscription once and published its event over HTTPS.'
@@ -175,6 +182,9 @@ if [ "$check_mode" = channel_leave ]; then
     jq -e --arg name "$name" '.removed == [] and .not_removed == [$name]' "$scratch/left_again.json" >/dev/null
     expect_status "$(request left_channel "/api/v1/streams/$channel" "${auth[@]}")" 200
     jq -e '.stream.subscriber_count == 0' "$scratch/left_channel.json" >/dev/null
+    owner_id=$(jq -er '.user_id | numbers' "$scratch/credentials.json")
+    expect_status "$(request left_status "/api/v1/users/$owner_id/subscriptions/$channel" "${auth[@]}")" 200
+    jq -e '.is_subscribed == false' "$scratch/left_status.json" >/dev/null
     expect_status "$(request leave_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
         --data-urlencode "queue_id=$queue")" 200
     echo 'Native channel leaving published the subscription update and marked unread messages as read.'
