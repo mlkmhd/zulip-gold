@@ -81,9 +81,12 @@ pub(crate) fn sign_password_reset_payload(
     timestamp: &str,
     payload: &[u8],
 ) -> String {
+    password_reset_token(&derive_key(salt, secret), timestamp, payload)
+}
+
+pub(crate) fn password_reset_token(key: &[u8; 32], timestamp: &str, payload: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let key = derive_key(salt, secret);
-    let digest = mac(&key, payload).finalize().into_bytes();
+    let digest = mac(key, payload).finalize().into_bytes();
     let mut token = String::with_capacity(timestamp.len() + 1 + digest.len());
     token.push_str(timestamp);
     token.push('-');

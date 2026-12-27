@@ -18,7 +18,8 @@ use axum::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    RateLimitConfig, SessionConfig,
+    ActivityConfig, RateLimitConfig, SessionConfig,
+    activity::ActivityPublisher,
     api_key_write::CacheManifest,
     csrf::{self, WebPostScheme},
     database::Database,
@@ -35,6 +36,7 @@ use super::{
 };
 
 mod messaging_page;
+mod native_password_recovery;
 mod native_uploads;
 mod native_web;
 pub(super) use native_web::available_languages;
@@ -48,6 +50,7 @@ pub struct NativeMessaging {
 pub struct NativeAssets<'a> {
     pub web_package: Option<&'a Path>,
     pub attachment_directory: Option<&'a Path>,
+    pub recovery_activity: Option<ActivityConfig<'a>>,
 }
 
 const LOGIN: &str = "/accounts/login/";
@@ -86,6 +89,7 @@ struct Login {
     languages: HashSet<String>,
     native_messaging: Option<NativeMessaging>,
     native_web: Option<native_web::Home>,
+    native_password_recovery: Option<native_password_recovery::Recovery>,
     native_uploads: Option<Arc<LocalStorage>>,
 }
 
@@ -134,6 +138,7 @@ pub async fn router(
         languages: policy.languages,
         native_messaging: None,
         native_web: None,
+        native_password_recovery: None,
         native_uploads: None,
     });
     let router = Router::new()
@@ -176,6 +181,24 @@ pub async fn native_router(
             "Native browser login requires the standalone email and password policy".into(),
         );
     }
+    let native_password_recovery = if let Some(activity) = assets.recovery_activity {
+        Some(native_password_recovery::Recovery {
+            origin: canonical_origin.to_owned(),
+            mail: ActivityPublisher::connect(
+                activity,
+                false,
+                false,
+                false,
+                None,
+                None,
+                (false, false),
+            )
+            .await?,
+            password_slots: Arc::new(tokio::sync::Semaphore::new(2)),
+        })
+    } else {
+        None
+    };
     let native_web = assets.web_package.map(native_web::Home::load).transpose()?;
     let native_uploads = assets
         .attachment_directory
@@ -212,6 +235,11 @@ pub async fn native_router(
     } else {
         router
     };
+    let router = if native_password_recovery.is_some() {
+        native_password_recovery::routes(router)
+    } else {
+        router
+    };
     Ok(router.with_state(Arc::new(Login {
         database,
         password,
@@ -226,6 +254,7 @@ pub async fn native_router(
         languages: HashSet::new(),
         native_messaging,
         native_web,
+        native_password_recovery,
         native_uploads,
     })))
 }
@@ -747,6 +776,14 @@ fn native_login_form(state: &Login, headers: &HeaderMap, status: StatusCode) -> 
         }
         _ => r#"<p role="alert">Enter a valid email address and password.</p>"#,
     };
+    let reset = if state.native_password_recovery.is_some() {
+        format!(
+            r#"<p><a href="{}">Forgot your password?</a></p>"#,
+            native_password_recovery::START
+        )
+    } else {
+        String::new()
+    };
     native_page(
         status,
         "Sign in",
@@ -755,7 +792,7 @@ fn native_login_form(state: &Login, headers: &HeaderMap, status: StatusCode) -> 
         <input type="hidden" name="csrfmiddlewaretoken" value="{token}">
         <label>Email <input type="email" name="username" autocomplete="username" required></label>
         <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
-        <button type="submit">Sign in</button></form>"#
+        <button type="submit">Sign in</button></form>{reset}"#
         ),
         cookie,
     )

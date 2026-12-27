@@ -874,6 +874,11 @@ async fn native_browser_login_router(
     if web_package.is_some() && messaging.is_none() {
         return Err("The native web app requires browser messaging and event queues".into());
     }
+    let recovery_broker = if enabled("ZULIP_RUST_NATIVE_PASSWORD_RECOVERY")? {
+        Some(env::var("ZULIP_RUST_AMQP_URL")?)
+    } else {
+        None
+    };
     _zulip_backend::http::browser_login::native_router(
         database,
         SessionConfig {
@@ -893,6 +898,11 @@ async fn native_browser_login_router(
         &policy,
         messaging,
         _zulip_backend::http::browser_login::NativeAssets {
+            recovery_activity: recovery_broker.as_deref().map(|url| ActivityConfig {
+                url,
+                shards: 1,
+                tornado_routing_file: None,
+            }),
             web_package: web_package.as_deref().map(Path::new),
             attachment_directory: env::var_os("ZULIP_RUST_NATIVE_ATTACHMENT_ROOT")
                 .as_deref()

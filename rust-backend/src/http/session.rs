@@ -30,6 +30,7 @@ fn session_user_id(session: &Value) -> Option<i32> {
 }
 
 const BIGBLUEBUTTON_SALT: &[u8] = b"django.core.signing.Signersigner";
+const PASSWORD_RESET_SALT: &[u8] = b"django.contrib.auth.tokens.PasswordResetTokenGenerator";
 const UPLOAD_SALT: &[u8] = b"user_uploads_signer";
 const AUTH_SALT: &[u8] = b"django.contrib.auth.models.AbstractBaseUser.get_session_auth_hash";
 pub(super) const EMAIL_BACKEND: &str = "zproject.backends.EmailAuthBackend";
@@ -39,6 +40,7 @@ pub(super) struct Sessions {
     signing_key: [u8; 32],
     bigbluebutton_key: [u8; 32],
     upload_key: [u8; 32],
+    pub(super) password_reset_key: [u8; 32],
     auth_key: [u8; 32],
     backends: HashSet<String>,
     cookie_name: String,
@@ -103,6 +105,7 @@ impl Sessions {
             signing_key: derive_key(SESSION_SALT, secret),
             bigbluebutton_key: derive_key(BIGBLUEBUTTON_SALT, secret),
             upload_key: derive_key(UPLOAD_SALT, secret),
+            password_reset_key: derive_key(PASSWORD_RESET_SALT, secret),
             auth_key: derive_key(AUTH_SALT, secret),
             backends,
             cookie_name: config.cookie_name.to_owned(),
@@ -432,7 +435,7 @@ fn secure_attribute(name: &str) -> &'static str {
     }
 }
 
-fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+pub(super) fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers
         .get_all(header::COOKIE)
         .iter()

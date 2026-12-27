@@ -1,6 +1,6 @@
 use std::{
     error::Error,
-    net::IpAddr,
+    net::{IpAddr, Ipv6Addr},
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -204,6 +204,38 @@ impl RateLimiter {
             .arg(format!("{prefix}:block"))
             .query_async(&mut self.connection.clone())
             .await
+    }
+
+    pub(super) async fn check_password_reset(
+        &self,
+        email: &str,
+        ip: IpAddr,
+    ) -> Result<Option<f64>, Box<dyn Error + Send + Sync>> {
+        let email = format!(
+            "{}ratelimit:RateLimitedPasswordResetByEmail:{email}",
+            self.prefix
+        );
+        let ip = match ip {
+            IpAddr::V4(address) => address.to_string(),
+            IpAddr::V6(address) => {
+                let network = Ipv6Addr::from(u128::from(address) & (u128::MAX << 64));
+                format!("{network}/64")
+            }
+        };
+        let ip = format!(
+            "{}ratelimit:RateLimitedIPAddr:<{ip}>:sends_email_by_ip",
+            self.prefix
+        );
+        let first = self
+            .check_bucket(&email, &[(3600, 2), (86400, 5)], false)
+            .await?;
+        if first.retry_after.is_some() {
+            return Ok(first.retry_after);
+        }
+        Ok(self
+            .check_bucket(&ip, &[(86400, 5)], false)
+            .await?
+            .retry_after)
     }
 
     async fn check_bucket(

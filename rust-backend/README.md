@@ -8506,6 +8506,15 @@ plain-text messages from the durable `native_transactional_email` queue.
 The JSON job contains `recipient`, `subject` and `body` strings. It sends Unicode
 text through the configured relay and retries temporary delivery failures.
 
+Set `ZULIP_NATIVE_ENABLE_PASSWORD_RECOVERY=1` with
+`ZULIP_NATIVE_MAIL_CONFIG` when running `zulip-native start` or `install`
+to add browser password recovery to the active root organization.
+The sign-in page links to the reset form. Accounts eligible for email
+authentication receive a link at their delivery address. Links expire
+after three days and become invalid after a successful password change.
+A password change invalidates sessions authenticated with the old password.
+Keep the same setting when managing the installation with `zulip-native`.
+
 Set `ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG` to a private account-creation
 policy file to enable `POST /api/v1/users` alongside native SMTP.
 The account policy uses the fields from
