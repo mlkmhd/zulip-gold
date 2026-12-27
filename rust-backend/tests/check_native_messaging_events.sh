@@ -820,6 +820,20 @@ if [ "$check_mode" = directory ]; then
     expect_status "$(request guest_own_profile "/api/v1/users/$peer" --config "$guest_auth")" 200
     expect_status "$(request restricted_profile "/api/v1/users/$owner_id" --config "$guest_auth")" 400
     jq -e '.msg == "Insufficient permission"' "$scratch/restricted_profile.json" >/dev/null
+    expect_status "$(request message_preview /api/v1/messages/render "${auth[@]}" \
+        --data-urlencode 'content=**Native preview**')" 200
+    jq -e '.rendered | contains("<strong>Native preview</strong>")' "$scratch/message_preview.json" >/dev/null
+    expect_status "$(request narrow_fixture /api/v1/messages "${auth[@]}" \
+        --data-urlencode type=private --data-urlencode "to=[$owner_id]" \
+        --data-urlencode 'content=Native private narrow fixture')" 200
+    narrow_message=$(jq -er '.id | numbers' "$scratch/narrow_fixture.json")
+    narrow_filter=(--get --data-urlencode "msg_ids=[$narrow_message]"
+        --data-urlencode 'narrow=[{"operator":"is","operand":"dm"}]')
+    expect_status "$(request narrow_visible /api/v1/messages/matches_narrow "${auth[@]}" "${narrow_filter[@]}")" 200
+    jq -e --arg message "$narrow_message" '.messages | has($message)' "$scratch/narrow_visible.json" >/dev/null
+    expect_status "$(request narrow_hidden /api/v1/messages/matches_narrow \
+        --config "$guest_auth" "${narrow_filter[@]}")" 200
+    jq -e '.messages == {}' "$scratch/narrow_hidden.json" >/dev/null
     expect_status "$(request modern_guest /api/v1/register --config "$guest_auth" \
         --data-urlencode 'event_types=["realm_user"]' \
         --data-urlencode 'client_capabilities={"user_list_incomplete":true}')" 200
