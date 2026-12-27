@@ -27,7 +27,8 @@ use super::super::{
 use super::{
     ApiError, Form, Locales, NEVER_CACHE, PresenceWritePolicy, SessionLookup, UserReads,
     additional_registration_state, alert_words, drafts, error_response, event_register,
-    navigation_views, read_message, realm_metadata_snapshot, saved_snippets,
+    navigation_views, read_message, realm_metadata_snapshot, realm_registration_snapshot,
+    saved_snippets,
     scheduled_messages::{self, JobKind},
     settings_snapshot, subdomain, user_directory_snapshot,
 };
@@ -78,6 +79,7 @@ struct Subscription {
     realm_linkifiers: bool,
     realm_playgrounds: bool,
     realm_user: bool,
+    realm: bool,
     custom_profile_fields: bool,
     pronouns: bool,
     device: bool,
@@ -133,6 +135,7 @@ enum Notice {
     UserStatus(Arc<Value>),
     RealmMetadata(Arc<Value>),
     RealmUser(Arc<Value>),
+    Realm(Arc<Value>),
     RegistrationState(Arc<Value>),
     ChannelSubscription(Arc<Value>),
     Presence(Arc<Value>),
@@ -346,6 +349,7 @@ impl NativeEvents {
             Some("muted_users") => vec![Notice::MutedUsers(Arc::new(event.clone()))],
             Some("user_status") => vec![Notice::UserStatus(Arc::new(event.clone()))],
             Some("realm_user") => vec![Notice::RealmUser(Arc::new(event.clone()))],
+            Some("realm") => vec![Notice::Realm(Arc::new(event.clone()))],
             Some("custom_profile_fields" | "device" | "default_stream_groups") => {
                 vec![Notice::RegistrationState(Arc::new(event.clone()))]
             }
@@ -414,6 +418,7 @@ impl NativeEvents {
                     Notice::AlertWords(_) => queue.subscription.alert_words,
                     Notice::MutedUsers(_) => queue.subscription.muted_users,
                     Notice::UserStatus(_) => queue.subscription.user_status,
+                    Notice::Realm(_) => queue.subscription.realm,
                     Notice::RealmUser(event) => {
                         queue.subscription.realm_user
                             && !(queue.subscription.incomplete_users
@@ -755,6 +760,7 @@ async fn register_queue(
     let muted_users = types.iter().any(|kind| kind == "muted_users");
     let user_status = types.iter().any(|kind| kind == "user_status");
     let realm_user = types.iter().any(|kind| kind == "realm_user");
+    let realm = types.iter().any(|kind| kind == "realm");
     let realm_domains = types.iter().any(|kind| kind == "realm_domains");
     let realm_linkifiers = types.iter().any(|kind| kind == "realm_linkifiers");
     let realm_playgrounds = types.iter().any(|kind| kind == "realm_playgrounds");
@@ -789,6 +795,7 @@ async fn register_queue(
         || realm_linkifiers
         || realm_playgrounds
         || realm_user
+        || realm
         || types
             .iter()
             .chain(&snapshot)
@@ -827,7 +834,7 @@ async fn register_queue(
             "alert_words" => false,
             "subscription" | "default_streams" | "muted_users" | "user_status" => false,
             "realm_domains" | "realm_linkifiers" | "realm_filters" | "realm_playgrounds" => false,
-            "realm_user" => false,
+            "realm_user" | "realm" => false,
             extra if additional_registration_state::supports(extra) => false,
             _ => true,
         })
@@ -854,7 +861,7 @@ async fn register_queue(
             "user_settings" | "realm_user_settings_defaults" => false,
             "subscription" | "default_streams" | "muted_users" | "user_status" => false,
             "realm_domains" | "realm_linkifiers" | "realm_filters" | "realm_playgrounds" => false,
-            "realm_user" => false,
+            "realm_user" | "realm" => false,
             extra if additional_registration_state::supports(extra) => false,
             _ => true,
         })
@@ -930,6 +937,7 @@ async fn register_queue(
         realm_linkifiers,
         realm_playgrounds,
         realm_user,
+        realm,
         custom_profile_fields: types.iter().any(|kind| kind == "custom_profile_fields"),
         pronouns: event_register::supports_pronouns(user_agent).unwrap_or(true),
         device: types.iter().any(|kind| kind == "device"),
@@ -985,6 +993,16 @@ async fn register_queue(
     } else {
         None
     };
+    let realm = if snapshot.iter().any(|kind| kind == "realm") {
+        let messaging = runtime.scheduled_writes.as_ref().ok_or_else(unsupported)?;
+        let origin = messaging
+            .realm_urls
+            .get(&owner.realm)
+            .ok_or_else(unsupported)?;
+        Some((origin.as_str(), messaging.max_message_length))
+    } else {
+        None
+    };
     let queue_id = events.register(owner, subscription).ok_or_else(|| {
         failure(
             StatusCode::TOO_MANY_REQUESTS,
@@ -1001,7 +1019,12 @@ async fn register_queue(
         presence_snapshot,
         unread,
         subscription,
-        (profile, runtime.external_host.as_ref(), &runtime.locales),
+        SnapshotConfig {
+            profile,
+            external_host: &runtime.external_host,
+            locales: &runtime.locales,
+            realm,
+        },
     )
     .await;
     let Ok(mut state) = state else {
@@ -1024,6 +1047,13 @@ async fn register_queue(
     Ok(state)
 }
 
+struct SnapshotConfig<'a> {
+    profile: Option<&'a ProfileReadRehearsal>,
+    external_host: &'a str,
+    locales: &'a Locales,
+    realm: Option<(&'a str, usize)>,
+}
+
 async fn initial_snapshot(
     database: &tokio_postgres::Client,
     owner: Owner,
@@ -1031,11 +1061,26 @@ async fn initial_snapshot(
     presence: Option<(&PresenceWritePolicy, realm_presence::Selection)>,
     unread: Option<&UnicodeLowercase>,
     subscription: Subscription,
-    runtime: (Option<&ProfileReadRehearsal>, &str, &Locales),
+    runtime: SnapshotConfig<'_>,
 ) -> Result<Value, ApiError> {
     let empty_topic_name = subscription.empty_topic_name;
     let mut state = json!({});
-    let (profile, external_host, locales) = runtime;
+    let SnapshotConfig {
+        profile,
+        external_host,
+        locales,
+        realm,
+    } = runtime;
+    if let Some((origin, max_message_length)) = realm {
+        realm_registration_snapshot::add(
+            &mut state,
+            database,
+            owner.realm,
+            origin,
+            max_message_length,
+        )
+        .await?;
+    }
     additional_registration_state::add(
         &mut state,
         database,
@@ -1319,6 +1364,7 @@ async fn poll_events(
                 | Notice::UserStatus(payload)
                 | Notice::RealmMetadata(payload)
                 | Notice::RealmUser(payload)
+                | Notice::Realm(payload)
                 | Notice::RegistrationState(payload)
                 | Notice::ChannelSubscription(payload)
                 | Notice::Flags(payload)
@@ -1403,6 +1449,7 @@ async fn poll_events(
                     | Notice::UserStatus(_)
                     | Notice::RealmMetadata(_)
                     | Notice::RealmUser(_)
+                    | Notice::Realm(_)
                     | Notice::RegistrationState(_)
                     | Notice::ChannelSubscription(_)
                     | Notice::UserGroup(_)

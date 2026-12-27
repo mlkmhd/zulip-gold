@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Generate the settings catalog used by native realm registration."""
+
+import argparse
+import ast
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from version import API_FEATURE_LEVEL, ZULIP_MERGE_BASE, ZULIP_VERSION
+
+
+def definitions(path: str, name: str | None = None) -> dict[str, ast.expr]:
+    body = ast.parse((ROOT / path).read_text(encoding="utf-8")).body
+    if name is not None:
+        body = next(
+            node.body for node in body if isinstance(node, ast.ClassDef) and node.name == name
+        )
+    result = {}
+    for node in body:
+        if isinstance(node, ast.Assign):
+            target = node.targets[0]
+        elif isinstance(node, ast.AnnAssign):
+            target = node.target
+        else:
+            continue
+        if isinstance(target, ast.Name) and node.value is not None:
+            result[target.id] = node.value
+    return result
+
+
+groups = definitions("zerver/models/groups.py", "SystemGroups")
+
+
+def value(node: ast.expr) -> Any:
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "gettext_lazy"
+    ):
+        return ast.literal_eval(node.args[0])
+    if (
+        isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "SystemGroups"
+    ):
+        return ast.literal_eval(groups[node.attr])
+    if isinstance(node, ast.Dict):
+        return {ast.literal_eval(k): value(v) for k, v in zip(node.keys, node.values, strict=True)}
+    if isinstance(node, ast.List):
+        return [value(item) for item in node.elts]
+    return ast.literal_eval(node)
+
+
+def permissions(node: ast.expr) -> dict[str, dict[str, Any]]:
+    if isinstance(node, ast.Dict):
+        fields = [
+            (ast.literal_eval(key), val) for key, val in zip(node.keys, node.values, strict=True)
+        ]
+    else:
+        assert isinstance(node, ast.Call)
+        assert isinstance(node.func, ast.Name) and node.func.id == "dict"
+        fields = [(keyword.arg, keyword.value) for keyword in node.keywords]
+    result = {}
+    for key, record in fields:
+        assert record.func.id == "GroupPermissionSetting"
+        result[key] = {
+            "require_system_group": False,
+            "allow_internet_group": False,
+            "default_for_system_groups": None,
+            "allowed_system_groups": [],
+        }
+        result[key].update({item.arg: value(item.value) for item in record.keywords})
+    return result
+
+
+realms = definitions("zerver/models/realms.py", "Realm")
+streams = definitions("zerver/models/streams.py", "Stream")
+group_model = definitions("zerver/models/groups.py", "NamedUserGroup")
+folders = definitions("zerver/models/channel_folders.py", "ChannelFolder")
+messages = definitions("zerver/models/messages.py", "Message")
+settings = definitions("zproject/default_settings.py")
+account_defs = definitions("zerver/lib/external_accounts.py")["DEFAULT_EXTERNAL_ACCOUNTS"]
+accounts = {
+    ast.literal_eval(key): {field.arg: value(field.value) for field in account.keywords}
+    for key, account in zip(account_defs.keys, account_defs.values, strict=True)
+}
+formats = []
+for fmt in definitions("zerver/lib/thumbnail.py")["THUMBNAIL_OUTPUT_FORMATS"].elts:
+    extension, width, height = (value(argument) for argument in fmt.args)
+    animated = next(value(kw.value) for kw in fmt.keywords if kw.arg == "animated")
+    suffix = "-anim" if animated else ""
+    formats.append(
+        {
+            "name": f"{width}x{height}{suffix}.{extension}",
+            "format": extension,
+            "max_width": width,
+            "max_height": height,
+            "animated": animated,
+        }
+    )
+keys = {
+    "max_avatar_file_size_mib": "MAX_AVATAR_FILE_SIZE_MIB",
+    "max_bulk_subscription_messages": "MAX_BULK_SUBSCRIPTION_MESSAGES",
+    "max_icon_file_size_mib": "MAX_ICON_FILE_SIZE_MIB",
+    "max_logo_file_size_mib": "MAX_LOGO_FILE_SIZE_MIB",
+    "max_reminder_note_length": "MAX_REMINDER_NOTE_LENGTH",
+    "password_min_length": "PASSWORD_MIN_LENGTH",
+    "password_max_length": "PASSWORD_MAX_LENGTH",
+    "password_min_guesses": "PASSWORD_MIN_GUESSES",
+    "server_inline_image_preview": "INLINE_IMAGE_PREVIEW",
+    "server_inline_url_embed_preview": "INLINE_URL_EMBED_PREVIEW",
+    "server_min_deactivated_realm_deletion_days": "MIN_DEACTIVATED_REALM_DELETION_DAYS",
+    "server_max_deactivated_realm_deletion_days": "MAX_DEACTIVATED_REALM_DELETION_DAYS",
+    "server_presence_ping_interval_seconds": "PRESENCE_PING_INTERVAL_SECS",
+    "server_presence_offline_threshold_seconds": "OFFLINE_THRESHOLD_SECS",
+    "server_typing_started_expiry_period_milliseconds": "TYPING_STARTED_EXPIRY_PERIOD_MILLISECONDS",
+    "server_typing_started_wait_period_milliseconds": "TYPING_STARTED_WAIT_PERIOD_MILLISECONDS",
+    "server_typing_stopped_wait_period_milliseconds": "TYPING_STOPPED_WAIT_PERIOD_MILLISECONDS",
+}
+bootstrap = {key: value(settings[name]) for key, name in keys.items()}
+bootstrap.update(
+    {
+        "zulip_version": ZULIP_VERSION,
+        "zulip_feature_level": API_FEATURE_LEVEL,
+        "zulip_merge_base": ZULIP_MERGE_BASE,
+        "realm_default_external_accounts": accounts,
+        "gif_rating_policy_options": value(realms["GIF_RATING_POLICY_OPTIONS"]),
+        "realm_available_video_chat_providers": {
+            key: value(realms["VIDEO_CHAT_PROVIDERS"])[key] for key in ("disabled", "jitsi_meet")
+        },
+        "server_report_message_types": [
+            {"key": key, "name": name}
+            for key, name in value(realms["REPORT_MESSAGE_REASONS"]).items()
+        ],
+        "server_supported_permission_settings": {
+            "realm": permissions(realms["REALM_PERMISSION_GROUP_SETTINGS"]),
+            "stream": permissions(streams["stream_permission_group_settings"]),
+            "group": permissions(group_model["GROUP_PERMISSION_SETTINGS"]),
+        },
+        "server_thumbnail_formats": formats,
+        "max_stream_name_length": value(streams["MAX_NAME_LENGTH"]),
+        "max_stream_description_length": value(streams["MAX_DESCRIPTION_LENGTH"]),
+        "max_channel_folder_description_length": value(folders["MAX_DESCRIPTION_LENGTH"]),
+        "max_channel_folder_name_length": value(folders["MAX_NAME_LENGTH"]),
+        "max_topic_length": value(
+            definitions("zerver/models/constants.py")["MAX_TOPIC_NAME_LENGTH"]
+        ),
+        "realm_empty_topic_display_name": value(messages["EMPTY_TOPIC_FALLBACK_NAME"]),
+        "upgrade_text_for_wide_organization_logo": value(realms["UPGRADE_TEXT_STANDARD"]),
+    }
+)
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--check", action="store_true", help="Compare against the bundled catalog")
+arguments = parser.parse_args()
+output = json.dumps(bootstrap, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+path = ROOT / "rust-backend/data/realm_bootstrap.json"
+if arguments.check:
+    if path.read_text(encoding="utf-8") != output:
+        raise SystemExit("Regenerate rust-backend/data/realm_bootstrap.json with this tool")
+else:
+    path.write_text(output, encoding="utf-8")

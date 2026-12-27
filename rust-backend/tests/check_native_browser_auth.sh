@@ -256,7 +256,7 @@ if [ "$messaging_mode" = events ]; then
     expect_status "$(request --header 'X-Requested-With: XMLHttpRequest' \
         --header "Origin: $origin" "${register[@]}" "$origin/json/register")" 403
     expect_status "$(request "${web_write[@]}" --data-urlencode 'event_types=["message","heartbeat"]' \
-        --data-urlencode 'fetch_event_types=["realm"]' "$origin/json/register")" 501
+        --data-urlencode 'fetch_event_types=["realm_presence_disabled_at_server"]' "$origin/json/register")" 501
     expect_status "$(request "${web_write[@]}" "${register[@]}" "$origin/json/register")" 200
     grep -qi '^cache-control: .*no-store' "$scratch/headers"
     queue=$(jq -er --argjson words "$alert_words" '

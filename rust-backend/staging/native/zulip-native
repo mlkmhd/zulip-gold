@@ -240,6 +240,10 @@ unknown_avatar="$profile_images/unknown-user-avatar.png"
 if [ -d "$profile_images" ] && [ ! -e "$unknown_avatar" ] && [ ! -L "$unknown_avatar" ]; then
     install -m 644 "$directory/../../../static/images/unknown-user-avatar.png" "$unknown_avatar"
 fi
+default_logo="$profile_images/logo/zulip-org-logo.svg"
+if [ -d "$profile_images" ] && [ ! -e "$default_logo" ] && [ ! -L "$default_logo" ]; then
+    install -D -m 644 "$directory/../../../static/images/logo/zulip-org-logo.svg" "$default_logo"
+fi
 "${compose[@]}" config --quiet </dev/null
 "${compose[@]}" up -d --wait database </dev/null
 

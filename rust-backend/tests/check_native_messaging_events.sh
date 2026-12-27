@@ -304,6 +304,26 @@ if [ "$check_mode" = registration_extras ]; then
     exit 0
 fi
 
+if [ "$check_mode" = realm_bootstrap ]; then
+    expect_status "$(request initial_realm /api/v1/register "${auth[@]}" \
+        --data-urlencode 'event_types=["realm"]')" 200
+    realm_queue=$(jq -er --arg origin "$origin" '
+        select(.realm_name == "Native Compose fixture" and .realm_url == $origin
+            and (.realm_uuid | test("^[a-f0-9-]{36}$")) and .realm_date_created > 0
+            and .realm_authentication_methods.Email.enabled and .realm_email_auth_enabled
+            and (.realm_can_create_private_channel_group | type == "number")
+            and .server_supported_permission_settings.realm.can_access_all_users_group.require_system_group
+            and .realm_default_external_accounts.github.text == "GitHub"
+            and .max_topic_length == 60 and .max_message_length == 10000)
+        | .queue_id | strings
+    ' "$scratch/initial_realm.json")
+    expect_status "$(request realm_logo "$(jq -er '.realm_logo_url' "$scratch/initial_realm.json")" "${auth[@]}")" 200
+    expect_status "$(request realm_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+        --data-urlencode "queue_id=$realm_queue")" 200
+    echo 'Native registration included the organization settings, server limits and permission catalog over HTTPS.'
+    exit 0
+fi
+
 if [ "$check_mode" = disabled ]; then
     disabled_queue=$(register_presence presence_disabled \
         --data-urlencode 'client_capabilities={"simplified_presence_events":true}')

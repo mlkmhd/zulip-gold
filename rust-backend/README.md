@@ -4454,6 +4454,8 @@ Registration also returns custom profile fields, account devices, default
 channel groups, search stop words, and connected video-call provider flags.
 Organization administrators can configure supported custom profile fields,
 and clients can subscribe to their changes.
+Request `realm` for the organization's settings, server limits and permission
+catalog in the native registration response.
 
 ### Install the production web assets
 
