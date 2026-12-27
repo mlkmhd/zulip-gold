@@ -32,7 +32,7 @@ pub mod queue_worker;
 ))]
 pub mod worker_signal;
 
-#[cfg(feature = "activity-worker")]
+#[cfg(any(feature = "activity-worker", feature = "http"))]
 pub mod soft_reactivation_worker;
 
 #[cfg(feature = "webhook-worker")]

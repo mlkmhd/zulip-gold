@@ -1120,6 +1120,7 @@ async fn register_queue(
     } else {
         None
     };
+    catch_up_account(runtime, database, owner).await?;
     let queue_id = events.register(owner, subscription).ok_or_else(|| {
         failure(
             StatusCode::TOO_MANY_REQUESTS,
@@ -1168,6 +1169,49 @@ async fn register_queue(
     state["idle_queue_timeout_secs"] = IDLE_TIMEOUT.as_secs().into();
     state["event_queue_longpoll_timeout_seconds"] = 90.into();
     Ok(state)
+}
+
+async fn catch_up_account(
+    runtime: &UserReads,
+    database: &tokio_postgres::Client,
+    owner: Owner,
+) -> Result<(), QueueError> {
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let Some(cache) = runtime.realm_settings_cache.as_deref() else {
+        return Ok(());
+    };
+    let unavailable = || {
+        failure(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SERVICE_UNAVAILABLE",
+            "Account message history is temporarily unavailable",
+        )
+    };
+    let idle: bool = database
+        .query_one(
+            "SELECT EXISTS (SELECT 1 FROM zulip.zerver_userprofile
+         WHERE id=$1 AND realm_id=$2 AND is_active AND long_term_idle)",
+            &[&owner.user, &owner.realm],
+        )
+        .await
+        .map_err(|_| unavailable())?
+        .try_get(0)
+        .map_err(|_| unavailable())?;
+    if !idle {
+        return Ok(());
+    }
+    let _slot = SLOTS.try_acquire().map_err(|_| unavailable())?;
+    let mut writer = runtime
+        .database
+        .independent_client()
+        .await
+        .map_err(|_| unavailable())?;
+    crate::soft_reactivation_worker::catch_up(&mut writer, cache, owner.user)
+        .await
+        .map_err(|error| {
+            eprintln!("Could not reactivate native user {}: {error}", owner.user);
+            unavailable()
+        })
 }
 
 struct SnapshotConfig<'a> {

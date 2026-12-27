@@ -1,20 +1,24 @@
-use std::{collections::HashMap, error::Error, future::Future, path::Path};
+use std::{collections::HashMap, error::Error};
+#[cfg(feature = "activity-worker")]
+use std::{future::Future, path::Path};
 
 use futures_lite::StreamExt;
+#[cfg(feature = "activity-worker")]
 use serde::Deserialize;
 use tokio_postgres::{Client, IsolationLevel, types::ToSql};
 
-use crate::{
-    postgres_connection, queue_worker,
-    user_profile_cache::{Manifest, profile_keys},
-};
+use crate::user_profile_cache::{Manifest, profile_keys};
+#[cfg(feature = "activity-worker")]
+use crate::{postgres_connection, queue_worker};
 
+#[cfg(feature = "activity-worker")]
 const QUEUE: &str = "soft_reactivation";
 const SUBSCRIPTION_DEACTIVATED: i16 = 303;
 const BATCH_SIZE: usize = 10000;
 
-type WorkerError = Box<dyn Error>;
+type ReactivationError = Box<dyn Error + Send + Sync>;
 
+#[cfg(feature = "activity-worker")]
 #[derive(Deserialize)]
 struct Delivery {
     user_profile_id: i32,
@@ -25,7 +29,7 @@ struct Change {
     subscribed: bool,
 }
 
-fn watermark(change: &Change) -> Result<i32, WorkerError> {
+fn watermark(change: &Change) -> Result<i32, ReactivationError> {
     change
         .last_message
         .ok_or_else(|| "Missing subscription audit message ID".into())
@@ -35,7 +39,7 @@ fn visible_messages(
     messages: &[i32],
     history: &[Change],
     output: &mut Vec<i32>,
-) -> Result<(), WorkerError> {
+) -> Result<(), ReactivationError> {
     let mut remaining = messages;
     let mut emitted = 0usize;
     for change in history {
@@ -61,7 +65,7 @@ fn visible_messages(
 async fn missing_messages(
     database: &mut Client,
     user: i32,
-) -> Result<Option<Vec<i32>>, WorkerError> {
+) -> Result<Option<Vec<i32>>, ReactivationError> {
     // Keep subscription history and the messages it describes in one snapshot.
     let tx = database
         .build_transaction()
@@ -153,7 +157,7 @@ async fn missing_messages(
     Ok(Some(missing))
 }
 
-async fn reactivate(database: &mut Client, user: i32) -> Result<(), WorkerError> {
+async fn reactivate(database: &mut Client, user: i32) -> Result<(), ReactivationError> {
     let Some(missing) = missing_messages(database, user).await? else {
         return Ok(());
     };
@@ -213,7 +217,7 @@ async fn invalidate_profile(
     database: &Client,
     cache: &Manifest,
     user: i32,
-) -> Result<(), WorkerError> {
+) -> Result<(), ReactivationError> {
     // A redelivery after commit must still invalidate the cache before acknowledgment.
     let Some(profile) = database
         .query_opt(
@@ -244,12 +248,22 @@ async fn invalidate_profile(
     Ok(())
 }
 
+pub(crate) async fn catch_up(
+    database: &mut Client,
+    cache: &Manifest,
+    user: i32,
+) -> Result<(), ReactivationError> {
+    reactivate(database, user).await?;
+    invalidate_profile(database, cache, user).await
+}
+
+#[cfg(feature = "activity-worker")]
 pub async fn run(
     dsn: &str,
     broker: &str,
     cache_manifest: &Path,
     shutdown: impl Future<Output = ()>,
-) -> Result<(), WorkerError> {
+) -> Result<(), Box<dyn Error>> {
     let cache = Manifest::load(cache_manifest)?;
     let mut config = postgres_connection::local_config(dsn, "zulip-soft-reactivation-worker")?;
     config.application_name("zulip-soft-reactivation-worker");
@@ -260,8 +274,9 @@ pub async fn run(
     queue_worker::consume(broker, QUEUE, 1, shutdown, async |batch| {
         let delivery: Delivery = serde_json::from_slice(&batch[0].data)?;
         let user = delivery.user_profile_id;
-        reactivate(&mut database, user).await?;
-        invalidate_profile(&database, &cache, user).await
+        catch_up(&mut database, &cache, user)
+            .await
+            .map_err(|error| error as Box<dyn Error>)
     })
     .await
 }

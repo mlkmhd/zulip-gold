@@ -60,7 +60,6 @@ impl Manifest {
             .any(|candidate| candidate.eq_ignore_ascii_case(email))
     }
 
-    #[cfg(feature = "activity-worker")]
     pub fn bot_cache_keys(&self, email: &str) -> Option<[String; 2]> {
         if !self.is_cross_realm_bot(email) {
             return None;
