@@ -143,11 +143,14 @@ if [ "$check_mode" = channel_folders ]; then
         .events[0] | .id == 1 and .op == "update" and .channel_folder_id == $folder
         and .data.name == "Native folder renamed"
     ' "$scratch/folder_renamed.json" >/dev/null
+    order=$(jq -cer --argjson folder "$folder_id" '
+        [$folder] + [.channel_folders[].id]
+    ' "$scratch/initial_folders.json")
     expect_status "$(request folder_reordered /api/v1/channel_folders "${auth[@]}" --request PATCH \
-        --data-urlencode "order=[$folder_id]")" 200
+        --data-urlencode "order=$order")" 200
     expect_status "$(request folder_reorder_event "${events[@]}" --data-urlencode last_event_id=1)" 200
-    jq -e --argjson folder "$folder_id" '
-        .events[0] | .id == 2 and .op == "reorder" and .order == [$folder]
+    jq -e --argjson order "$order" '
+        .events[0] | .id == 2 and .op == "reorder" and .order == $order
     ' "$scratch/folder_reorder_event.json" >/dev/null
     for archived in true false; do
         last=2
