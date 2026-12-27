@@ -69,6 +69,7 @@ native() {
         --env ZULIP_NATIVE_ENABLE_ATTACHMENTS \
         --env ZULIP_NATIVE_MAIL_CONFIG --env ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG \
         --env ZULIP_NATIVE_ENABLE_PASSWORD_RECOVERY --env ZULIP_NATIVE_ENABLE_SIGNUP \
+        --env ZULIP_NATIVE_ENABLE_WELCOME_EMAILS --env ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG \
         --env ZULIP_NATIVE_PORT --env ZULIP_NATIVE_HTTPS_PORT --env ZULIP_NATIVE_BROWSER_ORIGIN \
         debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 \
         bash -euc '
@@ -519,8 +520,11 @@ curl --silent --show-error --fail --max-time 35 --noproxy '*' \
     "$ZULIP_NATIVE_BROWSER_ORIGIN$signed_attachment" | cmp - "$scratch/recovery-attachment.txt"
 if [ -x "$binaries/zulip-native-email-worker" ]; then
     export ZULIP_NATIVE_MAIL_CONFIG="$scratch/transactional-mail.json"
-    export ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG="$scratch/account-creation.json"
+    export ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG="$ZULIP_NATIVE_FILES/generated-account-policy.${ZULIP_NATIVE_HOST}_${ZULIP_NATIVE_HTTPS_PORT}.json"
     export ZULIP_NATIVE_ENABLE_PASSWORD_RECOVERY=1 ZULIP_NATIVE_ENABLE_SIGNUP=1
+    export ZULIP_NATIVE_ENABLE_WELCOME_EMAILS=1
+    export ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG="$scratch/signup-disposable-domains.json"
+    printf '%s\n' '{"domains":["disposable.example.test"]}' > "$ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG"
     cat > "$ZULIP_NATIVE_MAIL_CONFIG" <<'JSON'
 {
   "smtp": {
@@ -534,28 +538,6 @@ if [ -x "$binaries/zulip-native-email-worker" ]; then
   "from_address": "account-service@example.test"
 }
 JSON
-    jq -n --arg origin "$ZULIP_NATIVE_BROWSER_ORIGIN" \
-        --arg host "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT" '{
-        corporate_enabled: false,
-        billing_enabled: false,
-        ldap_enabled: false,
-        development_log_emails: false,
-        standard_password_hasher: true,
-        minimum_length: 8,
-        maximum_length: 100,
-        minimum_guesses: 10000,
-        root_url: $origin,
-        external_host: $host,
-        external_url_scheme: "https://",
-        email_sender_name: "Native fixture",
-        email_sender_address: "account-service@example.test",
-        profile_cache_manifest: "/run/zulip-message-cache.json",
-        welcome_bot_email: "welcome-bot@zulip.com",
-        navigation_video_url: "https://static.zulipchat.com/static/navigation-tour-video/zulip-10.mp4",
-        default_avatar_uri: "/static/images/default-avatar.png",
-        gravatar_enabled: false,
-        gravatar_realm_overrides: {}
-    }' > "$ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG"
     rustc --edition=2024 rust-backend/tests/fixtures/native_smtp.rs -o "$scratch/smtp-fixture"
     relay_candidate="$COMPOSE_PROJECT_NAME-smtp"
     docker run --detach --name "$relay_candidate" --network "${COMPOSE_PROJECT_NAME}_default" \
@@ -568,22 +550,34 @@ JSON
     COMPOSE_FILE+=:rust-backend/staging/native/compose.account-creation.yaml
     COMPOSE_FILE+=:rust-backend/staging/native/compose.password-recovery.yaml
     COMPOSE_FILE+=:rust-backend/staging/native/compose.signup.yaml
-    native start
+    COMPOSE_FILE+=:rust-backend/staging/native/compose.signup-domains.yaml
+    COMPOSE_FILE+=:rust-backend/staging/native/compose.welcome-delivery.yaml
+    ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG= native start
+    test -s "$ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG"
     docker compose exec -T mail-worker sh -ec '
         for executable in python python2 python3 pypy; do if command -v "$executable"; then exit 1; fi; done
     '
     query <<'SQL' >/dev/null
 WITH signup_realm AS (
     UPDATE zulip.zerver_realm SET
-        invite_required=false, default_avatar_source='G', send_welcome_emails=false,
-        emails_restricted_to_domains=false, disallow_disposable_email_addresses=false
+        invite_required=false, default_avatar_source='J', send_welcome_emails=true,
+        emails_restricted_to_domains=false, disallow_disposable_email_addresses=true
     WHERE string_id='' RETURNING id
 )
-UPDATE zulip.zerver_realmuserdefault SET email_address_visibility=1
+UPDATE zulip.zerver_realmuserdefault SET email_address_visibility=3
 FROM signup_realm WHERE realm_id=signup_realm.id;
 SQL
     bash rust-backend/tests/check_native_email_signup.sh \
-        "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$relay" signup@example.test
+        "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$relay" signup@example.test generated-avatar
+    test "$(query <<'SQL'
+SELECT count(*) FROM zulip.zerver_scheduledemail mail
+JOIN zulip.zerver_scheduledemail_users recipient ON recipient.scheduledemail_id=mail.id
+JOIN zulip.zerver_userprofile u ON u.id=recipient.userprofile_id
+WHERE u.delivery_email='signup@example.test' AND mail.type=1
+  AND mail.scheduled_timestamp>statement_timestamp()
+  AND mail.data::jsonb->>'template_prefix'='zerver/emails/onboarding_zulip_topics';
+SQL
+)" = 1
 fi
 
 echo 'Native installation, upgrade, restart, browser authentication, messaging, scheduled delivery, reminders, search, site backup and recovery, and password reset passed without Python.'

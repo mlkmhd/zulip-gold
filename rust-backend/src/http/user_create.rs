@@ -31,6 +31,7 @@ use super::{
     user_create_history::OnboardingHistory,
     user_create_profile::{self, AccountRole, Identity, NewProfile},
     user_reactivate,
+    user_reads::native_welcome_email,
     user_settings_write::UserCache,
 };
 use crate::{
@@ -71,6 +72,7 @@ pub struct Policy {
     use_native_mail: bool,
     disposable_domains: Option<DisposableDomains>,
     generated_avatars: Option<GeneratedAvatars>,
+    welcome_delivery: bool,
     slots: Arc<Semaphore>,
 }
 
@@ -113,6 +115,7 @@ impl Policy {
             use_native_mail: false,
             disposable_domains: None,
             generated_avatars: None,
+            welcome_delivery: false,
             slots: Arc::new(Semaphore::new(2)),
         })
     }
@@ -132,6 +135,15 @@ impl Policy {
             self.generated_avatars = avatars;
         }
         self
+    }
+
+    pub fn with_welcome_delivery(mut self, welcome_delivery: bool) -> Self {
+        self.welcome_delivery = welcome_delivery;
+        self
+    }
+
+    pub(super) fn supports_welcome_delivery(&self) -> bool {
+        self.use_native_mail && self.welcome_delivery
     }
 
     pub(super) fn supports_generated_avatars(&self) -> bool {
@@ -239,6 +251,7 @@ pub(super) struct Prepared<'a> {
     welcome_bot: i32,
     internal_client: i32,
     identicon_realm_uuid: Option<String>,
+    send_welcome_emails: bool,
 }
 
 pub(super) struct AccountOptions<'a> {
@@ -381,7 +394,7 @@ async fn prepare_locked<'a>(
              workplace.name, bot.id, internal.id, user_access.name, defaults.email_address_visibility,
              EXISTS (SELECT 1 FROM zulip.zerver_defaultstream d WHERE d.realm_id=r.id),
              EXISTS (SELECT 1 FROM zulip.zerver_onboardingusermessage o WHERE o.realm_id=r.id),
-             CASE WHEN r.default_avatar_source='J' THEN r.uuid::text END
+             CASE WHEN r.default_avatar_source='J' THEN r.uuid::text END, r.send_welcome_emails
          FROM zulip.zerver_realm r
          JOIN zulip.zerver_realmuserdefault defaults ON defaults.realm_id=r.id
          JOIN zulip.zerver_namedusergroup primary_group ON primary_group.realm_id=r.id
@@ -403,7 +416,7 @@ async fn prepare_locked<'a>(
                 WHERE admin.id=$1 AND admin.realm_id=r.id AND admin.can_create_users AND NOT admin.is_bot))
            AND r.waiting_period_threshold=0 AND r.emails_restricted_to_domains=$5
            AND r.disallow_disposable_email_addresses=$6 AND NOT r.require_unique_names
-           AND r.signup_announcements_stream_id IS NULL AND NOT r.send_welcome_emails
+           AND r.signup_announcements_stream_id IS NULL AND (NOT r.send_welcome_emails OR $11)
            AND r.welcome_message_custom_text='' AND r.demo_organization_scheduled_deletion_date IS NULL
            AND r.org_type NOT IN (30,35)
            AND (defaults.email_address_visibility=1 OR ($8 AND defaults.email_address_visibility IN (2,3,4,5)))
@@ -415,7 +428,8 @@ async fn prepare_locked<'a>(
                 WHERE e.type=3 AND upper(e.address::text)=upper($3::text))",
         &[&actor, &realm, &email, &policy.settings.welcome_bot_email,
           &checked_domain_restriction, &checked_disposable_restriction, &role.primary_group(),
-          &restricted_profile.is_some(), &signup_id, &policy.supports_generated_avatars()],
+          &restricted_profile.is_some(), &signup_id, &policy.supports_generated_avatars(),
+          &policy.supports_welcome_delivery()],
     ).await? else {
         return Ok(None);
     };
@@ -502,6 +516,7 @@ async fn prepare_locked<'a>(
         welcome_bot: row.try_get(4)?,
         internal_client: row.try_get(5)?,
         identicon_realm_uuid: row.try_get(10)?,
+        send_welcome_emails: row.try_get(11)?,
     }))
 }
 
@@ -755,6 +770,17 @@ impl<'a> Prepared<'a> {
         let target: i32 = profile.try_get("id")?;
         let display_email: &str = profile.try_get("email")?;
         let actor = self.actor.unwrap_or(target);
+        if self.send_welcome_emails {
+            native_welcome_email::enqueue(
+                tx,
+                target,
+                realm,
+                &self.realm_name,
+                &self.origin,
+                self.role.is_admin(),
+            )
+            .await?;
+        }
         let date_joined: std::time::SystemTime = profile.try_get("date_joined")?;
         let formatted_joined: &str = profile.try_get("date_joined_api")?;
         user_create_profile::insert_memberships(tx, target, &self.group_ids).await?;

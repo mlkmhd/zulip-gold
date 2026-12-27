@@ -52,7 +52,7 @@ const REUSABLE_INVITE: &str = "
 pub(in crate::http) const VALID_REALM: &str = "
     NOT r.deactivated AND NOT r.require_unique_names
     AND r.default_language='en' AND r.default_avatar_source IN ('G','J') AND r.waiting_period_threshold=0
-    AND r.signup_announcements_stream_id IS NULL AND NOT r.send_welcome_emails
+    AND r.signup_announcements_stream_id IS NULL
     AND r.welcome_message_custom_text='' AND r.demo_organization_scheduled_deletion_date IS NULL
     AND r.org_type NOT IN (30,35)
     AND EXISTS (SELECT 1 FROM zulip.zerver_realmauthenticationmethod m
@@ -116,6 +116,7 @@ pub(in crate::http) async fn public_signup_available(
     realm: i32,
     disposable_domains: bool,
     generated_avatars: bool,
+    welcome_delivery: bool,
 ) -> bool {
     let Ok(db) = database.client().await else {
         return false;
@@ -125,9 +126,9 @@ pub(in crate::http) async fn public_signup_available(
             "SELECT 1 FROM zulip.zerver_realm r WHERE r.id=$1 AND r.string_id=''
                   AND {VALID_REALM} AND NOT r.invite_required
                   AND (r.emails_restricted_to_domains OR NOT r.disallow_disposable_email_addresses OR $2)
-                  AND (r.default_avatar_source='G' OR $3)"
+                  AND (r.default_avatar_source='G' OR $3) AND (NOT r.send_welcome_emails OR $4)"
         ),
-            &[&realm, &disposable_domains, &generated_avatars],
+            &[&realm, &disposable_domains, &generated_avatars, &welcome_delivery],
     )
     .await
     .is_ok_and(|row| row.is_some())
@@ -162,9 +163,9 @@ async fn realm<'a>(
                 "SELECT r.id FROM zulip.zerver_realm r WHERE r.string_id='' AND {VALID_REALM}
                    AND (NOT $1 OR NOT r.invite_required)
                    AND (r.emails_restricted_to_domains OR NOT r.disallow_disposable_email_addresses OR $2)
-                   AND (r.default_avatar_source='G' OR $3)"
+                   AND (r.default_avatar_source='G' OR $3) AND (NOT r.send_welcome_emails OR $4)"
             ),
-            &[&public, &policy.checks_disposable_domains(), &policy.supports_generated_avatars()],
+            &[&public, &policy.checks_disposable_domains(), &policy.supports_generated_avatars(), &policy.supports_welcome_delivery()],
         )
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
@@ -369,12 +370,13 @@ async fn request_signup_key(
             &format!(
                 "SELECT r.id FROM zulip.zerver_realm r WHERE r.id=$1 AND {VALID_REALM}
             AND ($2 OR NOT r.invite_required) AND (r.default_avatar_source='G' OR $3)
-            FOR SHARE OF r"
+            AND (NOT r.send_welcome_emails OR $4) FOR SHARE OF r"
             ),
             &[
                 &realm,
                 &invite.is_some(),
                 &policy.supports_generated_avatars(),
+                &policy.supports_welcome_delivery(),
             ],
         )
         .await?
@@ -590,9 +592,14 @@ async fn finish_signup(
         .query_opt(
             &format!(
                 "SELECT r.id FROM zulip.zerver_realm r WHERE r.id=$1 AND {VALID_REALM}
-            AND (r.default_avatar_source='G' OR $2) FOR NO KEY UPDATE OF r"
+            AND (r.default_avatar_source='G' OR $2) AND (NOT r.send_welcome_emails OR $3)
+            FOR NO KEY UPDATE OF r"
             ),
-            &[&realm, &policy.supports_generated_avatars()],
+            &[
+                &realm,
+                &policy.supports_generated_avatars(),
+                &policy.supports_welcome_delivery(),
+            ],
         )
         .await?
         .is_none()

@@ -1,0 +1,19 @@
+services:
+  gateway:
+    volumes:
+      - ./nginx-welcome-email.conf:/etc/nginx/zulip-native/tls/welcome-email.conf:ro
+
+  listener:
+    environment:
+      ZULIP_RUST_NATIVE_WELCOME_DELIVERY: "1"
+
+  mail-worker:
+    environment:
+      ZULIP_RUST_NATIVE_WELCOME_DELIVERY: "1"
+    secrets:
+      - listener_password
+    volumes:
+      - database-socket:/var/run/postgresql:ro
+    depends_on:
+      database:
+        condition: service_healthy

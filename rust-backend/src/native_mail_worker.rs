@@ -1,6 +1,7 @@
 use std::{
     error::Error,
     fs::File,
+    future::pending,
     path::Path,
     time::{Duration, SystemTime},
 };
@@ -12,7 +13,7 @@ use tokio::time::{sleep, timeout};
 
 use crate::{
     native_mail_job::{QUEUE, TextEmail},
-    queue_worker,
+    native_scheduled_welcome, queue_worker,
     smtp_delivery::{DeliveryError, SmtpSettings, send},
 };
 
@@ -23,6 +24,7 @@ const RETRY_DELAY: Duration = Duration::from_secs(10);
 struct Config {
     smtp: SmtpSettings,
     from_address: String,
+    support_address: Option<String>,
     authentication: Option<Authentication>,
 }
 
@@ -34,6 +36,14 @@ struct Authentication {
 }
 
 pub async fn run(configuration: &Path, broker: &str) -> Result<(), Box<dyn Error>> {
+    run_with_database(configuration, broker, None).await
+}
+
+pub async fn run_with_database(
+    configuration: &Path,
+    broker: &str,
+    database: Option<&str>,
+) -> Result<(), Box<dyn Error>> {
     let config: Config = serde_json::from_reader(File::open(configuration)?)?;
     if !config.from_address.is_ascii()
         || config.smtp.host.is_empty()
@@ -49,6 +59,13 @@ pub async fn run(configuration: &Path, broker: &str) -> Result<(), Box<dyn Error
         return Err("Invalid native email transport configuration".into());
     }
     let sender = config.from_address.parse::<Address>()?;
+    if let Some(address) = &config.support_address {
+        address.parse::<Address>()?;
+    }
+    let support = config
+        .support_address
+        .as_deref()
+        .unwrap_or(&config.from_address);
     let deadline = Duration::try_from_secs_f64(config.smtp.timeout)?;
     if deadline.is_zero() {
         return Err("The native email timeout must be positive".into());
@@ -72,6 +89,45 @@ pub async fn run(configuration: &Path, broker: &str) -> Result<(), Box<dyn Error
     } else {
         None
     };
+    let scheduled = async {
+        match database {
+            Some(dsn) => {
+                native_scheduled_welcome::watch(dsn, support, async |job, unsubscribe| {
+                    deliver(
+                        &config.smtp,
+                        deadline,
+                        &sender,
+                        credentials.as_ref(),
+                        job,
+                        Some(&unsubscribe),
+                    )
+                    .await
+                })
+                .await
+            }
+            None => pending().await,
+        }
+    };
+    let immediate = consume(
+        broker,
+        &config.smtp,
+        deadline,
+        &sender,
+        credentials.as_ref(),
+    );
+    tokio::select! {
+        result = immediate => result,
+        result = scheduled => result,
+    }
+}
+
+async fn consume(
+    broker: &str,
+    settings: &SmtpSettings,
+    deadline: Duration,
+    sender: &Address,
+    credentials: Option<&Credentials>,
+) -> Result<(), Box<dyn Error>> {
     let shutdown = queue_worker::shutdown_signal()?;
     tokio::pin!(shutdown);
     loop {
@@ -81,7 +137,7 @@ pub async fn run(configuration: &Path, broker: &str) -> Result<(), Box<dyn Error
                     eprintln!("Ignoring an invalid native email job");
                     continue;
                 };
-                deliver(&config.smtp, deadline, &sender, credentials.as_ref(), job).await?;
+                deliver(settings, deadline, sender, credentials, job, None).await?;
             }
             Ok(())
         })
@@ -103,6 +159,7 @@ async fn deliver(
     sender: &Address,
     credentials: Option<&Credentials>,
     job: TextEmail,
+    unsubscribe: Option<&str>,
 ) -> Result<(), Box<dyn Error>> {
     let Some(recipient) = job
         .recipient
@@ -114,10 +171,24 @@ async fn deliver(
         return Ok(());
     };
     let subject = encoded_subject(&job.subject);
+    let unsubscribe = unsubscribe
+        .filter(|url| {
+            url.starts_with("https://")
+                && url.len() < 900
+                && url
+                    .bytes()
+                    .all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'<' | b'>'))
+        })
+        .map(|url| {
+            format!(
+                "List-Unsubscribe: <{url}>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n"
+            )
+        })
+        .unwrap_or_default();
     let content = STANDARD.encode(job.body.replace("\r\n", "\n").replace('\n', "\r\n"));
     let mut message = format!(
         "From: <{sender}>\r\nTo: <{recipient}>\r\nDate: {}\r\nSubject: {subject}\r\n\
-         MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n",
+         {unsubscribe}MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n",
         httpdate::fmt_http_date(SystemTime::now()),
     ).into_bytes();
     for line in content.as_bytes().chunks(76) {

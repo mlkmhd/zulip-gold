@@ -8537,9 +8537,15 @@ applies the organization's email visibility policy. New accounts join the defaul
 channels and receive the welcome direct message and their account details by email.
 The organization can use Gravatar or generated default avatars. With local
 attachments enabled, the native listener generates and stores both PNG sizes
-using the organization's UUID and the account ID. The profile uses the standard
-welcome direct message and requires signup announcements and the welcome email
-series to be disabled.
+using the organization's UUID and the account ID. The profile supports the standard
+welcome direct message in organizations with signup announcements disabled.
+
+Set `ZULIP_NATIVE_ENABLE_WELCOME_EMAILS=1` alongside native accounts and SMTP to
+support organizations that schedule welcome emails. The listener schedules the
+English onboarding series and the mail worker delivers due messages. The
+unsubscribe link clears the account's remaining welcome emails. Set an optional
+`support_address` in the mail configuration for onboarding messages that include
+administrator contact details.
 
 Set `ZULIP_NATIVE_ENABLE_SIGNUP=1` alongside the native SMTP settings to enable
 browser signup for an open root organization that accepts email and password
@@ -8572,6 +8578,8 @@ Enable native browser signup and use its HTTPS origin as `root_domain_uri`
 in the branding policy. The email policy uses a fixed sender and a default
 lifetime under four days. The native SMTP worker delivers single-recipient
 invitations with the standard welcome message and public channel assignments.
+Native invitations support the configured signup domain policy, generated default
+avatars with local uploads, and the optional welcome email series.
 See [the email invitation policy](#create-email-invitations-through-rust).
 
 The native invitation profile also creates, lists, and revokes reusable invitation

@@ -146,6 +146,22 @@ GRANT USAGE ON SEQUENCE zulip.zerver_imageattachment_id_seq TO zulip_listener;
 GRANT SELECT (value, end_time, realm_id, property, subgroup) ON zulip.analytics_realmcount TO zulip_listener;
 SQL
         ;;
+    configure-welcome-delivery)
+        exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
+GRANT SELECT (id, realm_id, type, address, data, scheduled_timestamp),
+    INSERT (realm_id, type, data, scheduled_timestamp), UPDATE (scheduled_timestamp), DELETE
+    ON zulip.zerver_scheduledemail TO zulip_listener;
+GRANT SELECT (scheduledemail_id, userprofile_id), INSERT (scheduledemail_id, userprofile_id), DELETE
+    ON zulip.zerver_scheduledemail_users TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.zerver_scheduledemail_id_seq, zulip.zerver_scheduledemail_users_id_seq
+    TO zulip_listener;
+GRANT SELECT (id, app_label, model) ON zulip.django_content_type TO zulip_listener;
+GRANT SELECT (object_id, content_type_id, type, realm_id, confirmation_key, expiry_date),
+    INSERT (object_id, date_sent, confirmation_key, content_type_id, type, realm_id, expiry_date)
+    ON zulip.confirmation_confirmation TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.confirmation_confirmation_id_seq TO zulip_listener;
+SQL
+        ;;
     configure-account-creation)
         exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
 GRANT INSERT ON zulip.zerver_userprofile TO zulip_listener;

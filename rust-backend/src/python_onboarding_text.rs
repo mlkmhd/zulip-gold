@@ -82,16 +82,7 @@ pub(crate) fn wrap_prepared_welcome_quote<'py>(
 
 #[pyfunction]
 pub(crate) fn prepared_onboarding_email_delay_days(weekday: u8) -> Option<(u8, u8, u8)> {
-    // Topics, guide, then bringing the team to Zulip. Weekend sends are
-    // skipped and successive emails have at least one weekday between them.
-    match weekday {
-        1 | 7 => Some((2, 4, 8)),
-        2 | 3 => Some((2, 6, 8)),
-        4 => Some((4, 6, 8)),
-        5 => Some((4, 6, 10)),
-        6 => Some((2, 4, 6)),
-        _ => None,
-    }
+    crate::welcome_schedule::delay_days(weekday)
 }
 
 #[pyfunction]

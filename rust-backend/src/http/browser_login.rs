@@ -54,6 +54,7 @@ pub struct NativeAssets<'a> {
     pub public_signup: bool,
     pub signup_disposable_domains: bool,
     pub signup_generated_avatars: bool,
+    pub signup_welcome_delivery: bool,
 }
 
 const LOGIN: &str = "/accounts/login/";
@@ -96,6 +97,7 @@ struct Login {
     public_signup: bool,
     signup_disposable_domains: bool,
     signup_generated_avatars: bool,
+    signup_welcome_delivery: bool,
     native_uploads: Option<Arc<LocalStorage>>,
 }
 
@@ -148,6 +150,7 @@ pub async fn router(
         public_signup: false,
         signup_disposable_domains: false,
         signup_generated_avatars: false,
+        signup_welcome_delivery: false,
         native_uploads: None,
     });
     let router = Router::new()
@@ -267,6 +270,7 @@ pub async fn native_router(
         public_signup: assets.public_signup,
         signup_disposable_domains: assets.signup_disposable_domains,
         signup_generated_avatars: assets.signup_generated_avatars,
+        signup_welcome_delivery: assets.signup_welcome_delivery,
         native_uploads,
     })))
 }
@@ -281,6 +285,7 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
             state.realm_id,
             state.signup_disposable_domains,
             state.signup_generated_avatars,
+            state.signup_welcome_delivery,
         )
         .await;
     let reject = |status| {
@@ -601,6 +606,7 @@ async fn native_login_page(State(state): State<Arc<Login>>, headers: HeaderMap) 
                     state.realm_id,
                     state.signup_disposable_domains,
                     state.signup_generated_avatars,
+                    state.signup_welcome_delivery,
                 )
                 .await;
             let mut response = native_login_form(&state, &headers, StatusCode::OK, signup);

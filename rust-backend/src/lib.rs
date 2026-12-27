@@ -50,6 +50,12 @@ mod native_mail_job;
 #[cfg(feature = "native-email-worker")]
 pub mod native_mail_worker;
 
+#[cfg(feature = "native-email-worker")]
+mod native_scheduled_welcome;
+
+#[cfg(any(feature = "http", feature = "python"))]
+mod welcome_schedule;
+
 #[cfg(feature = "mobile-notification-worker")]
 pub mod mobile_notification_worker;
 

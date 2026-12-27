@@ -9,5 +9,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .map(PathBuf::from)
         .ok_or("Usage: zulip-native-email-worker CONFIGURATION_FILE")?;
     let broker = env::var("ZULIP_RUST_AMQP_URL")?;
-    native_mail_worker::run(&config, &broker).await
+    let database = match env::var("ZULIP_RUST_DATABASE_URL") {
+        Ok(value) => Some(value),
+        Err(env::VarError::NotPresent) => None,
+        Err(error) => return Err(error.into()),
+    };
+    native_mail_worker::run_with_database(&config, &broker, database.as_deref()).await
 }

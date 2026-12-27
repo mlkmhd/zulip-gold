@@ -278,6 +278,13 @@ if [ -n "${ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG:-}" ]; then
     ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG=$(realpath -- "$ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG")
     compose+=(-f "$directory/compose.account-creation.yaml")
 fi
+if [ "${ZULIP_NATIVE_ENABLE_WELCOME_EMAILS:-0}" = 1 ]; then
+    if [ -z "${ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG:-}" ] || [ -z "${ZULIP_NATIVE_MAIL_CONFIG:-}" ]; then
+        echo "Configure native accounts and SMTP before enabling welcome emails" >&2
+        exit 1
+    fi
+    compose+=(-f "$directory/compose.welcome-delivery.yaml")
+fi
 if [ "${ZULIP_NATIVE_ENABLE_PASSWORD_RECOVERY:-0}" = 1 ]; then
     if [ -z "${ZULIP_NATIVE_MAIL_CONFIG:-}" ]; then
         echo "Configure the native mail worker before enabling browser password recovery" >&2
@@ -360,7 +367,11 @@ if [[ "$1" = backup || "$1" = backup-site ]]; then
     if [ "$1" = backup-site ]; then
         site_writers=()
         running=$("${compose[@]}" ps --services --status running)
-        for service in listener tusd; do
+        potential_writers=(listener tusd)
+        if [ "${ZULIP_NATIVE_ENABLE_WELCOME_EMAILS:-0}" = 1 ]; then
+            potential_writers+=(mail-worker)
+        fi
+        for service in "${potential_writers[@]}"; do
             if grep -Fxq -- "$service" <<<"$running"; then
                 site_writers+=("$service")
             fi
@@ -480,6 +491,9 @@ if [ -x "$scheduled_worker" ]; then
 fi
 if [ -n "${ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG:-}" ]; then
     admin configure-account-creation
+fi
+if [ "${ZULIP_NATIVE_ENABLE_WELCOME_EMAILS:-0}" = 1 ]; then
+    admin configure-welcome-delivery
 fi
 if [ "${ZULIP_NATIVE_ENABLE_PASSWORD_RECOVERY:-0}" = 1 ]; then
     admin configure-password-recovery

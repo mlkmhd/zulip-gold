@@ -56,6 +56,7 @@ impl Change {
         realm: i32,
         policy: &invite_resend::Policy,
         branding: &BrandingPolicy,
+        account_policy: Option<&super::user_create::Policy>,
     ) -> Result<Option<Prepared<'a>>, Error> {
         let Some(invitation) = self
             .options
@@ -90,11 +91,13 @@ impl Change {
             &[&realm, &self.email, &policy.reserved_emails(), &write.is_administrator(), &domain],
         ).await?;
         if constraints.try_get::<_, bool>("unavailable")?
-            || write.restricts_email_domains
-                && (local.contains('+') || !constraints.try_get::<_, bool>("domain_allowed")?)
-            || !write.restricts_email_domains
-                && constraints.try_get::<_, bool>("disallow_disposable_email_addresses")?
-                && !policy.permits_domain(&domain)
+            || !policy.uses_native_mail()
+                && (write.restricts_email_domains
+                    && (local.contains('+')
+                        || !constraints.try_get::<_, bool>("domain_allowed")?)
+                    || !write.restricts_email_domains
+                        && constraints.try_get::<_, bool>("disallow_disposable_email_addresses")?
+                        && !policy.permits_domain(&domain))
         {
             return Ok(None);
         }
@@ -148,6 +151,7 @@ impl Change {
             policy,
             branding,
             invite_resend::Delivery::Initial(self.options.expires),
+            account_policy,
         )
         .await?
         else {

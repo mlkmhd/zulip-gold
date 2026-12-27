@@ -1200,6 +1200,7 @@ mod browser_registration_state;
 pub(super) mod native_events;
 pub(super) mod native_signup;
 pub(super) mod native_tus;
+pub(super) mod native_welcome_email;
 mod realm_metadata_snapshot;
 mod realm_registration_snapshot;
 mod settings_snapshot;
@@ -7667,7 +7668,7 @@ async fn respond_with_target(
                 let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 let policy = state.invite_resend_policy.as_deref().expect("initial invitations configured");
                 let branding = state.invitation_policy.as_deref().expect("initial invitations require branding");
-                prepared_invite_create = change.prepare(writer.transaction().await?, user.id, user.realm_id, policy, branding).await?;
+                prepared_invite_create = change.prepare(writer.transaction().await?, user.id, user.realm_id, policy, branding, state.user_create_policy.as_deref()).await?;
                 if prepared_invite_create.is_none() {
                     delegate = true;
                     return Ok(String::new());
@@ -7676,7 +7677,7 @@ async fn respond_with_target(
                 let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 let policy = state.invite_resend_policy.as_deref().expect("invitation resend policy is configured");
                 let branding = state.invitation_policy.as_deref().expect("invitation resends require branding");
-                prepared_invite_resend = invite_resend::prepare(writer.transaction().await?, user.id, user.realm_id, id, policy, branding).await?;
+                prepared_invite_resend = invite_resend::prepare(writer.transaction().await?, user.id, user.realm_id, id, policy, branding, state.user_create_policy.as_deref()).await?;
                 if prepared_invite_resend.is_none() {
                     delegate = true;
                     return Ok(String::new());
@@ -8260,7 +8261,7 @@ async fn respond_with_target(
                 let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 let policy = state.invite_resend_policy.as_deref().expect("initial invitations configured");
                 let branding = state.invitation_policy.as_deref().expect("initial invitations require branding");
-                prepared_invite_create = change.prepare(writer.transaction().await?, user.id, user.realm_id, policy, branding).await?;
+                prepared_invite_create = change.prepare(writer.transaction().await?, user.id, user.realm_id, policy, branding, state.user_create_policy.as_deref()).await?;
                 if prepared_invite_create.is_none() {
                     delegate = true;
                     return Ok(String::new());
@@ -8269,7 +8270,7 @@ async fn respond_with_target(
                 let writer = realm_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 let policy = state.invite_resend_policy.as_deref().expect("invitation resend policy is configured");
                 let branding = state.invitation_policy.as_deref().expect("invitation resends require branding");
-                prepared_invite_resend = invite_resend::prepare(writer.transaction().await?, user.id, user.realm_id, id, policy, branding).await?;
+                prepared_invite_resend = invite_resend::prepare(writer.transaction().await?, user.id, user.realm_id, id, policy, branding, state.user_create_policy.as_deref()).await?;
                 if prepared_invite_resend.is_none() {
                     delegate = true;
                     return Ok(String::new());

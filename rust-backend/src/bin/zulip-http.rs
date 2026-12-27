@@ -903,6 +903,7 @@ async fn native_browser_login_router(
                 .is_some(),
             signup_generated_avatars: env::var_os("ZULIP_RUST_AVATAR_UPLOAD_CONFIG").is_some()
                 && env::var_os("ZULIP_RUST_OWN_PROFILE_PILOT_DIR").is_some(),
+            signup_welcome_delivery: enabled("ZULIP_RUST_NATIVE_WELCOME_DELIVERY")?,
             recovery_activity: recovery_broker.as_deref().map(|url| ActivityConfig {
                 url,
                 shards: 1,
@@ -1471,6 +1472,7 @@ async fn user_read_router(
                     Ok::<_, Box<dyn Error>>(
                         policy
                             .with_native_mail(enabled("ZULIP_RUST_NATIVE_ACCOUNT_EMAIL")?)
+                            .with_welcome_delivery(enabled("ZULIP_RUST_NATIVE_WELCOME_DELIVERY")?)
                             .with_native_disposable_domains(domains.as_deref().map(Path::new))?,
                     )
                 })

@@ -161,12 +161,22 @@ pub(super) async fn prepare<'tx>(
     id: i64,
     policy: &Policy,
     branding: &BrandingPolicy,
+    account_policy: Option<&super::user_create::Policy>,
 ) -> Result<Option<Prepared<'tx>>, Error> {
     let write = RealmWrite::lock(transaction, actor, realm).await?;
     if !write.has_actor() {
         return Ok(None);
     }
-    let Some(email) = prepare_email(&write, id, policy, branding, Delivery::Resend).await? else {
+    let Some(email) = prepare_email(
+        &write,
+        id,
+        policy,
+        branding,
+        Delivery::Resend,
+        account_policy,
+    )
+    .await?
+    else {
         return Ok(None);
     };
     Ok(Some(Prepared {
@@ -187,6 +197,7 @@ pub(super) async fn prepare_email(
     policy: &Policy,
     branding: &BrandingPolicy,
     delivery: Delivery,
+    account_policy: Option<&super::user_create::Policy>,
 ) -> Result<Option<InvitationMail>, Error> {
     let (actor, realm) = (write.actor, write.realm);
     let tx = &write.transaction;
@@ -247,14 +258,19 @@ pub(super) async fn prepare_email(
             .duration_since(now)
             .is_ok_and(|remaining| remaining.as_secs() >= 4 * 86_400),
     });
-    if policy.native_mail
-        && (reminder.is_some()
+    if policy.native_mail {
+        let Some(account) = account_policy.filter(|account| account.public_signup_enabled()) else {
+            return Ok(None);
+        };
+        if reminder.is_some()
             || expiry.is_some_and(|date| date < now)
             || row.try_get::<_, &str>("default_language")? != "en"
             || row.try_get::<_, Option<&str>>("confirmation_realm")? != Some("")
-            || !native_signup_invitation(tx, id, realm).await?)
-    {
-        return Ok(None);
+            || account.check_realm_email(tx, realm, email).await?.is_none()
+            || !native_signup_invitation(tx, id, realm, account).await?
+        {
+            return Ok(None);
+        }
     }
     tx.execute(
         "WITH event AS (SELECT $2::timestamptz AT TIME ZONE 'UTC' AS sent),
@@ -341,6 +357,7 @@ async fn native_signup_invitation(
     tx: &Transaction<'_>,
     id: i64,
     realm: i32,
+    account: &super::user_create::Policy,
 ) -> Result<bool, Error> {
     let row = tx.query_opt(
         &format!("SELECT NOT p.full_name_validated AND coalesce(p.welcome_message_custom_text,'')=''
@@ -354,8 +371,8 @@ async fn native_signup_invitation(
                   AND (channel.id IS NULL OR channel.invite_only OR channel.deactivated))
          FROM zulip.zerver_preregistrationuser p JOIN zulip.zerver_realm r ON r.id=p.realm_id
          WHERE p.id=$1 AND r.id=$2 AND r.string_id='' AND {VALID_REALM}
-           AND r.default_avatar_source='G' AND NOT r.emails_restricted_to_domains AND NOT r.disallow_disposable_email_addresses"),
-        &[&id, &realm],
+           AND (r.default_avatar_source='G' OR $3) AND (NOT r.send_welcome_emails OR $4)"),
+        &[&id, &realm, &account.supports_generated_avatars(), &account.supports_welcome_delivery()],
     ).await?;
     row.map_or(Ok(false), |row| row.try_get(0))
 }

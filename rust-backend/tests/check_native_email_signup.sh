@@ -9,6 +9,7 @@ origin=${1:?Pass the HTTPS organization origin}
 certificate=${2:?Pass the trusted server certificate}
 relay=${3:?Pass the disposable SMTP relay container}
 email=${4:?Pass a new test account email}
+profile=${5:-}
 if [[ ! $origin =~ ^https://([a-z0-9.-]+)(:([0-9]+))?$ ]]; then
     echo 'Expected a canonical HTTPS origin' >&2
     exit 1
@@ -105,6 +106,21 @@ test "$(location)" = /
 request 200 --cookie "$jar" "$origin/json/users/me"
 jq -e --arg email "$email" '.delivery_email == $email and .full_name == "کاربر آزمایشی ثبت‌نام"' \
     "$scratch/body" >/dev/null
+if [ "$profile" = generated-avatar ]; then
+    avatar=$(jq -er '.avatar_url | select(test("^/user_avatars/[0-9]+/[0-9a-f]{40}\\.png$"))' "$scratch/body")
+    request 200 "$origin$avatar"
+    cp "$scratch/body" "$scratch/avatar.png"
+    request 200 "$origin${avatar%.png}-medium.png"
+    python3 - "$scratch/avatar.png" "$scratch/body" <<'PYTHON'
+import sys
+from pathlib import Path
+
+for size, filename in zip((100, 500), sys.argv[1:]):
+    png = Path(filename).read_bytes()
+    assert png[:8] == b"\x89PNG\r\n\x1a\n" and png[12:16] == b"IHDR"
+    assert (int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")) == (size, size)
+PYTHON
+fi
 request 400 --config "$scratch/signup.link"
 
 cp "$jar" "$scratch/old.cookies"
