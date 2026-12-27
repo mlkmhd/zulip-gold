@@ -253,7 +253,7 @@ pub(super) async fn create(
         .iter()
         .map(|row| row.try_get(0))
         .collect::<Result<Vec<i64>, Error>>()?;
-    let mut fields: HashMap<_, _> = drafts::read_fields(&transaction, user_id, Some(&ids))
+    let mut fields: HashMap<_, _> = drafts::read_fields(&transaction, user_id, Some(&ids), None)
         .await?
         .into_iter()
         .collect();
@@ -294,7 +294,7 @@ pub(super) async fn edit(
         // Django reports an update failure when the row disappears after lookup.
         return Err(WriteError::MissingDraft);
     }
-    let (_, fields) = drafts::read_fields(&transaction, user_id, Some(&[id]))
+    let (_, fields) = drafts::read_fields(&transaction, user_id, Some(&[id]), None)
         .await?
         .pop()
         .ok_or(WriteError::MissingDraft)?;

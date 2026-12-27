@@ -87,11 +87,11 @@ register_typing() {
     jq -er 'select(.last_event_id == -1) | .queue_id | strings' "$scratch/$name.json"
 }
 
-poll_typing() {
-    local name=$1 typing_queue=$2 cursor=$3
+poll_queue() {
+    local name=$1 event_queue=$2 cursor=$3
     shift 3
     expect_status "$(request "$name" /api/v1/events "${auth[@]}" --get \
-        --data-urlencode "queue_id=$typing_queue" --data-urlencode "last_event_id=$cursor" "$@")" 200
+        --data-urlencode "queue_id=$event_queue" --data-urlencode "last_event_id=$cursor" "$@")" 200
 }
 
 modern_queue=$(register_typing modern '{"stream_typing_notifications":true,"empty_topic_name":true}')
@@ -102,8 +102,8 @@ actor=$(jq -er '.events[0].message.sender_id | numbers' "$scratch/waited.json")
 actor_email=$(jq -er '.events[0].message.sender_email | strings' "$scratch/waited.json")
 expect_status "$(request channel_typing /api/v1/typing "${auth[@]}" --data-urlencode op=start \
     --data-urlencode type=channel --data-urlencode "stream_id=$channel" --data-urlencode 'topic=')" 200
-poll_typing channel_modern "$modern_queue" -1
-poll_typing channel_legacy "$legacy_queue" -1
+poll_queue channel_modern "$modern_queue" -1
+poll_queue channel_legacy "$legacy_queue" -1
 for profile in modern legacy; do
     topic=''
     if [ "$profile" = legacy ]; then topic='general chat'; fi
@@ -114,27 +114,66 @@ for profile in modern legacy; do
         }]
     ' "$scratch/channel_$profile.json" >/dev/null
 done
-poll_typing channel_direct "$direct_queue" -1 --data-urlencode dont_block=true
+poll_queue channel_direct "$direct_queue" -1 --data-urlencode dont_block=true
 jq -e '.events == []' "$scratch/channel_direct.json" >/dev/null
 
 expect_status "$(request direct_typing /api/v1/typing "${auth[@]}" --data-urlencode op=stop \
     --data-urlencode "to=[$actor]")" 200
-poll_typing direct_event "$direct_queue" -1
+poll_queue direct_event "$direct_queue" -1
 jq -e --arg email "$actor_email" --argjson actor "$actor" '
     .events == [{
         id: 0, type: "typing", op: "stop", message_type: "direct",
         sender: {user_id: $actor, email: $email}, recipients: [{user_id: $actor, email: $email}]
     }]
 ' "$scratch/direct_event.json" >/dev/null
-poll_typing message_queue "$queue" 0 --data-urlencode dont_block=true
+poll_queue message_queue "$queue" 0 --data-urlencode dont_block=true
 jq -e '.events == []' "$scratch/message_queue.json" >/dev/null
 for typing_queue in "$modern_queue" "$legacy_queue" "$direct_queue"; do
     expect_status "$(request typing_deleted /api/v1/events "${auth[@]}" --request DELETE \
         --data-urlencode "queue_id=$typing_queue")" 200
 done
+
+draft_registration=(--data-urlencode 'event_types=["drafts"]'
+    --data-urlencode 'fetch_event_types=["drafts"]')
+expect_status "$(request draft_register /api/v1/register "${auth[@]}" "${draft_registration[@]}")" 200
+draft_queue=$(jq -er 'select(.drafts | type == "array") | .queue_id | strings' "$scratch/draft_register.json")
+older_draft='{"type":"","to":[],"topic":"","content":"Older draft","timestamp":1700000000}'
+newer_draft='{"type":"","to":[],"topic":"","content":"Newer draft","timestamp":1700000010}'
+expect_status "$(request drafts_create /api/v1/drafts "${auth[@]}" \
+    --data-urlencode "drafts=[$older_draft,$newer_draft]")" 200
+older_id=$(jq -er '.ids[0] | numbers' "$scratch/drafts_create.json")
+newer_id=$(jq -er '.ids[1] | numbers' "$scratch/drafts_create.json")
+poll_queue drafts_added "$draft_queue" -1
+jq -e --argjson older "$older_id" --argjson newer "$newer_id" '
+    .events[0] | .id == 0 and .type == "drafts" and .op == "add"
+    and ([.drafts[].id] == [$older, $newer])
+' "$scratch/drafts_added.json" >/dev/null
+expect_status "$(request drafts_snapshot /api/v1/register "${auth[@]}" "${draft_registration[@]}")" 200
+snapshot_queue=$(jq -er --argjson older "$older_id" --argjson newer "$newer_id" '
+    select([.drafts[].id | select(. == $older or . == $newer)] == [$newer, $older])
+    | .queue_id | strings
+' "$scratch/drafts_snapshot.json")
+expect_status "$(request drafts_patch "/api/v1/drafts/$older_id" "${auth[@]}" --request PATCH \
+    --data-urlencode 'draft={"type":"","to":[],"topic":"","content":"Edited draft","timestamp":1700000020}')" 200
+poll_queue drafts_updated "$draft_queue" 0
+jq -e --argjson older "$older_id" '
+    .events[0] | .id == 1 and .type == "drafts" and .op == "update"
+    and .draft.id == $older and .draft.content == "Edited draft"
+' "$scratch/drafts_updated.json" >/dev/null
+expect_status "$(request drafts_delete "/api/v1/drafts/$older_id" "${auth[@]}" --request DELETE)" 200
+poll_queue drafts_removed "$draft_queue" 1
+jq -e --argjson older "$older_id" '
+    .events[0] == {id: 2, type: "drafts", op: "remove", draft_id: $older}
+' "$scratch/drafts_removed.json" >/dev/null
+expect_status "$(request drafts_delete_newer "/api/v1/drafts/$newer_id" "${auth[@]}" --request DELETE)" 200
+for drafts_queue in "$draft_queue" "$snapshot_queue"; do
+    expect_status "$(request draft_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+        --data-urlencode "queue_id=$drafts_queue")" 200
+done
+
 expect_status "$(request deleted /api/v1/events "${auth[@]}" --request DELETE \
     --data-urlencode "queue_id=$queue")" 200
 expect_status "$(request missing "${poll[@]}" --data-urlencode last_event_id=0 \
     --data-urlencode dont_block=true)" 400
 jq -e '.code == "BAD_EVENT_QUEUE_ID"' "$scratch/missing.json" >/dev/null
-echo "Native long polling, message and typing delivery, acknowledgment and queue deletion passed."
+echo "Native long polling, message, typing and draft delivery, acknowledgment and queue deletion passed."

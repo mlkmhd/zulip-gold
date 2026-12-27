@@ -8,6 +8,10 @@ services:
       ZULIP_RUST_MESSAGE_SEND_CACHE: '{"address":"127.0.0.1:11211","prefix":"zulip-native:1:","offline_threshold_secs":200}'
       ZULIP_RUST_MESSAGE_CONTENT_WRITES: "1"
       ZULIP_RUST_SAVED_SNIPPET_WRITES: "1"
+      ZULIP_RUST_DRAFT_POSTS: "1"
+      ZULIP_RUST_DRAFT_PATCHES: "1"
+      ZULIP_RUST_DRAFT_DELETES: "1"
+      ZULIP_RUST_DRAFT_CROSS_REALM_BOT_EMAILS: '["notification-bot@zulip.com","welcome-bot@zulip.com","emailgateway@zulip.com"]'
       ZULIP_RUST_MESSAGE_DELETE_MOBILE_SHARDS: "1"
       ZULIP_RUST_MAX_MESSAGE_LENGTH: "10000"
       ZULIP_RUST_SCHEDULED_REALM_URLS: "${ZULIP_NATIVE_MESSAGE_REALM_URLS:?Set ZULIP_NATIVE_MESSAGE_REALM_URLS}"

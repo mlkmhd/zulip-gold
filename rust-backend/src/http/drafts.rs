@@ -12,6 +12,7 @@ pub(super) const SESSION_PATH: &str = "/json/drafts";
 pub(super) const DETAIL_PATH: &str = "/api/v1/drafts/{id}";
 pub(super) const SESSION_DETAIL_PATH: &str = "/json/drafts/{id}";
 const STREAM: i16 = 2;
+const MAX_DRAFTS_IN_REGISTER_RESPONSE: i64 = 1000;
 
 pub(super) async fn synchronization_enabled(
     database: &Client,
@@ -27,30 +28,48 @@ pub(super) async fn synchronization_enabled(
 }
 
 pub(super) async fn list(database: &Client, user_id: i32) -> Result<Vec<DraftFields>, Error> {
-    read_fields(database, user_id, None)
+    read_fields(database, user_id, None, None)
         .await
         .map(|rows| rows.into_iter().map(|(_, fields)| fields).collect())
+}
+
+pub(super) async fn recent(database: &Client, user_id: i32) -> Result<Vec<DraftFields>, Error> {
+    read_fields(
+        database,
+        user_id,
+        None,
+        Some(MAX_DRAFTS_IN_REGISTER_RESPONSE),
+    )
+    .await
+    .map(|rows| rows.into_iter().map(|(_, fields)| fields).collect())
 }
 
 pub(super) async fn read_fields(
     database: &impl GenericClient,
     user_id: i32,
     ids: Option<&[i64]>,
+    newest_limit: Option<i64>,
 ) -> Result<Vec<(i64, DraftFields)>, Error> {
+    let order = if newest_limit.is_some() {
+        "DESC"
+    } else {
+        "ASC"
+    };
+    let query = format!(
+        "SELECT d.id, d.topic, d.content, r.type AS recipient_type, r.type_id AS recipient_type_id,
+                trunc(extract(epoch FROM d.last_edit_time)::double precision)::bigint AS timestamp,
+                CASE WHEN r.type <> $2 THEN ARRAY(
+                    SELECT s.user_profile_id FROM zulip.zerver_subscription AS s
+                    WHERE s.recipient_id = r.id ORDER BY s.user_profile_id
+                ) ELSE ARRAY[]::integer[] END AS recipient_users
+         FROM zulip.zerver_draft AS d
+         LEFT JOIN zulip.zerver_recipient AS r ON r.id = d.recipient_id
+         WHERE d.user_profile_id = $1 AND ($3::bigint[] IS NULL OR d.id = ANY($3))
+         ORDER BY d.last_edit_time {order}
+         LIMIT $4::bigint"
+    );
     database
-        .query(
-            "SELECT d.id, d.topic, d.content, r.type AS recipient_type, r.type_id AS recipient_type_id,
-                    trunc(extract(epoch FROM d.last_edit_time)::double precision)::bigint AS timestamp,
-                    CASE WHEN r.type <> $2 THEN ARRAY(
-                        SELECT s.user_profile_id FROM zulip.zerver_subscription AS s
-                        WHERE s.recipient_id = r.id ORDER BY s.user_profile_id
-                    ) ELSE ARRAY[]::integer[] END AS recipient_users
-             FROM zulip.zerver_draft AS d
-             LEFT JOIN zulip.zerver_recipient AS r ON r.id = d.recipient_id
-             WHERE d.user_profile_id = $1 AND ($3::bigint[] IS NULL OR d.id = ANY($3))
-             ORDER BY d.last_edit_time",
-            &[&user_id, &STREAM, &ids],
-        )
+        .query(&query, &[&user_id, &STREAM, &ids, &newest_limit])
         .await?
         .iter()
         .map(|row| {
@@ -60,14 +79,17 @@ pub(super) async fn read_fields(
                 Some(_) => Recipients::Direct(row.try_get("recipient_users")?),
             };
             let id = row.try_get("id")?;
-            Ok((id, DraftFields::new(
+            Ok((
                 id,
-                user_id,
-                recipients,
-                row.try_get("topic")?,
-                row.try_get("content")?,
-                row.try_get("timestamp")?,
-            )))
+                DraftFields::new(
+                    id,
+                    user_id,
+                    recipients,
+                    row.try_get("topic")?,
+                    row.try_get("content")?,
+                    row.try_get("timestamp")?,
+                ),
+            ))
         })
         .collect()
 }

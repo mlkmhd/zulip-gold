@@ -1095,13 +1095,15 @@ async fn user_read_router(
     let draft_posts = enabled("ZULIP_RUST_DRAFT_POSTS")?;
     let draft_patches = enabled("ZULIP_RUST_DRAFT_PATCHES")?;
     let draft_writes = if draft_posts || draft_patches {
+        let bot_emails = match optional_env("ZULIP_RUST_DRAFT_CROSS_REALM_BOT_EMAILS")? {
+            Some(bots) => bots,
+            None => env::var("ZULIP_RUST_CROSS_REALM_BOT_EMAILS")?,
+        };
         Some(DraftWriteConfig {
             posts: draft_posts,
             patches: draft_patches,
             max_message_length: env::var("ZULIP_RUST_MAX_MESSAGE_LENGTH")?.parse()?,
-            cross_realm_bot_emails: serde_json::from_str(&env::var(
-                "ZULIP_RUST_CROSS_REALM_BOT_EMAILS",
-            )?)?,
+            cross_realm_bot_emails: serde_json::from_str(&bot_emails)?,
         })
     } else {
         None

@@ -4407,6 +4407,8 @@ The overlay also exposes saved snippets over `/api/v1/saved_snippets` and
 `/json/saved_snippets`. Authenticated clients can list and create snippets
 or edit and delete them by ID. The event overlay delivers those changes
 to the owner's subscribed clients.
+Clients with draft synchronization enabled can list, create, edit, and
+delete drafts through `/api/v1/drafts` or `/json/drafts`.
 
 ### Enable native API message events
 
@@ -4440,6 +4442,8 @@ Clients of the scheduling APIs can request `scheduled_messages` and
 pending jobs and subsequent changes.
 Request `saved_snippets` in `event_types` and `fetch_event_types` to receive
 the current account's snippets and their subsequent changes.
+The `drafts` event type delivers draft changes and can be requested in
+`fetch_event_types` for up to 1,000 drafts, ordered by most recent edit.
 Subscribe to `typing` for direct-message composition notifications. To also
 receive channel typing notifications, set `stream_typing_notifications` in
 `client_capabilities`. Clients can set `empty_topic_name` there to receive
