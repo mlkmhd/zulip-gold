@@ -27,7 +27,7 @@ use super::super::{
 use super::{
     ApiError, Form, Locales, NEVER_CACHE, PresenceWritePolicy, SessionLookup, UserReads,
     alert_words, drafts, error_response, event_register, navigation_views, read_message,
-    saved_snippets,
+    realm_metadata_snapshot, saved_snippets,
     scheduled_messages::{self, JobKind},
     settings_snapshot, subdomain,
 };
@@ -74,6 +74,10 @@ struct Subscription {
     alert_words: bool,
     muted_users: bool,
     user_status: bool,
+    realm_domains: bool,
+    realm_linkifiers: bool,
+    realm_playgrounds: bool,
+    linkifier_url_template: bool,
     realm_defaults: bool,
     channel_subscription: bool,
     default_channels: bool,
@@ -120,6 +124,7 @@ enum Notice {
     AlertWords(Arc<Value>),
     MutedUsers(Arc<Value>),
     UserStatus(Arc<Value>),
+    RealmMetadata(Arc<Value>),
     ChannelSubscription(Arc<Value>),
     Presence(Arc<Value>),
     Typing(Arc<Value>),
@@ -331,6 +336,9 @@ impl NativeEvents {
             Some("alert_words") => vec![Notice::AlertWords(Arc::new(event.clone()))],
             Some("muted_users") => vec![Notice::MutedUsers(Arc::new(event.clone()))],
             Some("user_status") => vec![Notice::UserStatus(Arc::new(event.clone()))],
+            Some("realm_domains" | "realm_linkifiers" | "realm_playgrounds") => {
+                vec![Notice::RealmMetadata(Arc::new(event.clone()))]
+            }
             Some("subscription" | "default_streams") => {
                 vec![Notice::ChannelSubscription(Arc::new(event.clone()))]
             }
@@ -393,6 +401,15 @@ impl NativeEvents {
                     Notice::AlertWords(_) => queue.subscription.alert_words,
                     Notice::MutedUsers(_) => queue.subscription.muted_users,
                     Notice::UserStatus(_) => queue.subscription.user_status,
+                    Notice::RealmMetadata(event) => match event["type"].as_str() {
+                        Some("realm_domains") => queue.subscription.realm_domains,
+                        Some("realm_linkifiers") => {
+                            queue.subscription.realm_linkifiers
+                                && queue.subscription.linkifier_url_template
+                        }
+                        Some("realm_playgrounds") => queue.subscription.realm_playgrounds,
+                        _ => false,
+                    },
                     Notice::ChannelSubscription(event) => {
                         if event["type"] == "default_streams" {
                             queue.subscription.default_channels
@@ -698,6 +715,9 @@ async fn register_queue(
     let alert_words = types.iter().any(|kind| kind == "alert_words");
     let muted_users = types.iter().any(|kind| kind == "muted_users");
     let user_status = types.iter().any(|kind| kind == "user_status");
+    let realm_domains = types.iter().any(|kind| kind == "realm_domains");
+    let realm_linkifiers = types.iter().any(|kind| kind == "realm_linkifiers");
+    let realm_playgrounds = types.iter().any(|kind| kind == "realm_playgrounds");
     let channel_subscription = types.iter().any(|kind| kind == "subscription");
     let default_channels = types.iter().any(|kind| kind == "default_streams");
     let realm_defaults = types
@@ -725,6 +745,10 @@ async fn register_queue(
         || alert_words
         || muted_users
         || user_status
+        || realm_domains
+        || realm_linkifiers
+        || realm_playgrounds
+        || snapshot.iter().any(|kind| kind == "realm_filters")
         || channel_subscription
         || default_channels
         || realm_defaults
@@ -757,6 +781,7 @@ async fn register_queue(
             "user_settings" | "realm_user_settings_defaults" => false,
             "alert_words" => false,
             "subscription" | "default_streams" | "muted_users" | "user_status" => false,
+            "realm_domains" | "realm_linkifiers" | "realm_filters" | "realm_playgrounds" => false,
             _ => true,
         })
         || snapshot.iter().any(|kind| match kind.as_str() {
@@ -781,6 +806,7 @@ async fn register_queue(
             "user_group" | "realm_user_groups" | "channel_folder" | "channel_folders" => false,
             "user_settings" | "realm_user_settings_defaults" => false,
             "subscription" | "default_streams" | "muted_users" | "user_status" => false,
+            "realm_domains" | "realm_linkifiers" | "realm_filters" | "realm_playgrounds" => false,
             _ => true,
         })
         || !form.ignored_parameters(&fields).is_empty()
@@ -851,6 +877,10 @@ async fn register_queue(
         alert_words,
         muted_users,
         user_status,
+        realm_domains,
+        realm_linkifiers,
+        realm_playgrounds,
+        linkifier_url_template: capabilities.get("linkifier_url_template") == Some(&true),
         realm_defaults,
         channel_subscription,
         default_channels,
@@ -944,6 +974,14 @@ async fn initial_snapshot(
 ) -> Result<Value, ApiError> {
     let empty_topic_name = subscription.empty_topic_name;
     let mut state = json!({});
+    realm_metadata_snapshot::add(
+        &mut state,
+        database,
+        owner.realm,
+        types,
+        subscription.linkifier_url_template,
+    )
+    .await?;
     if types.iter().any(|kind| kind == "message") {
         state["max_message_id"] = event_register::max_message_id(database, owner.user)
             .await?
@@ -1190,6 +1228,7 @@ async fn poll_events(
                 | Notice::AlertWords(payload)
                 | Notice::MutedUsers(payload)
                 | Notice::UserStatus(payload)
+                | Notice::RealmMetadata(payload)
                 | Notice::ChannelSubscription(payload)
                 | Notice::Flags(payload)
                 | Notice::Typing(payload) => {
@@ -1268,6 +1307,7 @@ async fn poll_events(
                     | Notice::AlertWords(_)
                     | Notice::MutedUsers(_)
                     | Notice::UserStatus(_)
+                    | Notice::RealmMetadata(_)
                     | Notice::ChannelSubscription(_)
                     | Notice::UserGroup(_)
                     | Notice::Typing(_) => {

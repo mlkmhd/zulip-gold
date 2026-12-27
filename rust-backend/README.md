@@ -4443,6 +4443,9 @@ current mute list and subsequent changes.
 Clients can read visible user statuses and update status text and emoji.
 Organization administrators can update another member's status. Request
 `user_status` at event registration for visible statuses and updates.
+Organization administrators can configure allowed email domains, linkifiers,
+and code playgrounds. Clients can request their current values and updates at
+registration. Linkifiers require `linkifier_url_template` in `client_capabilities`.
 
 ### Enable native API message events
 

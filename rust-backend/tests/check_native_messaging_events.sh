@@ -134,6 +134,65 @@ if [ "$presence_mode" = status ]; then
     exit 0
 fi
 
+if [ "$presence_mode" = realm_metadata ]; then
+    realm_types='event_types=["realm_domains","realm_linkifiers","realm_playgrounds","realm_filters"]'
+    modern='client_capabilities={"linkifier_url_template":true}'
+    domain=rust-native.example.test
+    pattern='NATIVE-(?P<id>[0-9]+)'
+    expect_status "$(request initial_realm_metadata /api/v1/register "${auth[@]}" \
+        --data-urlencode "$realm_types" --data-urlencode "$modern")" 200
+    metadata_queue=$(jq -er '.queue_id | strings' "$scratch/initial_realm_metadata.json")
+    expect_status "$(request add_domain /api/v1/realm/domains "${auth[@]}" \
+        --data-urlencode "domain=$domain" --data-urlencode allow_subdomains=true)" 200
+    expect_status "$(request add_linkifier /api/v1/realm/filters "${auth[@]}" \
+        --data-urlencode "pattern=$pattern" --data-urlencode 'url_template=https://example.test/issue/{id}')" 200
+    linkifier=$(jq -er '.id | numbers' "$scratch/add_linkifier.json")
+    expect_status "$(request add_playground /api/v1/realm/playgrounds "${auth[@]}" \
+        --data-urlencode 'name=Native Rust playground' --data-urlencode pygments_language=javascript \
+        --data-urlencode 'url_template=https://example.test/code/{code}')" 200
+    playground=$(jq -er '.id | numbers' "$scratch/add_playground.json")
+
+    cursor=-1
+    for event_type in realm_domains realm_linkifiers realm_playgrounds; do
+        expect_status "$(request "$event_type" /api/v1/events "${auth[@]}" --get \
+            --data-urlencode "queue_id=$metadata_queue" --data-urlencode "last_event_id=$cursor")" 200
+        cursor=$(jq -er --arg type "$event_type" '.events[0] | select(.type == $type) | .id | numbers' \
+            "$scratch/$event_type.json")
+    done
+    jq -e --arg domain "$domain" '.events[0] | .op == "add" and .realm_domain == {
+        domain: $domain, allow_subdomains: true
+    }' "$scratch/realm_domains.json" >/dev/null
+    jq -e --argjson id "$linkifier" '.events[0].realm_linkifiers | any(.id == $id)' \
+        "$scratch/realm_linkifiers.json" >/dev/null
+    jq -e --argjson id "$playground" '.events[0].realm_playgrounds | any(.id == $id)' \
+        "$scratch/realm_playgrounds.json" >/dev/null
+
+    expect_status "$(request metadata_snapshot /api/v1/register "${auth[@]}" \
+        --data-urlencode "$realm_types" --data-urlencode "$modern")" 200
+    snapshot_queue=$(jq -er --arg domain "$domain" --arg pattern "$pattern" \
+        --argjson linkifier "$linkifier" --argjson playground "$playground" '
+        select(any(.realm_domains[]; .domain == $domain and .allow_subdomains)
+            and any(.realm_linkifiers[]; .id == $linkifier and .pattern == $pattern
+                and .url_template == "https://example.test/issue/{id}")
+            and any(.realm_playgrounds[]; .id == $playground and .pygments_language == "javascript"
+                and .url_template == "https://example.test/code/{code}") and .realm_filters == [])
+        | .queue_id | strings
+    ' "$scratch/metadata_snapshot.json")
+    expect_status "$(request legacy_metadata /api/v1/register "${auth[@]}" \
+        --data-urlencode "$realm_types")" 200
+    legacy_queue=$(jq -er 'select(.realm_linkifiers == [] and .realm_filters == []) | .queue_id | strings' \
+        "$scratch/legacy_metadata.json")
+    expect_status "$(request remove_domain "/api/v1/realm/domains/$domain" "${auth[@]}" --request DELETE)" 200
+    expect_status "$(request remove_linkifier "/api/v1/realm/filters/$linkifier" "${auth[@]}" --request DELETE)" 200
+    expect_status "$(request remove_playground "/api/v1/realm/playgrounds/$playground" "${auth[@]}" --request DELETE)" 200
+    for queue_to_delete in "$metadata_queue" "$snapshot_queue" "$legacy_queue"; do
+        expect_status "$(request metadata_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+            --data-urlencode "queue_id=$queue_to_delete")" 200
+    done
+    echo 'Native realm domains, linkifiers, and playgrounds passed the HTTPS write and event checks.'
+    exit 0
+fi
+
 if [ "$presence_mode" = disabled ]; then
     disabled_queue=$(register_presence presence_disabled \
         --data-urlencode 'client_capabilities={"simplified_presence_events":true}')

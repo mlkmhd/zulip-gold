@@ -114,6 +114,17 @@ GRANT SELECT (user_profile_id, client_id, timestamp, status_text, emoji_name, em
     UPDATE (client_id, timestamp, status_text, emoji_name, emoji_code, reaction_type)
     ON zulip.zerver_userstatus TO zulip_listener;
 GRANT USAGE ON SEQUENCE zulip.zerver_userstatus_id_seq TO zulip_listener;
+-- Realm metadata writes lock the organization row before checking permissions.
+GRANT UPDATE (name) ON zulip.zerver_realm TO zulip_listener;
+GRANT INSERT (modified_channel_folder_id) ON zulip.zerver_realmauditlog TO zulip_listener;
+GRANT SELECT, INSERT (realm_id, domain, allow_subdomains), UPDATE (allow_subdomains), DELETE
+    ON zulip.zerver_realmdomain TO zulip_listener;
+GRANT SELECT, INSERT (realm_id, name, pygments_language, url_template), DELETE
+    ON zulip.zerver_realmplayground TO zulip_listener;
+GRANT INSERT (realm_id, pattern, url_template, "order", alternative_url_templates),
+    UPDATE (pattern, url_template, "order"), DELETE ON zulip.zerver_realmfilter TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.zerver_realmdomain_id_seq, zulip.zerver_realmplayground_id_seq,
+    zulip.zerver_realmfilter_id_seq TO zulip_listener;
 GRANT INSERT (timestamp, restored, restored_timestamp, type, realm_id, protect_from_deletion),
     SELECT (id) ON zulip.zerver_archivetransaction TO zulip_listener;
 GRANT INSERT (id, type, subject, content, rendered_content, rendered_content_version, date_sent,

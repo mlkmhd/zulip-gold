@@ -1192,6 +1192,7 @@ pub(super) async fn ready(State(state): State<UserReads>) -> Response {
 }
 
 pub(super) mod native_events;
+mod realm_metadata_snapshot;
 mod settings_snapshot;
 
 #[derive(Clone)]

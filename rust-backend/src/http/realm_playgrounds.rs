@@ -4,7 +4,7 @@ use axum::{
 };
 use serde::Serialize;
 use serde_json::{Value, json};
-use tokio_postgres::{Error, Transaction};
+use tokio_postgres::{Error, GenericClient, Transaction};
 
 use super::{form::Form, realm_write::RealmWrite};
 use crate::draft_text::is_python_whitespace;
@@ -36,11 +36,34 @@ pub(super) enum Outcome {
 }
 
 #[derive(Serialize)]
-struct Playground<'a> {
+pub(super) struct Playground {
     id: i64,
-    name: &'a str,
-    pygments_language: &'a str,
-    url_template: &'a str,
+    name: String,
+    pygments_language: String,
+    url_template: String,
+}
+
+pub(super) async fn list(
+    database: &impl GenericClient,
+    realm: i32,
+) -> Result<Vec<Playground>, Error> {
+    database
+        .query(
+            "SELECT id, name, pygments_language, url_template
+         FROM zulip.zerver_realmplayground WHERE realm_id = $1",
+            &[&realm],
+        )
+        .await?
+        .iter()
+        .map(|row| {
+            Ok(Playground {
+                id: row.try_get(0)?,
+                name: row.try_get(1)?,
+                pygments_language: row.try_get(2)?,
+                url_template: row.try_get(3)?,
+            })
+        })
+        .collect()
 }
 
 pub(super) fn django_fallback(browser: bool) -> Response {
@@ -155,11 +178,8 @@ impl Change {
                     return Ok(Outcome::Duplicate);
                 };
                 let id: i64 = row.try_get(0)?;
-                let added = json!(Playground {
-                    id,
-                    name,
-                    pygments_language: language,
-                    url_template: template
+                let added = json!({
+                    "id": id, "name": name, "pygments_language": language, "url_template": template,
                 });
                 (Some(id), added, 221i16, "added_playground")
             }
@@ -182,24 +202,7 @@ impl Change {
                 (None, removed, 222, "removed_playground")
             }
         };
-        let rows = tx
-            .query(
-                "SELECT id, name, pygments_language, url_template
-             FROM zulip.zerver_realmplayground WHERE realm_id = $1",
-                &[&write.realm],
-            )
-            .await?;
-        let playgrounds = rows
-            .iter()
-            .map(|row| {
-                Ok(Playground {
-                    id: row.try_get(0)?,
-                    name: row.try_get(1)?,
-                    pygments_language: row.try_get(2)?,
-                    url_template: row.try_get(3)?,
-                })
-            })
-            .collect::<Result<Vec<_>, Error>>()?;
+        let playgrounds = list(tx, write.realm).await?;
         let audit = json!({"realm_playgrounds": playgrounds, audit_key: changed});
         let recipients = write.audit_and_recipients(event_type, audit).await?;
         let event = json!({"type": "realm_playgrounds", "realm_playgrounds": playgrounds});

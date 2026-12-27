@@ -13,6 +13,9 @@ services:
       ZULIP_RUST_USER_STATUS_READ_PILOT: "1"
       ZULIP_RUST_USER_STATUS_WRITES: "1"
       ZULIP_RUST_USER_STATUS_BUILTIN_EMOJI: "1"
+      ZULIP_RUST_REALM_DOMAIN_WRITES: "1"
+      ZULIP_RUST_REALM_PLAYGROUND_WRITES: "1"
+      ZULIP_RUST_LINKIFIER_CACHE_MANIFEST: /run/zulip-message-cache.json
       ZULIP_RUST_MESSAGE_CONTENT_WRITES: "1"
       ZULIP_RUST_PRESENCE_WRITE_CONFIG: '{"min_update_seconds":55,"online_after_seconds":130,"legacy_offset_seconds":70,"event_limit":100,"visibility_limits":false}'
       ZULIP_RUST_SAVED_SNIPPET_WRITES: "1"
