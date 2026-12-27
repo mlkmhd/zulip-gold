@@ -7,6 +7,7 @@ services:
     environment:
       ZULIP_RUST_MESSAGE_SEND_CACHE: '{"address":"127.0.0.1:11211","prefix":"zulip-native:1:","offline_threshold_secs":200}'
       ZULIP_RUST_MESSAGE_CONTENT_WRITES: "1"
+      ZULIP_RUST_PRESENCE_WRITE_CONFIG: '{"min_update_seconds":55,"online_after_seconds":130,"legacy_offset_seconds":70,"event_limit":100,"visibility_limits":false}'
       ZULIP_RUST_SAVED_SNIPPET_WRITES: "1"
       ZULIP_RUST_NAVIGATION_VIEW_POSTS: "1"
       ZULIP_RUST_NAVIGATION_VIEW_DETAILS: "1"
@@ -21,6 +22,12 @@ services:
     depends_on:
       message-cache:
         condition: service_healthy
+
+  activity-interval-worker:
+    extends:
+      file: compose.password-auth.yaml
+      service: activity-worker
+    command: [intervals]
 
   message-cache:
     image: memcached:1.6-alpine@sha256:6cddaa7796e9322de7ca2778b48ed7878c51b6514acaa68773f3282a75c76f32

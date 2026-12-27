@@ -1,6 +1,6 @@
 //! Legacy and cursor-based realm presence snapshots for an authenticated viewer.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::UNIX_EPOCH};
 
 use serde::Serialize;
 use tokio_postgres::GenericClient;
@@ -66,6 +66,17 @@ pub struct Timing {
     pub server_timestamp: f64,
 }
 
+impl Timing {
+    pub(super) fn now(offset_seconds: i64) -> Option<Self> {
+        let sampled = UNIX_EPOCH.elapsed().ok()?;
+        Some(Self {
+            sampled_at_us: i64::try_from(sampled.as_micros()).ok()?,
+            offset_seconds,
+            server_timestamp: sampled.as_secs_f64(),
+        })
+    }
+}
+
 const SQL: &str = "
     WITH RECURSIVE actor AS (
         SELECT id, realm_id, role FROM zulip.zerver_userprofile
@@ -87,6 +98,7 @@ const SQL: &str = "
           ON policy.usergroup_ptr_id = realm.can_access_all_users_group_id
           AND policy.realm_id = realm.id AND policy.is_system_group
           AND policy.name IN ('role:everyone', 'role:members')
+        WHERE NOT realm.deactivated
     ), visible_rows AS (
         SELECT u.id, u.email, u.date_joined, p.last_active_time, p.last_connected_time,
                p.last_update_id
@@ -177,15 +189,15 @@ async fn read_selected(
             ],
         )
         .await?;
-    if rows.is_empty() {
+    let Some(scope) = rows.first() else {
         return Ok(ReadOutcome::UnknownViewer);
+    };
+    if scope.try_get::<_, bool>("unsupported")? {
+        return Ok(ReadOutcome::Unsupported);
     }
     let mut presences = BTreeMap::new();
     let mut latest = None;
     for row in rows {
-        if row.try_get::<_, bool>("unsupported")? {
-            return Ok(ReadOutcome::Unsupported);
-        }
         let Some(id) = row.try_get::<_, Option<i32>>("id")? else {
             continue;
         };

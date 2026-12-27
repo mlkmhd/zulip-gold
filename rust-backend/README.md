@@ -4412,6 +4412,12 @@ Clients with draft synchronization enabled can list, create, edit, and
 delete drafts through `/api/v1/drafts` or `/json/drafts`.
 The overlay also exposes navigation views through
 `/api/v1/navigation_views` and `/json/navigation_views`.
+Clients can update and poll presence through `/api/v1/users/me/presence`
+and `/json/users/me/presence`. The activity interval worker records user
+input from presence pings. With the event overlay, queue registration can
+fetch the initial presence state and subscribe to online events in the
+legacy, slim, or simplified format. Pings from accounts with presence
+disabled skip presence updates and online events.
 
 ### Enable native API message events
 

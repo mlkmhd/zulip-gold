@@ -6,6 +6,7 @@ origin=${1:?Pass the HTTPS organization origin}
 certificate=${2:?Pass the trusted server certificate or CA bundle}
 owner=${3:?Pass the disposable owner email}
 password_file=${4:?Pass the disposable password file}
+presence_mode=${5:-enabled}
 if [[ ! $origin =~ ^https://([a-z0-9.-]+)(:([0-9]+))?$ ]]; then
     echo "Expected a canonical HTTPS origin" >&2
     exit 1
@@ -40,6 +41,32 @@ jq -er --arg owner "$owner" '
     | "user = \"" + .email + ":" + .api_key + "\""
 ' "$scratch/credentials.json" >"$scratch/auth"
 auth=(--config "$scratch/auth")
+presence_registration=(--data-urlencode 'event_types=["presence"]'
+    --data-urlencode 'fetch_event_types=["presence"]')
+register_presence() {
+    local name=$1
+    shift
+    expect_status "$(request "$name" /api/v1/register "${auth[@]}" \
+        "${presence_registration[@]}" "$@")" 200
+    jq -er 'select(.last_event_id == -1) | .queue_id | strings' "$scratch/$name.json"
+}
+
+if [ "$presence_mode" = disabled ]; then
+    disabled_queue=$(register_presence presence_disabled \
+        --data-urlencode 'client_capabilities={"simplified_presence_events":true}')
+    jq -e '.presences == {} and .presence_last_update_id == -1' "$scratch/presence_disabled.json" >/dev/null
+    expect_status "$(request ping_disabled /api/v1/users/me/presence "${auth[@]}" \
+        --data-urlencode status=active --data-urlencode last_update_id=300)" 200
+    jq -e '.presences == {} and .presence_last_update_id == 300' "$scratch/ping_disabled.json" >/dev/null
+    expect_status "$(request no_presence_notice /api/v1/events "${auth[@]}" --get \
+        --data-urlencode "queue_id=$disabled_queue" --data-urlencode last_event_id=-1)" 200
+    jq -e '.events == [{id: 0, type: "heartbeat"}]' "$scratch/no_presence_notice.json" >/dev/null
+    expect_status "$(request disabled_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+        --data-urlencode "queue_id=$disabled_queue")" 200
+    echo 'An account with presence disabled skips presence updates and online events.'
+    exit 0
+fi
+
 registration=(--data-urlencode 'event_types=["message","heartbeat"]'
     --data-urlencode 'fetch_event_types=[]')
 expect_status "$(request unauthorized /api/v1/register "${registration[@]}")" 401
@@ -133,6 +160,44 @@ for typing_queue in "$modern_queue" "$legacy_queue" "$direct_queue"; do
         --data-urlencode "queue_id=$typing_queue")" 200
 done
 
+modern_presence_queue=$(register_presence presence_modern \
+    --data-urlencode 'client_capabilities={"simplified_presence_events":true}' \
+    --data-urlencode presence_history_limit_days=0)
+slim_presence_queue=$(register_presence presence_slim --data-urlencode slim_presence=true)
+legacy_presence_queue=$(register_presence presence_legacy)
+jq -e '.presences == {} and .presence_last_update_id == -1' "$scratch/presence_modern.json" >/dev/null
+expect_status "$(request presence_update /api/v1/users/me/presence "${auth[@]}" \
+    --data-urlencode status=active --data-urlencode last_update_id=-1)" 200
+presence_cursor=$(jq -er --arg actor "$actor" '
+    select(.presences[$actor].active_timestamp > 0 and .server_timestamp > 0)
+    | .presence_last_update_id | select(. > 0)
+' "$scratch/presence_update.json")
+poll_queue presence_modern_event "$modern_presence_queue" -1
+jq -e --arg actor "$actor" --slurpfile updated "$scratch/presence_update.json" '
+    .events == [{id: 0, type: "presence", presences: {($actor): $updated[0].presences[$actor]}}]
+' "$scratch/presence_modern_event.json" >/dev/null
+poll_queue presence_slim_event "$slim_presence_queue" -1
+poll_queue presence_legacy_event "$legacy_presence_queue" -1
+jq -e --arg email "$actor_email" --argjson actor "$actor" --slurpfile slim "$scratch/presence_slim_event.json" '
+    .events[0] | .id == 0 and .type == "presence" and .email == $email
+    and .user_id == $actor and .server_timestamp > 0 and .presence.website.status == "active"
+    and del(.email) == $slim[0].events[0]
+' "$scratch/presence_legacy_event.json" >/dev/null
+
+updated_presence_queue=$(register_presence presence_updated \
+    --data-urlencode 'client_capabilities={"simplified_presence_events":true}')
+jq -e --slurpfile updated "$scratch/presence_update.json" '
+    .presences == $updated[0].presences and .presence_last_update_id == $updated[0].presence_last_update_id
+' "$scratch/presence_updated.json" >/dev/null
+expect_status "$(request presence_increment /api/v1/users/me/presence "${auth[@]}" \
+    --data-urlencode status=active --data-urlencode "last_update_id=$presence_cursor")" 200
+jq -e --argjson cursor "$presence_cursor" '.presences == {} and .presence_last_update_id == $cursor' \
+    "$scratch/presence_increment.json" >/dev/null
+for presence_queue in "$modern_presence_queue" "$slim_presence_queue" "$legacy_presence_queue" "$updated_presence_queue"; do
+    expect_status "$(request presence_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+        --data-urlencode "queue_id=$presence_queue")" 200
+done
+
 draft_registration=(--data-urlencode 'event_types=["drafts"]'
     --data-urlencode 'fetch_event_types=["drafts"]')
 expect_status "$(request draft_register /api/v1/register "${auth[@]}" "${draft_registration[@]}")" 200
@@ -176,4 +241,4 @@ expect_status "$(request deleted /api/v1/events "${auth[@]}" --request DELETE \
 expect_status "$(request missing "${poll[@]}" --data-urlencode last_event_id=0 \
     --data-urlencode dont_block=true)" 400
 jq -e '.code == "BAD_EVENT_QUEUE_ID"' "$scratch/missing.json" >/dev/null
-echo "Native long polling, message, typing and draft delivery, acknowledgment and queue deletion passed."
+echo 'Native long polling, message, typing, presence and draft delivery, acknowledgment and queue deletion passed.'

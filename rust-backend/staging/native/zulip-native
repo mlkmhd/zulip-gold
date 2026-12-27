@@ -153,7 +153,7 @@ compose=(docker compose
     -f "$directory/compose.messaging-write.yaml"
     -f "$directory/compose.messaging-events.yaml"
     -f "$directory/compose.search-worker.yaml")
-workers=(listener activity-worker event-notice-worker search-worker)
+workers=(listener activity-worker activity-interval-worker event-notice-worker search-worker)
 scheduled_worker="$ZULIP_NATIVE_FILES/bin/zulip-scheduled-worker"
 if [ -x "$scheduled_worker" ]; then
     compose+=(-f "$directory/compose.scheduled-worker.yaml")

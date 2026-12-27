@@ -16,9 +16,11 @@ use rand::distr::{Alphanumeric, SampleString};
 use serde_json::{Value, json};
 use tokio::{sync::watch, time::timeout};
 
+use super::super::realm_presence;
 use super::{
-    ApiError, Form, Locales, NEVER_CACHE, SessionLookup, UserReads, alert_words, drafts,
-    error_response, event_register, navigation_views, read_message, saved_snippets,
+    ApiError, Form, Locales, NEVER_CACHE, PresenceWritePolicy, SessionLookup, UserReads,
+    alert_words, drafts, error_response, event_register, navigation_views, read_message,
+    saved_snippets,
     scheduled_messages::{self, JobKind},
     subdomain,
 };
@@ -53,6 +55,7 @@ struct Subscription {
     saved_snippets: bool,
     drafts: bool,
     navigation_view: bool,
+    presence: Option<PresenceFormat>,
     typing: bool,
     stream_typing_notifications: bool,
     empty_topic_name: bool,
@@ -83,7 +86,34 @@ enum Notice {
     SavedSnippets(Arc<Value>),
     Drafts(Arc<Value>),
     NavigationView(Arc<Value>),
+    Presence(Arc<Value>),
     Typing(Arc<Value>),
+}
+
+#[derive(Clone, Copy)]
+enum PresenceFormat {
+    Legacy,
+    Slim,
+    Simplified,
+}
+
+impl PresenceFormat {
+    fn event(self, id: i64, payload: &Value) -> Value {
+        if matches!(self, Self::Simplified) {
+            return json!({
+                "id": id, "type": "presence",
+                "presences": {(payload["user_id"].to_string()): payload["modern_presence"]},
+            });
+        }
+        let mut event = json!({
+            "id": id, "type": "presence", "user_id": payload["user_id"],
+            "server_timestamp": payload["server_timestamp"], "presence": payload["legacy_presence"],
+        });
+        if matches!(self, Self::Legacy) {
+            event["email"] = payload["email"].clone();
+        }
+        event
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -248,6 +278,9 @@ impl NativeEvents {
             Some("saved_snippets") => vec![Notice::SavedSnippets(Arc::new(event.clone()))],
             Some("drafts") => vec![Notice::Drafts(Arc::new(event.clone()))],
             Some("navigation_view") => vec![Notice::NavigationView(Arc::new(event.clone()))],
+            Some("presence") if event["user_id"].is_i64() => {
+                vec![Notice::Presence(Arc::new(event.clone()))]
+            }
             Some("typing") => vec![Notice::Typing(Arc::new(event.clone()))],
             _ => return,
         };
@@ -282,6 +315,7 @@ impl NativeEvents {
                     Notice::SavedSnippets(_) => queue.subscription.saved_snippets,
                     Notice::Drafts(_) => queue.subscription.drafts,
                     Notice::NavigationView(_) => queue.subscription.navigation_view,
+                    Notice::Presence(_) => queue.subscription.presence.is_some(),
                     Notice::Typing(event) => {
                         queue.subscription.typing
                             && (event.get("stream_id").is_none()
@@ -443,7 +477,17 @@ async fn client_request(state: UserReads, request: Request, action: Action) -> R
         return bad_form();
     };
     let response = match action {
-        Action::Register => register_queue(events, &database, owner, &form, browser).await,
+        Action::Register => {
+            register_queue(
+                events,
+                &database,
+                owner,
+                &form,
+                browser,
+                state.presence_writes.as_ref(),
+            )
+            .await
+        }
         Action::Delete => delete_queue(events, owner, &form),
         Action::Poll => poll_events(&state, &database, events, owner, &form).await,
     };
@@ -521,6 +565,7 @@ async fn register_queue(
     owner: Owner,
     form: &Form,
     browser: bool,
+    presence_policy: Option<&PresenceWritePolicy>,
 ) -> Result<Value, QueueError> {
     let parse_list = |field| {
         form.value(field)
@@ -542,12 +587,16 @@ async fn register_queue(
     if browser {
         fields.push("csrfmiddlewaretoken");
     }
+    if presence_policy.is_some() {
+        fields.extend(["slim_presence", "presence_history_limit_days"]);
+    }
     let messages = types.iter().any(|kind| kind == "message");
     let scheduled_messages = types.iter().any(|kind| kind == "scheduled_messages");
     let reminders = types.iter().any(|kind| kind == "reminders");
     let saved_snippets = types.iter().any(|kind| kind == "saved_snippets");
     let drafts = types.iter().any(|kind| kind == "drafts");
     let navigation_view = types.iter().any(|kind| kind == "navigation_view");
+    let presence = presence_policy.is_some() && types.iter().any(|kind| kind == "presence");
     let typing = types.iter().any(|kind| kind == "typing");
     if !(messages
         || scheduled_messages
@@ -555,25 +604,28 @@ async fn register_queue(
         || saved_snippets
         || drafts
         || navigation_view
+        || presence
         || typing)
         || types.iter().any(|kind| match kind.as_str() {
             "message" | "heartbeat" | "scheduled_messages" | "reminders" | "saved_snippets"
             | "drafts" | "navigation_view" | "typing" => false,
+            "presence" => presence_policy.is_none(),
             "update_message" | "delete_message" => !browser,
             _ => true,
         })
         || snapshot.iter().any(|kind| {
-            !matches!(
-                kind.as_str(),
-                "message"
-                    | "alert_words"
-                    | "scheduled_messages"
-                    | "reminders"
-                    | "saved_snippets"
-                    | "drafts"
-                    | "navigation_views"
-                    | "typing"
-            )
+            !(kind == "presence" && presence_policy.is_some())
+                && !matches!(
+                    kind.as_str(),
+                    "message"
+                        | "alert_words"
+                        | "scheduled_messages"
+                        | "reminders"
+                        | "saved_snippets"
+                        | "drafts"
+                        | "navigation_views"
+                        | "typing"
+                )
         })
         || !form.ignored_parameters(&fields).is_empty()
     {
@@ -589,6 +641,31 @@ async fn register_queue(
         }
         None => HashMap::new(),
     };
+    let slim = form
+        .json_bool("slim_presence")
+        .map_err(|_| unsupported())?
+        .unwrap_or(false);
+    let simplified = capabilities.get("simplified_presence_events") == Some(&true);
+    let history_days = form
+        .value("presence_history_limit_days")
+        .map(serde_json::from_str::<i32>)
+        .transpose()
+        .map_err(|_| unsupported())?;
+    if history_days.is_some_and(|days| !(-100_000..=100_000).contains(&days)) {
+        return Err(unsupported());
+    }
+    let presence_snapshot = presence_policy
+        .filter(|_| snapshot.iter().any(|kind| kind == "presence"))
+        .map(|policy| {
+            (
+                policy,
+                realm_presence::Selection {
+                    slim: slim || simplified,
+                    cursor: None,
+                    history_days,
+                },
+            )
+        });
     let subscription = Subscription {
         rendered,
         messages,
@@ -599,6 +676,13 @@ async fn register_queue(
         saved_snippets,
         drafts,
         navigation_view,
+        presence: presence.then_some(if simplified {
+            PresenceFormat::Simplified
+        } else if slim {
+            PresenceFormat::Slim
+        } else {
+            PresenceFormat::Legacy
+        }),
         typing,
         stream_typing_notifications: capabilities.get("stream_typing_notifications") == Some(&true),
         empty_topic_name: capabilities.get("empty_topic_name") == Some(&true),
@@ -612,7 +696,7 @@ async fn register_queue(
     })?;
     // Queue messages before reading the initial state so a concurrent send
     // can still be fetched from the initial cursor.
-    let state = initial_snapshot(database, owner, &snapshot).await;
+    let state = initial_snapshot(database, owner, &snapshot, presence_snapshot).await;
     let Ok(mut state) = state else {
         events
             .queues
@@ -637,7 +721,8 @@ async fn initial_snapshot(
     database: &tokio_postgres::Client,
     owner: Owner,
     types: &[String],
-) -> Result<Value, tokio_postgres::Error> {
+    presence: Option<(&PresenceWritePolicy, realm_presence::Selection)>,
+) -> Result<Value, ApiError> {
     let mut state = json!({});
     if types.iter().any(|kind| kind == "message") {
         state["max_message_id"] = event_register::max_message_id(database, owner.user)
@@ -655,6 +740,26 @@ async fn initial_snapshot(
     }
     if types.iter().any(|kind| kind == "navigation_views") {
         state["navigation_views"] = json!(navigation_views::list(database, owner.user).await?);
+    }
+    if let Some((policy, selection)) = presence {
+        let timing = realm_presence::Timing::now(policy.legacy_offset_seconds)
+            .ok_or(ApiError::DatabaseUnavailable)?;
+        let outcome = realm_presence::poll(
+            database,
+            owner.user,
+            owner.realm,
+            policy.visibility_limits,
+            &timing,
+            selection,
+        )
+        .await?;
+        let realm_presence::ReadOutcome::Present(payload) = outcome else {
+            return Err(ApiError::DatabaseUnavailable);
+        };
+        let payload = json!(payload);
+        for field in ["presences", "server_timestamp", "presence_last_update_id"] {
+            state[field] = payload[field].clone();
+        }
     }
     for kind in [JobKind::Message, JobKind::Reminder] {
         if types.iter().any(|requested| requested == kind.collection()) {
@@ -756,6 +861,12 @@ async fn poll_events(
                     output.push(event);
                     continue;
                 }
+                Notice::Presence(payload) => {
+                    if let Some(format) = subscription.presence {
+                        output.push(format.event(item.id, &payload));
+                    }
+                    continue;
+                }
                 Notice::SavedSnippets(payload)
                 | Notice::Drafts(payload)
                 | Notice::NavigationView(payload)
@@ -803,6 +914,7 @@ async fn poll_events(
                     Notice::SavedSnippets(_)
                     | Notice::Drafts(_)
                     | Notice::NavigationView(_)
+                    | Notice::Presence(_)
                     | Notice::Typing(_) => {
                         unreachable!("these events use the published payload")
                     }

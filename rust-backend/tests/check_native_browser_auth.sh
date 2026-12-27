@@ -220,6 +220,13 @@ if [ "$messaging_mode" = send ]; then
 fi
 
 if [ "$messaging_mode" = events ]; then
+    expect_status "$(request --header "Origin: $origin" --data-urlencode status=idle \
+        "$origin/json/users/me/presence")" 403
+    expect_status "$(request "${web_write[@]}" --data-urlencode status=idle \
+        --data-urlencode ping_only=true --data-urlencode new_user_input=true \
+        "$origin/json/users/me/presence")" 200
+    jq -e '.result == "success" and (has("presences") | not)' "$scratch/body" >/dev/null
+
     register=(--data-urlencode 'event_types=["message","heartbeat"]'
         --data-urlencode 'fetch_event_types=["message","alert_words"]')
     expect_status "$(request --header 'X-Requested-With: XMLHttpRequest' \

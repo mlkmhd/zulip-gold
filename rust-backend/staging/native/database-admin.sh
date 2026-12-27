@@ -94,6 +94,11 @@ GRANT SELECT ON
     zulip.zerver_device, zulip.zerver_muteduser,
     zulip.zerver_pushdevicetoken, zulip.zerver_usergroup, zulip.zerver_userpresence
 TO zulip_listener;
+GRANT INSERT (realm_id, user_profile_id, last_active_time, last_connected_time, last_update_id),
+    UPDATE (last_active_time, last_connected_time, last_update_id)
+    ON zulip.zerver_userpresence TO zulip_listener;
+GRANT SELECT (realm_id, last_update_id), UPDATE (last_update_id)
+    ON zulip.zerver_presencesequence TO zulip_listener;
 GRANT SELECT ON zulip.zerver_attachment_messages, zulip.zerver_scheduledmessage,
     zulip.zerver_scheduledmessagenotificationemail, zulip.zerver_missedmessageemailaddress,
     zulip.zerver_onboardingusermessage TO zulip_listener;
@@ -145,7 +150,7 @@ GRANT USAGE ON SEQUENCE
     zulip.zerver_message_id_seq, zulip.zerver_navigationview_id_seq, zulip.zerver_realmauditlog_id_seq,
     zulip.zerver_recipient_id_seq,
     zulip.zerver_savedsnippet_id_seq, zulip.zerver_subscription_id_seq,
-    zulip.zerver_usermessage_id_seq, zulip.zerver_usertopic_id_seq
+    zulip.zerver_usermessage_id_seq, zulip.zerver_userpresence_id_seq, zulip.zerver_usertopic_id_seq
 TO zulip_listener;
 SQL
         ;;
@@ -188,6 +193,10 @@ GRANT SELECT (user_profile_id, client_id, query, count, last_visit),
       INSERT (user_profile_id, client_id, query, count, last_visit),
       UPDATE (count, last_visit) ON zulip.zerver_useractivity TO zulip_activity;
 GRANT USAGE ON SEQUENCE zulip.zerver_useractivity_id_seq TO zulip_activity;
+GRANT SELECT (id) ON zulip.zerver_userprofile TO zulip_activity;
+GRANT SELECT (id, user_profile_id, start, "end"), INSERT (user_profile_id, start, "end"),
+    UPDATE (start, "end") ON zulip.zerver_useractivityinterval TO zulip_activity;
+GRANT USAGE ON SEQUENCE zulip.zerver_useractivityinterval_id_seq TO zulip_activity;
 SQL
         ;;
     prepare-listener | configure-listener)

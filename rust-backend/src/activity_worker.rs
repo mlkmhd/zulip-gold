@@ -63,10 +63,11 @@ struct ActivityInterval {
 async fn persist_interval(db: &mut Client, delivery: &Delivery) -> Result<(), Box<dyn Error>> {
     let activity: ActivityInterval = serde_json::from_slice(&delivery.data)?;
     let transaction = db.transaction().await?;
-    // Serialize the read of the latest interval and its update for this user.
+    // Serialize interval updates for this user without granting writes to user profiles.
     transaction
         .query_one(
-            "SELECT id FROM zulip.zerver_userprofile WHERE id = $1 FOR NO KEY UPDATE",
+            "SELECT pg_advisory_xact_lock('zulip.zerver_useractivityinterval'::regclass::oid::integer, id)
+             FROM zulip.zerver_userprofile WHERE id = $1",
             &[&activity.user_profile_id],
         )
         .await?;

@@ -1937,7 +1937,7 @@ impl UserReads {
                     "user_activity_interval",
                     serde_json::json!({
                         "user_profile_id": user,
-                        "time": micros / 1_000_000,
+                        "time": micros as f64 / 1_000_000.0,
                     }),
                 )
                 .await
@@ -1954,15 +1954,8 @@ impl UserReads {
             .client()
             .await
             .map_err(ApiError::database_unavailable)?;
-        let sampled = SystemTime::UNIX_EPOCH
-            .elapsed()
-            .map_err(|_| ApiError::DatabaseUnavailable)?;
-        let timing = super::realm_presence::Timing {
-            sampled_at_us: i64::try_from(sampled.as_micros())
-                .map_err(|_| ApiError::DatabaseUnavailable)?,
-            server_timestamp: sampled.as_secs_f64(),
-            offset_seconds: policy.legacy_offset_seconds,
-        };
+        let timing = super::realm_presence::Timing::now(policy.legacy_offset_seconds)
+            .ok_or(ApiError::DatabaseUnavailable)?;
         match super::realm_presence::poll(
             database.as_ref(),
             user,

@@ -102,6 +102,36 @@ SQL
 test_arguments=("$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$password")
 bash rust-backend/tests/check_native_browser_auth.sh "${test_arguments[@]}" '' events
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}"
+
+activity_query=$(cat <<'SQL'
+SELECT count(*) FROM zulip.zerver_useractivityinterval i
+JOIN zulip.zerver_userprofile u ON u.id = i.user_profile_id
+JOIN zulip.zerver_realm r ON r.id = u.realm_id
+WHERE r.string_id = '' AND u.role = 100 AND i."end" - i.start = interval '15 minutes';
+SQL
+)
+activity_intervals=0
+for _ in {1..20}; do
+    activity_intervals=$(query -c "$activity_query")
+    if [ "$activity_intervals" = 1 ]; then break; fi
+    sleep 1
+done
+test "$activity_intervals" = 1
+
+query <<'SQL' >/dev/null
+UPDATE zulip.zerver_userprofile SET presence_enabled = false
+WHERE role = 100 AND realm_id = (SELECT id FROM zulip.zerver_realm WHERE string_id = '');
+DELETE FROM zulip.zerver_userpresence WHERE user_profile_id IN (
+    SELECT u.id FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id = u.realm_id
+    WHERE r.string_id = '' AND u.role = 100
+);
+SQL
+bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" disabled
+query <<'SQL' >/dev/null
+UPDATE zulip.zerver_userprofile SET presence_enabled = true
+WHERE role = 100 AND realm_id = (SELECT id FROM zulip.zerver_realm WHERE string_id = '');
+SQL
+
 bash rust-backend/tests/check_native_search_worker.sh "${test_arguments[@]}"
 
 schedule_request() {
@@ -175,7 +205,7 @@ reminder_queue=$(schedule_request register "${schedule_auth[@]}" \
         select(.last_event_id == -1 and any(.reminders[]; .reminder_id == $job)) | .queue_id | strings
     ')
 
-for service in database listener gateway auth-redis auth-broker activity-worker message-cache event-notice-worker search-worker scheduled-worker; do
+for service in database listener gateway auth-redis auth-broker activity-worker activity-interval-worker message-cache event-notice-worker search-worker scheduled-worker; do
     docker compose exec -T "$service" sh -ec '
         for executable in python python2 python3 pypy; do if command -v "$executable"; then exit 1; fi; done
         for directory in /usr/lib /usr/local/lib /opt; do
@@ -243,7 +273,7 @@ schedule_request events "${schedule_auth[@]}" --request DELETE --data-urlencode 
 test "$(query -c "SELECT count(*) FROM zulip.zerver_message WHERE content = 'Expired native scheduled message'")" = 0
 
 # Recreate the 0818 schema on this disposable site before exercising the installer upgrade.
-docker compose stop listener activity-worker event-notice-worker search-worker scheduled-worker
+docker compose stop listener activity-worker activity-interval-worker event-notice-worker search-worker scheduled-worker
 query --single-transaction --file=- <<'SQL' >/dev/null
 ALTER TABLE zulip.zerver_stream DROP COLUMN icon_key;
 ALTER TABLE zulip.zerver_realm DROP COLUMN enable_reaction_notifications, DROP COLUMN expire_saved_messages;
