@@ -255,6 +255,13 @@ if [ "$messaging_mode" = events ]; then
     ' "$scratch/body" >/dev/null
     actor=$(jq -er '.events[0].message.sender_id | numbers' "$scratch/body")
 
+    for op in add remove; do
+        expect_status "$(request "${web_write[@]}" --data-urlencode flag=starred \
+            --data-urlencode "op=$op" --data-urlencode "messages=[$sent]" "$origin/json/messages/flags")" 200
+        jq -e --argjson message "$sent" '.result == "success" and .messages == [$message]' \
+            "$scratch/body" >/dev/null
+    done
+
     expect_status "$(request "${web_write[@]}" --data-urlencode 'event_types=["typing"]' \
         --data-urlencode 'fetch_event_types=[]' "$origin/json/register")" 200
     typing_queue=$(jq -er '.queue_id | strings' "$scratch/body")

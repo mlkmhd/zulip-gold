@@ -88,14 +88,14 @@ kill -0 "$waiter"
 content="Native event message ${scratch##*.}"
 expect_status "$(request send /api/v1/messages "${auth[@]}" --data-urlencode type=channel \
     --data-urlencode to=general --data-urlencode 'topic=Native event smoke' \
-    --data-urlencode "content=$content")" 200
+    --data-urlencode "content=$content" --data-urlencode read_by_sender=true)" 200
 message=$(jq -er '.id | numbers' "$scratch/send.json")
 wait "$waiter"
 expect_status "$(cat "$scratch/wait-status")" 200
 jq -e --arg content "$content" --argjson message "$message" '
     (.events | length == 1) and .events[0].id == 0 and .events[0].type == "message"
     and .events[0].message.id == $message and .events[0].message.content == $content
-    and (.events[0].flags | type == "array") and (.events[0] | has("message_dict") | not)
+    and (.events[0].flags | index("read")) != null and (.events[0] | has("message_dict") | not)
 ' "$scratch/waited.json" >/dev/null
 expect_status "$(request retry "${poll[@]}" --data-urlencode last_event_id=-1 \
     --data-urlencode dont_block=true)" 200
@@ -198,6 +198,43 @@ for presence_queue in "$modern_presence_queue" "$slim_presence_queue" "$legacy_p
         --data-urlencode "queue_id=$presence_queue")" 200
 done
 
+flag_registration=(--data-urlencode 'event_types=["message","update_message_flags"]'
+    --data-urlencode 'fetch_event_types=["message","update_message_flags","starred_messages"]')
+expect_status "$(request flag_register /api/v1/register "${auth[@]}" "${flag_registration[@]}")" 200
+flag_queue=$(jq -er '.queue_id | strings' "$scratch/flag_register.json")
+expect_status "$(request starred_add /api/v1/messages/flags "${auth[@]}" \
+    --data-urlencode flag=starred --data-urlencode op=add --data-urlencode "messages=[$message]")" 200
+poll_queue starred_notice "$flag_queue" -1
+jq -e --argjson message "$message" '
+    .events == [{id: 0, type: "update_message_flags", op: "add", operation: "add",
+                flag: "starred", messages: [$message], all: false}]
+' "$scratch/starred_notice.json" >/dev/null
+expect_status "$(request unread_add /api/v1/messages/flags "${auth[@]}" \
+    --data-urlencode flag=read --data-urlencode op=remove --data-urlencode "messages=[$message]")" 200
+poll_queue unread_notice "$flag_queue" 0
+jq -e --arg message "$message" --argjson channel "$channel" '
+    .events[0] | .id == 1 and .type == "update_message_flags" and .op == "remove" and .flag == "read"
+    and .message_details[$message] == {type: "stream", stream_id: $channel,
+        topic: "Native event smoke", unmuted_stream_msg: true}
+' "$scratch/unread_notice.json" >/dev/null
+expect_status "$(request unread_snapshot /api/v1/register "${auth[@]}" "${flag_registration[@]}")" 200
+unread_queue=$(jq -er --argjson message "$message" --argjson channel "$channel" '
+    select((.starred_messages | index($message)) != null and .unread_msgs.count > 0
+        and any(.unread_msgs.streams[]; .stream_id == $channel and .topic == "Native event smoke"
+            and (.unread_message_ids | index($message)) != null)) | .queue_id | strings
+' "$scratch/unread_snapshot.json")
+expect_status "$(request read_add /api/v1/messages/flags "${auth[@]}" \
+    --data-urlencode flag=read --data-urlencode op=add --data-urlencode "messages=[$message]")" 200
+poll_queue read_notice "$unread_queue" -1
+jq -e --argjson message "$message" '
+    .events == [{id: 0, type: "update_message_flags", op: "add", operation: "add",
+                flag: "read", messages: [$message], all: false}]
+' "$scratch/read_notice.json" >/dev/null
+for queue_to_delete in "$flag_queue" "$unread_queue"; do
+    expect_status "$(request flag_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+        --data-urlencode "queue_id=$queue_to_delete")" 200
+done
+
 draft_registration=(--data-urlencode 'event_types=["drafts"]'
     --data-urlencode 'fetch_event_types=["drafts"]')
 expect_status "$(request draft_register /api/v1/register "${auth[@]}" "${draft_registration[@]}")" 200
@@ -241,4 +278,4 @@ expect_status "$(request deleted /api/v1/events "${auth[@]}" --request DELETE \
 expect_status "$(request missing "${poll[@]}" --data-urlencode last_event_id=0 \
     --data-urlencode dont_block=true)" 400
 jq -e '.code == "BAD_EVENT_QUEUE_ID"' "$scratch/missing.json" >/dev/null
-echo 'Native long polling, message, typing, presence and draft delivery, acknowledgment and queue deletion passed.'
+echo 'Native long polling, message, typing, presence, message flags and draft delivery, acknowledgment and queue deletion passed.'

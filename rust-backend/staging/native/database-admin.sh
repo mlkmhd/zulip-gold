@@ -129,6 +129,10 @@ GRANT UPDATE (content, rendered_content, rendered_content_version, last_edit_tim
     ON zulip.zerver_message TO zulip_listener;
 GRANT INSERT (user_profile_id, message_id, flags) ON zulip.zerver_usermessage TO zulip_listener;
 GRANT UPDATE (flags) ON zulip.zerver_usermessage TO zulip_listener;
+GRANT SELECT (user_id, property, subgroup, end_time, value),
+    INSERT (realm_id, user_id, property, subgroup, end_time, value), UPDATE (value)
+    ON zulip.analytics_usercount TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.analytics_usercount_id_seq TO zulip_listener;
 GRANT SELECT (id, user_profile_id, title, content, date_created),
     INSERT (user_profile_id, realm_id, title, content, date_created), UPDATE (title, content), DELETE
     ON zulip.zerver_savedsnippet TO zulip_listener;

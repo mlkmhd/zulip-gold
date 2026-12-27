@@ -16,7 +16,7 @@ use rand::distr::{Alphanumeric, SampleString};
 use serde_json::{Value, json};
 use tokio::{sync::watch, time::timeout};
 
-use super::super::realm_presence;
+use super::super::{message_unread_details, realm_presence, unicode_lowercase::UnicodeLowercase};
 use super::{
     ApiError, Form, Locales, NEVER_CACHE, PresenceWritePolicy, SessionLookup, UserReads,
     alert_words, drafts, error_response, event_register, navigation_views, read_message,
@@ -50,6 +50,7 @@ struct Subscription {
     messages: bool,
     updates: bool,
     deletes: bool,
+    flags: bool,
     scheduled_messages: bool,
     reminders: bool,
     saved_snippets: bool,
@@ -82,6 +83,7 @@ enum Notice {
     Message(i64),
     Update(i64),
     Delete(i64),
+    Flags(Arc<Value>),
     Scheduled(JobKind, ScheduledChange, i64),
     SavedSnippets(Arc<Value>),
     Drafts(Arc<Value>),
@@ -274,6 +276,7 @@ impl NativeEvents {
                     .collect()
             }
             Some("scheduled_messages") => scheduled_changes(JobKind::Message, event),
+            Some("update_message_flags") => vec![Notice::Flags(Arc::new(event.clone()))],
             Some("reminders") => scheduled_changes(JobKind::Reminder, event),
             Some("saved_snippets") => vec![Notice::SavedSnippets(Arc::new(event.clone()))],
             Some("drafts") => vec![Notice::Drafts(Arc::new(event.clone()))],
@@ -308,6 +311,7 @@ impl NativeEvents {
                     }
                     Notice::Update(_) => queue.subscription.updates,
                     Notice::Delete(_) => queue.subscription.deletes,
+                    Notice::Flags(_) => queue.subscription.flags,
                     Notice::Scheduled(JobKind::Message, _, _) => {
                         queue.subscription.scheduled_messages
                     }
@@ -477,17 +481,7 @@ async fn client_request(state: UserReads, request: Request, action: Action) -> R
         return bad_form();
     };
     let response = match action {
-        Action::Register => {
-            register_queue(
-                events,
-                &database,
-                owner,
-                &form,
-                browser,
-                state.presence_writes.as_ref(),
-            )
-            .await
-        }
+        Action::Register => register_queue(&state, events, &database, owner, &form, browser).await,
         Action::Delete => delete_queue(events, owner, &form),
         Action::Poll => poll_events(&state, &database, events, owner, &form).await,
     };
@@ -560,13 +554,14 @@ async fn authenticate(
 }
 
 async fn register_queue(
+    runtime: &UserReads,
     events: &NativeEvents,
     database: &tokio_postgres::Client,
     owner: Owner,
     form: &Form,
     browser: bool,
-    presence_policy: Option<&PresenceWritePolicy>,
 ) -> Result<Value, QueueError> {
+    let presence_policy = runtime.presence_writes.as_ref();
     let parse_list = |field| {
         form.value(field)
             .and_then(|value| serde_json::from_str::<Vec<String>>(value).ok())
@@ -574,8 +569,9 @@ async fn register_queue(
     let Some(types) = parse_list("event_types") else {
         return Err(unsupported());
     };
-    let Some(snapshot) = parse_list("fetch_event_types") else {
-        return Err(unsupported());
+    let snapshot = match form.value("fetch_event_types") {
+        Some(_) => parse_list("fetch_event_types").ok_or_else(unsupported)?,
+        None => types.clone(),
     };
     let mut fields = vec![
         "client",
@@ -591,6 +587,8 @@ async fn register_queue(
         fields.extend(["slim_presence", "presence_history_limit_days"]);
     }
     let messages = types.iter().any(|kind| kind == "message");
+    let flags = types.iter().any(|kind| kind == "update_message_flags");
+    let starred = types.iter().any(|kind| kind == "starred_messages");
     let scheduled_messages = types.iter().any(|kind| kind == "scheduled_messages");
     let reminders = types.iter().any(|kind| kind == "reminders");
     let saved_snippets = types.iter().any(|kind| kind == "saved_snippets");
@@ -599,6 +597,8 @@ async fn register_queue(
     let presence = presence_policy.is_some() && types.iter().any(|kind| kind == "presence");
     let typing = types.iter().any(|kind| kind == "typing");
     if !(messages
+        || flags
+        || starred
         || scheduled_messages
         || reminders
         || saved_snippets
@@ -607,25 +607,36 @@ async fn register_queue(
         || presence
         || typing)
         || types.iter().any(|kind| match kind.as_str() {
-            "message" | "heartbeat" | "scheduled_messages" | "reminders" | "saved_snippets"
-            | "drafts" | "navigation_view" | "typing" => false,
+            "message"
+            | "heartbeat"
+            | "scheduled_messages"
+            | "reminders"
+            | "saved_snippets"
+            | "drafts"
+            | "navigation_view"
+            | "typing"
+            | "update_message_flags"
+            | "starred_messages" => false,
             "presence" => presence_policy.is_none(),
             "update_message" | "delete_message" => !browser,
             _ => true,
         })
-        || snapshot.iter().any(|kind| {
-            !(kind == "presence" && presence_policy.is_some())
-                && !matches!(
-                    kind.as_str(),
-                    "message"
-                        | "alert_words"
-                        | "scheduled_messages"
-                        | "reminders"
-                        | "saved_snippets"
-                        | "drafts"
-                        | "navigation_views"
-                        | "typing"
-                )
+        || snapshot.iter().any(|kind| match kind.as_str() {
+            "message"
+            | "alert_words"
+            | "scheduled_messages"
+            | "reminders"
+            | "saved_snippets"
+            | "drafts"
+            | "navigation_views"
+            | "typing"
+            | "heartbeat"
+            | "navigation_view"
+            | "starred_messages"
+            | "update_message_flags" => false,
+            "presence" => presence_policy.is_none(),
+            "update_message" | "delete_message" => !browser,
+            _ => true,
         })
         || !form.ignored_parameters(&fields).is_empty()
     {
@@ -671,6 +682,7 @@ async fn register_queue(
         messages,
         updates: types.iter().any(|kind| kind == "update_message"),
         deletes: types.iter().any(|kind| kind == "delete_message"),
+        flags,
         scheduled_messages,
         reminders,
         saved_snippets,
@@ -687,6 +699,19 @@ async fn register_queue(
         stream_typing_notifications: capabilities.get("stream_typing_notifications") == Some(&true),
         empty_topic_name: capabilities.get("empty_topic_name") == Some(&true),
     };
+    let unread = if snapshot.iter().any(|kind| kind == "message")
+        && snapshot.iter().any(|kind| kind == "update_message_flags")
+    {
+        Some((
+            runtime
+                .channel_topics_lowercase
+                .as_deref()
+                .ok_or_else(unsupported)?,
+            subscription.empty_topic_name,
+        ))
+    } else {
+        None
+    };
     let queue_id = events.register(owner, subscription).ok_or_else(|| {
         failure(
             StatusCode::TOO_MANY_REQUESTS,
@@ -696,7 +721,7 @@ async fn register_queue(
     })?;
     // Queue messages before reading the initial state so a concurrent send
     // can still be fetched from the initial cursor.
-    let state = initial_snapshot(database, owner, &snapshot, presence_snapshot).await;
+    let state = initial_snapshot(database, owner, &snapshot, presence_snapshot, unread).await;
     let Ok(mut state) = state else {
         events
             .queues
@@ -722,12 +747,27 @@ async fn initial_snapshot(
     owner: Owner,
     types: &[String],
     presence: Option<(&PresenceWritePolicy, realm_presence::Selection)>,
+    unread: Option<(&UnicodeLowercase, bool)>,
 ) -> Result<Value, ApiError> {
     let mut state = json!({});
     if types.iter().any(|kind| kind == "message") {
         state["max_message_id"] = event_register::max_message_id(database, owner.user)
             .await?
             .into();
+    }
+    if let Some((lowercase, empty_topic_name)) = unread {
+        state["unread_msgs"] = message_unread_details::snapshot(
+            database,
+            owner.user,
+            owner.realm,
+            lowercase,
+            empty_topic_name,
+        )
+        .await?;
+    }
+    if types.iter().any(|kind| kind == "starred_messages") {
+        state["starred_messages"] =
+            json!(message_unread_details::starred(database, owner.user).await?);
     }
     if types.iter().any(|kind| kind == "alert_words") {
         state["alert_words"] = json!(alert_words::list(database, owner.user).await?);
@@ -870,13 +910,25 @@ async fn poll_events(
                 Notice::SavedSnippets(payload)
                 | Notice::Drafts(payload)
                 | Notice::NavigationView(payload)
+                | Notice::Flags(payload)
                 | Notice::Typing(payload) => {
                     let mut event = payload.as_ref().clone();
-                    if !subscription.empty_topic_name
-                        && event["type"] == "typing"
-                        && event["topic"].as_str() == Some("")
-                    {
-                        event["topic"] = "general chat".into();
+                    if !subscription.empty_topic_name {
+                        if event["type"] == "typing" && event["topic"].as_str() == Some("") {
+                            event["topic"] = "general chat".into();
+                        }
+                        if let Some(details) = event
+                            .get_mut("message_details")
+                            .and_then(Value::as_object_mut)
+                        {
+                            for detail in details.values_mut() {
+                                if detail["type"] == "stream"
+                                    && detail["topic"].as_str() == Some("")
+                                {
+                                    detail["topic"] = "general chat".into();
+                                }
+                            }
+                        }
                     }
                     event["id"] = item.id.into();
                     output.push(event);
@@ -915,6 +967,7 @@ async fn poll_events(
                     | Notice::Drafts(_)
                     | Notice::NavigationView(_)
                     | Notice::Presence(_)
+                    | Notice::Flags(_)
                     | Notice::Typing(_) => {
                         unreachable!("these events use the published payload")
                     }

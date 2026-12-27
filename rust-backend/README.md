@@ -4418,6 +4418,9 @@ input from presence pings. With the event overlay, queue registration can
 fetch the initial presence state and subscribe to online events in the
 legacy, slim, or simplified format. Pings from accounts with presence
 disabled skip presence updates and online events.
+Clients can update message flags and mark messages read through the API
+and browser aliases. Registration can include unread conversations and
+starred message IDs, and subscribed clients receive their flag changes.
 
 ### Enable native API message events
 
