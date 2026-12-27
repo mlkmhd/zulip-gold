@@ -9,6 +9,7 @@ services:
       ZULIP_RUST_OWN_PROFILE_PILOT_DIR: /run/zulip-message-profile
       ZULIP_RUST_USER_DIRECTORY_PILOT_DIR: /run/zulip-message-profile
       ZULIP_RUST_PEER_PROFILE_PILOT_DIR: /run/zulip-message-profile
+      ZULIP_RUST_BOT_READS: "1"
       ZULIP_RUST_SINGLE_PRESENCE_CONFIG: /run/zulip-native-presence-read.json
       ZULIP_RUST_REALM_PRESENCE_CONFIG: /run/zulip-native-presence-read.json
       ZULIP_RUST_CHANNEL_LIST_READ_PILOT: "1"
