@@ -224,6 +224,15 @@ bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" 
     "$default_fixture_channel"
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" channel_folders
 
+bot_members=$(query -c "SELECT least(owner.id, bot.id) || ',' || greatest(owner.id, bot.id)
+    FROM zulip.zerver_userprofile owner JOIN zulip.zerver_realm r ON r.id=owner.realm_id
+    CROSS JOIN zulip.zerver_userprofile bot WHERE r.string_id='' AND owner.role=100
+    AND bot.email='welcome-bot@zulip.com' AND bot.is_bot")
+huddle_key=$(printf '%s' "$bot_members" | sha1sum | cut -d' ' -f1)
+welcome_fixture=$(query -v huddle_hash="$huddle_key" <rust-backend/tests/seed_native_system_bot_dm.sql)
+bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" system_bot_dm \
+    "$(jq -er '.sender' <<< "$welcome_fixture")" "$(jq -er '.id' <<< "$welcome_fixture")"
+
 activity_query=$(cat <<'SQL'
 SELECT count(*) FROM zulip.zerver_useractivityinterval i
 JOIN zulip.zerver_userprofile u ON u.id = i.user_profile_id

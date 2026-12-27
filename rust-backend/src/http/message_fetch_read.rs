@@ -186,6 +186,7 @@ impl Narrow {
         transaction: &Transaction<'_>,
         viewer: i32,
         realm: i32,
+        system_bot_emails: &[&str],
     ) -> Result<Option<Scope<'_>>, Error> {
         let mut empty = false;
         let (recipient, include_history) = if let Some(channel) = &self.channel {
@@ -218,10 +219,18 @@ impl Narrow {
             members.push(viewer);
             members.sort_unstable();
             members.dedup();
-            let known: i64 = transaction.query_one(
-                "SELECT count(*) FROM zulip.zerver_userprofile WHERE id = ANY($1::integer[]) AND realm_id = $2",
-                &[&members, &realm],
-            ).await?.try_get(0)?;
+            let known: i64 = transaction
+                .query_one(
+                    "SELECT count(*) FROM zulip.zerver_userprofile AS u
+                 JOIN zulip.zerver_realm AS r ON r.id = u.realm_id
+                 WHERE u.id = ANY($1::integer[]) AND (u.realm_id = $2 OR (
+                     r.string_id = 'zulipinternal' AND u.is_bot
+                     AND lower(u.email) = ANY($3::text[])
+                 ))",
+                    &[&members, &realm, &system_bot_emails],
+                )
+                .await?
+                .try_get(0)?;
             if known as usize != members.len() {
                 return Ok(None);
             }
@@ -295,7 +304,7 @@ impl SummarySelection {
         viewer: i32,
         realm: i32,
     ) -> Result<Option<Vec<SummaryMessage>>, Error> {
-        let Some(scope) = self.narrow.scope(transaction, viewer, realm).await? else {
+        let Some(scope) = self.narrow.scope(transaction, viewer, realm, &[]).await? else {
             return Ok(None);
         };
         let cutoff = visibility_cutoff(transaction, realm).await?;
@@ -396,7 +405,7 @@ impl FlagSelection {
         viewer: i32,
         realm: i32,
     ) -> Result<Option<Window>, Error> {
-        let Some(scope) = self.narrow.scope(transaction, viewer, realm).await? else {
+        let Some(scope) = self.narrow.scope(transaction, viewer, realm, &[]).await? else {
             return Ok(None);
         };
         let cutoff = visibility_cutoff(transaction, realm).await?;
@@ -493,7 +502,16 @@ impl Selection {
         client: &str,
         avatars: &ProfileReadRehearsal,
     ) -> Result<Option<Value>, Error> {
-        let Some(scope) = self.narrow.scope(transaction, viewer, realm).await? else {
+        let system_bot_emails: Vec<_> = avatars
+            .system_bot_emails
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let Some(scope) = self
+            .narrow
+            .scope(transaction, viewer, realm, &system_bot_emails)
+            .await?
+        else {
             return Ok(None);
         };
         let cutoff = visibility_cutoff(transaction, realm).await?;

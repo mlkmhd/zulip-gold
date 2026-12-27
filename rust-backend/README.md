@@ -4400,9 +4400,10 @@ messages and numeric direct-message recipients. Unsupported message forms
 and authorization paths can return HTTP 501. Uploaded attachments are
 outside this profile. For a disposable organization, pass `send` as the
 sixth argument to `check_native_browser_auth.sh` after the fixture path.
-That check writes test messages. RabbitMQ receives events, and this
-profile still needs an event consumer and browser messaging UI for
-live delivery.
+That check writes test messages. The event consumer and packaged web app
+described below deliver the messages live in browser sessions.
+Native message history also opens conversations with the provisioned system
+bots, including unread welcome messages that the account may see.
 
 The overlay also exposes saved snippets over `/api/v1/saved_snippets` and
 `/json/saved_snippets`. Authenticated clients can list and create snippets

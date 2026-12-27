@@ -51,6 +51,25 @@ register_presence() {
     jq -er 'select(.last_event_id == -1) | .queue_id | strings' "$scratch/$name.json"
 }
 
+if [ "$check_mode" = system_bot_dm ]; then
+    bot=${6:?Pass a disposable system bot ID}
+    greeting=${7:?Pass the disposable system bot message ID}
+    expect_status "$(request system_dm /api/v1/messages "${auth[@]}" --get \
+        --data-urlencode anchor=first_unread --data-urlencode num_before=60 \
+        --data-urlencode num_after=150 --data-urlencode allow_empty_topic_name=true \
+        --data-urlencode "narrow=[{\"operator\":\"dm\",\"operand\":[$bot],\"negated\":false}]")" 200
+    jq -e --argjson bot "$bot" --argjson greeting "$greeting" '
+        .anchor == $greeting and any(.messages[]; .id == $greeting and .sender_id == $bot
+            and .type == "private" and .content == "<p>Native system bot greeting</p>")
+    ' "$scratch/system_dm.json" >/dev/null
+    expect_status "$(request system_message "/api/v1/messages/$greeting" "${auth[@]}")" 200
+    jq -e --argjson bot "$bot" --argjson greeting "$greeting" '
+        .message | .id == $greeting and .sender_id == $bot and .sender_realm_str == "zulipinternal"
+    ' "$scratch/system_message.json" >/dev/null
+    echo 'Native message history opened the welcome bot conversation and included its unread message.'
+    exit 0
+fi
+
 if [ "$check_mode" = channel_folders ]; then
     expect_status "$(request initial_folders /api/v1/register "${auth[@]}" \
         --data-urlencode 'event_types=["channel_folder"]' \

@@ -17,6 +17,7 @@ use super::{
     form::Form,
     message_access::VISIBLE_MESSAGE,
     own_profile::ProfileReadRehearsal,
+    own_profile_presentation::system_bot,
     peer_profile_card::{AvatarInput, AvatarResult, resolve_runtime_avatar},
     scheduled_body::Linkifiers,
 };
@@ -31,6 +32,7 @@ pub(super) const PAYLOAD: &str = "
            trunc(extract(epoch FROM m.date_sent))::bigint AS timestamp, c.name AS client,
            r.type, r.type_id::bigint, r.id AS recipient_id, s.name AS channel_name,
            sender.email, sender.delivery_email, sender.full_name, sender.realm_id AS sender_realm,
+           sender.is_bot AS sender_is_bot,
            sender.avatar_source, sender.avatar_version, sender.email_address_visibility,
            sender_realm.string_id, sender_realm.message_edit_history_visibility_policy,
            viewer.role = 600 AS viewer_guest,
@@ -158,7 +160,13 @@ impl Selection {
         let sender: i32 = row.try_get("sender_id")?;
         let sender_realm: i32 = row.try_get("sender_realm")?;
         let version = row.try_get::<_, Option<i32>>("rendered_content_version")?;
-        if sender_realm != realm
+        let message_type = row.try_get::<_, i16>("type")?;
+        let email: &str = row.try_get("email")?;
+        let system_direct = message_type == 3
+            && row.try_get::<_, bool>("sender_is_bot")?
+            && row.try_get::<_, &str>("string_id")? == "zulipinternal"
+            && system_bot(email, &avatars.system_bot_emails);
+        if (sender_realm != realm && !system_direct)
             || row.try_get::<_, i32>("realm_id")? != realm
             || row.try_get::<_, bool>("viewer_guest")?
             || version.is_none_or(|version| version < 1)
@@ -169,11 +177,9 @@ impl Selection {
             return Ok(Outcome::Delegate);
         };
         let raw: String = row.try_get("content")?;
-        let email: &str = row.try_get("email")?;
         let sender_name: &str = row.try_get("full_name")?;
         let type_id: i64 = row.try_get("type_id")?;
         let recipient_id: i32 = row.try_get("recipient_id")?;
-        let message_type: i16 = row.try_get("type")?;
         let (kind, topic, recipients, links) = match message_type {
             2 => {
                 let Some(channel): Option<&str> = row.try_get("channel_name")? else {
