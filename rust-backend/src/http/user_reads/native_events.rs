@@ -71,6 +71,7 @@ struct Subscription {
     user_group: bool,
     include_deactivated_groups: bool,
     channel_folder: bool,
+    stream: bool,
     user_settings: bool,
     alert_words: bool,
     muted_users: bool,
@@ -130,6 +131,7 @@ enum Notice {
     DirectConversation(Arc<Value>),
     UserGroup(Arc<Value>),
     ChannelFolder(Arc<Value>),
+    Stream(Arc<Value>),
     Settings(Arc<Value>),
     AlertWords(Arc<Value>),
     MutedUsers(Arc<Value>),
@@ -202,6 +204,18 @@ fn public_message_edit(event: &Value) -> Value {
         }
     }
     Value::Object(fields)
+}
+
+fn accepts_stream_event(event: &Value, archived_channels: bool) -> bool {
+    if event["op"] == "update" && event["property"] == "is_archived" {
+        return archived_channels;
+    }
+    let archive_marker = match event["op"].as_str() {
+        Some("create") => "for_unarchiving",
+        Some("delete") => "for_archiving",
+        _ => return true,
+    };
+    !archived_channels || event[archive_marker] != true
 }
 
 fn accepts_group_event(event: &Value, include_deactivated: bool) -> bool {
@@ -379,6 +393,7 @@ impl NativeEvents {
             Some("navigation_view") => vec![Notice::NavigationView(Arc::new(event.clone()))],
             Some("user_group") => vec![Notice::UserGroup(Arc::new(event.clone()))],
             Some("channel_folder") => vec![Notice::ChannelFolder(Arc::new(event.clone()))],
+            Some("stream") => vec![Notice::Stream(Arc::new(event.clone()))],
             Some("alert_words") => vec![Notice::AlertWords(Arc::new(event.clone()))],
             Some("muted_users") => vec![Notice::MutedUsers(Arc::new(event.clone()))],
             Some("user_status") => vec![Notice::UserStatus(Arc::new(event.clone()))],
@@ -450,6 +465,10 @@ impl NativeEvents {
                             )
                     }
                     Notice::ChannelFolder(_) => queue.subscription.channel_folder,
+                    Notice::Stream(event) => {
+                        queue.subscription.stream
+                            && accepts_stream_event(event, queue.subscription.include_archived_channels)
+                    }
                     Notice::AlertWords(_) => queue.subscription.alert_words,
                     Notice::MutedUsers(_) => queue.subscription.muted_users,
                     Notice::UserStatus(_) => queue.subscription.user_status,
@@ -788,7 +807,9 @@ async fn register_queue(
                 .collect();
             // Web clients use fetch_event_types to limit the snapshot while
             // relying on the available live event types for the whole app.
-            types.extend(["update_message", "delete_message", "typing"].map(str::to_owned));
+            types.extend(
+                ["update_message", "delete_message", "typing", "stream"].map(str::to_owned),
+            );
             types
         }
         None => return Err(unsupported()),
@@ -810,6 +831,9 @@ async fn register_queue(
         fields.extend(["slim_presence", "presence_history_limit_days"]);
     }
     let messages = types.iter().any(|kind| kind == "message");
+    let updates = types.iter().any(|kind| kind == "update_message");
+    let deletes = types.iter().any(|kind| kind == "delete_message");
+    let stream = types.iter().any(|kind| kind == "stream");
     let flags = types.iter().any(|kind| kind == "update_message_flags");
     let starred = types.iter().any(|kind| kind == "starred_messages");
     let scheduled_messages = types.iter().any(|kind| kind == "scheduled_messages");
@@ -841,6 +865,9 @@ async fn register_queue(
     let presence = presence_policy.is_some() && types.iter().any(|kind| kind == "presence");
     let typing = types.iter().any(|kind| kind == "typing");
     if !(messages
+        || updates
+        || deletes
+        || stream
         || flags
         || starred
         || scheduled_messages
@@ -894,7 +921,7 @@ async fn register_queue(
             | "muted_topics"
             | "recent_private_conversations"
             | "direct_message_conversation" => false,
-            "update_message" | "delete_message" => !browser,
+            "update_message" | "delete_message" | "stream" => false,
             "user_group" | "realm_user_groups" | "channel_folder" | "channel_folders" => false,
             "user_settings" | "realm_user_settings_defaults" => false,
             "alert_words" => false,
@@ -927,7 +954,7 @@ async fn register_queue(
             | "muted_topics"
             | "recent_private_conversations"
             | "direct_message_conversation" => false,
-            "update_message" | "delete_message" => !browser,
+            "update_message" | "delete_message" | "stream" => false,
             "user_group" | "realm_user_groups" | "channel_folder" | "channel_folders" => false,
             "user_settings" | "realm_user_settings_defaults" => false,
             "subscription" | "default_streams" | "muted_users" | "user_status" => false,
@@ -991,8 +1018,8 @@ async fn register_queue(
     let subscription = Subscription {
         rendered,
         messages,
-        updates: types.iter().any(|kind| kind == "update_message"),
-        deletes: types.iter().any(|kind| kind == "delete_message"),
+        updates,
+        deletes,
         flags,
         scheduled_messages,
         reminders,
@@ -1005,6 +1032,7 @@ async fn register_queue(
         user_group,
         include_deactivated_groups: capabilities.get("include_deactivated_groups") == Some(&true),
         channel_folder,
+        stream,
         user_settings,
         alert_words,
         muted_users,
@@ -1501,6 +1529,17 @@ async fn poll_events(
                     output.push(event);
                     continue;
                 }
+                Notice::Stream(payload) => {
+                    let mut event = payload
+                        .as_object()
+                        .expect("received stream event object")
+                        .clone();
+                    event.remove("for_archiving");
+                    event.remove("for_unarchiving");
+                    event.insert("id".into(), item.id.into());
+                    output.push(Value::Object(event));
+                    continue;
+                }
                 Notice::UserGroup(payload) => {
                     let mut event = payload.as_object().expect("received event object").clone();
                     if event.get("op").and_then(Value::as_str) == Some("add") {
@@ -1564,6 +1603,7 @@ async fn poll_events(
                     | Notice::TopicPreference(_)
                     | Notice::DirectConversation(_)
                     | Notice::ChannelFolder(_)
+                    | Notice::Stream(_)
                     | Notice::Settings(_)
                     | Notice::AlertWords(_)
                     | Notice::MutedUsers(_)

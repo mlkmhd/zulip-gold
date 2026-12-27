@@ -247,7 +247,23 @@ GRANT SELECT (user_id, fragment, name, is_pinned), INSERT (user_id, fragment, na
     UPDATE (name, is_pinned), DELETE ON zulip.zerver_navigationview TO zulip_listener;
 GRANT INSERT (realm_id, acting_user_id, modified_user_id, modified_stream_id, event_type, event_time, extra_data, backfilled),
     SELECT (id) ON zulip.zerver_realmauditlog TO zulip_listener;
-GRANT UPDATE (first_message_id, is_recently_active) ON zulip.zerver_stream TO zulip_listener;
+GRANT INSERT (name, date_created, deactivated, description, rendered_description, invite_only,
+    history_public_to_subscribers, is_web_public, creator_id, realm_id, folder_id, topics_policy,
+    default_push_notifications, can_add_subscribers_group_id, can_administer_channel_group_id,
+    can_create_topic_group_id, can_delete_any_message_group_id, can_delete_own_message_group_id,
+    can_move_messages_out_of_channel_group_id, can_move_messages_within_channel_group_id,
+    can_remove_subscribers_group_id, can_send_message_group_id, can_subscribe_group_id,
+    can_resolve_topics_group_id),
+    UPDATE (first_message_id, is_recently_active, recipient_id, deactivated, folder_id,
+        default_push_notifications, topics_policy, description, rendered_description)
+    ON zulip.zerver_stream TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.zerver_stream_id_seq TO zulip_listener;
+GRANT SELECT (realm_id, channel_id), UPDATE (deactivated) ON zulip.zerver_channelemailaddress TO zulip_listener;
+GRANT SELECT (id, recipient_id) ON zulip.zerver_archivedmessage TO zulip_listener;
+GRANT SELECT (archivedattachment_id, archivedmessage_id)
+    ON zulip.zerver_archivedattachment_messages TO zulip_listener;
+GRANT SELECT (id, is_web_public), UPDATE (is_realm_public, is_web_public)
+    ON zulip.zerver_archivedattachment TO zulip_listener;
 GRANT INSERT (huddle_hash, group_size), UPDATE (recipient_id) ON zulip.zerver_huddle TO zulip_listener;
 GRANT INSERT (type_id, type) ON zulip.zerver_recipient TO zulip_listener;
 GRANT INSERT (recipient_id, user_profile_id, active, is_user_active, is_muted, color, pin_to_top),

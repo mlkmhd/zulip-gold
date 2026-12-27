@@ -4469,6 +4469,10 @@ edit default channel groups, and manage their memberships over HTTPS.
 The associated event subscriptions receive the updated defaults.
 They can also create, rename, reorder, and archive channel folders.
 Channel folder changes are delivered to subscribed clients.
+With the required permissions, clients can create channels without initial
+subscribers, change their descriptions, and archive eligible channels.
+Event queues deliver the changes using the client's archive capability.
+API clients can also subscribe to live message edits and deletions.
 Users with the required permissions can create groups, edit their metadata,
 and deactivate or reactivate them. Subscribed clients receive the changes.
 With the required group permissions, users can also join and leave groups

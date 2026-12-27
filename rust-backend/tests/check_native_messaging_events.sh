@@ -51,8 +51,70 @@ register_presence() {
     jq -er 'select(.last_event_id == -1) | .queue_id | strings' "$scratch/$name.json"
 }
 
+if [ "$check_mode" = channel_lifecycle ]; then
+    expect_status "$(request modern_stream_queue /api/v1/register "${auth[@]}" \
+        --data-urlencode 'event_types=["stream"]' \
+        --data-urlencode 'client_capabilities={"archived_channels":true}')" 200
+    expect_status "$(request legacy_stream_queue /api/v1/register "${auth[@]}" \
+        --data-urlencode 'event_types=["stream"]')" 200
+    modern=$(jq -er '.queue_id | strings' "$scratch/modern_stream_queue.json")
+    legacy=$(jq -er '.queue_id | strings' "$scratch/legacy_stream_queue.json")
+    expect_status "$(request channel_created /api/v1/channels/create "${auth[@]}" \
+        --data-urlencode 'name=Native lifecycle channel' \
+        --data-urlencode 'description=Initial channel description' \
+        --data-urlencode 'subscribers=[]' --data-urlencode announce=false)" 200
+    channel=$(jq -er '.id | numbers' "$scratch/channel_created.json")
+    original_events=(/api/v1/events "${auth[@]}" --get)
+    for queue in "$modern" "$legacy"; do
+        expect_status "$(request stream_created "${original_events[@]}" \
+            --data-urlencode "queue_id=$queue" --data-urlencode last_event_id=-1)" 200
+        jq -e --argjson channel "$channel" '
+            .events[0] | .id == 0 and .type == "stream" and .op == "create"
+            and .streams[0].stream_id == $channel and .streams[0].name == "Native lifecycle channel"
+            and (has("for_unarchiving") | not)
+        ' "$scratch/stream_created.json" >/dev/null
+    done
+    stream_path="/api/v1/streams/$channel"
+    expect_status "$(request stream_edited "$stream_path" "${auth[@]}" --request PATCH \
+        --data-urlencode 'description=Edited channel description')" 200
+    for queue in "$modern" "$legacy"; do
+        expect_status "$(request stream_edited_event "${original_events[@]}" \
+            --data-urlencode "queue_id=$queue" --data-urlencode last_event_id=0)" 200
+        jq -e --argjson channel "$channel" '
+            .events[0] | .id == 1 and .op == "update" and .stream_id == $channel
+            and .property == "description" and .value == "Edited channel description"
+        ' "$scratch/stream_edited_event.json" >/dev/null
+    done
+    expect_status "$(request stream_details "$stream_path" "${auth[@]}")" 200
+    jq -e '.stream.description == "Edited channel description" and .stream.is_archived == false' \
+        "$scratch/stream_details.json" >/dev/null
+    expect_status "$(request stream_archived "$stream_path" "${auth[@]}" --request DELETE)" 200
+    expect_status "$(request stream_archive_modern "${original_events[@]}" \
+        --data-urlencode "queue_id=$modern" --data-urlencode last_event_id=1)" 200
+    jq -e --argjson channel "$channel" '.events == [{
+        id: 2, type: "stream", op: "update", property: "is_archived", stream_id: $channel,
+        name: "Native lifecycle channel", value: true
+    }]' "$scratch/stream_archive_modern.json" >/dev/null
+    expect_status "$(request stream_archive_legacy "${original_events[@]}" \
+        --data-urlencode "queue_id=$legacy" --data-urlencode last_event_id=1)" 200
+    jq -e --argjson channel "$channel" '.events == [{
+        id: 2, type: "stream", op: "delete", streams: [{stream_id: $channel}], stream_ids: [$channel]
+    }]' "$scratch/stream_archive_legacy.json" >/dev/null
+    expect_status "$(request stream_archived_details "$stream_path" "${auth[@]}")" 200
+    jq -e '.stream.is_archived == true' "$scratch/stream_archived_details.json" >/dev/null
+    for queue in "$modern" "$legacy"; do
+        expect_status "$(request channel_lifecycle_queue_deleted /api/v1/events "${auth[@]}" \
+            --request DELETE --data-urlencode "queue_id=$queue")" 200
+    done
+    echo 'Native channel creation, description changes, archive and live client compatibility passed over HTTPS.'
+    exit 0
+fi
+
 if [ "$check_mode" = channel_edit ]; then
     channel=${6:?Pass a disposable public channel ID}
+    expect_status "$(request edit_queue /api/v1/register "${auth[@]}" \
+        --data-urlencode 'event_types=["update_message"]')" 200
+    queue=$(jq -er '.queue_id | strings' "$scratch/edit_queue.json")
     original='Original native channel message'
     changed='Updated native channel message'
     expect_status "$(request channel_sent /api/v1/messages "${auth[@]}" \
@@ -63,9 +125,20 @@ if [ "$check_mode" = channel_edit ]; then
     old_hash=$(printf '%s' "$original" | sha256sum | cut -d' ' -f1)
     expect_status "$(request channel_edited "/api/v1/messages/$message" "${auth[@]}" --request PATCH \
         --data-urlencode "content=$changed" --data-urlencode "prev_content_sha256=$old_hash")" 200
+    expect_status "$(request channel_edit_event /api/v1/events "${auth[@]}" --get \
+        --data-urlencode "queue_id=$queue" --data-urlencode last_event_id=-1)" 200
+    jq -e --argjson message "$message" --argjson channel "$channel" \
+        --arg orig "$original" --arg updated "$changed" '
+        .events[0] | .id == 0 and .type == "update_message" and .message_ids == [$message]
+        and .stream_id == $channel and .stream_name == "general" and .orig_content == $orig
+        and .content == $updated and .rendered_content == ("<p>" + $updated + "</p>")
+        and ((.flags | index("read")) != null)
+    ' "$scratch/channel_edit_event.json" >/dev/null
     expect_status "$(request channel_edit_fetch "/api/v1/messages/$message?apply_markdown=false" "${auth[@]}")" 200
     jq -e --arg content "$changed" '.message.content == $content' "$scratch/channel_edit_fetch.json" >/dev/null
-    echo 'Native channel content editing persisted over HTTPS.'
+    expect_status "$(request channel_edit_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+        --data-urlencode "queue_id=$queue")" 200
+    echo 'Native API clients received the edited channel message over HTTPS.'
     exit 0
 fi
 
