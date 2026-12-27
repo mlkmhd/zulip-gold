@@ -36,6 +36,7 @@ mod channel_create_write;
 pub mod channel_details;
 mod channel_email;
 mod channel_mutation_write;
+pub mod channel_read_cleanup;
 pub mod dev_api_key;
 pub mod dev_user_list;
 mod device_write;

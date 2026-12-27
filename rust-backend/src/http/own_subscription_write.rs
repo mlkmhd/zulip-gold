@@ -73,7 +73,7 @@ pub(super) enum Action {
         recipients: Vec<i32>,
         payload: Value,
     },
-    Deferred(Value),
+    MarkRead(i32),
 }
 
 impl Change {
@@ -314,7 +314,7 @@ impl Change {
         } else {
             actions.push(peer_event);
             actions.push(Action::Event { recipients: vec![actor], payload: json!({"type":"subscription", "op":"remove", "subscriptions":[{"name":name,"stream_id":stream}]}) });
-            actions.push(Action::Deferred(json!({"type":"mark_stream_messages_as_read", "user_profile_id":actor, "stream_recipient_ids":[recipient]})));
+            actions.push(Action::MarkRead(recipient));
         }
         Ok(Some(Prepared {
             transaction: write.transaction,

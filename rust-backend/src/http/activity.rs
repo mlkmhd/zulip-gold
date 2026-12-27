@@ -274,6 +274,24 @@ impl ActivityPublisher {
         Ok(())
     }
 
+    pub(super) async fn publish_channel_cleanup(
+        &self,
+        job: super::channel_read_cleanup::Job,
+    ) -> Result<(), ActivityError> {
+        let queue = super::channel_read_cleanup::QUEUE;
+        let connection = self.connection().await?;
+        timeout(
+            BROKER_TIMEOUT,
+            connection.channel.queue_declare(
+                queue.into(),
+                QueueDeclareOptions::durable(),
+                FieldTable::default(),
+            ),
+        )
+        .await??;
+        self.publish(queue, serde_json::to_value(job)?).await
+    }
+
     pub(super) async fn publish(
         &self,
         queue: &str,

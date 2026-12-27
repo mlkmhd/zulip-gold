@@ -136,6 +136,51 @@ if [ "$check_mode" = channel_join ]; then
     exit 0
 fi
 
+if [ "$check_mode" = channel_leave ]; then
+    name="Native leave fixture ${scratch##*.}"
+    join=$(jq -cn --arg name "$name" '[{name: $name}]')
+    leave=$(jq -cn --arg name "$name" '[$name]')
+    expect_status "$(request leave_channel /api/v1/channels/create "${auth[@]}" \
+        --data-urlencode "name=$name" --data-urlencode 'subscribers=[]')" 200
+    channel=$(jq -er '.id | numbers' "$scratch/leave_channel.json")
+    expect_status "$(request leave_joined /api/v1/users/me/subscriptions "${auth[@]}" \
+        --data-urlencode "subscriptions=$join")" 200
+    expect_status "$(request leave_sent /api/v1/messages "${auth[@]}" \
+        --data-urlencode type=stream --data-urlencode "to=$channel" --data-urlencode 'topic=Leaving a channel' \
+        --data-urlencode 'content=Unread message before leaving' --data-urlencode read_by_sender=false)" 200
+    message=$(jq -er '.id | numbers' "$scratch/leave_sent.json")
+    expect_status "$(request leave_unread "/api/v1/messages/$message" "${auth[@]}")" 200
+    jq -e '.message.flags | index("read") == null' "$scratch/leave_unread.json" >/dev/null
+    expect_status "$(request leave_registered /api/v1/register "${auth[@]}" \
+        --data-urlencode 'event_types=["subscription","update_message_flags"]')" 200
+    queue=$(jq -er '.queue_id | strings' "$scratch/leave_registered.json")
+    expect_status "$(request left /api/v1/users/me/subscriptions "${auth[@]}" --request DELETE \
+        --data-urlencode "subscriptions=$leave")" 200
+    jq -e --arg name "$name" '.removed == [$name] and .not_removed == []' "$scratch/left.json" >/dev/null
+    poll=(/api/v1/events "${auth[@]}" --get --data-urlencode "queue_id=$queue")
+    expect_status "$(request leave_event "${poll[@]}" --data-urlencode last_event_id=-1)" 200
+    jq -e --argjson channel "$channel" '
+        .events[0] | .id == 0 and .type == "subscription" and .op == "remove"
+        and .subscriptions[0].stream_id == $channel
+    ' "$scratch/leave_event.json" >/dev/null
+    expect_status "$(request leave_read_event "${poll[@]}" --data-urlencode last_event_id=0)" 200
+    jq -e --argjson message "$message" '
+        any(.events[]; .type == "update_message_flags" and .op == "add"
+            and .flag == "read" and .all == false and .messages == [$message])
+    ' "$scratch/leave_read_event.json" >/dev/null
+    expect_status "$(request leave_read "/api/v1/messages/$message" "${auth[@]}")" 200
+    jq -e '.message.flags | index("read") != null' "$scratch/leave_read.json" >/dev/null
+    expect_status "$(request left_again /api/v1/users/me/subscriptions "${auth[@]}" --request DELETE \
+        --data-urlencode "subscriptions=$leave")" 200
+    jq -e --arg name "$name" '.removed == [] and .not_removed == [$name]' "$scratch/left_again.json" >/dev/null
+    expect_status "$(request left_channel "/api/v1/streams/$channel" "${auth[@]}")" 200
+    jq -e '.stream.subscriber_count == 0' "$scratch/left_channel.json" >/dev/null
+    expect_status "$(request leave_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+        --data-urlencode "queue_id=$queue")" 200
+    echo 'Native channel leaving published the subscription update and marked unread messages as read.'
+    exit 0
+fi
+
 if [ "$check_mode" = channel_lifecycle ]; then
     expect_status "$(request modern_stream_queue /api/v1/register "${auth[@]}" \
         --data-urlencode 'event_types=["stream"]' \

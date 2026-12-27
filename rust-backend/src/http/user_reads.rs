@@ -8903,7 +8903,18 @@ async fn respond_with_target(
                 for action in prepared.actions {
                     let published = match action {
                         own_subscription_write::Action::Event { recipients, payload } => activity.notify_event(realm_id, &recipients, payload).await,
-                        own_subscription_write::Action::Deferred(job) => activity.publish("deferred_work", job).await,
+                        own_subscription_write::Action::MarkRead(recipient) => {
+                            if state.native_events.is_some() {
+                                activity.publish_channel_cleanup(super::channel_read_cleanup::Job {
+                                    realm: realm_id, user: user_id, recipient,
+                                }).await
+                            } else {
+                                activity.publish("deferred_work", serde_json::json!({
+                                    "type": "mark_stream_messages_as_read", "user_profile_id": user_id,
+                                    "stream_recipient_ids": [recipient],
+                                })).await
+                            }
+                        }
                     };
                     published.map_err(|error| {
                         eprintln!("Could not confirm subscription notification for realm {realm_id}: {error}");
