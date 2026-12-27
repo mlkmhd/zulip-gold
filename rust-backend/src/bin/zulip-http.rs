@@ -844,6 +844,11 @@ async fn native_browser_login_router(
     } else {
         None
     };
+    let web_package =
+        optional_env("ZULIP_RUST_NATIVE_WEB_PACKAGE")?.filter(|path| !path.is_empty());
+    if web_package.is_some() && messaging.is_none() {
+        return Err("The native web app requires browser messaging and event queues".into());
+    }
     _zulip_backend::http::browser_login::native_router(
         database,
         SessionConfig {
@@ -862,6 +867,7 @@ async fn native_browser_login_router(
         origin,
         &policy,
         messaging,
+        web_package.as_deref().map(Path::new),
     )
     .await
 }

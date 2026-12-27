@@ -164,8 +164,16 @@ compose=(docker compose
     -f "$directory/compose.messaging-write.yaml"
     -f "$directory/compose.messaging-events.yaml"
     -f "$directory/compose.search-worker.yaml")
+export ZULIP_NATIVE_WEB_PACKAGE=
 if [ -r "$ZULIP_NATIVE_FILES/web-assets/current/templates/app.html" ]; then
     compose+=(-f "$directory/compose.web-assets.yaml")
+    if [ "${ZULIP_NATIVE_ENABLE_WEB_APP:-0}" = 1 ]; then
+        release=$(readlink -- "$ZULIP_NATIVE_FILES/web-assets/current")
+        export ZULIP_NATIVE_WEB_PACKAGE="/opt/zulip/native-web/$release"
+    fi
+elif [ "${ZULIP_NATIVE_ENABLE_WEB_APP:-0}" = 1 ]; then
+    echo "Install a web asset package before enabling the native web app" >&2
+    exit 1
 fi
 workers=(listener activity-worker activity-interval-worker event-notice-worker search-worker)
 scheduled_worker="$ZULIP_NATIVE_FILES/bin/zulip-scheduled-worker"

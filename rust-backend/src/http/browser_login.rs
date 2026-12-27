@@ -34,6 +34,7 @@ use super::{
 };
 
 mod messaging_page;
+mod native_web;
 
 #[derive(Clone, Copy)]
 pub struct NativeMessaging {
@@ -76,6 +77,7 @@ struct Login {
     session_age: u32,
     languages: HashSet<String>,
     native_messaging: Option<NativeMessaging>,
+    native_web: Option<native_web::Home>,
 }
 
 pub async fn router(
@@ -122,6 +124,7 @@ pub async fn router(
         session_age: policy.session_age,
         languages: policy.languages,
         native_messaging: None,
+        native_web: None,
     });
     let router = Router::new()
         .route(LOGIN, post(login))
@@ -143,6 +146,7 @@ pub async fn native_router(
     canonical_origin: &str,
     password_policy: &Path,
     native_messaging: Option<NativeMessaging>,
+    web_package: Option<&Path>,
 ) -> Result<Router, Box<dyn Error>> {
     let Some(host) = canonical_origin.strip_prefix("https://") else {
         return Err("Native browser login requires a canonical HTTPS origin".into());
@@ -162,6 +166,7 @@ pub async fn native_router(
             "Native browser login requires the standalone email and password policy".into(),
         );
     }
+    let native_web = web_package.map(native_web::Home::load).transpose()?;
     let database = Database::connect(database, false).await?;
     let realm_id = database
         .client()
@@ -200,6 +205,7 @@ pub async fn native_router(
         session_age: DEFAULT_SESSION_AGE,
         languages: HashSet::new(),
         native_messaging,
+        native_web,
     })))
 }
 
@@ -532,6 +538,25 @@ async fn native_login_page(State(state): State<Arc<Login>>, headers: HeaderMap) 
 
 async fn native_home(State(state): State<Arc<Login>>, headers: HeaderMap) -> Response {
     match native_session(&state, &headers).await {
+        Ok(Some(user)) if state.native_web.is_some() => {
+            let (token, cookie) = csrf_for_page(&state, &headers);
+            let Ok(database) = state.database.client().await else {
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            };
+            match state
+                .native_web
+                .as_ref()
+                .expect("native home configured")
+                .page(&database, user, state.realm_id, &token, cookie)
+                .await
+            {
+                Ok(response) => response,
+                Err(error) => {
+                    eprintln!("Native browser home lookup failed: {error}");
+                    StatusCode::SERVICE_UNAVAILABLE.into_response()
+                }
+            }
+        }
         Ok(Some(_)) if state.native_messaging.is_some() => native_redirect(messaging_page::PATH),
         Ok(Some(_)) => {
             let (token, cookie) = csrf_for_page(&state, &headers);

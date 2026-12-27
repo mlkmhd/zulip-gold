@@ -118,9 +118,9 @@ struct Item {
 
 #[derive(Clone, PartialEq, Eq)]
 enum Notice {
-    Message(i64),
-    Update(i64),
-    Delete(i64),
+    Message(i64, Option<Arc<str>>),
+    Update(i64, Arc<Value>),
+    Delete(i64, Arc<Value>),
     Flags(Arc<Value>),
     Scheduled(JobKind, ScheduledChange, i64),
     SavedSnippets(Arc<Value>),
@@ -174,6 +174,34 @@ enum ScheduledChange {
     Add,
     Update,
     Remove,
+}
+
+fn public_message_edit(event: &Value) -> Value {
+    let mut fields = serde_json::Map::new();
+    for key in [
+        "user_id",
+        "rendering_only",
+        "message_id",
+        "message_ids",
+        "edit_timestamp",
+        "stream_name",
+        "stream_id",
+        "new_stream_id",
+        "propagate_mode",
+        "orig_subject",
+        "subject",
+        "topic_links",
+        "orig_content",
+        "orig_rendered_content",
+        "content",
+        "rendered_content",
+        "is_me_message",
+    ] {
+        if let Some(value) = event.get(key) {
+            fields.insert(key.into(), value.clone());
+        }
+    }
+    Value::Object(fields)
 }
 
 fn accepts_group_event(event: &Value, include_deactivated: bool) -> bool {
@@ -320,22 +348,27 @@ impl NativeEvents {
         let changes: Vec<_> = match event["type"].as_str() {
             Some("message") => event["message"]
                 .as_i64()
-                .map(Notice::Message)
+                .map(|id| Notice::Message(id, None))
                 .into_iter()
                 .collect(),
             Some("update_message") => event["message_id"]
                 .as_i64()
-                .map(Notice::Update)
+                .map(|id| Notice::Update(id, Arc::new(public_message_edit(event))))
                 .into_iter()
                 .collect(),
             Some("delete_message") => {
                 let Some(ids) = event["message_ids"].as_array() else {
                     return;
                 };
+                let details = Arc::new(json!({
+                    "message_type": event["message_type"],
+                    "stream_id": event["stream_id"],
+                    "topic": event["topic"],
+                }));
                 ids.iter()
                     .filter_map(Value::as_i64)
                     .take(EVENT_LIMIT + 1)
-                    .map(Notice::Delete)
+                    .map(|id| Notice::Delete(id, Arc::clone(&details)))
                     .collect()
             }
             Some("scheduled_messages") => scheduled_changes(JobKind::Message, event),
@@ -383,7 +416,7 @@ impl NativeEvents {
             .filter_map(|user| i32::try_from(user.as_i64().or_else(|| user["id"].as_i64())?).ok())
             .collect();
         let mut queues = self.queues.lock().expect("event registry lock");
-        queues.retain(|_, queue| {
+        queues.retain(|queue_id, queue| {
             if queue.touched.elapsed() >= IDLE_TIMEOUT {
                 return false;
             }
@@ -392,15 +425,14 @@ impl NativeEvents {
             }
             for change in &changes {
                 let wanted = match change {
-                    Notice::Message(_) => {
+                    Notice::Message(id, _) => {
                         queue.subscription.messages
-                            && !queue
-                                .pending
-                                .iter()
-                                .any(|item| item.notice.as_ref() == Some(change))
+                            && !queue.pending.iter().any(|item| {
+                                matches!(&item.notice, Some(Notice::Message(pending_id, _)) if pending_id == id)
+                            })
                     }
-                    Notice::Update(_) => queue.subscription.updates,
-                    Notice::Delete(_) => queue.subscription.deletes,
+                    Notice::Update(..) => queue.subscription.updates,
+                    Notice::Delete(..) => queue.subscription.deletes,
                     Notice::Flags(_) => queue.subscription.flags,
                     Notice::Scheduled(JobKind::Message, _, _) => {
                         queue.subscription.scheduled_messages
@@ -477,7 +509,17 @@ impl NativeEvents {
                 if queue.pending.len() >= EVENT_LIMIT {
                     return false;
                 }
-                queue.push(Some(change.clone()));
+                let published = match change {
+                    Notice::Message(id, _)
+                        if event["sender_queue_id"].as_str() == Some(queue_id)
+                            && event["message_dict"]["sender_id"].as_i64()
+                                == Some(i64::from(queue.owner.user)) =>
+                    {
+                        Notice::Message(*id, event["local_id"].as_str().map(Arc::from))
+                    }
+                    _ => change.clone(),
+                };
+                queue.push(Some(published));
             }
             true
         });
@@ -1084,6 +1126,7 @@ async fn register_queue(
     state["queue_id"] = queue_id.into();
     state["last_event_id"] = (-1).into();
     state["idle_queue_timeout_secs"] = IDLE_TIMEOUT.as_secs().into();
+    state["event_queue_longpoll_timeout_seconds"] = 90.into();
     Ok(state)
 }
 
@@ -1362,11 +1405,22 @@ async fn poll_events(
         let mut event = json!({"id":item.id,"type":"heartbeat"});
         if let Some(notice) = item.notice {
             let message = match notice {
-                Notice::Message(id) | Notice::Update(id) => id,
-                Notice::Delete(id) => {
-                    // The internal notice carries the audience selected before
-                    // the live message and its access receipts were archived.
-                    output.push(json!({"id":item.id,"type":"delete_message","message_ids":[id]}));
+                Notice::Message(id, _) | Notice::Update(id, _) => id,
+                Notice::Delete(id, details) => {
+                    // The notice carries the original conversation because the
+                    // message and its receipts have already been archived.
+                    let mut deleted = json!({
+                        "id": item.id, "type": "delete_message", "message_ids": [id],
+                        "message_type": details["message_type"],
+                    });
+                    if details["message_type"] == "stream" {
+                        deleted["stream_id"] = details["stream_id"].clone();
+                        deleted["topic"] = details["topic"].clone();
+                        if !subscription.empty_topic_name {
+                            legacy_topic_name(&mut deleted, "topic");
+                        }
+                    }
+                    output.push(deleted);
                     continue;
                 }
                 Notice::Scheduled(kind, change, id) => {
@@ -1478,13 +1532,27 @@ async fn poll_events(
                     .and_then(|fields| fields.remove("flags"))
                     .unwrap_or_else(|| json!([]));
                 event = match notice {
-                    Notice::Message(_) => {
-                        json!({"id":item.id,"type":"message","message":message,"flags":flags})
+                    Notice::Message(_, local_id) => {
+                        let mut event =
+                            json!({"id":item.id,"type":"message","message":message,"flags":flags});
+                        if let Some(local_id) = local_id {
+                            event["local_message_id"] = local_id.as_ref().into();
+                        }
+                        event
                     }
-                    Notice::Update(id) => {
-                        json!({"id":item.id,"type":"update_message","message_id":id,"message":message,"flags":flags})
+                    Notice::Update(_, details) => {
+                        let mut event = details.as_ref().clone();
+                        event["id"] = item.id.into();
+                        event["type"] = "update_message".into();
+                        event["flags"] = flags;
+                        event["message"] = message;
+                        if !subscription.empty_topic_name {
+                            legacy_topic_name(&mut event, "orig_subject");
+                            legacy_topic_name(&mut event, "subject");
+                        }
+                        event
                     }
-                    Notice::Delete(_) => unreachable!("deletions do not read archived messages"),
+                    Notice::Delete(..) => unreachable!("deletions do not read archived messages"),
                     Notice::Scheduled(_, _, _) => {
                         unreachable!("scheduled events have their own lookup")
                     }
@@ -1598,7 +1666,7 @@ mod tests {
             let (_, items) = registry.poll(sender, &queue, -1, false).await.unwrap();
             assert_eq!(items.len(), 1);
             assert_eq!(items[0].id, 0);
-            assert!(items[0].notice == Some(Notice::Message(42)));
+            assert!(items[0].notice == Some(Notice::Message(42, None)));
         }
         assert!(
             registry
@@ -1623,7 +1691,7 @@ mod tests {
         );
         let (_, edits) = registry.poll(other_user, &other, -1, false).await.unwrap();
         assert_eq!(edits.len(), 1);
-        assert!(edits[0].notice == Some(Notice::Update(42)));
+        assert!(matches!(edits[0].notice, Some(Notice::Update(42, _))));
 
         registry.accept(
             &json!({"event":{"type":"delete_message","message_ids":[42,43]},"users":[2,3]}),
@@ -1638,8 +1706,8 @@ mod tests {
         );
         let (_, deletes) = registry.poll(other_user, &other, 0, false).await.unwrap();
         assert_eq!(deletes.len(), 2);
-        assert!(deletes[0].notice == Some(Notice::Delete(42)));
-        assert!(deletes[1].notice == Some(Notice::Delete(43)));
+        assert!(matches!(deletes[0].notice, Some(Notice::Delete(42, _))));
+        assert!(matches!(deletes[1].notice, Some(Notice::Delete(43, _))));
     }
 
     #[tokio::test]

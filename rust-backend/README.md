@@ -4478,6 +4478,10 @@ package in an existing native runtime directory. The next `start`, `install`,
 or `upgrade` serves the package's static files over HTTPS. Existing tabs
 can still load versioned Webpack files from previous packages.
 
+Set `ZULIP_NATIVE_ENABLE_WEB_APP=1` when starting the native runtime to load
+the packaged app after browser sign-in. The app selects the account's modern
+or classic interface and registers its initial state with the Rust listener.
+
 ### Enable native API message events
 
 The messaging-events overlay runs the existing Rust RabbitMQ consumer in
