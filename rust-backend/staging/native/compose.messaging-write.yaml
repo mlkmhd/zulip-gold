@@ -21,6 +21,9 @@ services:
       ZULIP_RUST_ONBOARDING_WRITE_CONFIG: /run/zulip-native-onboarding.json
       ZULIP_RUST_MESSAGE_CONTENT_WRITES: "1"
       ZULIP_RUST_MESSAGE_RENDER: "1"
+      ZULIP_RUST_BOT_STORAGE_UPDATES: "1"
+      ZULIP_RUST_BOT_STORAGE_DELETES: "1"
+      ZULIP_RUST_USER_STATE_SIZE_LIMIT: "10000000"
       ZULIP_RUST_PRESENCE_WRITE_CONFIG: '{"min_update_seconds":55,"online_after_seconds":130,"legacy_offset_seconds":70,"event_limit":100,"visibility_limits":false}'
       ZULIP_RUST_SAVED_SNIPPET_WRITES: "1"
       ZULIP_RUST_NAVIGATION_VIEW_POSTS: "1"

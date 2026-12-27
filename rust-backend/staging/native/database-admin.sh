@@ -196,6 +196,10 @@ GRANT SELECT (id, name, realm_id, deactivated, file_name, author_id, is_animated
 GRANT SELECT (user_profile_id, id, name, base_url, interface, token)
     ON zulip.zerver_service TO zulip_listener;
 GRANT SELECT (bot_profile_id, key, value) ON zulip.zerver_botconfigdata TO zulip_listener;
+GRANT SELECT (id, bot_profile_id, key, value),
+    INSERT (bot_profile_id, key, value), UPDATE (value), DELETE
+    ON zulip.zerver_botstoragedata TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.zerver_botstoragedata_id_seq TO zulip_listener;
 GRANT SELECT (user_id, onboarding_step), INSERT (user_id, onboarding_step, timestamp)
     ON zulip.zerver_onboardingstep TO zulip_listener;
 GRANT USAGE ON SEQUENCE zulip.zerver_onboardingstep_id_seq TO zulip_listener;
