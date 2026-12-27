@@ -29,6 +29,19 @@ pub(super) enum Outcome {
     },
 }
 
+pub(super) async fn list(database: &impl GenericClient, user: i32) -> Result<Value, Error> {
+    let row = database
+        .query_one(
+            "SELECT COALESCE(jsonb_agg(jsonb_build_object(
+            'id', muted_user_id, 'timestamp', trunc(extract(epoch FROM date_muted))::bigint
+         ) ORDER BY id), '[]')::text
+         FROM zulip.zerver_muteduser WHERE user_profile_id = $1",
+            &[&user],
+        )
+        .await?;
+    Ok(serde_json::from_str(row.try_get(0)?).expect("database formatted muted users"))
+}
+
 pub(super) fn django_fallback(browser: bool) -> Response {
     let location = if browser {
         "@zulip_django_muted_user_web"
@@ -136,17 +149,7 @@ impl Change {
             }
             (351i16, json!({"unmuted_user_id": self.target}))
         };
-        let row = transaction
-            .query_one(
-                "SELECT COALESCE(jsonb_agg(jsonb_build_object(
-                    'id', muted_user_id, 'timestamp', trunc(extract(epoch FROM date_muted))::bigint
-                 ) ORDER BY id), '[]')::text
-                 FROM zulip.zerver_muteduser WHERE user_profile_id = $1",
-                &[&user],
-            )
-            .await?;
-        let muted_users: Value =
-            serde_json::from_str(row.try_get(0)?).expect("database formatted muted users");
+        let muted_users = list(transaction, user).await?;
         transaction
             .execute(
                 "INSERT INTO zulip.zerver_realmauditlog

@@ -104,6 +104,9 @@ GRANT SELECT ON zulip.zerver_attachment_messages, zulip.zerver_scheduledmessage,
     zulip.zerver_onboardingusermessage TO zulip_listener;
 GRANT INSERT (user_profile_id, realm_id, word), DELETE ON zulip.zerver_alertword TO zulip_listener;
 GRANT USAGE ON SEQUENCE zulip.zerver_alertword_id_seq TO zulip_listener;
+GRANT INSERT (user_profile_id, muted_user_id, date_muted), DELETE
+    ON zulip.zerver_muteduser TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.zerver_muteduser_id_seq TO zulip_listener;
 GRANT INSERT (timestamp, restored, restored_timestamp, type, realm_id, protect_from_deletion),
     SELECT (id) ON zulip.zerver_archivetransaction TO zulip_listener;
 GRANT INSERT (id, type, subject, content, rendered_content, rendered_content_version, date_sent,

@@ -4437,6 +4437,9 @@ preferences. Event registration can return the initial subscription lists,
 default channels, and the subscriber information the client requests.
 Clients can also list, add, and remove their alert words over HTTPS and
 subscribe to changes from their own queues.
+Clients can mute and unmute users. Muting marks unread messages from the
+muted user as read. Request `muted_users` at event registration for the
+current mute list and subsequent changes.
 
 ### Enable native API message events
 

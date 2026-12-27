@@ -51,6 +51,41 @@ register_presence() {
     jq -er 'select(.last_event_id == -1) | .queue_id | strings' "$scratch/$name.json"
 }
 
+if [ "$presence_mode" = mute ]; then
+    peer=${6:?Pass the disposable mute target}
+    unread=${7:?Pass the unread message from the disposable mute target}
+    expect_status "$(request initial_mutes /api/v1/register "${auth[@]}" \
+        --data-urlencode 'event_types=["muted_users"]')" 200
+    muted_queue=$(jq -er 'select(.muted_users == []) | .queue_id | strings' "$scratch/initial_mutes.json")
+    expect_status "$(request initially_unread "/api/v1/messages/$unread" "${auth[@]}")" 200
+    jq -e '(.message.flags | index("read")) == null' "$scratch/initially_unread.json" >/dev/null
+    user_path="/api/v1/users/me/muted_users/$peer"
+    expect_status "$(request mute "$user_path" "${auth[@]}" --request POST)" 200
+    expect_status "$(request muted_event /api/v1/events "${auth[@]}" --get \
+        --data-urlencode "queue_id=$muted_queue" --data-urlencode last_event_id=-1)" 200
+    jq -e --argjson peer "$peer" '
+        .events[0] | .type == "muted_users" and .id == 0
+        and (.muted_users | length) == 1 and .muted_users[0].id == $peer and .muted_users[0].timestamp > 0
+    ' "$scratch/muted_event.json" >/dev/null
+    expect_status "$(request muted_snapshot /api/v1/register "${auth[@]}" \
+        --data-urlencode 'event_types=["muted_users"]')" 200
+    muted_snapshot_queue=$(jq -er --slurpfile event "$scratch/muted_event.json" '
+        select(.muted_users == $event[0].events[0].muted_users) | .queue_id | strings
+    ' "$scratch/muted_snapshot.json")
+    expect_status "$(request muted_message "/api/v1/messages/$unread" "${auth[@]}")" 200
+    jq -e '(.message.flags | index("read")) != null' "$scratch/muted_message.json" >/dev/null
+    expect_status "$(request unmute "$user_path" "${auth[@]}" --request DELETE)" 200
+    expect_status "$(request unmuted_event /api/v1/events "${auth[@]}" --get \
+        --data-urlencode "queue_id=$muted_queue" --data-urlencode last_event_id=0)" 200
+    jq -e '.events == [{id: 1, type: "muted_users", muted_users: []}]' "$scratch/unmuted_event.json" >/dev/null
+    for queue_to_delete in "$muted_queue" "$muted_snapshot_queue"; do
+        expect_status "$(request mute_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+            --data-urlencode "queue_id=$queue_to_delete")" 200
+    done
+    echo 'Native muting marked unread messages read and synchronized the setting over HTTPS.'
+    exit 0
+fi
+
 if [ "$presence_mode" = disabled ]; then
     disabled_queue=$(register_presence presence_disabled \
         --data-urlencode 'client_capabilities={"simplified_presence_events":true}')

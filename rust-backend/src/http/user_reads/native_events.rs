@@ -18,7 +18,7 @@ use tokio::{sync::watch, time::timeout};
 
 use super::super::{
     channel_details::{self, OwnRoster},
-    channel_folders, dm_pin, message_unread_details,
+    channel_folders, dm_pin, message_unread_details, muted_user_write,
     own_profile_presentation::TimezoneAliases,
     realm_presence,
     unicode_lowercase::UnicodeLowercase,
@@ -72,6 +72,7 @@ struct Subscription {
     channel_folder: bool,
     user_settings: bool,
     alert_words: bool,
+    muted_users: bool,
     realm_defaults: bool,
     channel_subscription: bool,
     default_channels: bool,
@@ -116,6 +117,7 @@ enum Notice {
     ChannelFolder(Arc<Value>),
     Settings(Arc<Value>),
     AlertWords(Arc<Value>),
+    MutedUsers(Arc<Value>),
     ChannelSubscription(Arc<Value>),
     Presence(Arc<Value>),
     Typing(Arc<Value>),
@@ -325,6 +327,7 @@ impl NativeEvents {
             Some("user_group") => vec![Notice::UserGroup(Arc::new(event.clone()))],
             Some("channel_folder") => vec![Notice::ChannelFolder(Arc::new(event.clone()))],
             Some("alert_words") => vec![Notice::AlertWords(Arc::new(event.clone()))],
+            Some("muted_users") => vec![Notice::MutedUsers(Arc::new(event.clone()))],
             Some("subscription" | "default_streams") => {
                 vec![Notice::ChannelSubscription(Arc::new(event.clone()))]
             }
@@ -385,6 +388,7 @@ impl NativeEvents {
                     }
                     Notice::ChannelFolder(_) => queue.subscription.channel_folder,
                     Notice::AlertWords(_) => queue.subscription.alert_words,
+                    Notice::MutedUsers(_) => queue.subscription.muted_users,
                     Notice::ChannelSubscription(event) => {
                         if event["type"] == "default_streams" {
                             queue.subscription.default_channels
@@ -688,6 +692,7 @@ async fn register_queue(
     let channel_folder = types.iter().any(|kind| kind == "channel_folder");
     let user_settings = types.iter().any(|kind| kind == "user_settings");
     let alert_words = types.iter().any(|kind| kind == "alert_words");
+    let muted_users = types.iter().any(|kind| kind == "muted_users");
     let channel_subscription = types.iter().any(|kind| kind == "subscription");
     let default_channels = types.iter().any(|kind| kind == "default_streams");
     let realm_defaults = types
@@ -713,6 +718,7 @@ async fn register_queue(
         || channel_folder
         || user_settings
         || alert_words
+        || muted_users
         || channel_subscription
         || default_channels
         || realm_defaults
@@ -744,7 +750,7 @@ async fn register_queue(
             "user_group" | "realm_user_groups" | "channel_folder" | "channel_folders" => false,
             "user_settings" | "realm_user_settings_defaults" => false,
             "alert_words" => false,
-            "subscription" | "default_streams" => false,
+            "subscription" | "default_streams" | "muted_users" => false,
             _ => true,
         })
         || snapshot.iter().any(|kind| match kind.as_str() {
@@ -768,7 +774,7 @@ async fn register_queue(
             "update_message" | "delete_message" => !browser,
             "user_group" | "realm_user_groups" | "channel_folder" | "channel_folders" => false,
             "user_settings" | "realm_user_settings_defaults" => false,
-            "subscription" | "default_streams" => false,
+            "subscription" | "default_streams" | "muted_users" => false,
             _ => true,
         })
         || !form.ignored_parameters(&fields).is_empty()
@@ -837,6 +843,7 @@ async fn register_queue(
         channel_folder,
         user_settings,
         alert_words,
+        muted_users,
         realm_defaults,
         channel_subscription,
         default_channels,
@@ -951,6 +958,9 @@ async fn initial_snapshot(
     }
     if types.iter().any(|kind| kind == "alert_words") {
         state["alert_words"] = json!(alert_words::list(database, owner.user).await?);
+    }
+    if types.iter().any(|kind| kind == "muted_users") {
+        state["muted_users"] = muted_user_write::list(database, owner.user).await?;
     }
     if types.iter().any(|kind| kind == "saved_snippets") {
         state["saved_snippets"] = json!(saved_snippets::list(database, owner.user).await?);
@@ -1167,6 +1177,7 @@ async fn poll_events(
                 | Notice::ChannelFolder(payload)
                 | Notice::Settings(payload)
                 | Notice::AlertWords(payload)
+                | Notice::MutedUsers(payload)
                 | Notice::ChannelSubscription(payload)
                 | Notice::Flags(payload)
                 | Notice::Typing(payload) => {
@@ -1243,6 +1254,7 @@ async fn poll_events(
                     | Notice::ChannelFolder(_)
                     | Notice::Settings(_)
                     | Notice::AlertWords(_)
+                    | Notice::MutedUsers(_)
                     | Notice::ChannelSubscription(_)
                     | Notice::UserGroup(_)
                     | Notice::Typing(_) => {

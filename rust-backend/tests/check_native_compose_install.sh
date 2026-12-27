@@ -110,6 +110,44 @@ test_arguments=("$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$passwor
 bash rust-backend/tests/check_native_browser_auth.sh "${test_arguments[@]}" '' events
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}"
 
+mute_fixture=$(query <<'SQL'
+WITH owner AS MATERIALIZED (
+    SELECT u.* FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id = u.realm_id
+    WHERE r.string_id = '' AND u.role = 100
+), identity AS (
+    SELECT nextval('zulip.zerver_userprofile_id_seq')::integer AS id
+), inbox AS (
+    INSERT INTO zulip.zerver_recipient (type_id, type)
+    SELECT id, 1 FROM identity RETURNING id AS recipient_id, type_id AS user_id
+), peer AS (
+    INSERT INTO zulip.zerver_userprofile
+    SELECT profile.* FROM owner CROSS JOIN inbox
+    CROSS JOIN LATERAL jsonb_populate_record(NULL::zulip.zerver_userprofile, to_jsonb(owner) || jsonb_build_object(
+        'id', inbox.user_id, 'recipient_id', inbox.recipient_id, 'uuid', gen_random_uuid(),
+        'email', 'mute-fixture@example.test', 'delivery_email', 'mute-fixture@example.test',
+        'api_key', replace(gen_random_uuid()::text, '-', ''), 'full_name', 'Mute fixture user',
+        'role', 400, 'is_superuser', false, 'password', '!'
+    )) AS profile RETURNING id, realm_id
+), sent AS (
+    INSERT INTO zulip.zerver_message
+        (realm_id, sender_id, recipient_id, sending_client_id, subject, content, rendered_content,
+         rendered_content_version, date_sent, has_attachment, has_image, has_link, is_channel_message)
+    SELECT peer.realm_id, peer.id, channel.recipient_id, client.id, 'Native mute smoke',
+           'Native message before muting', '<p>Native message before muting</p>', 1,
+           clock_timestamp(), false, false, false, true
+    FROM peer JOIN zulip.zerver_stream channel ON channel.realm_id = peer.realm_id AND channel.name = 'general'
+    CROSS JOIN zulip.zerver_client client WHERE client.name = 'website'
+    RETURNING id
+), receipt AS (
+    INSERT INTO zulip.zerver_usermessage (user_profile_id, message_id, flags)
+    SELECT owner.id, sent.id, 0 FROM owner CROSS JOIN sent
+)
+SELECT json_build_object('peer', peer.id, 'message', sent.id) FROM peer CROSS JOIN sent;
+SQL
+)
+bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" mute \
+    "$(jq -er '.peer' <<<"$mute_fixture")" "$(jq -er '.message' <<<"$mute_fixture")"
+
 activity_query=$(cat <<'SQL'
 SELECT count(*) FROM zulip.zerver_useractivityinterval i
 JOIN zulip.zerver_userprofile u ON u.id = i.user_profile_id
