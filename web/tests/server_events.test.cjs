@@ -13,6 +13,7 @@ mock_esm("../src/message_feed_loading", {
 set_global("addEventListener", noop);
 
 const channel = mock_esm("../src/channel");
+mock_esm("../src/reload", {add_reload_hook: noop});
 mock_esm("../src/reload_state", {
     is_in_progress() {
         return false;
@@ -48,6 +49,7 @@ const message_events = mock_esm("../src/message_events", {
 });
 
 const server_events = zrequire("server_events");
+const server_events_state = zrequire("server_events_state");
 
 const message = {
     id: 1,
@@ -159,4 +161,25 @@ run_test("event_edit_message_error", () => {
     const logs = blueslip.get_test_logs("error");
     assert.equal(logs.length, 1);
     assert.equal(logs[0].more_info, undefined);
+});
+
+run_test("cleans up a queue created after page load", ({override}) => {
+    override(page_params, "no_event_queue", true);
+    let before_unload;
+    override(window, "addEventListener", (name, callback) => {
+        assert.equal(name, "beforeunload");
+        before_unload = callback;
+    });
+    override(channel, "get", noop);
+    const deletes = [];
+    override(channel, "del", (request) => deletes.push(request));
+
+    server_events_state.initialize({queue_id: "deferred-queue"});
+    server_events.initialize({last_event_id: -1, event_queue_longpoll_timeout_seconds: 90});
+    before_unload();
+    before_unload();
+
+    assert.deepEqual(deletes, [
+        {url: "/json/events", data: {queue_id: "deferred-queue"}, ignore_reload: true},
+    ]);
 });
