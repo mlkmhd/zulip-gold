@@ -1198,6 +1198,7 @@ pub(super) async fn ready(State(state): State<UserReads>) -> Response {
 mod additional_registration_state;
 mod browser_registration_state;
 pub(super) mod native_events;
+mod native_password_change;
 pub(super) mod native_signup;
 pub(super) mod native_tus;
 pub(super) mod native_welcome_email;
@@ -3354,24 +3355,39 @@ pub(super) async fn fetch_session_key(
     request: Request,
 ) -> Response {
     let (uri, headers) = (request.uri().clone(), request.headers().clone());
-    let Ok(form) = Form::parse_without_uploads(request).await else {
-        return password_api_key::session_fallback();
-    };
-    let Some(candidate) = form
-        .post_value("password")
-        .filter(|value| !value.is_empty() && value.len() <= 4096)
+    let Some(policy) = state
+        .password_api_key_policy
+        .as_ref()
+        .filter(|policy| policy.enabled())
     else {
         return password_api_key::session_fallback();
     };
-    let candidate = candidate.to_owned();
-    if form.value("method").is_some()
-        || !state
-            .password_api_key_policy
-            .as_ref()
-            .is_some_and(|policy| policy.enabled())
-    {
-        return password_api_key::session_fallback();
-    }
+    let input = Form::parse_without_uploads(request).await.and_then(|form| {
+        if form.value("method").is_some() {
+            return Err(FormError::Malformed);
+        }
+        let password = form
+            .post_value("password")
+            .ok_or(FormError::Missing("password"))?;
+        if password.is_empty() || password.len() > 4096 {
+            return Err(FormError::Malformed);
+        }
+        Ok((password.to_owned(), form))
+    });
+    let (candidate, form) = match input {
+        Ok(input) => input,
+        Err(error) if policy.standalone() => {
+            return error_response(
+                ApiError::Form(error),
+                &state.locales,
+                Locales::for_request(&headers),
+                &headers,
+                uri.path(),
+                true,
+            );
+        }
+        Err(_) => return password_api_key::session_fallback(),
+    };
     respond(
         state,
         peer,
@@ -5711,9 +5727,16 @@ async fn user_settings_from_request(
     let Ok(form) = Form::parse(request).await else {
         return user_settings_write::django_fallback(browser);
     };
-    let Some(change) =
-        UserSettingsChange::from_form(&form, target, state.default_language_choices.is_some())
-    else {
+    let support_passwords = state
+        .password_api_key_policy
+        .as_ref()
+        .is_some_and(|policy| policy.standalone() && policy.enabled());
+    let Some(change) = UserSettingsChange::from_form(
+        &form,
+        target,
+        state.default_language_choices.is_some(),
+        support_passwords,
+    ) else {
         return user_settings_write::django_fallback(browser);
     };
     respond(
@@ -6972,6 +6995,7 @@ async fn respond_with_target(
     };
     let browser = browser_session.is_some();
     let mut clear_session_cookie = false;
+    let mut renewed_session_cookie = None;
     let mut rate_limit = None;
     let mut asset_reply = None;
     let mut delegate = false;
@@ -7187,9 +7211,10 @@ async fn respond_with_target(
                             | Endpoint::FetchMessages
                             | Endpoint::MessageSummary
                             | Endpoint::ChannelTopics(_)
-                            | Endpoint::SessionApiKey
                             | Endpoint::SelfHostedBilling { .. }
-                    ) {
+                    ) || matches!(endpoint, Endpoint::SessionApiKey)
+                        && !state.password_api_key_policy.as_ref().is_some_and(|policy| policy.standalone())
+                    {
                         delegate = true;
                         return Ok(String::new());
                     }
@@ -7235,7 +7260,16 @@ async fn respond_with_target(
             if let Some(WriteOperation::SessionApiKey(_)) = write {
                 let policy = state.password_api_key_policy.as_ref().expect("reauthentication configured");
                 let account = policy.session_account(&database, user.id, user.realm_id).await?;
-                let (Some(account), Some(slot)) = (account, policy.verification_slot()) else {
+                let slot = policy.verification_slot();
+                let available = slot.is_some();
+                let (Some(account), Some(slot)) = (account, slot) else {
+                    if policy.standalone() {
+                        return Err(if available {
+                            ApiError::BadRequest("Password is incorrect.")
+                        } else {
+                            ApiError::DatabaseUnavailable
+                        });
+                    }
                     delegate = true;
                     return Ok(String::new());
                 };
@@ -9279,8 +9313,15 @@ async fn respond_with_target(
                 {
                     return Err(ApiError::BadRequest("Invalid default_language"));
                 }
+                let mut processed = change.processed(&form);
+                if change.is_general() && form.value("new_password").is_some() {
+                    renewed_session_cookie = state.change_native_password(
+                        &database, (user_id, realm_id), &form, browser_session, &mut rate_limit,
+                    ).await?;
+                    processed.extend(native_password_change::FIELDS);
+                }
                 state.save_user_settings(change, user_id, realm_id).await?;
-                let extra = ignored_parameters(&form, &change.processed(&form));
+                let extra = ignored_parameters(&form, &processed);
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
             }
             if matches!(write, WriteOperation::MarkAllRead) {
@@ -10409,7 +10450,9 @@ async fn respond_with_target(
         if let Some(csrf) = sessions.refresh_csrf_cookie(&headers) {
             response_headers.append(header::SET_COOKIE, csrf);
         }
-        if clear_session_cookie {
+        if let Some(cookie) = renewed_session_cookie {
+            response_headers.append(header::SET_COOKIE, cookie);
+        } else if clear_session_cookie {
             response_headers.append(header::SET_COOKIE, sessions.delete_cookie_header());
         }
     }

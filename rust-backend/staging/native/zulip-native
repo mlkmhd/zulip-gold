@@ -573,9 +573,6 @@ fi
 if [ "${ZULIP_NATIVE_ENABLE_WELCOME_EMAILS:-0}" = 1 ]; then
     admin configure-welcome-delivery
 fi
-if [ "${ZULIP_NATIVE_ENABLE_PASSWORD_RECOVERY:-0}" = 1 ]; then
-    admin configure-password-recovery
-fi
 if [ "${ZULIP_NATIVE_ENABLE_SIGNUP:-0}" = 1 ]; then
     admin configure-public-signup
 fi

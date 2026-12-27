@@ -2981,7 +2981,8 @@ with CSRF protection and current built-in Argon2id credentials.
 Rust checks the live account and organization, records the request in
 the regular API quota, and shares Django's username authentication
 bucket. It clears the authentication history on success and returns
-the current API key. Passwordless or custom authentication uses Django.
+the current API key. The native gateway serves this route for password
+accounts. The staged Django profile handles passwordless and custom authentication.
 
 Use the same `ZULIP_RUST_PASSWORD_API_KEY_CONFIG` used for the API key
 exchange, with signed Django sessions and `ZULIP_RUST_WEB_POST_SCHEME`.
@@ -8568,6 +8569,12 @@ For a relay that requires authentication, add `authentication` with
 Set `starttls` or `implicit_tls` to require an encrypted connection before
 the worker authenticates. The worker keeps queued messages for retry when
 the relay rejects authentication.
+
+Accounts that use email and password can change their password from account
+settings. The listener verifies the current password and checks the new one
+against the standard strength policy. A browser keeps its current sign-in
+through a replacement session cookie. Other sessions using the previous
+password expire. Changing a password from settings works without SMTP.
 
 Set `ZULIP_NATIVE_ENABLE_PASSWORD_RECOVERY=1` with
 `ZULIP_NATIVE_MAIL_CONFIG` when running `zulip-native start` or `install`

@@ -168,3 +168,44 @@ request 200 --data-urlencode "username=$email" --data-urlencode "password@$scrat
 jq -e --arg email "$email" '.email == $email and (.api_key | test("^[A-Za-z0-9]{32}$"))' \
     "$scratch/body" >/dev/null
 printf 'Native signup and password recovery delivered email, created and recovered the account, and rejected stale links and credentials.\n'
+
+request 200 "${get[@]}" "$origin/login/"
+token=$(csrf)
+test "${#token}" = 64
+request 302 "${post[@]}" --data-urlencode "csrfmiddlewaretoken=$token" \
+    --data-urlencode "username=$email" --data-urlencode "password@$scratch/replacement-password" "$origin/login/"
+cp "$jar" "$scratch/before-change.cookies"
+request 200 "${get[@]}" "$origin/json/users/me"
+csrf_cookie=$(awk '$6 == "__Host-zulip-csrf" {print $7}' "$jar")
+test -n "$csrf_cookie"
+request 401 -H 'X-Requested-With: XMLHttpRequest' --data-urlencode 'password=invalid' "$origin/json/fetch_api_key"
+request 403 "${get[@]}" -H "Origin: $origin" --data-urlencode "password@$scratch/replacement-password" \
+    "$origin/json/fetch_api_key"
+key_request=("${get[@]}" -H "Origin: $origin" -H "X-CSRFToken: $csrf_cookie" "$origin/json/fetch_api_key")
+request 400 "${key_request[@]}" --data-urlencode 'password=incorrect'
+jq -e '.msg == "Password is incorrect." and (has("api_key") | not)' "$scratch/body" >/dev/null
+request 200 "${key_request[@]}" --data-urlencode "password@$scratch/replacement-password"
+grep -qi '^cache-control: .*no-store' "$scratch/headers"
+jq -e --arg email "$email" '.email == $email and (.api_key | test("^[A-Za-z0-9]{32}$"))' \
+    "$scratch/body" >/dev/null
+printf '%s' "$(openssl rand -hex 24)" > "$scratch/settings-password"
+change=("${post[@]}" --request PATCH "$origin/json/settings")
+request 403 "${change[@]}" --data-urlencode "old_password@$scratch/replacement-password" \
+    --data-urlencode "new_password@$scratch/settings-password"
+change+=(-H "X-CSRFToken: $csrf_cookie")
+request 400 "${change[@]}" --data-urlencode 'old_password=incorrect' \
+    --data-urlencode "new_password@$scratch/settings-password"
+jq -e '.msg == "Wrong password!"' "$scratch/body" >/dev/null
+request 400 "${change[@]}" --data-urlencode "old_password@$scratch/replacement-password" \
+    --data-urlencode 'new_password=weak'
+jq -e '.msg == "New password is too weak!"' "$scratch/body" >/dev/null
+request 200 "${change[@]}" --data-urlencode "old_password@$scratch/replacement-password" \
+    --data-urlencode "new_password@$scratch/settings-password"
+jq -e '.result == "success"' "$scratch/body" >/dev/null
+request 200 "${get[@]}" "$origin/json/users/me"
+request 401 --cookie "$scratch/before-change.cookies" "$origin/json/users/me"
+request 401 --data-urlencode "username=$email" --data-urlencode "password@$scratch/replacement-password" \
+    "$origin/api/v1/fetch_api_key"
+request 200 --data-urlencode "username=$email" --data-urlencode "password@$scratch/settings-password" \
+    "$origin/api/v1/fetch_api_key"
+printf 'Native account settings verified the current password, changed the password, and renewed the browser session.\n'

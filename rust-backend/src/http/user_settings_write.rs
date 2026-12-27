@@ -67,9 +67,7 @@ const DELEGATED_FIELDS: &[&str] = &[
     "enable_digest_emails",
     "enable_drafts_synchronization",
     "full_name",
-    "new_password",
     "notification_sound",
-    "old_password",
     "presence_enabled",
     "realm_name_in_email_notifications_policy",
     "resolved_topic_notice_auto_read_policy",
@@ -206,13 +204,22 @@ pub(super) fn django_fallback(browser: bool) -> Response {
 }
 
 impl Change {
-    pub fn from_form(form: &Form, target: Target, support_languages: bool) -> Option<Self> {
+    pub fn from_form(
+        form: &Form,
+        target: Target,
+        support_languages: bool,
+        support_passwords: bool,
+    ) -> Option<Self> {
         let mut values = Vec::new();
         match target {
             Target::General => {
                 if DELEGATED_FIELDS
                     .iter()
                     .any(|field| form.value(field).is_some())
+                    || !support_passwords
+                        && ["old_password", "new_password"]
+                            .iter()
+                            .any(|field| form.value(field).is_some())
                 {
                     return None;
                 }

@@ -178,11 +178,6 @@ GRANT SELECT (email) ON zulip.zerver_preregistrationuser TO zulip_listener;
 GRANT SELECT (type, address) ON zulip.zerver_scheduledemail TO zulip_listener;
 SQL
         ;;
-    configure-password-recovery)
-        exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
-GRANT UPDATE (password) ON zulip.zerver_userprofile TO zulip_listener;
-SQL
-        ;;
     configure-public-signup)
         exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
 GRANT SELECT (id, app_label, model) ON zulip.django_content_type TO zulip_listener;
@@ -501,6 +496,7 @@ SELECT 'CREATE ROLE zulip_activity LOGIN'
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'zulip_activity') \gexec
 ALTER ROLE zulip_activity PASSWORD :'activity_password';
 GRANT SELECT ON zulip.zerver_realmauthenticationmethod, zulip.zerver_client TO zulip_listener;
+GRANT UPDATE (password) ON zulip.zerver_userprofile TO zulip_listener;
 GRANT INSERT (name) ON zulip.zerver_client TO zulip_listener;
 GRANT USAGE ON SEQUENCE zulip.zerver_client_id_seq TO zulip_listener;
 GRANT USAGE ON SCHEMA zulip TO zulip_activity;
