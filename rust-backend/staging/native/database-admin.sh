@@ -146,6 +146,18 @@ GRANT INSERT (realm_id, name, description, rendered_description, creator_id, dat
     UPDATE (name, description, rendered_description, "order", is_archived)
     ON zulip.zerver_channelfolder TO zulip_listener;
 GRANT USAGE ON SEQUENCE zulip.zerver_channelfolder_id_seq TO zulip_listener;
+GRANT INSERT (modified_user_group_id) ON zulip.zerver_realmauditlog TO zulip_listener;
+GRANT INSERT (realm_id), UPDATE (realm_id), DELETE ON zulip.zerver_usergroup TO zulip_listener;
+GRANT INSERT (usergroup_ptr_id, name, description, is_system_group, realm_id, creator_id, date_created,
+    can_add_members_group_id, can_join_group_id, can_leave_group_id,
+    can_manage_group_id, can_mention_group_id, can_remove_members_group_id),
+    UPDATE (name, description, deactivated, can_add_members_group_id, can_join_group_id,
+        can_leave_group_id, can_manage_group_id, can_mention_group_id, can_remove_members_group_id)
+    ON zulip.zerver_namedusergroup TO zulip_listener;
+GRANT INSERT (user_group_id, user_profile_id), DELETE ON zulip.zerver_usergroupmembership TO zulip_listener;
+GRANT INSERT (supergroup_id, subgroup_id), DELETE ON zulip.zerver_groupgroupmembership TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.zerver_usergroup_id_seq, zulip.zerver_usergroupmembership_id_seq,
+    zulip.zerver_groupgroupmembership_id_seq TO zulip_listener;
 GRANT SELECT, INSERT (realm_id, domain, allow_subdomains), UPDATE (allow_subdomains), DELETE
     ON zulip.zerver_realmdomain TO zulip_listener;
 GRANT SELECT, INSERT (realm_id, name, pygments_language, url_template), DELETE

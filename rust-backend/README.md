@@ -4466,6 +4466,8 @@ edit default channel groups, and manage their memberships over HTTPS.
 The associated event subscriptions receive the updated defaults.
 They can also create, rename, reorder, and archive channel folders.
 Channel folder changes are delivered to subscribed clients.
+Users with the required permissions can create groups, edit their metadata,
+and deactivate or reactivate them. Subscribed clients receive the changes.
 
 ### Install the production web assets
 

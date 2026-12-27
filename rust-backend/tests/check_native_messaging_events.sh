@@ -70,6 +70,58 @@ if [ "$check_mode" = system_bot_dm ]; then
     exit 0
 fi
 
+if [ "$check_mode" = user_groups ]; then
+    expect_status "$(request initial_groups /api/v1/register "${auth[@]}" \
+        --data-urlencode 'event_types=["user_group"]' \
+        --data-urlencode 'fetch_event_types=["realm_user_groups"]' \
+        --data-urlencode 'client_capabilities={"include_deactivated_groups":true}')" 200
+    queue=$(jq -er 'select(.realm_user_groups | type == "array") | .queue_id | strings' "$scratch/initial_groups.json")
+    owner_id=$(jq -er '.user_id | numbers' "$scratch/credentials.json")
+    expect_status "$(request group_created /api/v1/user_groups/create "${auth[@]}" \
+        --data-urlencode 'name=Native group lifecycle' --data-urlencode 'description=Initial membership' \
+        --data-urlencode "members=[$owner_id]" --data-urlencode 'subgroups=[]')" 200
+    group_id=$(jq -er '.group_id | numbers' "$scratch/group_created.json")
+    events=(/api/v1/events "${auth[@]}" --get --data-urlencode "queue_id=$queue")
+    expect_status "$(request group_added "${events[@]}" --data-urlencode last_event_id=-1)" 200
+    jq -e --argjson group "$group_id" --argjson owner "$owner_id" '
+        .events[0] | .id == 0 and .type == "user_group" and .op == "add"
+        and .group.id == $group and .group.members == [$owner]
+        and .group.name == "Native group lifecycle"
+    ' "$scratch/group_added.json" >/dev/null
+    expect_status "$(request group_rename "/api/v1/user_groups/$group_id" "${auth[@]}" --request PATCH \
+        --data-urlencode 'name=Native group renamed')" 200
+    expect_status "$(request group_rename_event "${events[@]}" --data-urlencode last_event_id=0)" 200
+    jq -e --argjson group "$group_id" '
+        .events[0] | .id == 1 and .op == "update" and .group_id == $group and .data.name == "Native group renamed"
+    ' "$scratch/group_rename_event.json" >/dev/null
+    expect_status "$(request group_description "/api/v1/user_groups/$group_id" "${auth[@]}" --request PATCH \
+        --data-urlencode 'description=Updated native group description')" 200
+    expect_status "$(request group_description_event "${events[@]}" --data-urlencode last_event_id=1)" 200
+    jq -e --argjson group "$group_id" '
+        .events[0] | .id == 2 and .op == "update" and .group_id == $group
+        and .data.description == "Updated native group description"
+    ' "$scratch/group_description_event.json" >/dev/null
+    expect_status "$(request group_deactivated "/api/v1/user_groups/$group_id/deactivate" "${auth[@]}" --request POST)" 200
+    expect_status "$(request group_deactivated_event "${events[@]}" --data-urlencode last_event_id=2)" 200
+    jq -e --argjson group "$group_id" '
+        .events[0] | .id == 3 and .op == "update" and .group_id == $group and .data.deactivated == true
+    ' "$scratch/group_deactivated_event.json" >/dev/null
+    expect_status "$(request group_reactivated "/api/v1/user_groups/$group_id" "${auth[@]}" --request PATCH \
+        --data-urlencode deactivated=false)" 200
+    expect_status "$(request group_reactivated_event "${events[@]}" --data-urlencode last_event_id=3)" 200
+    jq -e --argjson group "$group_id" '
+        .events[0] | .id == 4 and .op == "update" and .group_id == $group and .data.deactivated == false
+    ' "$scratch/group_reactivated_event.json" >/dev/null
+    expect_status "$(request group_final /api/v1/user_groups "${auth[@]}")" 200
+    jq -e --argjson group "$group_id" --argjson owner "$owner_id" '
+        any(.user_groups[]; .id == $group and .members == [$owner] and .name == "Native group renamed")
+    ' "$scratch/group_final.json" >/dev/null
+    expect_status "$(request group_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+        --data-urlencode "queue_id=$queue")" 200
+    echo 'Native user group creation, profile updates, deactivation and reactivation synchronized over HTTPS.'
+    exit 0
+fi
+
 if [ "$check_mode" = channel_folders ]; then
     expect_status "$(request initial_folders /api/v1/register "${auth[@]}" \
         --data-urlencode 'event_types=["channel_folder"]' \
