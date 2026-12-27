@@ -767,6 +767,14 @@ pub async fn router_with_user_reads(
     }
     let web_writes_enabled = config.web_post_scheme.is_some();
     let native_signup = config.native_signup;
+    if !native_signup
+        && config
+            .invite_resend_policy
+            .as_ref()
+            .is_some_and(invite_resend::Policy::uses_native_mail)
+    {
+        return Err("Native invitation email requires native browser signup".into());
+    }
     if native_signup
         && (!browser_enabled
             || !web_writes_enabled

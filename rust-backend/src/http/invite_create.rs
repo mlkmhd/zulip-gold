@@ -2,7 +2,6 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use serde_json::Value;
 use tokio_postgres::{Error, Transaction};
 
 use super::{
@@ -181,7 +180,7 @@ fn is_plain_email(address: &str) -> bool {
 
 pub(super) struct Prepared<'a> {
     pub transaction: Transaction<'a>,
-    pub email: Value,
+    pub email: invite_resend::InvitationMail,
     pub audience: Vec<i32>,
 }
 

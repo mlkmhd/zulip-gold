@@ -183,6 +183,21 @@ GRANT SELECT (id), UPDATE (scheduled_timestamp), DELETE ON zulip.zerver_schedule
 GRANT SELECT (scheduledemail_id), DELETE ON zulip.zerver_scheduledemail_users TO zulip_listener;
 SQL
         ;;
+    configure-invitations)
+        exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
+GRANT SELECT (invited_at), INSERT (referred_by_id, welcome_message_custom_text)
+    ON zulip.zerver_preregistrationuser TO zulip_listener;
+GRANT SELECT (id, referred_by_id, invited_as, realm_id, status)
+    ON zulip.zerver_multiuseinvite TO zulip_listener;
+GRANT SELECT (date_sent) ON zulip.confirmation_confirmation TO zulip_listener;
+GRANT INSERT (preregistrationuser_id, stream_id)
+    ON zulip.zerver_preregistrationuser_streams TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.zerver_preregistrationuser_streams_id_seq TO zulip_listener;
+GRANT INSERT (realm_id, property, subgroup, end_time, value), UPDATE (value)
+    ON zulip.analytics_realmcount TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.analytics_realmcount_id_seq TO zulip_listener;
+SQL
+        ;;
     configure-search-worker)
         export SEARCH_DATABASE_PASSWORD
         SEARCH_DATABASE_PASSWORD=$(cat /run/secrets/search_database_password)

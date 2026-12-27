@@ -8,7 +8,11 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_postgres::{Error, Transaction};
 
-use super::{invitation_write, public_settings::BrandingPolicy, realm_write::RealmWrite};
+use super::{
+    activity::ActivityPublisher, invitation_write, public_settings::BrandingPolicy,
+    realm_write::RealmWrite, user_reads::native_signup::VALID_REALM,
+};
+use crate::native_mail_job::{self, TextEmail};
 
 pub(super) const PATH: &str = "/api/v1/invites/{id}/resend";
 pub(super) const SESSION_PATH: &str = "/json/invites/{id}/resend";
@@ -26,6 +30,8 @@ pub struct Policy {
     billing_enabled: Option<bool>,
     reserved_system_bot_emails: Option<Vec<String>>,
     disposable_domains: Option<std::collections::HashSet<String>>,
+    #[serde(skip)]
+    native_mail: bool,
 }
 
 impl Policy {
@@ -62,6 +68,27 @@ impl Policy {
             ));
         }
         Ok(policy)
+    }
+
+    pub fn with_native_mail(mut self, enabled: bool) -> io::Result<Self> {
+        if enabled
+            && (self.corporate_enabled
+                || self.tokenized_from_address.is_some()
+                || self
+                    .initial_invitation_minutes
+                    .is_none_or(|minutes| minutes >= 4 * 24 * 60))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Native invitations require a single sender, billing disabled and a default expiry under four days",
+            ));
+        }
+        self.native_mail = enabled;
+        Ok(self)
+    }
+
+    pub fn uses_native_mail(&self) -> bool {
+        self.native_mail
     }
 
     pub(super) fn initial_minutes(&self) -> Option<i32> {
@@ -103,7 +130,28 @@ pub(super) fn simple_address(address: &str) -> bool {
 
 pub(super) struct Prepared<'a> {
     pub transaction: Transaction<'a>,
-    pub email: Value,
+    pub email: InvitationMail,
+}
+
+pub(super) enum InvitationMail {
+    Legacy(Value),
+    Native(TextEmail),
+}
+
+impl InvitationMail {
+    pub(super) async fn publish(
+        self,
+        activity: &ActivityPublisher,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        match self {
+            Self::Legacy(event) => activity.publish(QUEUE, event).await,
+            Self::Native(mail) => {
+                activity
+                    .publish_durable(native_mail_job::QUEUE, serde_json::to_value(mail)?)
+                    .await
+            }
+        }
+    }
 }
 
 pub(super) async fn prepare<'tx>(
@@ -139,7 +187,7 @@ pub(super) async fn prepare_email(
     policy: &Policy,
     branding: &BrandingPolicy,
     delivery: Delivery,
-) -> Result<Option<Value>, Error> {
+) -> Result<Option<InvitationMail>, Error> {
     let (actor, realm) = (write.actor, write.realm);
     let tx = &write.transaction;
     let rows = tx.query(
@@ -193,6 +241,21 @@ pub(super) async fn prepare_email(
         .await?;
     let now: std::time::SystemTime = timestamp.try_get(0)?;
     let rfc2822_date: String = timestamp.try_get(1)?;
+    let reminder = expiry.filter(|date| match delivery {
+        Delivery::Initial(minutes) => minutes.is_some_and(|minutes| minutes >= 4 * 24 * 60),
+        Delivery::Resend => date
+            .duration_since(now)
+            .is_ok_and(|remaining| remaining.as_secs() >= 4 * 86_400),
+    });
+    if policy.native_mail
+        && (reminder.is_some()
+            || expiry.is_some_and(|date| date < now)
+            || row.try_get::<_, &str>("default_language")? != "en"
+            || row.try_get::<_, Option<&str>>("confirmation_realm")? != Some("")
+            || !native_signup_invitation(tx, id, realm).await?)
+    {
+        return Ok(None);
+    }
     tx.execute(
         "WITH event AS (SELECT $2::timestamptz AT TIME ZONE 'UTC' AS sent),
               bucket AS (
@@ -207,21 +270,28 @@ pub(super) async fn prepare_email(
     )
     .await?;
     invitation_write::clear_reminders(tx, email).await?;
-    let origin = match row.try_get::<_, Option<&str>>("confirmation_realm")? {
-        Some(subdomain) => branding.realm_url(subdomain),
-        None => branding.root_domain_uri.clone(),
+    let origin = match (
+        policy.native_mail,
+        row.try_get::<_, Option<&str>>("confirmation_realm")?,
+    ) {
+        (false, Some(subdomain)) => branding.realm_url(subdomain),
+        _ => branding.root_domain_uri.clone(),
     };
     let activate_url = format!("{}/accounts/do_confirm/{key}", origin.trim_end_matches('/'));
     let name: &str = row.try_get("full_name")?;
     let referrer: &str = row.try_get("delivery_email")?;
     let realm_name: &str = row.try_get("realm_name")?;
     let language: &str = row.try_get("default_language")?;
-    if let Some(expiry) = expiry.filter(|date| match delivery {
-        Delivery::Initial(minutes) => minutes.is_some_and(|minutes| minutes >= 4 * 24 * 60),
-        Delivery::Resend => date
-            .duration_since(now)
-            .is_ok_and(|remaining| remaining.as_secs() >= 4 * 86_400),
-    }) {
+    if policy.native_mail {
+        return Ok(Some(InvitationMail::Native(TextEmail {
+            recipient: email.to_owned(),
+            subject: format!("Invitation to join {realm_name} on Zulip"),
+            body: format!(
+                "{name} invited you to join {realm_name} on Zulip.\n\nAccept the invitation: {activate_url}\n"
+            ),
+        })));
+    }
+    if let Some(expiry) = reminder {
         let reminder = expiry - std::time::Duration::from_secs(2 * 86_400);
         let data = json!({
             "template_prefix":"zerver/emails/invitation_reminder",
@@ -264,7 +334,29 @@ pub(super) async fn prepare_email(
         "realm_id":realm,
         "date":rfc2822_date,
     });
-    Ok(Some(event))
+    Ok(Some(InvitationMail::Legacy(event)))
+}
+
+async fn native_signup_invitation(
+    tx: &Transaction<'_>,
+    id: i64,
+    realm: i32,
+) -> Result<bool, Error> {
+    let row = tx.query_opt(
+        &format!("SELECT NOT p.full_name_validated AND coalesce(p.welcome_message_custom_text,'')=''
+            AND NOT p.realm_creation AND NOT p.is_realm_importer AND p.external_auth_id IS NULL
+            AND p.password_required AND p.multiuse_invite_id IS NULL AND p.created_user_id IS NULL
+            AND NOT EXISTS (SELECT 1 FROM zulip.zerver_preregistrationuser_groups groups
+                WHERE groups.preregistrationuser_id=p.id)
+            AND NOT EXISTS (SELECT 1 FROM zulip.zerver_preregistrationuser_streams chosen
+                LEFT JOIN zulip.zerver_stream channel ON channel.id=chosen.stream_id AND channel.realm_id=p.realm_id
+                WHERE chosen.preregistrationuser_id=p.id
+                  AND (channel.id IS NULL OR channel.invite_only OR channel.deactivated))
+         FROM zulip.zerver_preregistrationuser p JOIN zulip.zerver_realm r ON r.id=p.realm_id
+         WHERE p.id=$1 AND r.id=$2 AND r.string_id='' AND {VALID_REALM}"),
+        &[&id, &realm],
+    ).await?;
+    row.map_or(Ok(false), |row| row.try_get(0))
 }
 
 pub(super) fn django_fallback(browser: bool) -> Response {

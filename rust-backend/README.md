@@ -8553,6 +8553,15 @@ role and public channel selections, uses the standard welcome message,
 and sends the acceptance notice when requested by the inviter. Each link
 is checked for expiry and revocation when the recipient finishes signup.
 
+Set `ZULIP_NATIVE_INVITATION_CONFIG` to the email invitation policy and
+`ZULIP_NATIVE_INVITATION_BRANDING_CONFIG` to the server settings export to
+let the native profile send, resend, list, and revoke email invitations.
+Enable native browser signup and use its HTTPS origin as `root_domain_uri`
+in the branding policy. The email policy uses a fixed sender and a default
+lifetime under four days. The native SMTP worker delivers single-recipient
+invitations with the standard welcome message and public channel assignments.
+See [the email invitation policy](#create-email-invitations-through-rust).
+
 ## Send message summary requests through Rust
 
 Build the Python extension with the `summary-provider` feature and set

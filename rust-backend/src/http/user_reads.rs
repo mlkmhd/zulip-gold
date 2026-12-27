@@ -9405,7 +9405,7 @@ async fn respond_with_target(
                 let queues = activity.notification_queues(realm_id, &prepared.audience)
                     .await.ok_or(ApiError::NotificationUnavailable)?;
                 prepared.transaction.commit().await?;
-                activity.publish(invite_resend::QUEUE, prepared.email).await.map_err(|error| {
+                prepared.email.publish(activity).await.map_err(|error| {
                     eprintln!("Could not confirm initial invitation email for realm {realm_id}: {error}");
                     ApiError::NotificationUnavailable
                 })?;
@@ -9422,7 +9422,7 @@ async fn respond_with_target(
                     return Err(ApiError::NotificationUnavailable);
                 }
                 prepared.transaction.commit().await?;
-                activity.publish(invite_resend::QUEUE, prepared.email).await.map_err(|error| {
+                prepared.email.publish(activity).await.map_err(|error| {
                     eprintln!("Could not confirm invitation email for realm {realm_id}: {error}");
                     ApiError::NotificationUnavailable
                 })?;

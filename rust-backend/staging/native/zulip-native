@@ -250,6 +250,20 @@ if [ "${ZULIP_NATIVE_ENABLE_SIGNUP:-0}" = 1 ]; then
     fi
     compose+=(-f "$directory/compose.signup.yaml")
 fi
+if [ -n "${ZULIP_NATIVE_INVITATION_CONFIG:-}${ZULIP_NATIVE_INVITATION_BRANDING_CONFIG:-}" ]; then
+    if [ "${ZULIP_NATIVE_ENABLE_SIGNUP:-0}" != 1 ] ||
+        [ -z "${ZULIP_NATIVE_INVITATION_CONFIG:-}" ] ||
+        [ -z "${ZULIP_NATIVE_INVITATION_BRANDING_CONFIG:-}" ]; then
+        echo "Configure both invitation policies and enable browser signup to send native invitations" >&2
+        exit 1
+    fi
+    test -r "$ZULIP_NATIVE_INVITATION_CONFIG"
+    test -r "$ZULIP_NATIVE_INVITATION_BRANDING_CONFIG"
+    export ZULIP_NATIVE_INVITATION_CONFIG ZULIP_NATIVE_INVITATION_BRANDING_CONFIG
+    ZULIP_NATIVE_INVITATION_CONFIG=$(realpath -- "$ZULIP_NATIVE_INVITATION_CONFIG")
+    ZULIP_NATIVE_INVITATION_BRANDING_CONFIG=$(realpath -- "$ZULIP_NATIVE_INVITATION_BRANDING_CONFIG")
+    compose+=(-f "$directory/compose.invitations.yaml")
+fi
 avatar_upgrade=()
 avatar_bucket=${ZULIP_NATIVE_S3_AVATAR_BUCKET:-}
 if [ "$1" = upgrade ]; then
@@ -420,6 +434,9 @@ if [ "${ZULIP_NATIVE_ENABLE_PASSWORD_RECOVERY:-0}" = 1 ]; then
 fi
 if [ "${ZULIP_NATIVE_ENABLE_SIGNUP:-0}" = 1 ]; then
     admin configure-public-signup
+fi
+if [ -n "${ZULIP_NATIVE_INVITATION_CONFIG:-}" ]; then
+    admin configure-invitations
 fi
 ZULIP_NATIVE_ROOT_BROWSER_AUTH=$(admin root-browser-enabled)
 export ZULIP_NATIVE_ROOT_BROWSER_AUTH

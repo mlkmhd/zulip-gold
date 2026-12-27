@@ -34,7 +34,7 @@ const SENT: &str = "/accounts/send_confirm/";
 const ACCEPT: &str = "/accounts/do_confirm/";
 const FINISH: &str = "/accounts/finish-registration/";
 const CHECKPOINT: &str = "__Host-zulip-signup";
-const VALID_REALM: &str = "
+pub(in crate::http) const VALID_REALM: &str = "
     NOT r.deactivated AND NOT r.emails_restricted_to_domains
     AND NOT r.disallow_disposable_email_addresses AND NOT r.require_unique_names
     AND r.default_language='en' AND r.default_avatar_source='G' AND r.waiting_period_threshold=0

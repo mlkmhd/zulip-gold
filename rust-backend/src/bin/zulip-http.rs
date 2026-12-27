@@ -1303,6 +1303,27 @@ async fn user_read_router(
     }) {
         return Err("Invitation-list policy does not match the authorized deployment host".into());
     }
+    let native_invitation_email = enabled("ZULIP_RUST_NATIVE_INVITATION_EMAIL")?;
+    let invite_resend_policy = env::var_os("ZULIP_RUST_INVITE_RESEND_POLICY")
+        .map(|path| {
+            _zulip_backend::http::invite_resend::Policy::from_file(Path::new(&path))?
+                .with_native_mail(native_invitation_email)
+        })
+        .transpose()?;
+    if native_invitation_email && invite_resend_policy.is_none() {
+        return Err("Native invitation email requires an invitation email policy".into());
+    }
+    if native_invitation_email {
+        let origin = env::var("ZULIP_RUST_NATIVE_BROWSER_ORIGIN")?;
+        if invitation_policy
+            .as_ref()
+            .is_none_or(|policy| policy.root_domain_uri != origin)
+        {
+            return Err(
+                "Native invitation links require the configured HTTPS browser origin".into(),
+            );
+        }
+    }
     let scheduled_writes = scheduled_write_config(emoji_url_base.as_deref())?;
     let native_events_secret =
         env::var_os("ZULIP_RUST_NATIVE_EVENTS_SECRET_FILE").map(PathBuf::from);
@@ -1568,11 +1589,7 @@ async fn user_read_router(
             realm_asset_policy: env::var_os("ZULIP_RUST_REALM_ASSET_POLICY")
                 .map(|path| _zulip_backend::http::realm_assets::Policy::from_file(Path::new(&path)))
                 .transpose()?,
-            invite_resend_policy: env::var_os("ZULIP_RUST_INVITE_RESEND_POLICY")
-                .map(|path| {
-                    _zulip_backend::http::invite_resend::Policy::from_file(Path::new(&path))
-                })
-                .transpose()?,
+            invite_resend_policy,
             invitation_policy,
             invitation_writes: enabled("ZULIP_RUST_INVITATION_WRITES")?,
             multiuse_invite_default_minutes: optional_env(

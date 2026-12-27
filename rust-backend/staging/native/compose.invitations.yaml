@@ -1,0 +1,14 @@
+services:
+  gateway:
+    volumes:
+      - ./nginx-invitations.conf:/etc/nginx/zulip-native/tls/01-invitations.conf:ro
+
+  listener:
+    environment:
+      ZULIP_RUST_INVITATION_READ_POLICY: /run/zulip-invitation-branding.json
+      ZULIP_RUST_INVITE_RESEND_POLICY: /run/zulip-invitation-email.json
+      ZULIP_RUST_INVITATION_WRITES: "1"
+      ZULIP_RUST_NATIVE_INVITATION_EMAIL: "1"
+    volumes:
+      - ${ZULIP_NATIVE_INVITATION_CONFIG:?Set ZULIP_NATIVE_INVITATION_CONFIG}:/run/secrets/invitation-email:ro
+      - ${ZULIP_NATIVE_INVITATION_BRANDING_CONFIG:?Set ZULIP_NATIVE_INVITATION_BRANDING_CONFIG}:/run/secrets/invitation-branding:ro
