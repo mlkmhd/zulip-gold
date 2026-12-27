@@ -236,6 +236,11 @@ if [ "$check_mode" = attachments ]; then
     signed=$(jq -er '.url | select(endswith("/native-attachment.png"))' "$scratch/temporary_image_url.json")
     expect_status "$(request downloaded_image "$signed")" 200
     cmp "$scratch/native-attachment.png" "$scratch/downloaded_image.json"
+    expect_status "$(request listed_attachments /api/v1/attachments "${auth[@]}")" 200
+    jq -e '(.upload_space_used | numbers) > 0
+        and any(.attachments[]; .name == "native-attachment.txt" and .message_ids == [])
+        and any(.attachments[]; .name == "native-attachment.png" and .message_ids == [])
+    ' "$scratch/listed_attachments.json" >/dev/null
     echo 'Native upload, temporary download authorization and partial HTTPS transfer passed.'
     exit 0
 fi
