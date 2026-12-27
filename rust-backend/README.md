@@ -4483,9 +4483,10 @@ package in an existing native runtime directory. The next `start`, `install`,
 or `upgrade` serves the package's static files over HTTPS. Existing tabs
 can still load versioned Webpack files from previous packages.
 
-Set `ZULIP_NATIVE_ENABLE_WEB_APP=1` when starting the native runtime to load
-the packaged app after browser sign-in. The app selects the account's modern
-or classic interface and registers its initial state with the Rust listener.
+The native runtime loads the production app after browser sign-in when
+both exported app templates are installed. Set `ZULIP_NATIVE_ENABLE_WEB_APP=0`
+to use the built-in messaging page. The production app selects the account's
+modern or classic interface and registers its initial state with the Rust listener.
 With a translation catalog installed, users can change their language in
 the account settings. The native app also applies the saved color scheme.
 
