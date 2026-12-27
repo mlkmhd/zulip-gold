@@ -9,11 +9,11 @@ use serde::Deserialize;
 use tokio::sync::Semaphore;
 use tokio_postgres::{Client, Error, Row};
 
-use crate::password_verification::current_hash;
+use crate::password_verification::{current_hash, supported_for_http};
 
 use super::form::Form;
 
-pub(super) use crate::password_verification::verify;
+pub(super) use crate::password_verification::verify_django_encoded as verify;
 
 pub(super) const PATH: &str = "/api/v1/fetch_api_key";
 pub(super) const SESSION_PATH: &str = "/json/fetch_api_key";
@@ -75,11 +75,9 @@ impl Policy {
                 super::user_create_profile::hash_password(&dummy_password).ok_or_else(|| {
                     io::Error::other("Could not initialize standalone password authentication")
                 })?;
-            Some(
-                current_hash(&encoded)
-                    .ok_or_else(|| io::Error::other("Invalid standalone password hash"))?
-                    .to_owned(),
-            )
+            current_hash(&encoded)
+                .ok_or_else(|| io::Error::other("Invalid standalone password hash"))?;
+            Some(encoded)
         } else {
             None
         };
@@ -172,9 +170,9 @@ impl Policy {
 
     fn decode_account(&self, row: Row) -> Result<Option<Account>, Error> {
         let django_hash: &str = row.try_get("password")?;
-        let Some(password_hash) = current_hash(django_hash) else {
+        if !supported_for_http(django_hash, self.standalone()) {
             return Ok(None);
-        };
+        }
         if self.config.send_login_emails && row.try_get::<_, bool>("enable_login_emails")? {
             return Ok(None);
         }
@@ -182,7 +180,7 @@ impl Policy {
             id: row.try_get("id")?,
             email: row.try_get("delivery_email")?,
             api_key: row.try_get("api_key")?,
-            password_hash: password_hash.to_owned(),
+            password_hash: django_hash.to_owned(),
         }))
     }
 

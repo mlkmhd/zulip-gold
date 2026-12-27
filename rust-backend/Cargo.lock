@@ -3300,6 +3300,7 @@ dependencies = [
  "rand",
  "redis",
  "regex",
+ "ring",
  "rustix",
  "sdenticon",
  "serde",

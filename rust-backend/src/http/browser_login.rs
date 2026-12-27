@@ -439,7 +439,6 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
     let Ok(tx) = writer.transaction().await else {
         return unavailable();
     };
-    let django_hash = format!("argon2{}", account.password_hash);
     let realm_lock = if standalone { "" } else { " FOR SHARE OF r" };
     let row = tx
         .query_opt(
@@ -460,7 +459,7 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
                 &account.id,
                 &state.realm_id,
                 &state.realm_subdomain,
-                &django_hash,
+                &account.password_hash,
                 &username,
             ],
         )
@@ -525,7 +524,7 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
         .new_authenticated_session(
             &tx,
             account.id,
-            &django_hash,
+            &account.password_hash,
             EMAIL_BACKEND,
             state.session_age,
             state.session_cache.as_ref(),
