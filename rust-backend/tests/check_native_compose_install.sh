@@ -225,6 +225,7 @@ bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" 
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" channel_edit \
     "$default_fixture_channel"
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" channel_lifecycle
+bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" channel_join
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" channel_folders
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" user_groups
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" group_membership

@@ -51,6 +51,38 @@ register_presence() {
     jq -er 'select(.last_event_id == -1) | .queue_id | strings' "$scratch/$name.json"
 }
 
+if [ "$check_mode" = channel_join ]; then
+    owner_id=$(jq -er '.user_id | numbers' "$scratch/credentials.json")
+    expect_status "$(request created_channel /api/v1/channels/create "${auth[@]}" \
+        --data-urlencode 'name=Native join fixture' --data-urlencode 'subscribers=[]')" 200
+    channel=$(jq -er '.id | numbers' "$scratch/created_channel.json")
+    expect_status "$(request empty_channel_queue /api/v1/register "${auth[@]}" \
+        --data-urlencode 'event_types=["subscription"]')" 200
+    queue=$(jq -er --argjson channel "$channel" '
+        select(any(.never_subscribed[]; .stream_id == $channel) and all(.subscriptions[]; .stream_id != $channel))
+        | .queue_id | strings
+    ' "$scratch/empty_channel_queue.json")
+    expect_status "$(request joined /api/v1/users/me/subscriptions "${auth[@]}" \
+        --data-urlencode 'subscriptions=[{"name":"Native join fixture"}]')" 200
+    jq -e --arg owner "$owner_id" '.subscribed[$owner] == ["Native join fixture"]' "$scratch/joined.json" >/dev/null
+    expect_status "$(request joined_event /api/v1/events "${auth[@]}" --get \
+        --data-urlencode "queue_id=$queue" --data-urlencode last_event_id=-1)" 200
+    jq -e --argjson channel "$channel" '
+        .events[0] | .id == 0 and .type == "subscription" and .op == "add"
+        and .subscriptions[0].stream_id == $channel and .subscriptions[0].name == "Native join fixture"
+    ' "$scratch/joined_event.json" >/dev/null
+    expect_status "$(request joined_again /api/v1/users/me/subscriptions "${auth[@]}" \
+        --data-urlencode 'subscriptions=[{"name":"Native join fixture"}]')" 200
+    jq -e --arg owner "$owner_id" '.already_subscribed[$owner] == ["Native join fixture"] and .subscribed == {}' \
+        "$scratch/joined_again.json" >/dev/null
+    expect_status "$(request channel_info "/api/v1/streams/$channel" "${auth[@]}")" 200
+    jq -e '.stream.subscriber_count == 1' "$scratch/channel_info.json" >/dev/null
+    expect_status "$(request joined_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+        --data-urlencode "queue_id=$queue")" 200
+    echo 'Native public channel joining updated the subscription once and published its event over HTTPS.'
+    exit 0
+fi
+
 if [ "$check_mode" = channel_lifecycle ]; then
     expect_status "$(request modern_stream_queue /api/v1/register "${auth[@]}" \
         --data-urlencode 'event_types=["stream"]' \

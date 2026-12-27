@@ -266,10 +266,13 @@ GRANT SELECT (id, is_web_public), UPDATE (is_realm_public, is_web_public)
     ON zulip.zerver_archivedattachment TO zulip_listener;
 GRANT INSERT (huddle_hash, group_size), UPDATE (recipient_id) ON zulip.zerver_huddle TO zulip_listener;
 GRANT INSERT (type_id, type) ON zulip.zerver_recipient TO zulip_listener;
-GRANT INSERT (recipient_id, user_profile_id, active, is_user_active, is_muted, color, pin_to_top),
-    UPDATE (pin_to_top, color, is_muted, audible_notifications, desktop_notifications,
+GRANT INSERT (recipient_id, user_profile_id, active, is_user_active, is_muted, color, pin_to_top,
+        push_notifications),
+    UPDATE (active, pin_to_top, color, is_muted, audible_notifications, desktop_notifications,
         email_notifications, push_notifications, wildcard_mentions_notify)
     ON zulip.zerver_subscription TO zulip_listener;
+GRANT INSERT (event_last_message_id) ON zulip.zerver_realmauditlog TO zulip_listener;
+GRANT UPDATE (subscriber_count) ON zulip.zerver_stream TO zulip_listener;
 GRANT INSERT (user_profile_id, stream_id, recipient_id, topic_name, last_updated, visibility_policy),
     UPDATE (last_updated, visibility_policy), DELETE ON zulip.zerver_usertopic TO zulip_listener;
 GRANT USAGE ON SEQUENCE

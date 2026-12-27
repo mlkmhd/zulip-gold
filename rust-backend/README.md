@@ -4473,6 +4473,8 @@ With the required permissions, clients can create channels without initial
 subscribers, change their descriptions, and archive eligible channels.
 Event queues deliver the changes using the client's archive capability.
 API clients can also subscribe to live message edits and deletions.
+Members can join existing public channels through the subscription API.
+The operation updates the subscriber count and sends subscription events.
 Users with the required permissions can create groups, edit their metadata,
 and deactivate or reactivate them. Subscribed clients receive the changes.
 With the required group permissions, users can also join and leave groups
