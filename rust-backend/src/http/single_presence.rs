@@ -80,40 +80,6 @@ pub fn project(row: &PresenceRow, timing: &Timing) -> Option<Payload> {
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn projection_keeps_wire_order_and_only_aggregate_becomes_offline() {
-        let timing = Timing {
-            offset_seconds: 70,
-            offline_threshold_seconds: 100,
-            checked_at_seconds: 221,
-            server_timestamp: 221.25,
-        };
-        let row = PresenceRow {
-            last_active_us: None,
-            last_connected_us: Some(120_000_000),
-            joined_us: 0,
-        };
-        assert_eq!(
-            serde_json::to_string(&project(&row, &timing).unwrap()).unwrap(),
-            r#"{"presence":{"active_timestamp":0,"idle_timestamp":120,"aggregated":{"status":"offline","timestamp":120},"website":{"status":"idle","timestamp":120}},"server_timestamp":221.25}"#
-        );
-        assert!(
-            project(
-                &row,
-                &Timing {
-                    server_timestamp: f64::NAN,
-                    ..timing
-                }
-            )
-            .is_none()
-        );
-    }
-}
-
 /// Selectors already classified by the calling compatibility layer.
 /// The email variant takes the public realm email, not the login address.
 #[derive(Debug, PartialEq, Eq)]
@@ -361,4 +327,38 @@ impl PresenceRehearsal {
 
 fn timing_offset_unsupported(offset: i64) -> bool {
     !(-1_000_000..=1_000_000).contains(&offset)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn projection_keeps_wire_order_and_only_aggregate_becomes_offline() {
+        let timing = Timing {
+            offset_seconds: 70,
+            offline_threshold_seconds: 100,
+            checked_at_seconds: 221,
+            server_timestamp: 221.25,
+        };
+        let row = PresenceRow {
+            last_active_us: None,
+            last_connected_us: Some(120_000_000),
+            joined_us: 0,
+        };
+        assert_eq!(
+            serde_json::to_string(&project(&row, &timing).unwrap()).unwrap(),
+            r#"{"presence":{"active_timestamp":0,"idle_timestamp":120,"aggregated":{"status":"offline","timestamp":120},"website":{"status":"idle","timestamp":120}},"server_timestamp":221.25}"#
+        );
+        assert!(
+            project(
+                &row,
+                &Timing {
+                    server_timestamp: f64::NAN,
+                    ..timing
+                }
+            )
+            .is_none()
+        );
+    }
 }

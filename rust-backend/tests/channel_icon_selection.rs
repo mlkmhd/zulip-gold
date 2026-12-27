@@ -172,6 +172,7 @@ async fn verify_tcp(root: &Path) {
         database: &dsn,
         native_events_secret: None,
         native_web_package: None,
+        native_signup: false,
         external_host: &fixture.external_host,
         emoji_url_base: None,
         own_profile_rehearsal: None,

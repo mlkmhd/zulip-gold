@@ -73,7 +73,7 @@ pub(in crate::http) async fn handle(
 }
 
 fn reject(phase: Phase, status: StatusCode) -> Response {
-    if matches!(phase, Phase::PreTerminate) {
+    if matches!(phase, Phase::Terminate) {
         return json_response(json!({"RejectTermination": true}));
     }
     let message = status.canonical_reason().unwrap_or("Upload failed");
@@ -129,7 +129,7 @@ async fn process(state: &UserReads, hook: Hook) -> Result<Value, StatusCode> {
         return Err(StatusCode::PAYLOAD_TOO_LARGE);
     }
     match (hook.phase, hook.event.request.method.as_str()) {
-        (Phase::PreCreate, "POST") => {
+        (Phase::Create, "POST") => {
             let mut writer = state.database.writer().await.map_err(|_| UNAVAILABLE)?;
             let tx = writer.transaction().await.map_err(|_| UNAVAILABLE)?;
             if !within_quota(&tx, realm, size)
@@ -144,8 +144,8 @@ async fn process(state: &UserReads, hook: Hook) -> Result<Value, StatusCode> {
             let path = format!("{realm}/{actor}/{token}/{name}");
             Ok(json!({"ChangeFileInfo": {"ID": path}}))
         }
-        (Phase::PreFinish, "PATCH" | "POST") => finish(state, actor, realm, upload).await,
-        (Phase::PreTerminate, "DELETE") => {
+        (Phase::Finish, "PATCH" | "POST") => finish(state, actor, realm, upload).await,
+        (Phase::Terminate, "DELETE") => {
             let path = actor_path(&upload.id, realm, actor)?;
             let database = state.database.client().await.map_err(|_| UNAVAILABLE)?;
             let claimed = database

@@ -375,23 +375,6 @@ fn project(
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn preserves_wide_traffic_as_an_exact_json_integer() {
-        let projection = Projection {
-            fields: Map::new(),
-            stream_weekly_traffic: Some(i128::from(u64::MAX) + 1),
-        };
-        assert_eq!(
-            serde_json::to_string(&projection).unwrap(),
-            r#"{"stream_weekly_traffic":18446744073709551616}"#
-        );
-    }
-}
-
 // This selector is only the requesting user's current subscriptions.
 // Reuse the channel response projection, not its separate metadata policy.
 const OWN_SUBSCRIPTIONS_SQL: &str = projection_query!(
@@ -644,4 +627,21 @@ pub(super) async fn load_subscription_event(
         return Ok(None);
     }
     Ok(Some(serde_json::to_value(projected)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserves_wide_traffic_as_an_exact_json_integer() {
+        let projection = Projection {
+            fields: Map::new(),
+            stream_weekly_traffic: Some(i128::from(u64::MAX) + 1),
+        };
+        assert_eq!(
+            serde_json::to_string(&projection).unwrap(),
+            r#"{"stream_weekly_traffic":18446744073709551616}"#
+        );
+    }
 }

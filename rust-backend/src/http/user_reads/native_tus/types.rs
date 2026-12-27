@@ -4,11 +4,13 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use serde::Deserialize;
 
 #[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "kebab-case")]
 pub(super) enum Phase {
-    PreCreate,
-    PreFinish,
-    PreTerminate,
+    #[serde(rename = "pre-create")]
+    Create,
+    #[serde(rename = "pre-finish")]
+    Finish,
+    #[serde(rename = "pre-terminate")]
+    Terminate,
 }
 
 #[derive(Deserialize)]

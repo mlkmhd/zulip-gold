@@ -43,38 +43,6 @@ impl ClientIpSource {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn selects_only_the_configured_client_address() {
-        let local = Some("127.0.0.1".parse().unwrap());
-        let other_loopback = Some("127.0.0.2".parse().unwrap());
-        let remote = Some("192.0.2.1".parse().unwrap());
-        let mut headers = HeaderMap::new();
-
-        assert!(ClientIpSource::Peer.is_local(local, &headers));
-        assert!(!ClientIpSource::Peer.is_local(other_loopback, &headers));
-        assert!(!ClientIpSource::Proxy.is_local(local, &headers));
-
-        headers.insert("x-real-ip", HeaderValue::from_static("::1"));
-        assert!(!ClientIpSource::Unspecified.is_local(local, &headers));
-        assert!(!ClientIpSource::Peer.is_local(remote, &headers));
-        assert!(ClientIpSource::Proxy.is_local(local, &headers));
-        assert!(!ClientIpSource::Proxy.is_local(remote, &headers));
-        assert!(!ClientIpSource::Proxy.is_local(None, &headers));
-
-        headers.append("x-real-ip", HeaderValue::from_static("127.0.0.1"));
-        assert!(!ClientIpSource::Proxy.is_local(local, &headers));
-        headers.insert(
-            "x-real-ip",
-            HeaderValue::from_static("127.0.0.1, 192.0.2.1"),
-        );
-        assert!(!ClientIpSource::Proxy.is_local(local, &headers));
-    }
-}
-
 #[derive(Clone)]
 pub(super) struct RateLimiter {
     connection: ConnectionManager,
@@ -337,4 +305,36 @@ pub(super) fn client_address(peer: SocketAddr, headers: &HeaderMap) -> IpAddr {
         return ip;
     }
     peer.ip()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selects_only_the_configured_client_address() {
+        let local = Some("127.0.0.1".parse().unwrap());
+        let other_loopback = Some("127.0.0.2".parse().unwrap());
+        let remote = Some("192.0.2.1".parse().unwrap());
+        let mut headers = HeaderMap::new();
+
+        assert!(ClientIpSource::Peer.is_local(local, &headers));
+        assert!(!ClientIpSource::Peer.is_local(other_loopback, &headers));
+        assert!(!ClientIpSource::Proxy.is_local(local, &headers));
+
+        headers.insert("x-real-ip", HeaderValue::from_static("::1"));
+        assert!(!ClientIpSource::Unspecified.is_local(local, &headers));
+        assert!(!ClientIpSource::Peer.is_local(remote, &headers));
+        assert!(ClientIpSource::Proxy.is_local(local, &headers));
+        assert!(!ClientIpSource::Proxy.is_local(remote, &headers));
+        assert!(!ClientIpSource::Proxy.is_local(None, &headers));
+
+        headers.append("x-real-ip", HeaderValue::from_static("127.0.0.1"));
+        assert!(!ClientIpSource::Proxy.is_local(local, &headers));
+        headers.insert(
+            "x-real-ip",
+            HeaderValue::from_static("127.0.0.1, 192.0.2.1"),
+        );
+        assert!(!ClientIpSource::Proxy.is_local(local, &headers));
+    }
 }

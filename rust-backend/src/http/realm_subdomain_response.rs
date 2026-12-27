@@ -173,77 +173,6 @@ async fn read_pilot(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    #[cfg(unix)]
-    #[test]
-    fn canonical_host_accepts_an_explicit_development_port() {
-        for value in ["testserver", "localhost:9991", "zulip.example.com:443"] {
-            assert!(canonical_host(value), "{value}");
-        }
-        for value in [
-            "",
-            ":9991",
-            "localhost:",
-            "localhost:+443",
-            "localhost:0",
-            "localhost:65536",
-            "user@localhost:9991",
-            "localhost:9991:443",
-            "localhost:9991/path",
-            "Bad.example",
-        ] {
-            assert!(!canonical_host(value), "{value}");
-        }
-    }
-
-    fn example() -> serde_json::Value {
-        json!({
-            "format": 1,
-            "root_landing_page": true,
-            "social_auth_name": null,
-            "self_hosting_management_name": "hosting",
-            "corporate": false,
-            "zulip_names": ["stream"],
-            "generic_names": ["www"],
-        })
-    }
-
-    #[test]
-    fn accepts_the_exact_supported_export_and_requires_nullable_fields() {
-        let original = example();
-        let parse = |value: &serde_json::Value| {
-            SubdomainPolicy::from_export(&serde_json::to_vec(value).unwrap())
-        };
-        let policy = parse(&original).unwrap();
-        let inputs = policy.inputs();
-        assert_eq!(inputs.social_auth_name, None);
-        assert_eq!(inputs.self_hosting_management_name, Some("hosting"));
-        assert!(inputs.root_landing_page);
-        assert!(!inputs.corporate);
-        assert!(inputs.zulip_names.contains("stream"));
-        assert!(inputs.generic_names.contains("www"));
-        for field in original.as_object().unwrap().keys() {
-            let mut invalid = original.clone();
-            invalid.as_object_mut().unwrap().remove(field);
-            assert!(parse(&invalid).is_err(), "{field}");
-        }
-        let mut invalid = original.clone();
-        invalid["format"] = json!(2);
-        assert!(parse(&invalid).is_err());
-        let mut invalid = original.clone();
-        invalid["typo"] = json!(true);
-        assert!(parse(&invalid).is_err());
-        let mut invalid = original;
-        invalid["generic_names"] = json!([]);
-        assert!(parse(&invalid).is_err());
-    }
-}
-
 pub struct SubdomainResponses(Locales);
 
 #[derive(Serialize)]
@@ -312,5 +241,76 @@ impl SubdomainResponses {
             .header(header::CONTENT_LENGTH, body_len)
             .body(body)
             .expect("valid response fields"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn canonical_host_accepts_an_explicit_development_port() {
+        for value in ["testserver", "localhost:9991", "zulip.example.com:443"] {
+            assert!(canonical_host(value), "{value}");
+        }
+        for value in [
+            "",
+            ":9991",
+            "localhost:",
+            "localhost:+443",
+            "localhost:0",
+            "localhost:65536",
+            "user@localhost:9991",
+            "localhost:9991:443",
+            "localhost:9991/path",
+            "Bad.example",
+        ] {
+            assert!(!canonical_host(value), "{value}");
+        }
+    }
+
+    fn example() -> serde_json::Value {
+        json!({
+            "format": 1,
+            "root_landing_page": true,
+            "social_auth_name": null,
+            "self_hosting_management_name": "hosting",
+            "corporate": false,
+            "zulip_names": ["stream"],
+            "generic_names": ["www"],
+        })
+    }
+
+    #[test]
+    fn accepts_the_exact_supported_export_and_requires_nullable_fields() {
+        let original = example();
+        let parse = |value: &serde_json::Value| {
+            SubdomainPolicy::from_export(&serde_json::to_vec(value).unwrap())
+        };
+        let policy = parse(&original).unwrap();
+        let inputs = policy.inputs();
+        assert_eq!(inputs.social_auth_name, None);
+        assert_eq!(inputs.self_hosting_management_name, Some("hosting"));
+        assert!(inputs.root_landing_page);
+        assert!(!inputs.corporate);
+        assert!(inputs.zulip_names.contains("stream"));
+        assert!(inputs.generic_names.contains("www"));
+        for field in original.as_object().unwrap().keys() {
+            let mut invalid = original.clone();
+            invalid.as_object_mut().unwrap().remove(field);
+            assert!(parse(&invalid).is_err(), "{field}");
+        }
+        let mut invalid = original.clone();
+        invalid["format"] = json!(2);
+        assert!(parse(&invalid).is_err());
+        let mut invalid = original.clone();
+        invalid["typo"] = json!(true);
+        assert!(parse(&invalid).is_err());
+        let mut invalid = original;
+        invalid["generic_names"] = json!([]);
+        assert!(parse(&invalid).is_err());
     }
 }

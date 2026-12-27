@@ -591,23 +591,21 @@ async fn finish_signup(
     if let Err(error) = notices.publish(activity, queues).await {
         eprintln!("Could not publish native signup notifications for user {id}: {error}");
     }
-    if let Some(queues) = invite_queues {
-        if let Err(error) = activity
+    if let Some(queues) = invite_queues
+        && let Err(error) = activity
             .notify_queues(queues, json!({"type": "invites_changed"}))
             .await
-        {
-            eprintln!(
-                "Could not publish native invitation update for organization {realm}: {error}"
-            );
-        }
+    {
+        eprintln!("Could not publish native invitation update for organization {realm}: {error}");
     }
-    if let Some((notice, queues)) = inviter_notice.zip(notice_queues) {
-        if let Err(error) = notice.publish(activity, queues).await {
-            eprintln!(
-                "Could not publish native invitation acceptance for organization {realm}: {error}"
-            );
-        }
+    if let Some((notice, queues)) = inviter_notice.zip(notice_queues)
+        && let Err(error) = notice.publish(activity, queues).await
+    {
+        eprintln!(
+            "Could not publish native invitation acceptance for organization {realm}: {error}"
+        );
     }
+
     Ok(Some(cookies))
 }
 
