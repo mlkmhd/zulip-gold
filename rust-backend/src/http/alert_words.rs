@@ -54,6 +54,19 @@ pub(super) async fn list(
         .collect()
 }
 
+async fn lock_preferences(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+) -> Result<(), tokio_postgres::Error> {
+    transaction
+        .query_one(
+            "SELECT id FROM zulip.zerver_userprofile WHERE id = $1 FOR NO KEY UPDATE",
+            &[&user_id],
+        )
+        .await?;
+    Ok(())
+}
+
 pub(super) async fn add(
     database: &mut Client,
     cache_manifest: &Path,
@@ -63,6 +76,7 @@ pub(super) async fn add(
     lowercase: &UnicodeLowercase,
 ) -> Result<Vec<String>, Box<dyn Error + Send + Sync>> {
     let transaction = database.transaction().await?;
+    lock_preferences(&transaction, user_id).await?;
     let existing = list(&transaction, user_id)
         .await?
         .into_iter()
@@ -94,6 +108,7 @@ pub async fn remove(
     lowercase_words: &[String],
 ) -> Result<Vec<String>, Box<dyn Error + Send + Sync>> {
     let transaction = database.transaction().await?;
+    lock_preferences(&transaction, user_id).await?;
     if !lowercase_words.is_empty() {
         transaction
             .execute(

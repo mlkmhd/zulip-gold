@@ -399,6 +399,28 @@ for queue_to_delete in "$subscriptions_queue" "$changed_subscriptions_queue"; do
         --data-urlencode "queue_id=$queue_to_delete")" 200
 done
 
+expect_status "$(request alert_registration /api/v1/register "${auth[@]}" \
+    --data-urlencode 'event_types=["alert_words"]')" 200
+alert_queue=$(jq -er 'select((.alert_words | index("event snapshot marker")) != null) | .queue_id | strings' \
+    "$scratch/alert_registration.json")
+expect_status "$(request add_alert /api/v1/users/me/alert_words "${auth[@]}" \
+    --data-urlencode 'alert_words=[" Native Rust notice ","NATIVE RUST NOTICE"]')" 200
+poll_queue alert_added "$alert_queue" -1
+jq -e '.events[0] | .type == "alert_words" and .id == 0
+    and ([.alert_words[] | select(ascii_downcase == "native rust notice")] == ["NATIVE RUST NOTICE"])' \
+    "$scratch/alert_added.json" >/dev/null
+expect_status "$(request alert_list /api/v1/users/me/alert_words "${auth[@]}")" 200
+jq -e --slurpfile event "$scratch/alert_added.json" '.alert_words == $event[0].events[0].alert_words' \
+    "$scratch/alert_list.json" >/dev/null
+expect_status "$(request remove_alert /api/v1/users/me/alert_words "${auth[@]}" --request DELETE \
+    --data-urlencode 'alert_words=["native rust notice"]')" 200
+poll_queue alert_removed "$alert_queue" 0
+jq -e '.events[0] | .type == "alert_words" and .id == 1
+    and (.alert_words | index("event snapshot marker")) != null
+    and all(.alert_words[]; ascii_downcase != "native rust notice")' "$scratch/alert_removed.json" >/dev/null
+expect_status "$(request delete_alert_queue /api/v1/events "${auth[@]}" --request DELETE \
+    --data-urlencode "queue_id=$alert_queue")" 200
+
 draft_registration=(--data-urlencode 'event_types=["drafts"]'
     --data-urlencode 'fetch_event_types=["drafts"]')
 expect_status "$(request draft_register /api/v1/register "${auth[@]}" "${draft_registration[@]}")" 200
@@ -442,4 +464,4 @@ expect_status "$(request deleted /api/v1/events "${auth[@]}" --request DELETE \
 expect_status "$(request missing "${poll[@]}" --data-urlencode last_event_id=0 \
     --data-urlencode dont_block=true)" 400
 jq -e '.code == "BAD_EVENT_QUEUE_ID"' "$scratch/missing.json" >/dev/null
-echo 'Native long polling, message, typing, presence, topic preferences, message flags, realm lists, settings, subscriptions, direct conversations and draft delivery, acknowledgment and queue deletion passed.'
+echo 'Native long polling, message, typing, presence, topic preferences, message flags, realm lists, settings, subscriptions, alert words, direct conversations and draft delivery, acknowledgment and queue deletion passed.'

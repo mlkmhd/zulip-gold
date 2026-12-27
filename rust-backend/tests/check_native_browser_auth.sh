@@ -220,6 +220,12 @@ if [ "$messaging_mode" = send ]; then
 fi
 
 if [ "$messaging_mode" = events ]; then
+    expect_status "$(request --header "Origin: $origin" --data-urlencode 'alert_words=["Browser Rust alert"]' \
+        "$origin/json/users/me/alert_words")" 403
+    expect_status "$(request "${web_write[@]}" --data-urlencode 'alert_words=["Browser Rust alert"]' \
+        "$origin/json/users/me/alert_words")" 200
+    expect_status "$(request "${web_write[@]}" --request DELETE --data-urlencode 'alert_words=["Browser Rust alert"]' \
+        "$origin/json/users/me/alert_words")" 200
     expect_status "$(request "$origin/json/users/me")" 200
     jq -e --arg email "$owner" '.delivery_email == $email and .is_owner' "$scratch/body" >/dev/null
     expect_status "$(request "$origin/json/user_groups")" 200

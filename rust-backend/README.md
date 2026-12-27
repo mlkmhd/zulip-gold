@@ -4435,6 +4435,8 @@ default preferences and clients receive those changes through their queues.
 Clients can list their channel subscriptions and update per-channel
 preferences. Event registration can return the initial subscription lists,
 default channels, and the subscriber information the client requests.
+Clients can also list, add, and remove their alert words over HTTPS and
+subscribe to changes from their own queues.
 
 ### Enable native API message events
 

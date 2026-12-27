@@ -71,6 +71,7 @@ struct Subscription {
     include_deactivated_groups: bool,
     channel_folder: bool,
     user_settings: bool,
+    alert_words: bool,
     realm_defaults: bool,
     channel_subscription: bool,
     default_channels: bool,
@@ -114,6 +115,7 @@ enum Notice {
     UserGroup(Arc<Value>),
     ChannelFolder(Arc<Value>),
     Settings(Arc<Value>),
+    AlertWords(Arc<Value>),
     ChannelSubscription(Arc<Value>),
     Presence(Arc<Value>),
     Typing(Arc<Value>),
@@ -322,6 +324,7 @@ impl NativeEvents {
             Some("navigation_view") => vec![Notice::NavigationView(Arc::new(event.clone()))],
             Some("user_group") => vec![Notice::UserGroup(Arc::new(event.clone()))],
             Some("channel_folder") => vec![Notice::ChannelFolder(Arc::new(event.clone()))],
+            Some("alert_words") => vec![Notice::AlertWords(Arc::new(event.clone()))],
             Some("subscription" | "default_streams") => {
                 vec![Notice::ChannelSubscription(Arc::new(event.clone()))]
             }
@@ -381,6 +384,7 @@ impl NativeEvents {
                             )
                     }
                     Notice::ChannelFolder(_) => queue.subscription.channel_folder,
+                    Notice::AlertWords(_) => queue.subscription.alert_words,
                     Notice::ChannelSubscription(event) => {
                         if event["type"] == "default_streams" {
                             queue.subscription.default_channels
@@ -683,6 +687,7 @@ async fn register_queue(
     let user_group = types.iter().any(|kind| kind == "user_group");
     let channel_folder = types.iter().any(|kind| kind == "channel_folder");
     let user_settings = types.iter().any(|kind| kind == "user_settings");
+    let alert_words = types.iter().any(|kind| kind == "alert_words");
     let channel_subscription = types.iter().any(|kind| kind == "subscription");
     let default_channels = types.iter().any(|kind| kind == "default_streams");
     let realm_defaults = types
@@ -707,6 +712,7 @@ async fn register_queue(
         || user_group
         || channel_folder
         || user_settings
+        || alert_words
         || channel_subscription
         || default_channels
         || realm_defaults
@@ -737,6 +743,7 @@ async fn register_queue(
             "update_message" | "delete_message" => !browser,
             "user_group" | "realm_user_groups" | "channel_folder" | "channel_folders" => false,
             "user_settings" | "realm_user_settings_defaults" => false,
+            "alert_words" => false,
             "subscription" | "default_streams" => false,
             _ => true,
         })
@@ -829,6 +836,7 @@ async fn register_queue(
         include_deactivated_groups: capabilities.get("include_deactivated_groups") == Some(&true),
         channel_folder,
         user_settings,
+        alert_words,
         realm_defaults,
         channel_subscription,
         default_channels,
@@ -1158,6 +1166,7 @@ async fn poll_events(
                 | Notice::DirectConversation(payload)
                 | Notice::ChannelFolder(payload)
                 | Notice::Settings(payload)
+                | Notice::AlertWords(payload)
                 | Notice::ChannelSubscription(payload)
                 | Notice::Flags(payload)
                 | Notice::Typing(payload) => {
@@ -1233,6 +1242,7 @@ async fn poll_events(
                     | Notice::DirectConversation(_)
                     | Notice::ChannelFolder(_)
                     | Notice::Settings(_)
+                    | Notice::AlertWords(_)
                     | Notice::ChannelSubscription(_)
                     | Notice::UserGroup(_)
                     | Notice::Typing(_) => {

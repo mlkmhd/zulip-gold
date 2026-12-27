@@ -28,6 +28,10 @@ if [ -f /run/secrets/event_notice_secret ]; then
     install -m 400 -o nobody -g nogroup /run/secrets/event_notice_secret "$ZULIP_RUST_NATIVE_EVENTS_SECRET_FILE"
 fi
 
+if [ -f /run/secrets/messaging-cache ]; then
+    install -m 400 -o nobody -g nogroup /run/secrets/messaging-cache /run/zulip-message-cache.json
+fi
+
 if [ -d /run/secrets/messaging-read ]; then
     profile=/run/zulip-message-profile
     install -d -m 700 -o nobody -g nogroup "$profile"
