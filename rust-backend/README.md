@@ -4101,18 +4101,23 @@ Set `ZULIP_NATIVE_PORT` when you need a different local port.
 On a Linux host with Docker Compose and `flock`, `zulip-native` starts the
 password, browser, messaging, events and search overlays described below.
 For a fresh deployment, set `ZULIP_NATIVE_FILES` to a new directory outside
-the Compose build context. Pass a directory containing the five native
-executables, the Hunspell directory containing `en_US.dic` and `en_US.aff`,
+the Compose build context. Pass a directory containing the native executables
+listed below, the Hunspell directory containing `en_US.dic` and `en_US.aff`,
 and the deployment's PEM certificate chain and unencrypted private key.
 The host needs OpenSSL to prepare the files and generate credentials.
 Build the executables on a compatible Linux system with a Rust and C
 toolchain, `pkg-config`, and OpenSSL and libcurl development libraries.
+Build the database and search executables separately so they can run in
+the PostgreSQL image without the HTTP services' libcurl dependency.
 
 ```sh
 cargo build --release --locked --manifest-path rust-backend/Cargo.toml \
-    --no-default-features --features http,database-admin,event-notice-worker,search-worker \
-    --bin zulip-http --bin zulip-db --bin zulip-activity-worker \
-    --bin zulip-event-notice-worker --bin zulip-search-worker --bin zulip-scheduled-worker
+    --no-default-features --features database-admin,search-worker \
+    --bin zulip-db --bin zulip-search-worker
+cargo build --release --locked --manifest-path rust-backend/Cargo.toml \
+    --no-default-features --features http,event-notice-worker \
+    --bin zulip-http --bin zulip-activity-worker --bin zulip-event-notice-worker \
+    --bin zulip-scheduled-worker
 export ZULIP_NATIVE_FILES=/path/to/new-runtime-directory
 rust-backend/staging/native/zulip-native prepare \
     rust-backend/target/release /usr/share/hunspell /path/to/fullchain.pem /path/to/privkey.pem
