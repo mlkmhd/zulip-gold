@@ -141,7 +141,16 @@ GRANT UPDATE (
     wildcard_mentions_notify
 ) ON zulip.zerver_userprofile TO zulip_listener;
 -- Realm metadata writes lock the organization row before checking permissions.
-GRANT UPDATE (name) ON zulip.zerver_realm TO zulip_listener;
+GRANT UPDATE (
+    allow_message_editing, avatar_changes_disabled, default_avatar_source, default_code_block_language,
+    digest_emails_enabled, digest_weekday, disallow_disposable_email_addresses, email_changes_disabled,
+    emails_restricted_to_domains, enable_guest_user_dm_warning, enable_guest_user_indicator,
+    enable_read_receipts, enable_reaction_notifications, enable_spectator_access, expire_saved_messages,
+    gif_rating_policy, media_preview_size, inline_image_preview, inline_url_embed_preview, invite_required,
+    message_content_allowed_in_email_notifications, name, name_changes_disabled, require_e2ee_push_notifications,
+    require_unique_names, send_channel_events_messages, send_welcome_emails, want_advertise_in_communities_directory,
+    welcome_message_custom_text
+) ON zulip.zerver_realm TO zulip_listener;
 GRANT INSERT (modified_channel_folder_id) ON zulip.zerver_realmauditlog TO zulip_listener;
 GRANT INSERT (realm_id, name, description, rendered_description, creator_id, date_created, "order", is_archived),
     UPDATE (name, description, rendered_description, "order", is_archived)
@@ -262,7 +271,7 @@ GRANT SELECT (realm_id, channel_id), UPDATE (deactivated) ON zulip.zerver_channe
 GRANT SELECT (id, recipient_id) ON zulip.zerver_archivedmessage TO zulip_listener;
 GRANT SELECT (archivedattachment_id, archivedmessage_id)
     ON zulip.zerver_archivedattachment_messages TO zulip_listener;
-GRANT SELECT (id, is_web_public), UPDATE (is_realm_public, is_web_public)
+GRANT SELECT (id, realm_id, is_web_public), UPDATE (is_realm_public, is_web_public)
     ON zulip.zerver_archivedattachment TO zulip_listener;
 GRANT INSERT (huddle_hash, group_size), UPDATE (recipient_id) ON zulip.zerver_huddle TO zulip_listener;
 GRANT INSERT (type_id, type) ON zulip.zerver_recipient TO zulip_listener;

@@ -51,6 +51,45 @@ register_presence() {
     jq -er 'select(.last_event_id == -1) | .queue_id | strings' "$scratch/$name.json"
 }
 
+if [ "$check_mode" = organization_settings ]; then
+    expect_status "$(request realm_original /api/v1/register "${auth[@]}" \
+        --data-urlencode 'event_types=["realm"]')" 200
+    queue=$(jq -er '.queue_id | strings' "$scratch/realm_original.json")
+    old_editing=$(jq -c '.realm_allow_message_editing | booleans' "$scratch/realm_original.json")
+    old_announcements=$(jq -c '.realm_send_channel_events_messages | booleans' "$scratch/realm_original.json")
+    editing=$(jq -c 'not' <<< "$old_editing")
+    announcements=$(jq -c 'not' <<< "$old_announcements")
+    expect_status "$(request realm_updated /api/v1/realm "${auth[@]}" --request PATCH \
+        --data-urlencode "allow_message_editing=$editing" \
+        --data-urlencode "send_channel_events_messages=$announcements")" 200
+    events=(/api/v1/events "${auth[@]}" --get --data-urlencode "queue_id=$queue")
+    expect_status "$(request editing_event "${events[@]}" --data-urlencode last_event_id=-1)" 200
+    jq -e --argjson editing "$editing" '
+        .events[0] | .id == 0 and .type == "realm" and .op == "update_dict"
+        and .property == "default" and .data.allow_message_editing == $editing
+    ' "$scratch/editing_event.json" >/dev/null
+    expect_status "$(request announcements_event "${events[@]}" --data-urlencode last_event_id=0)" 200
+    jq -e --argjson announcements "$announcements" '
+        .events[0] | .id == 1 and .type == "realm" and .op == "update"
+        and .property == "send_channel_events_messages" and .value == $announcements
+    ' "$scratch/announcements_event.json" >/dev/null
+    expect_status "$(request changed_realm /api/v1/register "${auth[@]}" \
+        --data-urlencode 'event_types=["realm"]')" 200
+    changed_queue=$(jq -er --argjson editing "$editing" --argjson announcements "$announcements" '
+        select(.realm_allow_message_editing == $editing and .realm_send_channel_events_messages == $announcements)
+        | .queue_id | strings
+    ' "$scratch/changed_realm.json")
+    expect_status "$(request realm_restored /api/v1/realm "${auth[@]}" --request PATCH \
+        --data-urlencode "allow_message_editing=$old_editing" \
+        --data-urlencode "send_channel_events_messages=$old_announcements")" 200
+    for target_queue in "$queue" "$changed_queue"; do
+        expect_status "$(request realm_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+            --data-urlencode "queue_id=$target_queue")" 200
+    done
+    echo 'Native organization settings were saved and synchronized over HTTPS.'
+    exit 0
+fi
+
 if [ "$check_mode" = channel_join ]; then
     owner_id=$(jq -er '.user_id | numbers' "$scratch/credentials.json")
     expect_status "$(request created_channel /api/v1/channels/create "${auth[@]}" \

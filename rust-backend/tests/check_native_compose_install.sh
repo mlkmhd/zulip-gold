@@ -218,6 +218,7 @@ WHERE r.string_id = '' AND u.role = 100;
 SQL
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" registration_extras
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" realm_bootstrap
+bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" organization_settings
 default_fixture_channel=$(query -c "SELECT id FROM zulip.zerver_stream
     WHERE realm_id = (SELECT id FROM zulip.zerver_realm WHERE string_id = '') AND name = 'general'")
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" default_channels \

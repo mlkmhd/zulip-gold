@@ -1,0 +1,5 @@
+{
+  "address": "127.0.0.1:11211",
+  "key_prefixes": ["zulip-native:1:"],
+  "cross_realm_bot_emails": ["notification-bot@zulip.com", "welcome-bot@zulip.com", "emailgateway@zulip.com"]
+}
