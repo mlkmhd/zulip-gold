@@ -450,6 +450,16 @@ fi
 printf 'Recovered native attachment\n' > "$scratch/recovery-attachment.txt"
 recovery_attachment=$(schedule_request user_uploads "${schedule_auth[@]}" \
     --form "file=@$scratch/recovery-attachment.txt;type=text/plain" | jq -er '.url | select(startswith("/user_uploads/"))')
+avatar_path=$(schedule_request users/me/avatar "${schedule_auth[@]}" \
+    --form "file=@$repository/static/images/default-avatar.png;type=image/png" | jq -er '.avatar_url | strings')
+for variant in "$avatar_path" "${avatar_path%.png}-medium.png"; do
+    curl --silent --show-error --fail --max-time 35 --noproxy '*' \
+        --cacert "$certificate" --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \
+        "$ZULIP_NATIVE_BROWSER_ORIGIN$variant" > "$scratch/${variant##*/}"
+done
+file -b "$scratch/${avatar_path##*/}" | grep -q '100 x 100'
+avatar_file=${avatar_path##*/}
+file -b "$scratch/${avatar_file%.png}-medium.png" | grep -q '500 x 500'
 mkdir "$ZULIP_NATIVE_FILES/backups/fixture-settings"
 printf 'Native settings fixture\n' > "$ZULIP_NATIVE_FILES/backups/fixture-settings/settings.txt"
 native backup-site fixture-site.tar.gz fixture-settings
@@ -481,6 +491,13 @@ test "$(query -c "SELECT count(*) FROM zulip.zerver_message m
 printf '%s' "$(cat "$password")" \
     | schedule_request fetch_api_key --data-urlencode "username=$owner" --data-urlencode 'password@-' \
     | jq -e --arg owner "$owner" '.result == "success" and .email == $owner' >/dev/null
+restored_avatar=$(schedule_request users/me "${schedule_auth[@]}" | jq -er '.avatar_url | strings')
+test "$avatar_path" = "$restored_avatar"
+for variant in "$avatar_path" "${avatar_path%.png}-medium.png"; do
+    curl --silent --show-error --fail --max-time 35 --noproxy '*' \
+        --cacert "$certificate" --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \
+        "$ZULIP_NATIVE_BROWSER_ORIGIN$variant" | cmp - "$scratch/${variant##*/}"
+done
 signed_attachment=$(schedule_request "${recovery_attachment#/}" "${schedule_auth[@]}" | jq -er '.url')
 curl --silent --show-error --fail --max-time 35 --noproxy '*' \
     --cacert "$certificate" --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \

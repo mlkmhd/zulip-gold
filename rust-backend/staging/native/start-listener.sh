@@ -42,7 +42,14 @@ if [ -d /run/secrets/messaging-read ]; then
 fi
 
 if [ -n "${ZULIP_RUST_NATIVE_ATTACHMENT_ROOT:-}" ]; then
-    install -d -m 700 -o nobody -g nogroup /opt/zulip/native-uploads
+    uploads=/opt/zulip/native-uploads
+    install -d -m 711 -o nobody -g nogroup "$uploads"
+    install -d -m 700 -o nobody -g nogroup "$uploads/files"
+    install -d -m 755 -o nobody -g nogroup "$uploads/user_avatars"
+    if [ ! -e "$uploads/.avatar-salt" ]; then
+        install -m 400 -o nobody -g nogroup /run/zulip-message-profile/avatar-salt "$uploads/.avatar-salt"
+    fi
+    install -m 400 -o nobody -g nogroup "$uploads/.avatar-salt" /run/zulip-message-profile/avatar-salt
     install -m 400 -o nobody -g nogroup /opt/zulip/attachment-storage.json /run/zulip-attachment-storage.json
 fi
 

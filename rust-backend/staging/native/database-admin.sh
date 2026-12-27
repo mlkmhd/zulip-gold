@@ -20,7 +20,7 @@ restore_attachment_site() (
             rm -rf -- "$staging"
             exit 0
         fi
-        rm -rf -- "$uploads/files"
+        rm -rf -- "$uploads/files" "$uploads/user_avatars" "$uploads/.avatar-salt"
     elif [ "$state" != empty ] || [ -n "$(find "$uploads" -mindepth 1 -maxdepth 1 ! -name '.restore-site' -print -quit)" ]; then
         echo "Site recovery requires an empty database and attachment volume" >&2
         exit 1
@@ -32,7 +32,8 @@ restore_attachment_site() (
     /opt/zulip/zulip-db unpack-site "$archive" "$temporary/site"
     test -f "$temporary/site/database/toc.dat"
     test -d "$temporary/site/uploads"
-    if [ -n "$(find "$temporary/site/uploads" -mindepth 1 -maxdepth 1 ! -name files -print -quit)" ]; then
+    if [ -n "$(find "$temporary/site/uploads" -mindepth 1 -maxdepth 1 \
+        ! -name files ! -name user_avatars ! -name .avatar-salt -print -quit)" ]; then
         echo "The archive includes files outside the native attachment store" >&2
         exit 1
     fi
@@ -41,9 +42,20 @@ restore_attachment_site() (
     else
         install -d -m 700 -- "$staging/files"
     fi
+    if [ -d "$temporary/site/uploads/user_avatars" ]; then
+        test -f "$temporary/site/uploads/.avatar-salt"
+        cp -a -- "$temporary/site/uploads/user_avatars" "$staging/user_avatars"
+        install -m 400 -- "$temporary/site/uploads/.avatar-salt" "$staging/.avatar-salt"
+    fi
     chown -R -- 65534:65534 "$staging/files"
     printf '%s\n' "$digest" >"$staging/digest"
     mv -T -- "$staging/files" "$uploads/files"
+    if [ -d "$staging/user_avatars" ]; then
+        chown -R -- 65534:65534 "$staging/user_avatars" "$staging/.avatar-salt"
+        find "$staging/user_avatars" -type f -name '*.png' -exec chmod a+r -- {} +
+        mv -T -- "$staging/user_avatars" "$uploads/user_avatars"
+        mv -T -- "$staging/.avatar-salt" "$uploads/.avatar-salt"
+    fi
     sync -f -- "$uploads"
     /opt/zulip/zulip-db restore-empty "$temporary/site/database"
     rm -rf -- "$staging"
@@ -119,6 +131,7 @@ SQL
         ;;
     configure-attachment-storage)
         exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
+GRANT UPDATE (avatar_source, avatar_version) ON zulip.zerver_userprofile TO zulip_listener;
 GRANT SELECT (attachment_id) ON zulip.zerver_attachment_scheduled_messages TO zulip_listener;
 GRANT SELECT (id, path_id, owner_id, realm_id, is_realm_public, is_web_public, file_name, size, create_time, content_type),
     INSERT (file_name, path_id, owner_id, realm_id, create_time, size, content_type, is_realm_public, is_web_public),

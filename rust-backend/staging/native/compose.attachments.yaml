@@ -2,6 +2,7 @@ services:
   gateway:
     volumes:
       - ./nginx-attachments.conf:/etc/nginx/zulip-native/tls/attachments.conf:ro
+      - attachments:/opt/zulip/native-uploads:ro
 
   listener:
     environment:
@@ -9,7 +10,10 @@ services:
       ZULIP_RUST_ATTACHMENT_UPLOAD_CONFIG: /run/zulip-attachment-storage.json
       ZULIP_RUST_ATTACHMENT_DELETE_CONFIG: /run/zulip-attachment-storage.json
       ZULIP_RUST_ATTACHMENT_URLS: "1"
+      ZULIP_RUST_AVATAR_UPLOAD_CONFIG: /opt/zulip/avatar-storage.json
+      ZULIP_RUST_AVATAR_UPLOAD_CACHE_MANIFEST: /opt/zulip/native-realm-settings-cache.json
     volumes:
+      - ./avatar-storage.json:/opt/zulip/avatar-storage.json:ro
       - attachments:/opt/zulip/native-uploads
 
   database-admin:

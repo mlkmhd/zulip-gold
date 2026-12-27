@@ -4169,7 +4169,9 @@ the same owner resumes setup with the existing organization. Use
 Set `ZULIP_NATIVE_ENABLE_ATTACHMENTS=1` to enable local attachments in the
 native profile. The profile stores original files on the Compose `attachments`
 volume and supports multipart API uploads, temporary download links, signed-in
-browser downloads and deletion of supported unclaimed files. Keep the same
+browser downloads and deletion of supported unclaimed files. The same volume
+stores PNG profile avatars, their original uploads and the data used to keep
+their URLs stable after site recovery. Keep the same
 setting for later `zulip-native` commands. Include the volume when backing
 up the deployment. The site archive utility accepts `/opt/zulip/native-uploads`
 as the upload directory with `compose.attachments.yaml` enabled.

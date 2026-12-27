@@ -1,0 +1,4 @@
+{
+  "local_avatars_root": "/opt/zulip/native-uploads/user_avatars",
+  "max_file_bytes": 5242880
+}
