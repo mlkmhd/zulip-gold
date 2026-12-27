@@ -222,6 +222,8 @@ default_fixture_channel=$(query -c "SELECT id FROM zulip.zerver_stream
     WHERE realm_id = (SELECT id FROM zulip.zerver_realm WHERE string_id = '') AND name = 'general'")
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" default_channels \
     "$default_fixture_channel"
+bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" channel_edit \
+    "$default_fixture_channel"
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" channel_folders
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" user_groups
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" group_membership

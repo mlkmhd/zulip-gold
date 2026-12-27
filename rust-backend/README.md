@@ -2806,11 +2806,12 @@ Set `ZULIP_RUST_MESSAGE_CONTENT_WRITES=1` alongside the existing message send
 rendering and cache settings. The listener serves `PATCH /api/v1/messages/{id}`
 and the corresponding `/json/` route with signed sessions and CSRF. It
 supports the sender's edits to direct messages between active people in the
-same organization for the supported Markdown cases. It checks the edit time
-limit and optional previous-content hash, records the previous content and
-rendering, updates alert word flags, and invalidates the message cache before
-publishing the Tornado update. Django handles attachments, links, mentions,
-channel edits and validation errors.
+same organization and to visible messages in active channels for the supported
+Markdown cases. It checks the edit time limit and optional previous-content
+hash, records the previous content and rendering, updates alert word flags,
+and invalidates the message cache before publishing the edit. The channel
+event goes to users with current access. Django handles attachments, links,
+mentions, topic moves and validation errors.
 
 Use the private nginx `message-content-write-map.conf` with the shared
 `message-read-one-routes.conf`. The PATCH map selects edits. A private map
@@ -4404,6 +4405,8 @@ That check writes test messages. The event consumer and packaged web app
 described below deliver the messages live in browser sessions.
 Native message history also opens conversations with the provisioned system
 bots, including unread welcome messages that the account may see.
+Senders can edit supported channel message text through the API and the
+packaged app. The edit appears in subscribed browser sessions.
 
 The overlay also exposes saved snippets over `/api/v1/saved_snippets` and
 `/json/saved_snippets`. Authenticated clients can list and create snippets

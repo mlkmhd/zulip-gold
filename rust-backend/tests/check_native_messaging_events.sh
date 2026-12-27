@@ -51,6 +51,24 @@ register_presence() {
     jq -er 'select(.last_event_id == -1) | .queue_id | strings' "$scratch/$name.json"
 }
 
+if [ "$check_mode" = channel_edit ]; then
+    channel=${6:?Pass a disposable public channel ID}
+    original='Original native channel message'
+    changed='Updated native channel message'
+    expect_status "$(request channel_sent /api/v1/messages "${auth[@]}" \
+        --data-urlencode type=stream --data-urlencode "to=$channel" \
+        --data-urlencode 'topic=Native channel edit' --data-urlencode "content=$original" \
+        --data-urlencode read_by_sender=true)" 200
+    message=$(jq -er '.id | numbers' "$scratch/channel_sent.json")
+    old_hash=$(printf '%s' "$original" | sha256sum | cut -d' ' -f1)
+    expect_status "$(request channel_edited "/api/v1/messages/$message" "${auth[@]}" --request PATCH \
+        --data-urlencode "content=$changed" --data-urlencode "prev_content_sha256=$old_hash")" 200
+    expect_status "$(request channel_edit_fetch "/api/v1/messages/$message?apply_markdown=false" "${auth[@]}")" 200
+    jq -e --arg content "$changed" '.message.content == $content' "$scratch/channel_edit_fetch.json" >/dev/null
+    echo 'Native channel content editing persisted over HTTPS.'
+    exit 0
+fi
+
 if [ "$check_mode" = system_bot_dm ]; then
     bot=${6:?Pass a disposable system bot ID}
     greeting=${7:?Pass the disposable system bot message ID}

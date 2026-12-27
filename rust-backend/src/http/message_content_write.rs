@@ -1,3 +1,5 @@
+use std::{collections::BTreeMap, sync::LazyLock};
+
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio_postgres::{Error, Row, Transaction};
@@ -8,6 +10,7 @@ use super::{
     ScheduledWriteConfig,
     activity::ActivityPublisher,
     form::Form,
+    message_access::{VISIBLE_MESSAGE, message_edit_viewers},
     message_alert_words,
     message_send::{self, MessageSendCache},
     read_message::display_flags,
@@ -41,9 +44,10 @@ pub(super) struct Prepared<'a> {
     body: Body,
     previous_content: String,
     previous_html: String,
+    channel: Option<(i64, String)>,
     profiles: Vec<Row>,
     members: Vec<i32>,
-    receipts: Vec<(i32, i64)>,
+    receipts: BTreeMap<i32, i64>,
     alerts: Vec<i32>,
     idle: Vec<i32>,
     muted: Vec<i32>,
@@ -94,20 +98,33 @@ impl Change {
         let Some(origin) = config.realm_urls.get(&realm) else {
             return Ok(None);
         };
-        let Some(row) = transaction.query_opt(
-            "SELECT m.recipient_id, m.content, m.rendered_content
-               FROM zulip.zerver_message AS m
+        static EDITABLE: LazyLock<String> = LazyLock::new(|| {
+            format!(
+            "{VISIBLE_MESSAGE}
+             SELECT m.recipient_id, m.content, m.rendered_content, m.subject,
+                    channel.id AS channel_id, channel.name AS channel_name
+               FROM visible JOIN zulip.zerver_message AS m ON m.id = visible.id
                JOIN zulip.zerver_realm AS r ON r.id=m.realm_id
                JOIN zulip.zerver_recipient AS recipient ON recipient.id=m.recipient_id
-               WHERE m.id=$1 AND m.realm_id=$2 AND m.sender_id=$3 AND recipient.type=3
+               LEFT JOIN zulip.zerver_stream AS channel ON recipient.type=2 AND channel.id=recipient.type_id
+               WHERE m.realm_id=$2 AND m.sender_id=$1
+                 AND ((recipient.type=3 AND NOT m.is_channel_message)
+                      OR (m.is_channel_message AND NOT channel.deactivated))
                  AND r.allow_message_editing AND NOT r.deactivated
                  AND (r.message_content_edit_limit_seconds IS NULL OR statement_timestamp() <=
                       m.date_sent + (r.message_content_edit_limit_seconds + $4::integer) * interval '1 second')
-                 AND NOT m.is_channel_message AND NOT m.has_attachment AND NOT m.has_image AND NOT m.has_link
+                 AND NOT m.has_attachment AND NOT m.has_image AND NOT m.has_link
                  AND NOT EXISTS(SELECT 1 FROM zulip.zerver_submessage w WHERE w.message_id=m.id)
-               FOR UPDATE OF m",
-            &[&self.id, &realm, &actor, &EDIT_BUFFER_SECONDS],
-        ).await? else {
+               FOR UPDATE OF m"
+        )
+        });
+        let Some(row) = transaction
+            .query_opt(
+                EDITABLE.as_str(),
+                &[&actor, &realm, &i64::from(self.id), &EDIT_BUFFER_SECONDS],
+            )
+            .await?
+        else {
             return Ok(None);
         };
         let previous_content: String = row.try_get("content")?;
@@ -128,39 +145,69 @@ impl Change {
             return Ok(None);
         };
         let recipient: i32 = row.try_get("recipient_id")?;
+        let channel_id: Option<i64> = row.try_get("channel_id")?;
+        let channel = match channel_id {
+            Some(id) => Some((id, row.try_get("channel_name")?)),
+            None => None,
+        };
+        let topic: &str = row.try_get("subject")?;
+        let is_channel = channel.is_some();
+        let viewers = if is_channel {
+            message_edit_viewers(&transaction, self.id, recipient).await?
+        } else {
+            Vec::new()
+        };
         let profiles = transaction.query(
             "SELECT u.id, u.realm_id, u.is_active, u.is_bot, u.role,
                     u.enable_online_push_notifications AS online,
                     u.enable_offline_email_notifications AS email_notify,
                     u.enable_offline_push_notifications AS push,
                     (EXISTS (SELECT 1 FROM zulip.zerver_device WHERE user_id = u.id AND push_token_id IS NOT NULL)
-                     OR EXISTS (SELECT 1 FROM zulip.zerver_pushdevicetoken WHERE user_id = u.id)) AS device
-             FROM zulip.zerver_subscription AS s JOIN zulip.zerver_userprofile AS u ON u.id=s.user_profile_id
-             WHERE s.recipient_id=$1 ORDER BY u.id",
-            &[&recipient],
+                     OR EXISTS (SELECT 1 FROM zulip.zerver_pushdevicetoken WHERE user_id = u.id)) AS device,
+                    active_subscription.enabled
+                      AND COALESCE(s.push_notifications, u.enable_stream_push_notifications) AS stream_push,
+                    active_subscription.enabled
+                      AND COALESCE(s.email_notifications, u.enable_stream_email_notifications) AS stream_email,
+                    COALESCE(topic.visibility_policy = 3 AND u.enable_followed_topic_push_notifications, false)
+                      AS followed_push,
+                    COALESCE(topic.visibility_policy = 3 AND u.enable_followed_topic_email_notifications, false)
+                      AS followed_email
+             FROM zulip.zerver_userprofile AS u
+             LEFT JOIN zulip.zerver_subscription AS s ON s.recipient_id=$1 AND s.user_profile_id=u.id
+             LEFT JOIN zulip.zerver_usertopic AS topic ON topic.user_profile_id=u.id
+                 AND topic.stream_id=$5 AND upper(topic.topic_name)=upper($6::text)
+             CROSS JOIN LATERAL (
+                 SELECT COALESCE(s.active AND s.is_user_active
+                   AND COALESCE(topic.visibility_policy, 0) <> 1
+                   AND (NOT s.is_muted OR COALESCE(topic.visibility_policy, 0) = 2), false) AS enabled
+             ) AS active_subscription
+             WHERE CASE WHEN $2 THEN u.id=ANY($3) AND u.realm_id=$4 AND u.is_active ELSE s.id IS NOT NULL END
+             ORDER BY u.id",
+            &[&recipient, &is_channel, &viewers, &realm, &channel_id, &topic],
         ).await?;
         let mut members = Vec::new();
         for profile in &profiles {
-            if profile.try_get::<_, i32>("realm_id")? != realm
-                || !profile.try_get::<_, bool>("is_active")?
-                || profile.try_get::<_, bool>("is_bot")?
-                || profile.try_get::<_, i16>("role")? == 600
+            if !is_channel
+                && (profile.try_get::<_, i32>("realm_id")? != realm
+                    || !profile.try_get::<_, bool>("is_active")?
+                    || profile.try_get::<_, bool>("is_bot")?
+                    || profile.try_get::<_, i16>("role")? == 600)
             {
                 return Ok(None);
             }
             members.push(profile.try_get("id")?);
         }
-        if !members.contains(&actor) {
+        if !is_channel && !members.contains(&actor) {
             return Ok(None);
         }
-        let receipts: Vec<(i32, i64)> = transaction.query(
+        let receipts: BTreeMap<i32, i64> = transaction.query(
             "SELECT user_profile_id, flags FROM zulip.zerver_usermessage WHERE message_id=$1 ORDER BY id FOR UPDATE",
             &[&self.id],
         ).await?.iter().map(|row| Ok((row.try_get(0)?, row.try_get(1)?))).collect::<Result<_, Error>>()?;
-        if receipts.len() != members.len()
-            || receipts
-                .iter()
-                .any(|(id, flags)| !members.contains(id) || flags & MENTION_FLAGS != 0)
+        if receipts.values().any(|flags| flags & MENTION_FLAGS != 0)
+            || (!is_channel
+                && (receipts.len() != members.len()
+                    || members.iter().any(|member| !receipts.contains_key(member))))
         {
             return Ok(None);
         }
@@ -175,8 +222,10 @@ impl Change {
         else {
             return Ok(None);
         };
+        let receipt_users: Vec<_> = receipts.keys().copied().collect();
         let Some(alerts) =
-            message_alert_words::matching_recipients(&transaction, &members, &self.content).await?
+            message_alert_words::matching_recipients(&transaction, &receipt_users, &self.content)
+                .await?
         else {
             return Ok(None);
         };
@@ -198,6 +247,7 @@ impl Change {
             body,
             previous_content,
             previous_html,
+            channel,
             profiles,
             members,
             receipts,
@@ -238,16 +288,19 @@ impl Prepared<'_> {
             &[&self.id, &self.alerts, &ALERT_FLAG],
         ).await?;
         let users: Vec<(i32, Value)> = self
-            .receipts
+            .members
             .iter()
-            .map(|&(id, prior)| {
-                let flags = (prior & !ALERT_FLAG)
-                    | if self.alerts.contains(&id) {
-                        ALERT_FLAG
-                    } else {
-                        0
-                    };
-                (id, json!({"id":id,"flags":display_flags(Some(flags))}))
+            .map(|&id| {
+                let flags = self.receipts.get(&id).map(|prior| {
+                    (prior & !ALERT_FLAG)
+                        | if self.alerts.contains(&id) {
+                            ALERT_FLAG
+                        } else {
+                            0
+                        }
+                });
+                let flags = flags.map_or_else(|| vec!["read"], |bits| display_flags(Some(bits)));
+                (id, json!({"id":id,"flags":flags}))
             })
             .collect();
         let selected = |field: &str, value: bool| -> Result<Vec<i32>, Error> {
@@ -259,7 +312,7 @@ impl Prepared<'_> {
             }
             Ok(set_order(&ids).collect())
         };
-        let event = json!({
+        let mut event = json!({
             "type":"update_message", "user_id":self.actor, "edit_timestamp":stamp,
             "message_id":self.id, "message_ids":[self.id], "rendering_only":false,
             "orig_content":self.previous_content, "orig_rendered_content":self.previous_html,
@@ -268,13 +321,19 @@ impl Prepared<'_> {
             "online_push_user_ids":selected("online", true)?,
             "dm_mention_push_disabled_user_ids":selected("push", false)?,
             "dm_mention_email_disabled_user_ids":selected("email_notify", false)?,
-            "stream_push_user_ids":[], "stream_email_user_ids":[], "followed_topic_push_user_ids":[],
-            "followed_topic_email_user_ids":[], "muted_sender_user_ids":set_order(&self.muted).collect::<Vec<_>>(),
-            "presence_idle_user_ids":self.idle, "all_bot_user_ids":[],
+            "stream_push_user_ids":selected("stream_push", true)?, "stream_email_user_ids":selected("stream_email", true)?,
+            "followed_topic_push_user_ids":selected("followed_push", true)?,
+            "followed_topic_email_user_ids":selected("followed_email", true)?,
+            "muted_sender_user_ids":set_order(&self.muted).collect::<Vec<_>>(),
+            "presence_idle_user_ids":self.idle, "all_bot_user_ids":selected("is_bot", true)?,
             "push_device_registered_user_ids":selected("device", true)?,
             "stream_wildcard_mention_user_ids":[], "stream_wildcard_mention_in_followed_topic_user_ids":[],
             "topic_wildcard_mention_user_ids":[], "topic_wildcard_mention_in_followed_topic_user_ids":[],
         });
+        if let Some((id, name)) = self.channel {
+            event["stream_id"] = json!(id);
+            event["stream_name"] = json!(name);
+        }
         self.transaction.commit().await?;
         cache.invalidate(self.id).await?;
         for (queue, members) in queues {

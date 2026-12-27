@@ -63,11 +63,29 @@ pub(super) async fn message_viewers(
     recipient: i32,
     channel: bool,
 ) -> Result<Vec<i32>, Error> {
+    query_viewers(tx, messages, recipient, channel, false).await
+}
+
+pub(super) async fn message_edit_viewers(
+    tx: &Transaction<'_>,
+    message: i32,
+    recipient: i32,
+) -> Result<Vec<i32>, Error> {
+    query_viewers(tx, &[message], recipient, true, true).await
+}
+
+async fn query_viewers(
+    tx: &Transaction<'_>,
+    messages: &[i32],
+    recipient: i32,
+    channel: bool,
+    include_idle_receipts: bool,
+) -> Result<Vec<i32>, Error> {
     tx.query(
-            "WITH received AS (
+        "WITH received AS (
                 SELECT own.user_profile_id AS id, viewer.role FROM zulip.zerver_usermessage AS own
                 JOIN zulip.zerver_userprofile AS viewer ON viewer.id = own.user_profile_id
-                WHERE own.message_id = ANY($1) AND NOT viewer.long_term_idle
+                WHERE own.message_id = ANY($1) AND ($4 OR NOT viewer.long_term_idle)
              ), channel AS (
                 SELECT invite_only, history_public_to_subscribers FROM zulip.zerver_stream
                 WHERE $3 AND recipient_id = $2
@@ -77,12 +95,17 @@ pub(super) async fn message_viewers(
              SELECT sub.user_profile_id FROM zulip.zerver_subscription AS sub
              JOIN zulip.zerver_userprofile AS viewer ON viewer.id = sub.user_profile_id
              CROSS JOIN channel
-             WHERE sub.recipient_id = $2 AND sub.active AND sub.is_user_active AND NOT viewer.long_term_idle
+             WHERE sub.recipient_id = $2 AND sub.active AND sub.is_user_active
+               AND (NOT viewer.long_term_idle OR ($4 AND viewer.id IN (SELECT id FROM received)))
                AND (channel.history_public_to_subscribers OR viewer.id IN (SELECT id FROM received))
              UNION
              SELECT id FROM received CROSS JOIN channel
              WHERE channel.history_public_to_subscribers AND NOT channel.invite_only AND role <> 600
              ORDER BY 1",
-            &[&messages, &recipient, &channel],
-        ).await?.iter().map(|row| row.try_get(0)).collect()
+        &[&messages, &recipient, &channel, &include_idle_receipts],
+    )
+    .await?
+    .iter()
+    .map(|row| row.try_get(0))
+    .collect()
 }
