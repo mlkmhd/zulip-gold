@@ -107,6 +107,13 @@ GRANT USAGE ON SEQUENCE zulip.zerver_alertword_id_seq TO zulip_listener;
 GRANT INSERT (user_profile_id, muted_user_id, date_muted), DELETE
     ON zulip.zerver_muteduser TO zulip_listener;
 GRANT USAGE ON SEQUENCE zulip.zerver_muteduser_id_seq TO zulip_listener;
+GRANT SELECT (id, name, realm_id, deactivated, file_name)
+    ON zulip.zerver_realmemoji TO zulip_listener;
+GRANT SELECT (user_profile_id, client_id, timestamp, status_text, emoji_name, emoji_code, reaction_type),
+    INSERT (user_profile_id, client_id, timestamp, status_text, emoji_name, emoji_code, reaction_type),
+    UPDATE (client_id, timestamp, status_text, emoji_name, emoji_code, reaction_type)
+    ON zulip.zerver_userstatus TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.zerver_userstatus_id_seq TO zulip_listener;
 GRANT INSERT (timestamp, restored, restored_timestamp, type, realm_id, protect_from_deletion),
     SELECT (id) ON zulip.zerver_archivetransaction TO zulip_listener;
 GRANT INSERT (id, type, subject, content, rendered_content, rendered_content_version, date_sent,

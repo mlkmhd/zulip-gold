@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import json
 import os
 import re
 import sys
@@ -25,7 +26,7 @@ CLDR_DERIVED_DATA_FILE = os.path.join(
     "annotations.json",
 )
 EMOJI_DATA_FILE = os.path.join(ZULIP_PATH, "node_modules", "emoji-datasource-google", "emoji.json")
-OUT_EMOJI_FILE = os.path.join(ZULIP_PATH, "tools", "setup", "emoji", "emoji_names.py")
+OUT_EMOJI_FILE = os.path.join(ZULIP_PATH, "rust-backend", "data", "emoji_names.json")
 
 with open(EMOJI_DATA_FILE, "rb") as fp:
     EMOJI_DATA = orjson.loads(fp.read())
@@ -202,20 +203,13 @@ def main() -> None:
                     all_emojis[code]["aliases"].remove(ascii_alias)
                 emoji_names["aliases"].append(ascii_alias)
 
-    # STEP 5: Write final dictionary to `emoji_names.py`.
-    with open(OUT_EMOJI_FILE, "w") as f:
-        f.write(
-            "from typing import Any\n\n"
-            "# Generated with `generate_emoji_names`.\n\n"
-            "EMOJI_NAME_MAPS: dict[str, dict[str, Any]] = {\n"
-        )
-        for key, emoji_names in all_emojis.items():
-            f.write(f"    {key!r}: {emoji_names!r},\n")
-        f.write("}\n")
-
-    print(
-        "\n\nDone! You should run the linter to format emoji_names.py with `./tools/lint --fix -m --only ruff-format`"
-    )
+    # STEP 5: Write the shared Python and Rust catalog, one entry per line.
+    entries = [
+        f"    {json.dumps(code)}: {json.dumps(names, ensure_ascii=False)}"
+        for code, names in all_emojis.items()
+    ]
+    with open(OUT_EMOJI_FILE, "w", encoding="utf-8") as f:
+        f.write("{\n" + ",\n".join(entries) + "\n}\n")
 
 
 if __name__ == "__main__":

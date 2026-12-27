@@ -17,6 +17,12 @@ struct Codes {
     name_to_codepoint: HashMap<String, String>,
 }
 
+#[derive(Deserialize)]
+struct Names {
+    canonical_name: String,
+    aliases: Vec<String>,
+}
+
 pub struct ScheduledEmoji {
     unicode: UnicodeEmoji,
     names: HashMap<String, String>,
@@ -45,6 +51,29 @@ impl ScheduledEmoji {
             return Err("Unsupported scheduled message emoticon catalog".into());
         }
         Self::new(codes, url_base).map_err(Into::into)
+    }
+
+    pub fn builtin() -> Result<Self, Box<dyn std::error::Error>> {
+        let catalog: HashMap<String, Names> =
+            serde_json::from_str(include_str!("../../data/emoji_names.json"))?;
+        let mut codepoint_to_name = HashMap::with_capacity(catalog.len());
+        let mut name_to_codepoint = HashMap::new();
+        for (code, entry) in catalog {
+            name_to_codepoint.insert(entry.canonical_name.clone(), code.clone());
+            for alias in entry.aliases {
+                name_to_codepoint.insert(alias, code.clone());
+            }
+            codepoint_to_name.insert(code, entry.canonical_name);
+        }
+        Self::new(
+            Codes {
+                emoticon_conversions: HashMap::new(),
+                codepoint_to_name,
+                name_to_codepoint,
+            },
+            None,
+        )
+        .map_err(Into::into)
     }
 
     fn new(codes: Codes, url_base: Option<&str>) -> Result<Self, &'static str> {

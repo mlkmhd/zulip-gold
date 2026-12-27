@@ -4440,6 +4440,9 @@ subscribe to changes from their own queues.
 Clients can mute and unmute users. Muting marks unread messages from the
 muted user as read. Request `muted_users` at event registration for the
 current mute list and subsequent changes.
+Clients can read visible user statuses and update status text and emoji.
+Organization administrators can update another member's status. Request
+`user_status` at event registration for visible statuses and updates.
 
 ### Enable native API message events
 

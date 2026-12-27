@@ -38,7 +38,7 @@ macro_rules! visible_target_ctes {
            ON policy.usergroup_ptr_id = realm.can_access_all_users_group_id
           AND policy.realm_id = realm.id AND policy.is_system_group
           AND policy.name IN ('role:everyone', 'role:members')
-         WHERE u.id = $3 AND u.realm_id = actor.realm_id ",
+         WHERE u.realm_id = actor.realm_id ",
             $target_filter,
             "
      )

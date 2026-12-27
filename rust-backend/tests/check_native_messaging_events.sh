@@ -86,6 +86,54 @@ if [ "$presence_mode" = mute ]; then
     exit 0
 fi
 
+if [ "$presence_mode" = status ]; then
+    peer=${6:?Pass the disposable status target}
+    expect_status "$(request status_profile /api/v1/users/me "${auth[@]}")" 200
+    own_id=$(jq -er '.user_id | numbers' "$scratch/status_profile.json")
+    own_path="/api/v1/users/$own_id/status"
+    peer_path="/api/v1/users/$peer/status"
+    expect_status "$(request initial_status /api/v1/register "${auth[@]}" \
+        --data-urlencode 'event_types=["user_status"]')" 200
+    status_queue=$(jq -er 'select(.user_status == {}) | .queue_id | strings' "$scratch/initial_status.json")
+    expect_status "$(request set_status /api/v1/users/me/status "${auth[@]}" \
+        --data-urlencode 'status_text= Native status update ' --data-urlencode emoji_name=coffee)" 200
+    expect_status "$(request status_event /api/v1/events "${auth[@]}" --get \
+        --data-urlencode "queue_id=$status_queue" --data-urlencode last_event_id=-1)" 200
+    jq -e --argjson own "$own_id" '.events == [{
+        id: 0, type: "user_status", user_id: $own, status_text: "Native status update",
+        emoji_name: "coffee", emoji_code: "2615", reaction_type: "unicode_emoji"
+    }]' "$scratch/status_event.json" >/dev/null
+    expect_status "$(request own_status "$own_path" "${auth[@]}")" 200
+    jq -e --slurpfile event "$scratch/status_event.json" '
+        .status == ($event[0].events[0] | del(.id, .type, .user_id))
+    ' "$scratch/own_status.json" >/dev/null
+    expect_status "$(request set_peer_status "$peer_path" "${auth[@]}" \
+        --data-urlencode 'status_text=Admin set this status')" 200
+    expect_status "$(request peer_status_event /api/v1/events "${auth[@]}" --get \
+        --data-urlencode "queue_id=$status_queue" --data-urlencode last_event_id=0)" 200
+    jq -e --argjson peer "$peer" '.events == [{
+        id: 1, type: "user_status", user_id: $peer, status_text: "Admin set this status"
+    }]' "$scratch/peer_status_event.json" >/dev/null
+    expect_status "$(request status_snapshot /api/v1/register "${auth[@]}" \
+        --data-urlencode 'event_types=["user_status"]')" 200
+    status_snapshot_queue=$(jq -er --arg own "$own_id" --arg peer "$peer" \
+        --slurpfile status "$scratch/own_status.json" '
+        select(.user_status == {($own): $status[0].status, ($peer): {status_text: "Admin set this status"}})
+        | .queue_id | strings
+    ' "$scratch/status_snapshot.json")
+    expect_status "$(request clear_status /api/v1/users/me/status "${auth[@]}" \
+        --data-urlencode status_text= --data-urlencode emoji_name=)" 200
+    expect_status "$(request clear_peer_status "$peer_path" "${auth[@]}" --data-urlencode status_text=)" 200
+    expect_status "$(request cleared_status "$own_path" "${auth[@]}")" 200
+    jq -e '.status == {}' "$scratch/cleared_status.json" >/dev/null
+    for queue_to_delete in "$status_queue" "$status_snapshot_queue"; do
+        expect_status "$(request status_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+            --data-urlencode "queue_id=$queue_to_delete")" 200
+    done
+    echo 'Native user status reads, changes, and register snapshot passed over HTTPS.'
+    exit 0
+fi
+
 if [ "$presence_mode" = disabled ]; then
     disabled_queue=$(register_presence presence_disabled \
         --data-urlencode 'client_capabilities={"simplified_presence_events":true}')

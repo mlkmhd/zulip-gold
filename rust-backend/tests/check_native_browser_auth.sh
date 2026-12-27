@@ -228,6 +228,15 @@ if [ "$messaging_mode" = events ]; then
         "$origin/json/users/me/alert_words")" 200
     expect_status "$(request "$origin/json/users/me")" 200
     jq -e --arg email "$owner" '.delivery_email == $email and .is_owner' "$scratch/body" >/dev/null
+    status_user=$(jq -er '.user_id | numbers' "$scratch/body")
+    expect_status "$(request --header "Origin: $origin" --data-urlencode 'status_text=Browser Rust status' \
+        "$origin/json/users/me/status")" 403
+    expect_status "$(request "${web_write[@]}" --data-urlencode 'status_text=Browser Rust status' \
+        "$origin/json/users/me/status")" 200
+    expect_status "$(request "$origin/json/users/$status_user/status")" 200
+    jq -e '.status == {status_text: "Browser Rust status"}' "$scratch/body" >/dev/null
+    expect_status "$(request "${web_write[@]}" --data-urlencode status_text= \
+        "$origin/json/users/me/status")" 200
     expect_status "$(request "$origin/json/user_groups")" 200
     jq -e 'any(.user_groups[]; .is_system_group)' "$scratch/body" >/dev/null
     expect_status "$(request "$origin/json/channel_folders?include_archived=true")" 200

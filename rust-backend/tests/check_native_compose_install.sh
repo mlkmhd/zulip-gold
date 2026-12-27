@@ -147,6 +147,8 @@ SQL
 )
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" mute \
     "$(jq -er '.peer' <<<"$mute_fixture")" "$(jq -er '.message' <<<"$mute_fixture")"
+bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" status \
+    "$(jq -er '.peer' <<<"$mute_fixture")"
 
 activity_query=$(cat <<'SQL'
 SELECT count(*) FROM zulip.zerver_useractivityinterval i

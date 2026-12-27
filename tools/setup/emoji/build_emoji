@@ -427,7 +427,7 @@ def dump_emojis(cache_path: str) -> None:
     for code in EMOJI_NAME_MAPS:
         # If an assertion here fails, we either need to find an image for Google Modern
         # to display for that emoji, or we need to remove that emoji as an option for users,
-        # by removing it from emoji_names.py through a change to `generate_emoji_names`.
+        # by updating the catalog through `generate_emoji_names`.
         assert code in supported_codes
 
     emoji_catalog = generate_emoji_catalog(emoji_data, EMOJI_NAME_MAPS)

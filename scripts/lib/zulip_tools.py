@@ -390,7 +390,7 @@ def generate_sha1sum_emoji(zulip_path: str) -> str:
         "tools/setup/emoji/emoji_map.json",
         "tools/setup/emoji/build_emoji",
         "tools/setup/emoji/emoji_setup_utils.py",
-        "tools/setup/emoji/emoji_names.py",
+        "rust-backend/data/emoji_names.json",
         "zerver/management/data/unified_reactions.json",
     ]
 

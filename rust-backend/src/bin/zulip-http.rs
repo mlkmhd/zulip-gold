@@ -1313,10 +1313,13 @@ async fn user_read_router(
                 .transpose()?,
             user_status_read_pilot: enabled("ZULIP_RUST_USER_STATUS_READ_PILOT")?,
             user_status_writes: enabled("ZULIP_RUST_USER_STATUS_WRITES")?,
-            user_status_emoji: env::var_os("ZULIP_RUST_USER_STATUS_EMOJI_CODES_FILE")
-                .map(|path| ScheduledEmoji::load(Path::new(&path), None))
-                .transpose()?
-                .map(Arc::new),
+            user_status_emoji: match env::var_os("ZULIP_RUST_USER_STATUS_EMOJI_CODES_FILE") {
+                Some(path) => Some(Arc::new(ScheduledEmoji::load(Path::new(&path), None)?)),
+                None if enabled("ZULIP_RUST_USER_STATUS_BUILTIN_EMOJI")? => {
+                    Some(Arc::new(ScheduledEmoji::builtin()?))
+                }
+                None => None,
+            },
             presence_writes: optional_env("ZULIP_RUST_PRESENCE_WRITE_CONFIG")?
                 .map(|value| serde_json::from_str(&value))
                 .transpose()?,

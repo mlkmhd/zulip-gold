@@ -9,7 +9,7 @@ pub(super) const PATH: &str = "/api/v1/users/{user_id}/channels";
 pub(super) const SESSION_PATH: &str = "/json/users/{user_id}/channels";
 
 const SQL: &str = concat!(
-    visible_target_ctes!("", "u.is_bot OR ", ""),
+    visible_target_ctes!("", "u.is_bot OR ", "AND u.id = $3"),
     "SELECT target.visibility, CASE WHEN target.visibility = 'visible' THEN ARRAY(
          SELECT s.id::bigint FROM zulip.zerver_stream AS s
          JOIN zulip.zerver_subscription AS sub ON sub.recipient_id = s.recipient_id
