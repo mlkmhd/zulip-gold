@@ -114,6 +114,9 @@ test -n "$installed_owner"
 native install 'Native Compose fixture' "$owner" 'Fixture Owner' -
 test "$(query -c "$owner_query")" = "$installed_owner"
 
+test_arguments=("$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$password")
+bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" avatar_fallback
+
 query <rust-backend/tests/seed_native_messaging_read.sql >/dev/null
 query <<'SQL' >/dev/null
 INSERT INTO zulip.zerver_alertword (word, user_profile_id, realm_id)
@@ -128,7 +131,6 @@ CROSS JOIN (VALUES ('Event fixture folder', false, 1), ('Archived fixture folder
     AS fixture(name, archived, position)
 WHERE r.string_id = '' AND u.role = 100;
 SQL
-test_arguments=("$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$password")
 bash rust-backend/tests/check_native_browser_auth.sh "${test_arguments[@]}" '' events
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}"
 
