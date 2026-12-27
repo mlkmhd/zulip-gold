@@ -4199,6 +4199,11 @@ the native services their database permissions. Repeating installation for
 the same owner resumes setup with the existing organization. Use
 `zulip-native start` to start the services on the current schema.
 
+When renewing the server certificate, publish the certificate chain and its
+private key together with `zulip-native install-tls FULLCHAIN KEY`. Then run
+`zulip-native start` to use the new pair. The installer verifies that the key
+matches the certificate before selecting the new files.
+
 Set `ZULIP_NATIVE_ENABLE_ATTACHMENTS=1` to enable local attachments in the
 native profile. The profile stores original files on the Compose `attachments`
 volume and supports multipart API uploads, temporary download links, signed-in

@@ -15,6 +15,7 @@ Usage:
   zulip-native restore-site FILE_NAME
   zulip-native set-user-password SUBDOMAIN EMAIL PASSWORD_FILE
   zulip-native install-web-assets PACKAGE_DIR
+  zulip-native install-tls TLS_CERTIFICATE TLS_KEY
 
 Set ZULIP_NATIVE_FILES to a new directory for prepare. For the other commands,
 also set ZULIP_NATIVE_HOST and ZULIP_NATIVE_BROWSER_ORIGIN.
@@ -26,6 +27,38 @@ Set ZULIP_NATIVE_LOCAL_AVATARS_DIR for a legacy upgrade that needs local emoji f
 Set ZULIP_NATIVE_S3_AVATAR_BUCKET for a legacy upgrade that needs S3 emoji files.
 USAGE
 }
+
+install_tls_files() (
+    certificate=$1
+    key=$2
+    target=$3
+    install -m 600 -- "$certificate" "$target/browser_tls_certificate"
+    install -m 600 -- "$key" "$target/browser_tls_key"
+    certificate_public_key=$(openssl x509 -in "$target/browser_tls_certificate" -noout -pubkey)
+    tls_public_key=$(openssl pkey -in "$target/browser_tls_key" -passin pass: -pubout)
+    if [ "$certificate_public_key" != "$tls_public_key" ]; then
+        echo "The TLS certificate and private key do not match" >&2
+        exit 1
+    fi
+)
+
+publish_tls() (
+    directory="$ZULIP_NATIVE_FILES/tls"
+    install -d -m 700 -- "$directory"
+    release=$(mktemp -d "$directory/release.XXXXXXXX")
+    link="$release.link"
+    name=$(basename -- "$release")
+    cleanup() {
+        if [ "$(readlink -- "$directory/current" 2>/dev/null || true)" != "$name" ]; then
+            rm -rf -- "$release"
+        fi
+        rm -f -- "$link"
+    }
+    trap cleanup EXIT
+    install_tls_files "$1" "$2" "$release"
+    ln -s -- "$name" "$link"
+    mv -Tf -- "$link" "$directory/current"
+)
 
 prepare() (
     binaries=$1
@@ -43,14 +76,7 @@ prepare() (
     trap 'rm -rf -- "$staging"' EXIT
     install -d -m 755 "$staging/bin" "$staging/locale" "$staging/tsearch_data"
     install -d -m 700 "$staging/backups" "$staging/secrets"
-    install -m 600 -- "$certificate" "$staging/secrets/browser_tls_certificate"
-    install -m 600 -- "$key" "$staging/secrets/browser_tls_key"
-    certificate_public_key=$(openssl x509 -in "$staging/secrets/browser_tls_certificate" -noout -pubkey)
-    tls_public_key=$(openssl pkey -in "$staging/secrets/browser_tls_key" -passin pass: -pubout)
-    if [ "$certificate_public_key" != "$tls_public_key" ]; then
-        echo "The TLS certificate and private key do not match" >&2
-        exit 1
-    fi
+    install_tls_files "$certificate" "$key" "$staging/secrets"
 
     for binary in zulip-http zulip-db zulip-activity-worker zulip-event-notice-worker zulip-search-worker; do
         if [ ! -f "$binaries/$binary" ] || [ ! -x "$binaries/$binary" ]; then
@@ -159,6 +185,12 @@ case "${1:-}" in
             exit 2
         fi
         ;;
+    install-tls)
+        if [ "$#" -ne 3 ]; then
+            usage >&2
+            exit 2
+        fi
+        ;;
     backup | restore | backup-site | restore-site)
         expected_arguments=2
         if [ "$1" = backup-site ]; then
@@ -205,8 +237,19 @@ if ! flock -n 9; then
     exit 1
 fi
 
-if [ "$1" = install-web-assets ]; then
-    exec "$directory/install-web-assets.sh" "$2" "$ZULIP_NATIVE_FILES/web-assets"
+case "$1" in
+    install-web-assets)
+        exec "$directory/install-web-assets.sh" "$2" "$ZULIP_NATIVE_FILES/web-assets"
+        ;;
+    install-tls)
+        publish_tls "$2" "$3"
+        exit 0
+        ;;
+esac
+
+export ZULIP_NATIVE_TLS_DIR="$ZULIP_NATIVE_FILES/secrets"
+if [ -L "$ZULIP_NATIVE_FILES/tls/current" ]; then
+    ZULIP_NATIVE_TLS_DIR=$(realpath -e -- "$ZULIP_NATIVE_FILES/tls/current")
 fi
 
 # Compose interpolates all overlays before it can bring up an individual service.

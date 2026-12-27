@@ -79,3 +79,21 @@ test "$successes" -eq 1
 test -s "$ZULIP_NATIVE_FILES/secrets/session_key"
 test -x "$ZULIP_NATIVE_FILES/bin/zulip-scheduled-worker"
 test -z "$(find "$scratch" -maxdepth 1 -name '.zulip-native.*' -print -quit)"
+
+export ZULIP_NATIVE_HOST=example.test ZULIP_NATIVE_BROWSER_ORIGIN=https://example.test
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc \
+    -days 1 -subj '/CN=example.test' -out "$scratch/renewed-cert" -keyout "$scratch/renewed-key" 2>/dev/null
+"$installer" --native install-tls "$scratch/renewed-cert" "$scratch/renewed-key"
+tls_current="$ZULIP_NATIVE_FILES/tls/current"
+tls_release=$(readlink -- "$tls_current")
+cmp "$scratch/renewed-cert" "$tls_current/browser_tls_certificate"
+cmp "$scratch/renewed-key" "$tls_current/browser_tls_key"
+test "$(stat -c '%a' "$tls_current/browser_tls_key")" = 600
+if "$installer" --native install-tls "$scratch/renewed-cert" "$scratch/other-key" >"$scratch/output" 2>&1; then
+    echo "Expected a mismatched TLS renewal to be rejected" >&2
+    exit 1
+fi
+grep -Fxq 'The TLS certificate and private key do not match' "$scratch/output"
+test "$(readlink -- "$tls_current")" = "$tls_release"
+test "$(find "$ZULIP_NATIVE_FILES/tls" -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 1
+cmp "$scratch/cert" "$ZULIP_NATIVE_FILES/secrets/browser_tls_certificate"

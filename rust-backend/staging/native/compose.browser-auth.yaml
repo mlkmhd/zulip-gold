@@ -1,5 +1,8 @@
 services:
   gateway:
+    labels:
+      # Compose does not recreate a container when only a secret's source changes.
+      com.zulip.native-tls-directory: "${ZULIP_NATIVE_TLS_DIR:-${ZULIP_NATIVE_FILES}/secrets}"
     secrets:
       - browser_tls_certificate
       - browser_tls_key
@@ -19,6 +22,6 @@ services:
 
 secrets:
   browser_tls_certificate:
-    file: ${ZULIP_NATIVE_FILES}/secrets/browser_tls_certificate
+    file: ${ZULIP_NATIVE_TLS_DIR:-${ZULIP_NATIVE_FILES}/secrets}/browser_tls_certificate
   browser_tls_key:
-    file: ${ZULIP_NATIVE_FILES}/secrets/browser_tls_key
+    file: ${ZULIP_NATIVE_TLS_DIR:-${ZULIP_NATIVE_FILES}/secrets}/browser_tls_key
