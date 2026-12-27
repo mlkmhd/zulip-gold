@@ -262,7 +262,7 @@ pub(super) async fn prepare_email(
         let Some(account) = account_policy.filter(|account| account.public_signup_enabled()) else {
             return Ok(None);
         };
-        if reminder.is_some()
+        if (reminder.is_some() && !account.supports_welcome_delivery())
             || expiry.is_some_and(|date| date < now)
             || row.try_get::<_, &str>("default_language")? != "en"
             || row.try_get::<_, Option<&str>>("confirmation_realm")? != Some("")
@@ -298,15 +298,6 @@ pub(super) async fn prepare_email(
     let referrer: &str = row.try_get("delivery_email")?;
     let realm_name: &str = row.try_get("realm_name")?;
     let language: &str = row.try_get("default_language")?;
-    if policy.native_mail {
-        return Ok(Some(InvitationMail::Native(TextEmail {
-            recipient: email.to_owned(),
-            subject: format!("Invitation to join {realm_name} on Zulip"),
-            body: format!(
-                "{name} invited you to join {realm_name} on Zulip.\n\nAccept the invitation: {activate_url}\n"
-            ),
-        })));
-    }
     if let Some(expiry) = reminder {
         let reminder = expiry - std::time::Duration::from_secs(2 * 86_400);
         let data = json!({
@@ -333,6 +324,15 @@ pub(super) async fn prepare_email(
              VALUES ($1,$2,$3,$4,3)",
             &[&reminder, &data.to_string(), &realm, &email],
         ).await?;
+    }
+    if policy.native_mail {
+        return Ok(Some(InvitationMail::Native(TextEmail {
+            recipient: email.to_owned(),
+            subject: format!("Invitation to join {realm_name} on Zulip"),
+            body: format!(
+                "{name} invited you to join {realm_name} on Zulip.\n\nAccept the invitation: {activate_url}\n"
+            ),
+        })));
     }
     let event = json!({
         "template_prefix":"zerver/emails/invitation",

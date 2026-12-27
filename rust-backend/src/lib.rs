@@ -51,7 +51,7 @@ mod native_mail_job;
 pub mod native_mail_worker;
 
 #[cfg(feature = "native-email-worker")]
-mod native_scheduled_welcome;
+mod native_scheduled_email;
 
 #[cfg(any(feature = "http", feature = "python"))]
 mod welcome_schedule;

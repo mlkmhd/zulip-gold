@@ -1,10 +1,10 @@
-//! Deliver supported scheduled welcome emails from the ordinary Zulip job table.
+//! Deliver supported scheduled welcome emails and invitation reminders.
 
 use std::{error::Error, time::Duration};
 
 use serde::Deserialize;
 use tokio::time::sleep;
-use tokio_postgres::Client;
+use tokio_postgres::{Client, Transaction};
 
 use crate::{native_mail_job::TextEmail, postgres_connection};
 
@@ -19,7 +19,11 @@ struct Scheduled {
 struct Context {
     realm_name: String,
     realm_url: Option<String>,
-    unsubscribe_link: String,
+    unsubscribe_link: Option<String>,
+    activate_url: Option<String>,
+    referrer_name: Option<String>,
+    referrer_email: Option<String>,
+    referrer_realm_name: Option<String>,
     support_email: Option<String>,
     #[serde(default)]
     corporate_enabled: bool,
@@ -40,13 +44,14 @@ impl Scheduled {
         recipient: String,
         preferred_language: &str,
         support: &str,
-    ) -> Option<(TextEmail, String)> {
+    ) -> Option<(TextEmail, Option<String>)> {
         if self.context.corporate_enabled
             || self.language.as_deref().unwrap_or(preferred_language) != "en"
         {
             return None;
         }
         let c = self.context;
+        let unsubscribe = c.unsubscribe_link?;
         let support = c.support_email.as_deref().unwrap_or(support);
         let (subject, content) = match self.template_prefix.as_str() {
             "zerver/emails/onboarding_zulip_topics" => (
@@ -103,7 +108,7 @@ impl Scheduled {
         };
         let body = format!(
             "{content}\n----\nUnsubscribe from welcome emails for {}:\n{}\n",
-            c.realm_name, c.unsubscribe_link,
+            c.realm_name, unsubscribe,
         );
         Some((
             TextEmail {
@@ -111,7 +116,7 @@ impl Scheduled {
                 subject,
                 body,
             },
-            c.unsubscribe_link,
+            Some(unsubscribe),
         ))
     }
 }
@@ -119,12 +124,12 @@ impl Scheduled {
 pub(super) async fn watch(
     dsn: &str,
     support: &str,
-    deliver: impl AsyncFn(TextEmail, String) -> Result<(), Box<dyn Error>>,
+    deliver: impl AsyncFn(TextEmail, Option<String>) -> Result<(), Box<dyn Error>>,
 ) -> Result<(), Box<dyn Error>> {
-    let configuration = postgres_connection::local_config(dsn, "native scheduled welcome mail")?;
+    let configuration = postgres_connection::local_config(dsn, "native scheduled mail")?;
     loop {
         if let Err(error) = watch_connection(&configuration, support, &deliver).await {
-            eprintln!("Native scheduled welcome delivery will retry: {error}");
+            eprintln!("Native scheduled mail delivery will retry: {error}");
         }
         sleep(Duration::from_secs(10)).await;
     }
@@ -133,7 +138,7 @@ pub(super) async fn watch(
 async fn watch_connection(
     configuration: &tokio_postgres::Config,
     support: &str,
-    deliver: &impl AsyncFn(TextEmail, String) -> Result<(), Box<dyn Error>>,
+    deliver: &impl AsyncFn(TextEmail, Option<String>) -> Result<(), Box<dyn Error>>,
 ) -> Result<(), Box<dyn Error>> {
     let mut connection = postgres_connection::open(configuration, false).await?;
     loop {
@@ -149,14 +154,15 @@ async fn deliver_one(
     client: &mut Client,
     after_id: i64,
     support: &str,
-    deliver: &impl AsyncFn(TextEmail, String) -> Result<(), Box<dyn Error>>,
+    deliver: &impl AsyncFn(TextEmail, Option<String>) -> Result<(), Box<dyn Error>>,
 ) -> Result<Option<i64>, Box<dyn Error>> {
     let tx = client.transaction().await?;
     let Some(job) = tx
         .query_opt(
-            "SELECT j.id::bigint, j.data, j.realm_id
+            "SELECT j.id::bigint, j.data, j.realm_id, j.address, r.default_language
            FROM zulip.zerver_scheduledemail j JOIN zulip.zerver_realm r ON r.id=j.realm_id
-          WHERE j.id > $1 AND j.type=1 AND j.address IS NULL
+          WHERE j.id > $1 AND (j.type=1 AND j.address IS NULL OR j.type=3 AND j.address IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM zulip.zerver_scheduledemail_users m WHERE m.scheduledemail_id=j.id))
             AND j.scheduled_timestamp <= statement_timestamp() AND NOT r.deactivated
           ORDER BY j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED",
             &[&after_id],
@@ -167,6 +173,19 @@ async fn deliver_one(
     };
     let id: i64 = job.try_get(0)?;
     let realm: i32 = job.try_get(2)?;
+    if let Some(address) = job.try_get::<_, Option<String>>(3)? {
+        let locale: &str = job.try_get(4)?;
+        let raw: &str = job.try_get(1)?;
+        if deliver_invitation_reminder(&tx, realm, address, locale, raw, deliver).await? {
+            tx.execute(
+                "DELETE FROM zulip.zerver_scheduledemail WHERE id=$1",
+                &[&id],
+            )
+            .await?;
+            tx.commit().await?;
+        }
+        return Ok(Some(id));
+    }
     let recipients = tx
         .query(
             "SELECT u.delivery_email::text, u.default_language, u.is_active
@@ -199,4 +218,64 @@ async fn deliver_one(
         tx.commit().await?;
     }
     Ok(Some(id))
+}
+
+// A false result leaves unsupported legacy records available for the Django worker.
+async fn deliver_invitation_reminder(
+    tx: &Transaction<'_>,
+    realm: i32,
+    address: String,
+    locale: &str,
+    raw: &str,
+    deliver: &impl AsyncFn(TextEmail, Option<String>) -> Result<(), Box<dyn Error>>,
+) -> Result<bool, Box<dyn Error>> {
+    let Ok(scheduled) = serde_json::from_str::<Scheduled>(raw) else {
+        return Ok(false);
+    };
+    if scheduled.template_prefix != "zerver/emails/invitation_reminder"
+        || scheduled.context.corporate_enabled
+        || scheduled.language.as_deref().unwrap_or(locale) != "en"
+    {
+        return Ok(false);
+    }
+    let ctx = scheduled.context;
+    let (Some(link), Some(sender), Some(sender_email), Some(name)) = (
+        ctx.activate_url,
+        ctx.referrer_name,
+        ctx.referrer_email,
+        ctx.referrer_realm_name,
+    ) else {
+        return Ok(false);
+    };
+    let Some(key) = link
+        .strip_prefix("https://")
+        .and_then(|url| url.split_once("/accounts/do_confirm/"))
+        .map(|(_, key)| key.trim_end_matches('/'))
+        .filter(|key| {
+            key.len() == 24 && key.bytes().all(|b| matches!(b, b'a'..=b'z' | b'2'..=b'7'))
+        })
+    else {
+        return Ok(false);
+    };
+    let active: bool = tx.query_one(
+        "SELECT EXISTS (SELECT 1 FROM zulip.confirmation_confirmation c
+          JOIN zulip.django_content_type t ON t.id=c.content_type_id
+          JOIN zulip.zerver_preregistrationuser p ON p.id=c.object_id AND p.realm_id=c.realm_id
+         WHERE c.type=2 AND c.realm_id=$1 AND c.confirmation_key=$2
+           AND c.expiry_date>=statement_timestamp() AND t.app_label='zerver' AND t.model='preregistrationuser'
+           AND p.status=0 AND p.referred_by_id IS NOT NULL AND lower(p.email::text)=lower($3::text))",
+        &[&realm, &key, &address],
+    ).await?.try_get(0)?;
+    if active {
+        deliver(TextEmail {
+            recipient: address,
+            subject: format!("Reminder: Join {sender} at {name}"),
+            body: format!(
+                "Hi again,\n\nThis is a friendly reminder that {sender} ({sender_email}) wants you to join them on Zulip -- the team communication tool designed for productivity.\n\n\
+                 To get started, click the link below.\n<{link}>\n\nThis is the last reminder you'll receive for this invitation.\n\n\
+                 This invitation expires in two days. If the invitation expires, you'll need to ask {sender} for another one.\n"
+            ),
+        }, None).await?;
+    }
+    Ok(true)
 }

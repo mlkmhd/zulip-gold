@@ -8630,6 +8630,9 @@ Enable native browser signup and use its HTTPS origin as `root_domain_uri`
 in the branding policy. The email policy uses a fixed sender and a default
 lifetime under four days. The native SMTP worker delivers single-recipient
 invitations with the standard welcome message and public channel assignments.
+When welcome delivery is enabled, email invitations with a requested lifetime
+of at least four days schedule one reminder two days before expiry. The SMTP
+worker checks that the invitation is still active before sending the reminder.
 Native invitations support the configured signup domain policy, generated default
 avatars with local uploads, and the optional welcome email series.
 See [the email invitation policy](#create-email-invitations-through-rust).

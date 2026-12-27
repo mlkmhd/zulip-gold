@@ -13,7 +13,7 @@ use tokio::time::{sleep, timeout};
 
 use crate::{
     native_mail_job::{QUEUE, TextEmail},
-    native_scheduled_welcome, queue_worker,
+    native_scheduled_email, queue_worker,
     smtp_delivery::{DeliveryError, SmtpSettings, send},
 };
 
@@ -92,14 +92,14 @@ pub async fn run_with_database(
     let scheduled = async {
         match database {
             Some(dsn) => {
-                native_scheduled_welcome::watch(dsn, support, async |job, unsubscribe| {
+                native_scheduled_email::watch(dsn, support, async |job, unsubscribe| {
                     deliver(
                         &config.smtp,
                         deadline,
                         &sender,
                         credentials.as_ref(),
                         job,
-                        Some(&unsubscribe),
+                        unsubscribe.as_deref(),
                     )
                     .await
                 })
