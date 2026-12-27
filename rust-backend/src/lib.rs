@@ -22,7 +22,7 @@ pub mod activity_worker;
 #[cfg(feature = "activity-worker")]
 pub mod missed_email_worker;
 
-#[cfg(feature = "activity-worker")]
+#[cfg(any(feature = "http", feature = "activity-worker"))]
 pub mod queue_worker;
 
 #[cfg(any(
