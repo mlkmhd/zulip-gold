@@ -1265,6 +1265,9 @@ SQL
     createdb --template=upgrade_0747 upgrade_0743
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0743 \
         -f "$(dirname "$0")/seed_native_upgrade_0743.sql"
+    createdb --template=upgrade_0743 upgrade_0739
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0739 \
+        -f "$(dirname "$0")/seed_native_upgrade_0739.sql"
     createdb --template=upgrade_0770 conflict_0770
     psql -X -v ON_ERROR_STOP=1 -d conflict_0770 \
         -c 'ALTER TABLE zulip.zerver_userprofile ADD COLUMN web_left_sidebar_show_avatars boolean'
@@ -1740,6 +1743,26 @@ WHERE ct.app_label = 'zerver' AND ct.model = 'realmcreationstatus';
 SQL
     PGDATABASE=upgrade_0743 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0743-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0743-status.json"
+
+    if ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT= PGDATABASE=upgrade_0739 "$zulip_db" upgrade "$avatars"; then
+        echo "Expected the upgrade to require the legacy push redaction setting" >&2
+        exit 1
+    fi
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0739 <<'SQL' | grep -Fx t
+SELECT (SELECT max(substring(name FROM '^[0-9]{4}')) FROM zulip.django_migrations WHERE app = 'zerver') = '0739'
+    AND (SELECT count(*) FROM zulip.zerver_pushdevicetoken WHERE kind = 1 AND lower(token) = 'a739') = 2;
+SQL
+    ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=true PGDATABASE=upgrade_0739 "$zulip_db" upgrade "$avatars"
+    PGDATABASE=upgrade_0739 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0739 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+SELECT count(*) = 1 AND bool_and(token = 'A739' AND last_updated = timestamptz '2025-07-27 11:00:00+00')
+FROM zulip.zerver_pushdevicetoken WHERE kind = 1 AND lower(token) = 'a739';
+SELECT count(*) = 2 FROM zulip.zerver_pushdevicetoken WHERE kind = 2 AND lower(token) = 'f739';
+SELECT count(*) > 0 AND bool_and(require_e2ee_push_notifications) FROM zulip.zerver_realm;
+SELECT to_regclass('zulip.zerver_usermessage_is_private_unread_message_id') IS NOT NULL;
+SQL
+    PGDATABASE=upgrade_0739 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0739-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0739-status.json"
 
     createdb occupied
     psql -X -v ON_ERROR_STOP=1 -d occupied <<'SQL'

@@ -66,6 +66,8 @@ BEGIN
         ALTER TABLE zulip.zerver_realm ADD COLUMN send_channel_events_messages boolean DEFAULT false NOT NULL;
         ALTER TABLE zulip.zerver_realm ALTER COLUMN send_channel_events_messages DROP DEFAULT;
         UPDATE zulip.zerver_realm SET send_channel_events_messages = true;
+        SET CONSTRAINTS ALL IMMEDIATE;
+        SET CONSTRAINTS ALL DEFERRED;
         INSERT INTO zulip.django_migrations (app, name, applied)
         VALUES ('zerver', '0761_realm_send_channel_events_messages', clock_timestamp());
     END IF;

@@ -106,10 +106,11 @@ Set libpq connection parameters via PGHOST, PGPORT, PGUSER and other PG variable
 Initialize installs the staged PostgreSQL baseline in an empty database.
 Initialize-server also creates the internal organization and system bots.
 Restore into a separately provisioned database using a trusted PostgreSQL archive.
-Upgrade applies zerver migrations 0744 through 0822 to an existing database.";
+Upgrade applies zerver migrations 0740 through 0822 to an existing database.";
 
 const EARLY_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0803_to_0812.sql");
 const DATA_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0800_to_0803.sql");
+const LEGACY_PUSH_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0739_to_0743.sql");
 const REALM_CREATION_UPGRADE_SQL: &[u8] =
     include_bytes!("../../sql/upgrade_zerver_0743_to_0747.sql");
 const SCHEDULING_AND_FOLDER_UPGRADE_SQL: &[u8] =
@@ -280,13 +281,24 @@ fn upgrade_database(location: upgrade_emoji::Location<'_>) -> Result<()> {
         Err(env::VarError::NotPresent) => 7,
         Err(error) => return Err(error.into()),
     };
-    let legacy_settings =
-        format!("SET LOCAL zulip.realm_creation_link_validity_days = '{link_validity_days}';\n");
+    let redact_push = match env::var("ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT") {
+        Ok(value) if matches!(value.as_str(), "" | "true" | "false") => value,
+        Ok(_) => {
+            return Err("ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT must be true or false".into());
+        }
+        Err(env::VarError::NotPresent) => String::new(),
+        Err(error) => return Err(error.into()),
+    };
+    let legacy_settings = format!(
+        "SET LOCAL zulip.realm_creation_link_validity_days = '{link_validity_days}';\n\
+         SET LOCAL zulip.legacy_push_notification_redact_content = '{redact_push}';\n"
+    );
     let emoji = upgrade_emoji::prepare(&database, location)?;
     run_sql(
         &database,
         &[
             legacy_settings.as_bytes(),
+            LEGACY_PUSH_UPGRADE_SQL,
             REALM_CREATION_UPGRADE_SQL,
             SCHEDULING_AND_FOLDER_UPGRADE_SQL,
             CHANNEL_GROUP_UPGRADE_SQL,
