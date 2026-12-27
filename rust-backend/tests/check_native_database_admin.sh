@@ -1271,6 +1271,9 @@ SQL
     createdb --template=upgrade_0739 upgrade_0733
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0733 \
         -f "$(dirname "$0")/seed_native_upgrade_0733.sql"
+    createdb --template=upgrade_0733 upgrade_0728
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0728 \
+        -f "$(dirname "$0")/seed_native_upgrade_0728.sql"
     createdb --template=upgrade_0770 conflict_0770
     psql -X -v ON_ERROR_STOP=1 -d conflict_0770 \
         -c 'ALTER TABLE zulip.zerver_userprofile ADD COLUMN web_left_sidebar_show_avatars boolean'
@@ -1783,6 +1786,23 @@ SELECT count(*) > 0 AND bool_and(NOT require_e2ee_push_notifications) FROM zulip
 SQL
     PGDATABASE=upgrade_0733 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0733-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0733-status.json"
+
+    ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false PGDATABASE=upgrade_0728 "$zulip_db" upgrade "$avatars"
+    PGDATABASE=upgrade_0728 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0728 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+SELECT count(*) > 0 AND bool_and((named.name = 'role:nobody' AND named.is_system_group
+    AND named.realm_id = stream.realm_id) IS TRUE)
+FROM zulip.zerver_stream stream
+LEFT JOIN zulip.zerver_namedusergroup named ON named.usergroup_ptr_id = stream.can_delete_any_message_group_id;
+SELECT to_regclass('zulip.zerver_pushdevice') IS NULL AND to_regclass('zulip.zerver_device') IS NOT NULL;
+SELECT count(*) = 2 FROM pg_constraint WHERE conrelid = 'zulip.zerver_externalauthid'::regclass
+AND conname IN ('zerver_externalauthid_uniq', 'zerver_user_externalauth_uniq');
+SELECT count(*) = 4 FROM zulip.auth_permission p
+JOIN zulip.django_content_type ct ON ct.id = p.content_type_id
+WHERE ct.app_label = 'zerver' AND ct.model = 'externalauthid';
+SQL
+    PGDATABASE=upgrade_0728 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0728-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0728-status.json"
 
     createdb occupied
     psql -X -v ON_ERROR_STOP=1 -d occupied <<'SQL'

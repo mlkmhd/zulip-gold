@@ -3767,7 +3767,7 @@ files stable while exporting. The arrays in `message-metadata.json` have the
 same format as the client, reaction and submessage tables in Zulip's
 `realm.json`. The client list only includes clients used by the exported
 messages. For an S3 upload bucket, use `export-public-content-s3` with the
-[S3 connection settings](#upgrade-a-database-from-zerver-migration-0733):
+[S3 connection settings](#upgrade-a-database-from-zerver-migration-0728):
 
 ```sh
 PGDATABASE=zulip zulip-db export-public-content-s3 example-org uploads-bucket /path/to/new-content-directory
@@ -3997,12 +3997,12 @@ from an organization archive. It records a password-change audit event.
 Email password sign-in requires the organization's Email authentication
 method and a configured listener for the destination host.
 
-## Upgrade a database from zerver migration 0733
+## Upgrade a database from zerver migration 0728
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0733_alter_stream_can_delete_any_message_group` or a later supported migration
+`0728_alter_stream_can_resolve_topics_group` or a later supported migration
 applied. Databases before zerver 0750 need confirmation migration
 `0015_alter_confirmation_object_id` or a later confirmation migration.
 If the legacy Django installation customized `CAN_CREATE_REALM_LINK_VALIDITY_DAYS`,
@@ -4016,7 +4016,7 @@ For a database before zerver 0743, set
 PGDATABASE=zulip zulip-db upgrade
 ```
 
-The command applies pending zerver migrations from 0734 through 0822 and records them
+The command applies pending zerver migrations from 0729 through 0822 and records them
 in the existing migration ledger. It fills in deletion policy group defaults
 for older channels and organizations. It deduplicates APNs tokens using the most
 recent timestamp and carries forward the legacy push notification policy.
