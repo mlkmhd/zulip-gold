@@ -63,6 +63,7 @@ mod dm_recipient;
 mod doc_permalinks;
 mod draft_writes;
 mod drafts;
+mod email_domain_policy;
 mod emoji_request;
 mod export_consents;
 mod form;

@@ -35,8 +35,7 @@ const ACCEPT: &str = "/accounts/do_confirm/";
 const FINISH: &str = "/accounts/finish-registration/";
 const CHECKPOINT: &str = "__Host-zulip-signup";
 pub(in crate::http) const VALID_REALM: &str = "
-    NOT r.deactivated AND NOT r.emails_restricted_to_domains
-    AND NOT r.disallow_disposable_email_addresses AND NOT r.require_unique_names
+    NOT r.deactivated AND NOT r.require_unique_names
     AND r.default_language='en' AND r.default_avatar_source='G' AND r.waiting_period_threshold=0
     AND r.signup_announcements_stream_id IS NULL AND NOT r.send_welcome_emails
     AND r.welcome_message_custom_text='' AND r.demo_organization_scheduled_deletion_date IS NULL
@@ -92,16 +91,21 @@ struct Realm<'a> {
     origin: &'a str,
 }
 
-pub(in crate::http) async fn public_signup_available(database: &Database, realm: i32) -> bool {
+pub(in crate::http) async fn public_signup_available(
+    database: &Database,
+    realm: i32,
+    disposable_domains: bool,
+) -> bool {
     let Ok(db) = database.client().await else {
         return false;
     };
     db.query_opt(
         &format!(
             "SELECT 1 FROM zulip.zerver_realm r WHERE r.id=$1 AND r.string_id=''
-                  AND {VALID_REALM} AND NOT r.invite_required"
+                  AND {VALID_REALM} AND NOT r.invite_required
+                  AND (r.emails_restricted_to_domains OR NOT r.disallow_disposable_email_addresses OR $2)"
         ),
-        &[&realm],
+            &[&realm, &disposable_domains],
     )
     .await
     .is_ok_and(|row| row.is_some())
@@ -134,9 +138,10 @@ async fn realm<'a>(
         .query_opt(
             &format!(
                 "SELECT r.id FROM zulip.zerver_realm r WHERE r.string_id='' AND {VALID_REALM}
-                   AND (NOT $1 OR NOT r.invite_required)"
+                   AND (NOT $1 OR NOT r.invite_required)
+                   AND (r.emails_restricted_to_domains OR NOT r.disallow_disposable_email_addresses OR $2)"
             ),
-            &[&public],
+            &[&public, &policy.checks_disposable_domains()],
         )
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
@@ -293,6 +298,13 @@ async fn request_signup_key(
         return Ok(None);
     };
     let content_type: i32 = settings.get(0);
+    let policy = state
+        .user_create_policy
+        .as_ref()
+        .ok_or("signup requires account creation")?;
+    if policy.check_realm_email(&tx, realm, email).await?.is_none() {
+        return Ok(None);
+    }
     let previous = tx
         .query_opt(
             "SELECT c.id FROM zulip.confirmation_confirmation c

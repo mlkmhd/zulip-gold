@@ -8541,11 +8541,15 @@ optional welcome emails disabled.
 
 Set `ZULIP_NATIVE_ENABLE_SIGNUP=1` alongside the native SMTP and account
 creation policies to enable browser signup for an open root organization
-that accepts email and password authentication. The organization must allow
-signups from any email domain, permit disposable email addresses, and allow
-duplicate full names. New users confirm their email address with a link valid
-for one day, choose a name and password, and receive a signed-in session. New
-accounts join the default channels and receive the built-in welcome message.
+that accepts email and password authentication and allows duplicate full names.
+Native signup checks allowed email domains and subdomains, including the
+restriction on plus-addresses in organizations with an allowed-domain list.
+Configure `ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG` with the effective disposable-domain
+list if the organization blocks disposable addresses outside an allowed-domain
+list. The file is a JSON object with a `domains` array of lowercase domain names.
+New users confirm their email address with a link valid for one day, choose a
+name and password, and receive a signed-in session. New accounts join the default
+channels and receive the built-in welcome message.
 
 The same signup profile accepts existing direct email invitations in an
 invitation-only root organization. It preserves the assigned organization

@@ -52,6 +52,7 @@ pub struct NativeAssets<'a> {
     pub attachment_directory: Option<&'a Path>,
     pub recovery_activity: Option<ActivityConfig<'a>>,
     pub public_signup: bool,
+    pub signup_disposable_domains: bool,
 }
 
 const LOGIN: &str = "/accounts/login/";
@@ -92,6 +93,7 @@ struct Login {
     native_web: Option<native_web::Home>,
     native_password_recovery: Option<native_password_recovery::Recovery>,
     public_signup: bool,
+    signup_disposable_domains: bool,
     native_uploads: Option<Arc<LocalStorage>>,
 }
 
@@ -142,6 +144,7 @@ pub async fn router(
         native_web: None,
         native_password_recovery: None,
         public_signup: false,
+        signup_disposable_domains: false,
         native_uploads: None,
     });
     let router = Router::new()
@@ -259,6 +262,7 @@ pub async fn native_router(
         native_web,
         native_password_recovery,
         public_signup: assets.public_signup,
+        signup_disposable_domains: assets.signup_disposable_domains,
         native_uploads,
     })))
 }
@@ -268,7 +272,12 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
     let standalone = state.cache.is_none();
     let signup = state.public_signup
         && native_host(&state, &parts.headers)
-        && public_signup_available(&state.database, state.realm_id).await;
+        && public_signup_available(
+            &state.database,
+            state.realm_id,
+            state.signup_disposable_domains,
+        )
+        .await;
     let reject = |status| {
         if standalone {
             if native_host(&state, &parts.headers) {
@@ -582,7 +591,12 @@ async fn native_login_page(State(state): State<Arc<Login>>, headers: HeaderMap) 
         Ok(Some(_)) => native_redirect("/"),
         Ok(None) => {
             let signup = state.public_signup
-                && public_signup_available(&state.database, state.realm_id).await;
+                && public_signup_available(
+                    &state.database,
+                    state.realm_id,
+                    state.signup_disposable_domains,
+                )
+                .await;
             let mut response = native_login_form(&state, &headers, StatusCode::OK, signup);
             if state.sessions.has_session_cookie(&headers) {
                 response

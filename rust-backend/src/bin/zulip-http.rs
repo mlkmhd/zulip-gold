@@ -899,6 +899,8 @@ async fn native_browser_login_router(
         messaging,
         _zulip_backend::http::browser_login::NativeAssets {
             public_signup: enabled("ZULIP_RUST_NATIVE_SIGNUP")?,
+            signup_disposable_domains: env::var_os("ZULIP_RUST_NATIVE_SIGNUP_DISPOSABLE_DOMAINS")
+                .is_some(),
             recovery_activity: recovery_broker.as_deref().map(|url| ActivityConfig {
                 url,
                 shards: 1,
@@ -1463,8 +1465,11 @@ async fn user_read_router(
                 .map(|path| {
                     let policy =
                         _zulip_backend::http::user_create::Policy::from_file(Path::new(&path))?;
+                    let domains = env::var_os("ZULIP_RUST_NATIVE_SIGNUP_DISPOSABLE_DOMAINS");
                     Ok::<_, Box<dyn Error>>(
-                        policy.with_native_mail(enabled("ZULIP_RUST_NATIVE_ACCOUNT_EMAIL")?),
+                        policy
+                            .with_native_mail(enabled("ZULIP_RUST_NATIVE_ACCOUNT_EMAIL")?)
+                            .with_native_disposable_domains(domains.as_deref().map(Path::new))?,
                     )
                 })
                 .transpose()?,

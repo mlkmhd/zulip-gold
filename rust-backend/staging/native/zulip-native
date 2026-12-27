@@ -250,6 +250,16 @@ if [ "${ZULIP_NATIVE_ENABLE_SIGNUP:-0}" = 1 ]; then
     fi
     compose+=(-f "$directory/compose.signup.yaml")
 fi
+if [ -n "${ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG:-}" ]; then
+    if [ "${ZULIP_NATIVE_ENABLE_SIGNUP:-0}" != 1 ]; then
+        echo "Enable browser signup before configuring its disposable email domains" >&2
+        exit 1
+    fi
+    test -r "$ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG"
+    export ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG
+    ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG=$(realpath -- "$ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG")
+    compose+=(-f "$directory/compose.signup-domains.yaml")
+fi
 if [ -n "${ZULIP_NATIVE_INVITATION_CONFIG:-}${ZULIP_NATIVE_INVITATION_BRANDING_CONFIG:-}" ]; then
     if [ "${ZULIP_NATIVE_ENABLE_SIGNUP:-0}" != 1 ] ||
         [ -z "${ZULIP_NATIVE_INVITATION_CONFIG:-}" ] ||

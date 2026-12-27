@@ -18,6 +18,7 @@ use tokio_postgres::{Error, Row, Transaction};
 use super::{
     ScheduledWriteConfig,
     activity::ActivityPublisher,
+    email_domain_policy::{DisposableDomains, DomainCheck, check_domain},
     message_send::{self, DirectMode},
     own_profile_presentation::{DefaultAvatarPolicy, version_default_url},
     peer_profile_card::may_show_delivery_email,
@@ -67,6 +68,7 @@ struct Settings {
 pub struct Policy {
     settings: Settings,
     use_native_mail: bool,
+    disposable_domains: Option<DisposableDomains>,
     slots: Arc<Semaphore>,
 }
 
@@ -107,6 +109,7 @@ impl Policy {
         Ok(Self {
             settings,
             use_native_mail: false,
+            disposable_domains: None,
             slots: Arc::new(Semaphore::new(2)),
         })
     }
@@ -114,6 +117,43 @@ impl Policy {
     pub fn with_native_mail(mut self, enabled: bool) -> Self {
         self.use_native_mail = enabled;
         self
+    }
+
+    pub fn with_native_disposable_domains(mut self, path: Option<&Path>) -> io::Result<Self> {
+        self.disposable_domains = path.map(DisposableDomains::load).transpose()?;
+        Ok(self)
+    }
+
+    pub(super) fn checks_disposable_domains(&self) -> bool {
+        self.disposable_domains.is_some()
+    }
+
+    pub(super) async fn check_realm_email(
+        &self,
+        tx: &Transaction<'_>,
+        realm: i32,
+        email: &str,
+    ) -> Result<Option<(bool, bool)>, Error> {
+        let Some(row) = tx
+            .query_opt(
+                "SELECT emails_restricted_to_domains, disallow_disposable_email_addresses
+             FROM zulip.zerver_realm WHERE id=$1 AND NOT deactivated",
+                &[&realm],
+            )
+            .await?
+        else {
+            return Ok(None);
+        };
+        let restrictions = (row.try_get(0)?, row.try_get(1)?);
+        let result = check_domain(
+            tx,
+            realm,
+            email,
+            restrictions,
+            self.disposable_domains.as_ref(),
+        )
+        .await?;
+        Ok(matches!(result, DomainCheck::Allowed).then_some(restrictions))
     }
 
     fn enabled(&self) -> bool {
@@ -205,11 +245,22 @@ pub(super) async fn prepare<'a>(
     if !write.is_administrator() {
         return Ok(None);
     }
+    let restrictions = if policy.use_native_mail {
+        let Some(restrictions) = policy
+            .check_realm_email(&write.transaction, realm, &identity.email)
+            .await?
+        else {
+            return Ok(None);
+        };
+        restrictions
+    } else {
+        (false, false)
+    };
     let prepared = prepare_locked(
         write.transaction,
         (Some(actor), realm),
         (&identity.email, &identity.full_name),
-        (false, false),
+        restrictions,
         AccountOptions {
             role: AccountRole::Member,
             restricted_profile: None,
@@ -236,11 +287,17 @@ pub(super) async fn prepare_signup<'a>(
     config: &ScheduledWriteConfig,
     policy: &Policy,
 ) -> Result<Option<Prepared<'a>>, Error> {
+    let Some(restrictions) = policy
+        .check_realm_email(&transaction, realm, &identity.email)
+        .await?
+    else {
+        return Ok(None);
+    };
     let prepared = prepare_locked(
         transaction,
         (None, realm),
         (&identity.email, &identity.full_name),
-        (false, false),
+        restrictions,
         account,
         config,
         policy,
