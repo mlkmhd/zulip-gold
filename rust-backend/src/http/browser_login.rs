@@ -23,6 +23,7 @@ use super::{
     csrf::{self, WebPostScheme},
     database::Database,
     form::Form,
+    local_storage::LocalStorage,
     locale::Locales,
     password_api_key,
     rate_limit::RateLimiter,
@@ -34,6 +35,7 @@ use super::{
 };
 
 mod messaging_page;
+mod native_uploads;
 mod native_web;
 pub(super) use native_web::available_languages;
 
@@ -41,6 +43,11 @@ pub(super) use native_web::available_languages;
 pub struct NativeMessaging {
     pub edits: bool,
     pub deletes: bool,
+}
+
+pub struct NativeAssets<'a> {
+    pub web_package: Option<&'a Path>,
+    pub attachment_directory: Option<&'a Path>,
 }
 
 const LOGIN: &str = "/accounts/login/";
@@ -79,6 +86,7 @@ struct Login {
     languages: HashSet<String>,
     native_messaging: Option<NativeMessaging>,
     native_web: Option<native_web::Home>,
+    native_uploads: Option<Arc<LocalStorage>>,
 }
 
 pub async fn router(
@@ -126,6 +134,7 @@ pub async fn router(
         languages: policy.languages,
         native_messaging: None,
         native_web: None,
+        native_uploads: None,
     });
     let router = Router::new()
         .route(LOGIN, post(login))
@@ -147,7 +156,7 @@ pub async fn native_router(
     canonical_origin: &str,
     password_policy: &Path,
     native_messaging: Option<NativeMessaging>,
-    web_package: Option<&Path>,
+    assets: NativeAssets<'_>,
 ) -> Result<Router, Box<dyn Error>> {
     let Some(host) = canonical_origin.strip_prefix("https://") else {
         return Err("Native browser login requires a canonical HTTPS origin".into());
@@ -167,7 +176,12 @@ pub async fn native_router(
             "Native browser login requires the standalone email and password policy".into(),
         );
     }
-    let native_web = web_package.map(native_web::Home::load).transpose()?;
+    let native_web = assets.web_package.map(native_web::Home::load).transpose()?;
+    let native_uploads = assets
+        .attachment_directory
+        .map(LocalStorage::open)
+        .transpose()?
+        .map(Arc::new);
     let database = Database::connect(database, false).await?;
     let realm_id = database
         .client()
@@ -193,6 +207,11 @@ pub async fn native_router(
     } else {
         router
     };
+    let router = if native_uploads.is_some() {
+        native_uploads::routes(router)
+    } else {
+        router
+    };
     Ok(router.with_state(Arc::new(Login {
         database,
         password,
@@ -207,6 +226,7 @@ pub async fn native_router(
         languages: HashSet::new(),
         native_messaging,
         native_web,
+        native_uploads,
     })))
 }
 

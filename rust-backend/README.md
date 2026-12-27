@@ -4166,6 +4166,14 @@ the native services their database permissions. Repeating installation for
 the same owner resumes setup with the existing organization. Use
 `zulip-native start` to start the services on the current schema.
 
+Set `ZULIP_NATIVE_ENABLE_ATTACHMENTS=1` to enable local attachments in the
+native profile. The profile stores original files on the Compose `attachments`
+volume and supports multipart API uploads, temporary download links, signed-in
+browser downloads and deletion of supported unclaimed files. Keep the same
+setting for later `zulip-native` commands. Include the volume when backing
+up the deployment. The site archive utility accepts `/opt/zulip/native-uploads`
+as the upload directory with `compose.attachments.yaml` enabled.
+
 With the database running, use `zulip-native backup site.dump` to create a
 logical dump in `$ZULIP_NATIVE_FILES/backups`. Use a new file name for each
 backup. The database can continue serving requests during the dump.

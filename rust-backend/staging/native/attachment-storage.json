@@ -1,0 +1,6 @@
+{
+  "root": "/opt/zulip/native-uploads",
+  "address": "127.0.0.1:11211",
+  "key_prefixes": ["zulip-native:1:"],
+  "max_file_bytes": 104857600
+}

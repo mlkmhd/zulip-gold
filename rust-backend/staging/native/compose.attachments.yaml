@@ -1,0 +1,20 @@
+services:
+  gateway:
+    volumes:
+      - ./nginx-attachments.conf:/etc/nginx/zulip-native/tls/attachments.conf:ro
+
+  listener:
+    environment:
+      ZULIP_RUST_NATIVE_ATTACHMENT_ROOT: /opt/zulip/native-uploads
+      ZULIP_RUST_ATTACHMENT_UPLOAD_CONFIG: /run/zulip-attachment-storage.json
+      ZULIP_RUST_ATTACHMENT_DELETE_CONFIG: /run/zulip-attachment-storage.json
+      ZULIP_RUST_ATTACHMENT_URLS: "1"
+    volumes:
+      - attachments:/opt/zulip/native-uploads
+
+  database-admin:
+    volumes:
+      - attachments:/opt/zulip/native-uploads:ro
+
+volumes:
+  attachments:

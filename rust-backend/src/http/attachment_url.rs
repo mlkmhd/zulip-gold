@@ -5,6 +5,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+use ctutils::CtEq;
 use tokio_postgres::{Error, Transaction};
 
 use crate::attachment_access::{MESSAGE_ACCESS_SQL, REFRESH_SCHEDULED_UPLOADS_SQL};
@@ -43,6 +44,41 @@ impl Selection {
         }
         let path_id = format!("{realm_id}/{filename}");
         (path_id.len() <= 512).then_some(Self { path_id })
+    }
+
+    pub fn from_temporary_link(
+        token: &str,
+        filename: &str,
+        sessions: &Sessions,
+        now: SystemTime,
+    ) -> Option<Self> {
+        // The signed value contains a path of up to 512 bytes, two separators,
+        // a base62 timestamp of up to 11 bytes, and a 43-byte signature.
+        if token.len() > 2 * (512 + 2 + 11 + 43) || !token.len().is_multiple_of(2) {
+            return None;
+        }
+        let bytes = token
+            .as_bytes()
+            .chunks_exact(2)
+            .map(|pair| Some((hex_digit(pair[0])? << 4) | hex_digit(pair[1])?))
+            .collect::<Option<Vec<_>>>()?;
+        let decoded = std::str::from_utf8(&bytes).ok()?;
+        let (signed_path, signature) = decoded.rsplit_once(':')?;
+        let (path, timestamp) = signed_path.rsplit_once(':')?;
+        let expected = sessions.sign_upload(signed_path);
+        if !bool::from(expected.as_bytes().ct_eq(signature.as_bytes())) {
+            return None;
+        }
+        let age = now
+            .duration_since(UNIX_EPOCH)
+            .ok()?
+            .as_secs()
+            .checked_sub(decode_timestamp(timestamp)?)?;
+        // Match Django's default SIGNED_ACCESS_TOKEN_VALIDITY_IN_SECONDS.
+        if age > 60 || path.rsplit_once('/')?.1 != filename {
+            return None;
+        }
+        Self::from_path_id(path)
     }
 
     pub fn path_id(&self) -> &str {
@@ -99,6 +135,29 @@ impl Selection {
         let filename = self.path_id.rsplit('/').next().expect("validated path");
         Some(format!("/user_uploads/temporary/{token}/{filename}"))
     }
+}
+
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn decode_timestamp(value: &str) -> Option<u64> {
+    if value.is_empty() {
+        return None;
+    }
+    value.bytes().try_fold(0_u64, |total, byte| {
+        let digit = match byte {
+            b'0'..=b'9' => byte - b'0',
+            b'A'..=b'Z' => byte - b'A' + 10,
+            b'a'..=b'z' => byte - b'a' + 36,
+            _ => return None,
+        };
+        total.checked_mul(62)?.checked_add(u64::from(digit))
+    })
 }
 
 pub(super) fn django_fallback(browser: bool) -> Response {

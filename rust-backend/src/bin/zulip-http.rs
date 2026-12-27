@@ -866,7 +866,12 @@ async fn native_browser_login_router(
         origin,
         &policy,
         messaging,
-        web_package.as_deref().map(Path::new),
+        _zulip_backend::http::browser_login::NativeAssets {
+            web_package: web_package.as_deref().map(Path::new),
+            attachment_directory: env::var_os("ZULIP_RUST_NATIVE_ATTACHMENT_ROOT")
+                .as_deref()
+                .map(Path::new),
+        },
     )
     .await
 }

@@ -21,6 +21,7 @@ pub mod alert_words;
 pub mod api_jwt;
 mod api_key_write;
 mod attachment_delete;
+mod attachment_native_file_response;
 pub mod attachment_upload;
 mod attachment_url;
 mod attachments;

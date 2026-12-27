@@ -24,6 +24,32 @@ mod posix {
             Ok(Self(root))
         }
 
+        pub fn open_file(&self, name: &str) -> io::Result<File> {
+            let (parents, basename) = name.rsplit_once('/').ok_or_else(invalid_path)?;
+            let basename = component(basename)?;
+            let mut directory = self.0.try_clone()?;
+            for part in parents.split('/') {
+                directory = open_directory(&directory, &component(part)?)?;
+            }
+            // The final component is opened beneath the validated directory and may not be a symlink.
+            let descriptor = unsafe {
+                libc::openat(
+                    directory.as_raw_fd(),
+                    basename.as_ptr(),
+                    libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK,
+                )
+            };
+            if descriptor < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // A successful openat returns an owned descriptor.
+            let file = unsafe { File::from_raw_fd(descriptor) };
+            if !file.metadata()?.is_file() {
+                return Err(invalid_path());
+            }
+            Ok(file)
+        }
+
         pub fn create_file(&self, name: &str, data: &[u8]) -> io::Result<()> {
             let (parents, basename) = name.rsplit_once('/').ok_or_else(invalid_path)?;
             let basename = component(basename)?;
@@ -258,6 +284,10 @@ mod unsupported {
 
     impl LocalStorage {
         pub fn open(_path: &Path) -> io::Result<Self> {
+            Err(io::Error::from(io::ErrorKind::Unsupported))
+        }
+
+        pub fn open_file(&self, _name: &str) -> io::Result<std::fs::File> {
             Err(io::Error::from(io::ErrorKind::Unsupported))
         }
 

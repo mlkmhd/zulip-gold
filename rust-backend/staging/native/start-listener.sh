@@ -41,4 +41,9 @@ if [ -d /run/secrets/messaging-read ]; then
     ln -sfn /run/zulip-public-static "$profile/static"
 fi
 
+if [ -n "${ZULIP_RUST_NATIVE_ATTACHMENT_ROOT:-}" ]; then
+    install -d -m 700 -o nobody -g nogroup /opt/zulip/native-uploads
+    install -m 400 -o nobody -g nogroup /opt/zulip/attachment-storage.json /run/zulip-attachment-storage.json
+fi
+
 exec setpriv --reuid=nobody --regid=nogroup --clear-groups /opt/zulip/zulip-http 127.0.0.1:9997

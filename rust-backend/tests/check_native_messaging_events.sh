@@ -213,6 +213,40 @@ if [ "$check_mode" = channel_edit ]; then
     exit 0
 fi
 
+if [ "$check_mode" = attachments ]; then
+    printf 'Native attachment fixture\n' >"$scratch/native-attachment.txt"
+    expect_status "$(request attachment_uploaded /api/v1/user_uploads "${auth[@]}" \
+        --form "file=@$scratch/native-attachment.txt;type=text/plain")" 200
+    path=$(jq -er '.url | select(startswith("/user_uploads/"))' "$scratch/attachment_uploaded.json")
+    expect_status "$(request raw_without_auth "$path")" 401
+    expect_status "$(request temporary_url "/api/v1$path" "${auth[@]}")" 200
+    signed=$(jq -er '.url | select(test("^/user_uploads/temporary/[0-9A-F]+/native-attachment.txt$"))' \
+        "$scratch/temporary_url.json")
+    expect_status "$(request downloaded "$signed")" 200
+    cmp "$scratch/native-attachment.txt" "$scratch/downloaded.json"
+    expect_status "$(request partial "$signed" --range 0-5)" 206
+    test "$(cat "$scratch/partial.json")" = Native
+    expect_status "$(request wrong_filename "${signed%/*}/wrong-filename.txt")" 404
+    # A 1×1 RGB PNG exercises metadata extraction in the listener image.
+    printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQCSgAAAGAAOWZgYpRAAAAAElFTkSuQmCC' | base64 --decode >"$scratch/native-attachment.png"
+    expect_status "$(request image_uploaded /api/v1/user_uploads "${auth[@]}" \
+        --form "file=@$scratch/native-attachment.png;type=image/png")" 200
+    path=$(jq -er '.url | select(startswith("/user_uploads/"))' "$scratch/image_uploaded.json")
+    expect_status "$(request temporary_image_url "/api/v1$path" "${auth[@]}")" 200
+    signed=$(jq -er '.url | select(endswith("/native-attachment.png"))' "$scratch/temporary_image_url.json")
+    expect_status "$(request downloaded_image "$signed")" 200
+    cmp "$scratch/native-attachment.png" "$scratch/downloaded_image.json"
+    echo 'Native upload, temporary download authorization and partial HTTPS transfer passed.'
+    exit 0
+fi
+
+if [ "$check_mode" = delete_attachment ]; then
+    attachment=${6:?Pass a disposable unclaimed attachment ID}
+    expect_status "$(request attachment_deleted "/api/v1/attachments/$attachment" "${auth[@]}" --request DELETE)" 200
+    jq -e '.result == "success"' "$scratch/attachment_deleted.json" >/dev/null
+    exit 0
+fi
+
 if [ "$check_mode" = system_bot_dm ]; then
     bot=${6:?Pass a disposable system bot ID}
     greeting=${7:?Pass the disposable system bot message ID}

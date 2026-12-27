@@ -62,6 +62,20 @@ GRANT INSERT (attachment_id, message_id) ON zulip.zerver_attachment_messages TO 
 GRANT SELECT (value, end_time, realm_id, property, subgroup) ON zulip.analytics_realmcount TO zulip_listener;
 SQL
         ;;
+    configure-attachment-storage)
+        exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
+GRANT SELECT (attachment_id) ON zulip.zerver_attachment_scheduled_messages TO zulip_listener;
+GRANT SELECT (id, path_id, owner_id, realm_id, is_realm_public, is_web_public, file_name, size, create_time, content_type),
+    INSERT (file_name, path_id, owner_id, realm_id, create_time, size, content_type, is_realm_public, is_web_public),
+    UPDATE (is_realm_public, is_web_public), DELETE ON zulip.zerver_attachment TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.zerver_attachment_id_seq TO zulip_listener;
+GRANT SELECT (id, path_id, realm_id, thumbnail_metadata),
+    INSERT (path_id, realm_id, content_type, original_width_px, original_height_px, frames, thumbnail_metadata),
+    UPDATE (id), DELETE ON zulip.zerver_imageattachment TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.zerver_imageattachment_id_seq TO zulip_listener;
+GRANT SELECT (value, end_time, realm_id, property, subgroup) ON zulip.analytics_realmcount TO zulip_listener;
+SQL
+        ;;
     configure-search-worker)
         export SEARCH_DATABASE_PASSWORD
         SEARCH_DATABASE_PASSWORD=$(cat /run/secrets/search_database_password)

@@ -12,11 +12,13 @@ export ZULIP_NATIVE_FILES="$scratch/runtime"
 id=${scratch##*.}
 export COMPOSE_PROJECT_NAME="zulip-native-fixture-${id,,}"
 export ZULIP_NATIVE_HOST=example.test
+export ZULIP_NATIVE_ENABLE_ATTACHMENTS=1
 export ZULIP_NATIVE_PORT=${ZULIP_NATIVE_TEST_HTTP_PORT:-18119}
 export ZULIP_NATIVE_HTTPS_PORT=${ZULIP_NATIVE_TEST_HTTPS_PORT:-18460}
 export ZULIP_NATIVE_BROWSER_ORIGIN="https://$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT"
 export COMPOSE_FILE=rust-backend/staging/native/compose.yaml:rust-backend/staging/native/compose.password-auth.yaml:rust-backend/staging/native/compose.browser-auth.yaml:rust-backend/staging/native/compose.messaging-read.yaml:rust-backend/staging/native/compose.messaging-write.yaml:rust-backend/staging/native/compose.messaging-events.yaml:rust-backend/staging/native/compose.search-worker.yaml
 COMPOSE_FILE+=:rust-backend/staging/native/compose.scheduled-worker.yaml
+COMPOSE_FILE+=:rust-backend/staging/native/compose.attachments.yaml
 docker_socket=${ZULIP_NATIVE_TEST_DOCKER_SOCKET:-/var/run/docker.sock}
 
 cleanup() {
@@ -59,6 +61,7 @@ native() {
         --env LD_LIBRARY_PATH=/stage-libs --env DOCKER_HOST=unix:///var/run/docker.sock \
         --env DOCKER_CONFIG=/tmp/native-docker-config \
         --env COMPOSE_PROJECT_NAME --env ZULIP_NATIVE_FILES --env ZULIP_NATIVE_HOST \
+        --env ZULIP_NATIVE_ENABLE_ATTACHMENTS \
         --env ZULIP_NATIVE_PORT --env ZULIP_NATIVE_HTTPS_PORT --env ZULIP_NATIVE_BROWSER_ORIGIN \
         debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 \
         bash -euc '
@@ -219,6 +222,13 @@ SQL
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" registration_extras
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" realm_bootstrap
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" organization_settings
+bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" attachments
+for attachment_name in native-attachment.txt native-attachment.png; do
+    attachment_id=$(query -c "SELECT id FROM zulip.zerver_attachment WHERE file_name = '$attachment_name'")
+    test -n "$attachment_id"
+    bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" delete_attachment "$attachment_id"
+    test "$(query -c "SELECT count(*) FROM zulip.zerver_attachment WHERE id = $attachment_id")" = 0
+done
 default_fixture_channel=$(query -c "SELECT id FROM zulip.zerver_stream
     WHERE realm_id = (SELECT id FROM zulip.zerver_realm WHERE string_id = '') AND name = 'general'")
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" default_channels \
