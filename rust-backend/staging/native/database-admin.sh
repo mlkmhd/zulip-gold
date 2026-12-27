@@ -148,7 +148,7 @@ GRANT INSERT (type_id, type) ON zulip.zerver_recipient TO zulip_listener;
 GRANT INSERT (recipient_id, user_profile_id, active, is_user_active, is_muted, color, pin_to_top)
     ON zulip.zerver_subscription TO zulip_listener;
 GRANT INSERT (user_profile_id, stream_id, recipient_id, topic_name, last_updated, visibility_policy),
-    UPDATE (last_updated, visibility_policy) ON zulip.zerver_usertopic TO zulip_listener;
+    UPDATE (last_updated, visibility_policy), DELETE ON zulip.zerver_usertopic TO zulip_listener;
 GRANT USAGE ON SEQUENCE
     zulip.fts_update_log_id_seq, zulip.zerver_draft_id_seq, zulip.zerver_huddle_id_seq,
     zulip.zerver_message_id_seq, zulip.zerver_navigationview_id_seq, zulip.zerver_realmauditlog_id_seq,

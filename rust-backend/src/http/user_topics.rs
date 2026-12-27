@@ -6,7 +6,7 @@ use axum::{
 };
 use jiter::JsonValue;
 use serde_json::{Value, json};
-use tokio_postgres::{Error, Transaction};
+use tokio_postgres::{Error, GenericClient, Transaction};
 
 use crate::{draft_recipients::CHANNEL_RECIPIENT_SQL, draft_text::is_python_whitespace};
 
@@ -234,18 +234,7 @@ pub(super) async fn topic_events(
     policy: i16,
     now: SystemTime,
 ) -> Result<[Value; 2], Error> {
-    let muted = transaction
-        .query(
-            "SELECT s.name, t.topic_name, TRUNC(EXTRACT(EPOCH FROM t.last_updated))::bigint
-         FROM zulip.zerver_usertopic AS t JOIN zulip.zerver_stream AS s ON s.id = t.stream_id
-         WHERE t.user_profile_id = $1 AND t.visibility_policy = 1 AND NOT s.deactivated",
-            &[&actor],
-        )
-        .await?;
-    let muted: Vec<(&str, &str, i64)> = muted
-        .iter()
-        .map(|row| Ok((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?)))
-        .collect::<Result<_, Error>>()?;
+    let muted = muted_topics(transaction, actor).await?;
     let timestamp = now
         .duration_since(SystemTime::UNIX_EPOCH)
         .expect("current time")
@@ -257,6 +246,45 @@ pub(super) async fn topic_events(
             "last_updated": timestamp, "visibility_policy": policy,
         }),
     ])
+}
+
+pub(super) async fn muted_topics(
+    database: &impl GenericClient,
+    actor: i32,
+) -> Result<Vec<(String, String, i64)>, Error> {
+    database
+        .query(
+            "SELECT s.name, t.topic_name, TRUNC(EXTRACT(EPOCH FROM t.last_updated))::bigint
+             FROM zulip.zerver_usertopic AS t JOIN zulip.zerver_stream AS s ON s.id = t.stream_id
+             WHERE t.user_profile_id = $1 AND t.visibility_policy = 1 AND NOT s.deactivated",
+            &[&actor],
+        )
+        .await?
+        .iter()
+        .map(|row| Ok((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?)))
+        .collect()
+}
+
+pub(super) async fn list(database: &impl GenericClient, actor: i32) -> Result<Vec<Value>, Error> {
+    database
+        .query(
+            "SELECT t.stream_id, t.topic_name, TRUNC(EXTRACT(EPOCH FROM t.last_updated))::bigint,
+                    t.visibility_policy
+             FROM zulip.zerver_usertopic AS t JOIN zulip.zerver_stream AS s ON s.id = t.stream_id
+             WHERE t.user_profile_id = $1 AND NOT s.deactivated",
+            &[&actor],
+        )
+        .await?
+        .iter()
+        .map(|row| {
+            Ok(json!({
+                "stream_id": row.try_get::<_, i64>(0)?,
+                "topic_name": row.try_get::<_, &str>(1)?,
+                "last_updated": row.try_get::<_, i64>(2)?,
+                "visibility_policy": row.try_get::<_, i16>(3)?,
+            }))
+        })
+        .collect()
 }
 
 pub(super) fn django_fallback(browser: bool) -> Response {

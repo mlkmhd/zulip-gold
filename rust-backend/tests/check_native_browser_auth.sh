@@ -254,12 +254,19 @@ if [ "$messaging_mode" = events ]; then
         and .events[0].message.id == $sent and .events[0].message.content == $content
     ' "$scratch/body" >/dev/null
     actor=$(jq -er '.events[0].message.sender_id | numbers' "$scratch/body")
+    channel=$(jq -er '.events[0].message.stream_id | numbers' "$scratch/body")
 
     for op in add remove; do
         expect_status "$(request "${web_write[@]}" --data-urlencode flag=starred \
             --data-urlencode "op=$op" --data-urlencode "messages=[$sent]" "$origin/json/messages/flags")" 200
         jq -e --argjson message "$sent" '.result == "success" and .messages == [$message]' \
             "$scratch/body" >/dev/null
+    done
+    for policy in 3 0; do
+        expect_status "$(request "${web_write[@]}" --data-urlencode "stream_id=$channel" \
+            --data-urlencode "visibility_policy=$policy" --data-urlencode 'topic=Browser event check' \
+            "$origin/json/user_topics")" 200
+        jq -e '.result == "success"' "$scratch/body" >/dev/null
     done
 
     expect_status "$(request "${web_write[@]}" --data-urlencode 'event_types=["typing"]' \

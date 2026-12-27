@@ -198,6 +198,45 @@ for presence_queue in "$modern_presence_queue" "$slim_presence_queue" "$legacy_p
         --data-urlencode "queue_id=$presence_queue")" 200
 done
 
+register_topics() {
+    local name=$1
+    shift
+    expect_status "$(request "$name" /api/v1/register "${auth[@]}" "$@")" 200
+    jq -er '.queue_id | strings' "$scratch/$name.json"
+}
+modern_topic_queue=$(register_topics topics_modern --data-urlencode 'event_types=["user_topic"]' \
+    --data-urlencode 'client_capabilities={"empty_topic_name":true}')
+legacy_topic_queue=$(register_topics topics_legacy --data-urlencode 'event_types=["user_topic"]')
+muted_topic_queue=$(register_topics topics_muted --data-urlencode 'event_types=["muted_topics"]')
+expect_status "$(request mute_topic /api/v1/user_topics "${auth[@]}" --data-urlencode "stream_id=$channel" \
+    --data-urlencode 'topic=' --data-urlencode visibility_policy=1)" 200
+poll_queue modern_topic_event "$modern_topic_queue" -1
+poll_queue legacy_topic_event "$legacy_topic_queue" -1
+poll_queue muted_topic_event "$muted_topic_queue" -1
+jq -e --argjson channel "$channel" '
+    .events[0] | .type == "user_topic" and .id == 0 and .stream_id == $channel
+    and .topic_name == "" and .visibility_policy == 1 and .last_updated > 0
+' "$scratch/modern_topic_event.json" >/dev/null
+jq -e --slurpfile modern "$scratch/modern_topic_event.json" '
+    .events[0] == ($modern[0].events[0] | .topic_name = "general chat")
+' "$scratch/legacy_topic_event.json" >/dev/null
+jq -e '.events[0] | .type == "muted_topics" and any(.muted_topics[]; .[0] == "general" and .[1] == "")' \
+    "$scratch/muted_topic_event.json" >/dev/null
+snapshot_topic_queue=$(register_topics topics_snapshot --data-urlencode 'event_types=["muted_topics","user_topic"]')
+jq -e --argjson channel "$channel" '
+    (has("muted_topics") | not) and any(.user_topics[]; .stream_id == $channel
+        and .topic_name == "general chat" and .visibility_policy == 1)
+' "$scratch/topics_snapshot.json" >/dev/null
+expect_status "$(request clear_topic /api/v1/users/me/subscriptions/muted_topics "${auth[@]}" --request PATCH \
+    --data-urlencode "stream_id=$channel" --data-urlencode 'topic=general chat' --data-urlencode op=remove)" 200
+poll_queue clear_topic_event "$modern_topic_queue" 0
+jq -e '.events[0] | .id == 1 and .topic_name == "" and .visibility_policy == 0' \
+    "$scratch/clear_topic_event.json" >/dev/null
+for queue_to_delete in "$modern_topic_queue" "$legacy_topic_queue" "$muted_topic_queue" "$snapshot_topic_queue"; do
+    expect_status "$(request topic_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+        --data-urlencode "queue_id=$queue_to_delete")" 200
+done
+
 flag_registration=(--data-urlencode 'event_types=["message","update_message_flags"]'
     --data-urlencode 'fetch_event_types=["message","update_message_flags","starred_messages"]')
 expect_status "$(request flag_register /api/v1/register "${auth[@]}" "${flag_registration[@]}")" 200
@@ -278,4 +317,4 @@ expect_status "$(request deleted /api/v1/events "${auth[@]}" --request DELETE \
 expect_status "$(request missing "${poll[@]}" --data-urlencode last_event_id=0 \
     --data-urlencode dont_block=true)" 400
 jq -e '.code == "BAD_EVENT_QUEUE_ID"' "$scratch/missing.json" >/dev/null
-echo 'Native long polling, message, typing, presence, message flags and draft delivery, acknowledgment and queue deletion passed.'
+echo 'Native long polling, message, typing, presence, topic preferences, message flags and draft delivery, acknowledgment and queue deletion passed.'

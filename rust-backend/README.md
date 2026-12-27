@@ -4421,6 +4421,9 @@ disabled skip presence updates and online events.
 Clients can update message flags and mark messages read through the API
 and browser aliases. Registration can include unread conversations and
 starred message IDs, and subscribed clients receive their flag changes.
+Clients can also set topic visibility through `/api/v1/user_topics`
+and `/json/user_topics`. Both current and legacy clients can receive their
+stored preferences and subsequent updates from the event queue.
 
 ### Enable native API message events
 

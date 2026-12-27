@@ -16,7 +16,9 @@ use rand::distr::{Alphanumeric, SampleString};
 use serde_json::{Value, json};
 use tokio::{sync::watch, time::timeout};
 
-use super::super::{message_unread_details, realm_presence, unicode_lowercase::UnicodeLowercase};
+use super::super::{
+    message_unread_details, realm_presence, unicode_lowercase::UnicodeLowercase, user_topics,
+};
 use super::{
     ApiError, Form, Locales, NEVER_CACHE, PresenceWritePolicy, SessionLookup, UserReads,
     alert_words, drafts, error_response, event_register, navigation_views, read_message,
@@ -56,6 +58,8 @@ struct Subscription {
     saved_snippets: bool,
     drafts: bool,
     navigation_view: bool,
+    user_topic: bool,
+    muted_topics: bool,
     presence: Option<PresenceFormat>,
     typing: bool,
     stream_typing_notifications: bool,
@@ -88,6 +92,7 @@ enum Notice {
     SavedSnippets(Arc<Value>),
     Drafts(Arc<Value>),
     NavigationView(Arc<Value>),
+    TopicPreference(Arc<Value>),
     Presence(Arc<Value>),
     Typing(Arc<Value>),
 }
@@ -281,6 +286,9 @@ impl NativeEvents {
             Some("saved_snippets") => vec![Notice::SavedSnippets(Arc::new(event.clone()))],
             Some("drafts") => vec![Notice::Drafts(Arc::new(event.clone()))],
             Some("navigation_view") => vec![Notice::NavigationView(Arc::new(event.clone()))],
+            Some("user_topic" | "muted_topics") => {
+                vec![Notice::TopicPreference(Arc::new(event.clone()))]
+            }
             Some("presence") if event["user_id"].is_i64() => {
                 vec![Notice::Presence(Arc::new(event.clone()))]
             }
@@ -319,6 +327,13 @@ impl NativeEvents {
                     Notice::SavedSnippets(_) => queue.subscription.saved_snippets,
                     Notice::Drafts(_) => queue.subscription.drafts,
                     Notice::NavigationView(_) => queue.subscription.navigation_view,
+                    Notice::TopicPreference(event) => {
+                        if event["type"] == "user_topic" {
+                            queue.subscription.user_topic
+                        } else {
+                            queue.subscription.muted_topics
+                        }
+                    }
                     Notice::Presence(_) => queue.subscription.presence.is_some(),
                     Notice::Typing(event) => {
                         queue.subscription.typing
@@ -594,6 +609,8 @@ async fn register_queue(
     let saved_snippets = types.iter().any(|kind| kind == "saved_snippets");
     let drafts = types.iter().any(|kind| kind == "drafts");
     let navigation_view = types.iter().any(|kind| kind == "navigation_view");
+    let user_topic = types.iter().any(|kind| kind == "user_topic");
+    let muted_topics = types.iter().any(|kind| kind == "muted_topics");
     let presence = presence_policy.is_some() && types.iter().any(|kind| kind == "presence");
     let typing = types.iter().any(|kind| kind == "typing");
     if !(messages
@@ -604,6 +621,8 @@ async fn register_queue(
         || saved_snippets
         || drafts
         || navigation_view
+        || user_topic
+        || muted_topics
         || presence
         || typing)
         || types.iter().any(|kind| match kind.as_str() {
@@ -618,6 +637,7 @@ async fn register_queue(
             | "update_message_flags"
             | "starred_messages" => false,
             "presence" => presence_policy.is_none(),
+            "user_topic" | "muted_topics" => false,
             "update_message" | "delete_message" => !browser,
             _ => true,
         })
@@ -635,6 +655,7 @@ async fn register_queue(
             | "starred_messages"
             | "update_message_flags" => false,
             "presence" => presence_policy.is_none(),
+            "user_topic" | "muted_topics" => false,
             "update_message" | "delete_message" => !browser,
             _ => true,
         })
@@ -688,6 +709,8 @@ async fn register_queue(
         saved_snippets,
         drafts,
         navigation_view,
+        user_topic,
+        muted_topics,
         presence: presence.then_some(if simplified {
             PresenceFormat::Simplified
         } else if slim {
@@ -702,13 +725,12 @@ async fn register_queue(
     let unread = if snapshot.iter().any(|kind| kind == "message")
         && snapshot.iter().any(|kind| kind == "update_message_flags")
     {
-        Some((
+        Some(
             runtime
                 .channel_topics_lowercase
                 .as_deref()
                 .ok_or_else(unsupported)?,
-            subscription.empty_topic_name,
-        ))
+        )
     } else {
         None
     };
@@ -721,7 +743,15 @@ async fn register_queue(
     })?;
     // Queue messages before reading the initial state so a concurrent send
     // can still be fetched from the initial cursor.
-    let state = initial_snapshot(database, owner, &snapshot, presence_snapshot, unread).await;
+    let state = initial_snapshot(
+        database,
+        owner,
+        &snapshot,
+        presence_snapshot,
+        unread,
+        subscription.empty_topic_name,
+    )
+    .await;
     let Ok(mut state) = state else {
         events
             .queues
@@ -747,7 +777,8 @@ async fn initial_snapshot(
     owner: Owner,
     types: &[String],
     presence: Option<(&PresenceWritePolicy, realm_presence::Selection)>,
-    unread: Option<(&UnicodeLowercase, bool)>,
+    unread: Option<&UnicodeLowercase>,
+    empty_topic_name: bool,
 ) -> Result<Value, ApiError> {
     let mut state = json!({});
     if types.iter().any(|kind| kind == "message") {
@@ -755,7 +786,7 @@ async fn initial_snapshot(
             .await?
             .into();
     }
-    if let Some((lowercase, empty_topic_name)) = unread {
+    if let Some(lowercase) = unread {
         state["unread_msgs"] = message_unread_details::snapshot(
             database,
             owner.user,
@@ -780,6 +811,17 @@ async fn initial_snapshot(
     }
     if types.iter().any(|kind| kind == "navigation_views") {
         state["navigation_views"] = json!(navigation_views::list(database, owner.user).await?);
+    }
+    if types.iter().any(|kind| kind == "user_topic") {
+        let mut topics = user_topics::list(database, owner.user).await?;
+        if !empty_topic_name {
+            for topic in &mut topics {
+                legacy_topic_name(topic, "topic_name");
+            }
+        }
+        state["user_topics"] = json!(topics);
+    } else if types.iter().any(|kind| kind == "muted_topics") {
+        state["muted_topics"] = json!(user_topics::muted_topics(database, owner.user).await?);
     }
     if let Some((policy, selection)) = presence {
         let timing = realm_presence::Timing::now(policy.legacy_offset_seconds)
@@ -816,6 +858,12 @@ fn unsupported() -> QueueError {
         "BAD_REQUEST",
         "Unsupported event queue parameters",
     )
+}
+
+fn legacy_topic_name(payload: &mut Value, field: &str) {
+    if payload[field].as_str() == Some("") {
+        payload[field] = "general chat".into();
+    }
 }
 
 fn delete_queue(events: &NativeEvents, owner: Owner, form: &Form) -> Result<Value, QueueError> {
@@ -910,22 +958,23 @@ async fn poll_events(
                 Notice::SavedSnippets(payload)
                 | Notice::Drafts(payload)
                 | Notice::NavigationView(payload)
+                | Notice::TopicPreference(payload)
                 | Notice::Flags(payload)
                 | Notice::Typing(payload) => {
                     let mut event = payload.as_ref().clone();
                     if !subscription.empty_topic_name {
-                        if event["type"] == "typing" && event["topic"].as_str() == Some("") {
-                            event["topic"] = "general chat".into();
+                        if event["type"] == "typing" {
+                            legacy_topic_name(&mut event, "topic");
+                        } else if event["type"] == "user_topic" {
+                            legacy_topic_name(&mut event, "topic_name");
                         }
                         if let Some(details) = event
                             .get_mut("message_details")
                             .and_then(Value::as_object_mut)
                         {
                             for detail in details.values_mut() {
-                                if detail["type"] == "stream"
-                                    && detail["topic"].as_str() == Some("")
-                                {
-                                    detail["topic"] = "general chat".into();
+                                if detail["type"] == "stream" {
+                                    legacy_topic_name(detail, "topic");
                                 }
                             }
                         }
@@ -968,6 +1017,7 @@ async fn poll_events(
                     | Notice::NavigationView(_)
                     | Notice::Presence(_)
                     | Notice::Flags(_)
+                    | Notice::TopicPreference(_)
                     | Notice::Typing(_) => {
                         unreachable!("these events use the published payload")
                     }
