@@ -14,8 +14,13 @@ services:
       ZULIP_RUST_AVATAR_UPLOAD_CONFIG: /run/zulip-avatar-storage.json
       ZULIP_RUST_AVATAR_UPLOAD_CACHE_MANIFEST: /run/zulip-realm-settings-cache.json
       ZULIP_RUST_AVATAR_RESET_CACHE_MANIFEST: /run/zulip-realm-settings-cache.json
+      ZULIP_RUST_REALM_ASSET_POLICY: /run/zulip-realm-asset-policy.json
+      ZULIP_RUST_REALM_ASSET_UPLOAD_CONFIG: /run/zulip-realm-asset-upload.json
+      ZULIP_RUST_REALM_ASSET_CACHE_MANIFEST: /run/zulip-realm-settings-cache.json
     volumes:
       - ./avatar-storage.json:/run/secrets/avatar-storage:ro
+      - ./realm-asset-policy.json:/run/secrets/realm-asset-policy:ro
+      - ./realm-asset-upload.json:/run/secrets/realm-asset-upload:ro
       - attachments:/opt/zulip/native-uploads
 
   tusd:

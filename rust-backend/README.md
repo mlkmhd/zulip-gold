@@ -8592,6 +8592,10 @@ uses generated avatars, removing an uploaded avatar restores the account's
 identicon. The profile supports the standard welcome direct message in
 organizations with signup announcements disabled.
 
+With local attachments enabled, administrators can upload and remove the
+organization icon and its light and dark logos. The native gateway serves the
+current public renditions and restores the default artwork after removal.
+
 Set `ZULIP_NATIVE_ENABLE_WELCOME_EMAILS=1` alongside native accounts and SMTP to
 support organizations that schedule welcome emails. The listener schedules the
 English onboarding series and the mail worker delivers due messages. The

@@ -480,12 +480,13 @@ avatar_file=${avatar_path##*/}
 file -b "$scratch/${avatar_file%.png}-medium.png" | grep -q '500 x 500'
 realm_id=$(query -c "SELECT id FROM zulip.zerver_realm WHERE string_id=''")
 realm_icon="$repository/static/images/unknown-user-avatar.png"
-docker compose exec -T listener sh -euc '
-    directory="/opt/zulip/native-uploads/user_avatars/$1/realm"
-    install -d -m 755 "$directory"
-    cat > "$directory/icon.png"
-    chmod 644 "$directory/icon.png"
-' sh "$realm_id" < "$realm_icon"
+icon_path=$(schedule_request realm/icon "${schedule_auth[@]}" \
+    --form "file=@$realm_icon;type=image/png" | jq -er '.icon_url | strings')
+[[ "$icon_path" = "/user_avatars/$realm_id/realm/icon.png?version="* ]]
+curl --silent --show-error --fail --max-time 35 --noproxy '*' \
+    --cacert "$certificate" --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \
+    "$ZULIP_NATIVE_BROWSER_ORIGIN$icon_path" > "$scratch/recovery-icon.png"
+file -b "$scratch/recovery-icon.png" | grep -q '100 x 100'
 printf %s R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7 | base64 --decode > "$scratch/recovery-emoji.gif"
 for path in abcdef12.gif still/abcdef12.png; do
     if [[ "$path" = still/* ]]; then
@@ -537,7 +538,7 @@ schedule_request fetch_api_key --data-urlencode "username=$owner" --data-urlenco
     | jq -e --arg owner "$owner" '.result == "success" and .email == $owner' >/dev/null
 curl --silent --show-error --fail --max-time 35 --noproxy '*' \
     --cacert "$certificate" --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \
-    "$ZULIP_NATIVE_BROWSER_ORIGIN/user_avatars/$realm_id/realm/icon.png?version=1" | cmp - "$realm_icon"
+    "$ZULIP_NATIVE_BROWSER_ORIGIN$icon_path" | cmp - "$scratch/recovery-icon.png"
 emoji_state=$(schedule_request register "${schedule_auth[@]}" --data-urlencode 'event_types=["realm_emoji"]')
 emoji_queue=$(jq -er '.queue_id | strings' <<< "$emoji_state")
 emoji_root="/user_avatars/$realm_id/emoji/images"

@@ -144,6 +144,8 @@ GRANT SELECT (id, path_id, realm_id, thumbnail_metadata),
     UPDATE (id), DELETE ON zulip.zerver_imageattachment TO zulip_listener;
 GRANT USAGE ON SEQUENCE zulip.zerver_imageattachment_id_seq TO zulip_listener;
 GRANT SELECT (value, end_time, realm_id, property, subgroup) ON zulip.analytics_realmcount TO zulip_listener;
+GRANT UPDATE (icon_source, icon_version, logo_source, logo_version, night_logo_source, night_logo_version)
+    ON zulip.zerver_realm TO zulip_listener;
 SQL
         ;;
     configure-welcome-delivery)

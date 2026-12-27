@@ -1,0 +1,6 @@
+{
+  "enable_gravatar": false,
+  "default_icon_url": "/static/images/default-avatar.png?version=0",
+  "default_logo_url": "/static/images/logo/zulip-org-logo.svg?version=0",
+  "public_upload_base": "/user_avatars/"
+}
