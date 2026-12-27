@@ -495,7 +495,7 @@ file -b "$scratch/${avatar_file%.png}-medium.png" | grep -q '500 x 500'
 realm_id=$(query -c "SELECT id FROM zulip.zerver_realm WHERE string_id=''")
 realm_icon="$repository/static/images/unknown-user-avatar.png"
 icon_path=$(schedule_request realm/icon "${schedule_auth[@]}" \
-    --form "file=@$realm_icon;type=image/png" | jq -er '.icon_url | strings')
+    --form "file=@$repository/zerver/tests/images/orientation.jpg;type=image/jpeg" | jq -er '.icon_url | strings')
 [[ "$icon_path" = "/user_avatars/$realm_id/realm/icon.png?version="* ]]
 curl --silent --show-error --fail --max-time 35 --noproxy '*' \
     --cacert "$certificate" --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \

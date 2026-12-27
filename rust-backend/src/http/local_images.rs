@@ -18,11 +18,14 @@ struct FileSettings {
     #[serde(alias = "local_avatars_root")]
     local_root: PathBuf,
     max_file_bytes: usize,
+    #[serde(default)]
+    allow_jpeg: bool,
 }
 
 pub struct Config {
     pub(super) storage: Arc<LocalStorage>,
     pub(super) max_file_bytes: usize,
+    pub(super) allow_jpeg: bool,
 }
 
 impl Config {
@@ -42,6 +45,7 @@ impl Config {
         Ok(Self {
             storage: Arc::new(LocalStorage::open(&input.local_root)?),
             max_file_bytes: input.max_file_bytes,
+            allow_jpeg: input.allow_jpeg,
         })
     }
 
@@ -55,6 +59,15 @@ pub(super) async fn read_png(
     max_bytes: usize,
     extra_fields: &[&str],
 ) -> Option<(Bytes, Form)> {
+    read_image(request, max_bytes, extra_fields, false).await
+}
+
+pub(super) async fn read_image(
+    request: Request,
+    max_bytes: usize,
+    extra_fields: &[&str],
+    allow_jpeg: bool,
+) -> Option<(Bytes, Form)> {
     let query = request.uri().query().map(str::to_owned);
     let mut multipart = Multipart::from_request(request, &()).await.ok()?;
     let mut fields = HashMap::new();
@@ -64,11 +77,16 @@ pub(super) async fn read_png(
             return None;
         }
         if field.file_name().is_some() {
-            if data.is_some() || field.content_type()? != "image/png" {
+            let signature: &[u8] = match field.content_type()? {
+                "image/png" => b"\x89PNG\r\n\x1a\n",
+                "image/jpeg" if allow_jpeg => b"\xff\xd8\xff",
+                _ => return None,
+            };
+            if data.is_some() {
                 return None;
             }
             let value = field.bytes().await.ok()?;
-            if value.len() > max_bytes {
+            if value.len() > max_bytes || !value.starts_with(signature) {
                 return None;
             }
             data = Some(value);
@@ -94,5 +112,5 @@ pub(super) async fn read_png(
 }
 
 pub(super) use crate::local_image_resize::{
-    AttachmentImage, Shape, attachment_dimensions, available, render,
+    AttachmentImage, Shape, attachment_dimensions, available, render, render_upload,
 };

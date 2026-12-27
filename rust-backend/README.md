@@ -8618,7 +8618,8 @@ identicon. The profile supports the standard welcome direct message in
 organizations with signup announcements disabled.
 
 With local attachments enabled, administrators can upload and remove the
-organization icon and its light and dark logos. The native gateway serves the
+organization icon and its light and dark logos. Local account avatars, icons,
+and logos accept PNG and JPEG files. The native gateway serves the
 current public renditions and restores the default artwork after removal.
 Administrators can upload static PNG custom emoji and deactivate them. The
 existing rendition remains available for messages that already use the emoji.

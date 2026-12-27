@@ -5102,9 +5102,7 @@ pub(super) async fn upload_avatar(
         .avatar_upload
         .as_ref()
         .expect("avatar uploads configured");
-    let Some((input, form)) =
-        avatar_upload::Input::from_multipart(request, config.max_file_bytes).await
-    else {
+    let Some((input, form)) = avatar_upload::Input::from_multipart(request, config).await else {
         return avatar_upload::django_fallback(browser);
     };
     respond(
@@ -5208,8 +5206,13 @@ pub(super) async fn upload_realm_asset(
         .realm_asset_upload
         .as_ref()
         .expect("realm image uploads configured");
-    let Some((data, form)) =
-        local_images::read_png(request, config.max_bytes(icon), &["night"]).await
+    let Some((data, form)) = local_images::read_image(
+        request,
+        config.max_bytes(icon),
+        &["night"],
+        config.allow_jpeg,
+    )
+    .await
     else {
         return realm_asset_upload::django_fallback(browser);
     };

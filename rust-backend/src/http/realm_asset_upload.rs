@@ -19,12 +19,15 @@ struct FileSettings {
     local_root: PathBuf,
     max_icon_bytes: usize,
     max_logo_bytes: usize,
+    #[serde(default)]
+    allow_jpeg: bool,
 }
 
 pub struct Config {
     pub(super) storage: Arc<LocalStorage>,
     max_icon_bytes: usize,
     max_logo_bytes: usize,
+    pub(super) allow_jpeg: bool,
 }
 
 impl Config {
@@ -50,6 +53,7 @@ impl Config {
             storage: Arc::new(LocalStorage::open(&input.local_root)?),
             max_icon_bytes: input.max_icon_bytes,
             max_logo_bytes: input.max_logo_bytes,
+            allow_jpeg: input.allow_jpeg,
         })
     }
 
@@ -82,7 +86,7 @@ impl Images {
             ),
         };
         tokio::task::spawn_blocking(move || {
-            let [rendered] = local_images::render(&original, [shape])?;
+            let [rendered] = local_images::render_upload(&original, [shape])?;
             Some(Self {
                 original,
                 rendered,

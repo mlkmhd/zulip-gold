@@ -125,8 +125,8 @@ PYTHON
         "$origin/api/v1/fetch_api_key"
     jq -er '"user = \"" + .email + ":" + .api_key + "\""' "$scratch/body" > "$scratch/avatar-auth"
     avatar_auth=(--config "$scratch/avatar-auth")
-    default_image=$(dirname -- "${BASH_SOURCE[0]}")/../../static/images/default-avatar.png
-    request 200 "${avatar_auth[@]}" --form "file=@$default_image;type=image/png" "$origin/api/v1/users/me/avatar"
+    avatar_image=$(dirname -- "${BASH_SOURCE[0]}")/../../zerver/tests/images/orientation.jpg
+    request 200 "${avatar_auth[@]}" --form "file=@$avatar_image;type=image/jpeg" "$origin/api/v1/users/me/avatar"
     request 200 "${avatar_auth[@]}" --request DELETE "$origin/api/v1/users/me/avatar"
     request 200 "${avatar_auth[@]}" "$origin/api/v1/users/me"
     reset=$(jq -er '.avatar_url | strings' "$scratch/body")

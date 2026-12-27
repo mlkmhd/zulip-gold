@@ -1,5 +1,6 @@
 {
   "local_root": "/opt/zulip/native-uploads/user_avatars",
   "max_icon_bytes": 5242880,
-  "max_logo_bytes": 5242880
+  "max_logo_bytes": 5242880,
+  "allow_jpeg": true
 }

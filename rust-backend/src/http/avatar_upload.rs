@@ -42,8 +42,13 @@ pub(super) struct Prepared<'a> {
 }
 
 impl Input {
-    pub(super) async fn from_multipart(request: Request, max_bytes: usize) -> Option<(Self, Form)> {
-        let (data, form) = local_images::read_png(request, max_bytes, &[]).await?;
+    pub(super) async fn from_multipart(
+        request: Request,
+        config: &local_images::Config,
+    ) -> Option<(Self, Form)> {
+        let (data, form) =
+            local_images::read_image(request, config.max_file_bytes, &[], config.allow_jpeg)
+                .await?;
         Some((Self { data }, form))
     }
 
@@ -104,7 +109,7 @@ impl Input {
         }
         let data = self.data.clone();
         let Ok(Some(images)) = tokio::task::spawn_blocking(move || {
-            let [small, medium] = local_images::render(
+            let [small, medium] = local_images::render_upload(
                 &data,
                 [
                     local_images::Shape::Square(100),

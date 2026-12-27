@@ -407,6 +407,19 @@ pub fn render<const N: usize>(data: &[u8], shapes: [Shape; N]) -> Option<[Vec<u8
     }
 }
 
+#[cfg(feature = "http")]
+pub(crate) fn render_upload<const N: usize>(
+    data: &[u8],
+    shapes: [Shape; N],
+) -> Option<[Vec<u8>; N]> {
+    if data.starts_with(b"\xff\xd8\xff") {
+        attachment_dimensions(data, AttachmentImage::Jpeg)?;
+        #[cfg(unix)]
+        return linux::resize(data, shapes, false);
+    }
+    render(data, shapes)
+}
+
 pub fn available() -> bool {
     #[cfg(unix)]
     return linux::available();
