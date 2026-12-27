@@ -203,8 +203,10 @@ route families.
 ## Phase 6 operational tools
 
 - [The Rust bundle tool](README.md#build-an-offline-bundle-for-the-staged-read-pilots)
-  verifies the staged archive and installs the HTTP listener executable.
-  The archive still targets the staged read deployment.
+  verifies the staged listener archive. It can also build a separate Debian 13
+  [runtime bundle](README.md#install-the-combined-native-compose-profile) with
+  all seven native Compose executables, verify the archive digest and checkout
+  commit, and install the executables as one directory.
 - [The Rust database utility](README.md#back-up-and-restore-the-postgresql-database)
   runs a logical database dump and transactional restore with PostgreSQL's
   client tools. [Local site archives](README.md#back-up-and-recover-a-local-site)
@@ -248,15 +250,19 @@ route families.
   subscribed channels and direct conversations, with paginated history,
   member search to start conversations, replies, text edits on supported
   direct messages, and deletion of supported messages. Native browser
-  queues can receive messages, edits, and deletions live.
-  The full web client's initial state and other event types still require
-  native implementations.
+  queues can receive messages, edits, and deletions live. The profile also
+  [loads the production browser app from exported assets](README.md#install-the-production-web-assets)
+  with native session bootstrap, messaging and local uploads. Full browser
+  and event compatibility remains part of the production cutover.
   [The combined installer](README.md#install-the-combined-native-compose-profile)
   configures these overlays and the search worker from prepared runtime
-  files. Its `prepare` command assembles the binaries, dictionaries and
-  TLS files and generates the service credentials for a new deployment.
-  The installer supports fresh installations, subsequent starts, and
-  upgrades of compatible database volumes.
+  files. Run it through `scripts/setup/install --native`. Its `prepare`
+  command assembles the binaries, dictionaries and TLS files and generates
+  service credentials. Operators can select the HTTPS listening address and
+  renew the certificate with `install-tls`. The installer supports fresh
+  installations, starts, schema upgrades and recovery from compatible local
+  site archives. Production `manage.py backup` archives with local uploads
+  can restore their original attachments and salted avatar paths.
   When prepared with the native scheduled-message worker, it also delivers
   supported scheduled messages and reminders and publishes their events to RabbitMQ.
   The GitHub workflow also runs the combined installer from Debian without
