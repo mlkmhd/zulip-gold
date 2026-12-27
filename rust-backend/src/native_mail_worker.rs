@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     error::Error,
     fs::File,
     future::pending,
@@ -13,7 +14,7 @@ use tokio::time::{sleep, timeout};
 
 use crate::{
     native_mail_job::{QUEUE, TextEmail},
-    native_scheduled_email, queue_worker,
+    native_missed_mail, native_scheduled_email, queue_worker,
     smtp_delivery::{DeliveryError, SmtpSettings, send},
 };
 
@@ -58,6 +59,7 @@ pub async fn run_with_database(
             welcome: true,
             invitations: true,
         },
+        None,
     )
     .await
 }
@@ -67,6 +69,7 @@ pub async fn run_selected(
     broker: &str,
     database: Option<&str>,
     mail: ScheduledMail,
+    missed_origins: Option<&HashMap<i32, String>>,
 ) -> Result<(), Box<dyn Error>> {
     let config: Config = serde_json::from_reader(File::open(configuration)?)?;
     if !config.from_address.is_ascii()
@@ -114,7 +117,7 @@ pub async fn run_selected(
         None
     };
     let scheduled = async {
-        match database {
+        match database.filter(|_| mail.welcome || mail.invitations) {
             Some(dsn) => {
                 native_scheduled_email::watch(dsn, support, mail, async |job, unsubscribe| {
                     deliver(
@@ -132,6 +135,24 @@ pub async fn run_selected(
             None => pending().await,
         }
     };
+    let missed = async {
+        if let (Some(dsn), Some(origins)) = (database, missed_origins) {
+            native_missed_mail::watch(dsn, origins, async |job| {
+                deliver(
+                    &config.smtp,
+                    deadline,
+                    &sender,
+                    credentials.as_ref(),
+                    job,
+                    None,
+                )
+                .await
+            })
+            .await
+        } else {
+            pending().await
+        }
+    };
     let immediate = consume(
         broker,
         &config.smtp,
@@ -142,6 +163,7 @@ pub async fn run_selected(
     tokio::select! {
         result = immediate => result,
         result = scheduled => result,
+        result = missed => result,
     }
 }
 

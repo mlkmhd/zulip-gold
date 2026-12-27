@@ -172,6 +172,7 @@ async fn verify_tcp(root: &Path, fixture: Fixture) {
     let config = |presence| UserReadConfig {
         database: &dsn,
         native_events_secret: None,
+        native_missed_email: false,
         native_web_package: None,
         native_signup: false,
         external_host: &fixture.external_host,

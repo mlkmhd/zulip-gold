@@ -53,6 +53,9 @@ pub mod native_mail_worker;
 #[cfg(feature = "native-email-worker")]
 mod native_scheduled_email;
 
+#[cfg(any(feature = "http", feature = "native-email-worker"))]
+mod native_missed_mail;
+
 #[cfg(any(feature = "http", feature = "python"))]
 mod welcome_schedule;
 
@@ -748,5 +751,5 @@ mod scheduled_writes;
 #[cfg(any(feature = "http", feature = "python"))]
 mod send_permissions;
 
-#[cfg(any(feature = "native-markdown", test))]
+#[cfg(any(feature = "native-markdown", feature = "native-email-worker", test))]
 mod url_fragments;

@@ -1341,6 +1341,7 @@ async fn user_read_router(
         UserReadConfig {
             database,
             native_events_secret: native_events_secret.as_deref(),
+            native_missed_email: enabled("ZULIP_RUST_NATIVE_MISSED_EMAIL")?,
             alert_word_cache_manifest,
             linkifier_cache_manifest: linkifier_cache_manifest.as_deref(),
             realm_emoji_upload: env::var_os("ZULIP_RUST_REALM_EMOJI_UPLOAD_CONFIG")

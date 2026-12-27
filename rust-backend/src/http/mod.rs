@@ -226,6 +226,7 @@ pub fn router(locale_dir: &Path) -> Result<Router, Box<dyn Error>> {
 pub struct UserReadConfig<'a> {
     pub database: &'a str,
     pub native_events_secret: Option<&'a Path>,
+    pub native_missed_email: bool,
     pub external_host: &'a str,
     pub emoji_url_base: Option<&'a str>,
     pub user_group_read_pilot: bool,

@@ -70,6 +70,7 @@ native() {
         --env ZULIP_NATIVE_MAIL_CONFIG --env ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG \
         --env ZULIP_NATIVE_ENABLE_PASSWORD_RECOVERY --env ZULIP_NATIVE_ENABLE_SIGNUP \
         --env ZULIP_NATIVE_ENABLE_WELCOME_EMAILS --env ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG \
+        --env ZULIP_NATIVE_ENABLE_MISSED_EMAIL \
         --env ZULIP_NATIVE_INVITATION_CONFIG --env ZULIP_NATIVE_INVITATION_BRANDING_CONFIG \
         --env ZULIP_NATIVE_PORT --env ZULIP_NATIVE_HTTPS_PORT --env ZULIP_NATIVE_BROWSER_ORIGIN \
         debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 \
@@ -602,7 +603,7 @@ if [ -x "$binaries/zulip-native-email-worker" ]; then
     export ZULIP_NATIVE_MAIL_CONFIG="$scratch/transactional-mail.json"
     export ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG="$ZULIP_NATIVE_FILES/generated-account-policy.${ZULIP_NATIVE_HOST}_${ZULIP_NATIVE_HTTPS_PORT}.json"
     export ZULIP_NATIVE_ENABLE_PASSWORD_RECOVERY=1 ZULIP_NATIVE_ENABLE_SIGNUP=1
-    export ZULIP_NATIVE_ENABLE_WELCOME_EMAILS=1
+    export ZULIP_NATIVE_ENABLE_WELCOME_EMAILS=1 ZULIP_NATIVE_ENABLE_MISSED_EMAIL=1
     export ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG="$scratch/signup-disposable-domains.json"
     export ZULIP_NATIVE_INVITATION_CONFIG="$scratch/invitation-email.json"
     export ZULIP_NATIVE_INVITATION_BRANDING_CONFIG="$scratch/invitation-branding.json"
@@ -656,6 +657,7 @@ JSON
     COMPOSE_FILE+=:rust-backend/staging/native/compose.signup-domains.yaml
     COMPOSE_FILE+=:rust-backend/staging/native/compose.welcome-delivery.yaml
     COMPOSE_FILE+=:rust-backend/staging/native/compose.invitations.yaml
+    COMPOSE_FILE+=:rust-backend/staging/native/compose.missed-mail.yaml
     ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG= native start
     test -s "$ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG"
     docker compose exec -T mail-worker sh -ec '
@@ -680,6 +682,60 @@ SELECT json_build_object('email',delivery_email,'key',api_key)
 FROM zulip.zerver_userprofile WHERE id=:'user_id';
 SQL
     idle_auth=(--config "$scratch/idle-auth")
+    query --set=user_id="$idle_user" <<'SQL' >/dev/null
+UPDATE zulip.zerver_userprofile
+SET enable_offline_email_notifications=true, email_notifications_batching_period_seconds=600,
+    message_content_in_email_notifications=false
+WHERE id=:'user_id';
+UPDATE zulip.zerver_userpresence SET last_active_time=now()-interval '1 day'
+WHERE user_profile_id=:'user_id';
+SQL
+    offline_marker="Hidden offline email fixture $(openssl rand -hex 6)"
+    offline_message=$(schedule_request messages "${schedule_auth[@]}" \
+        --data-urlencode type=direct --data-urlencode "to=[$idle_user]" \
+        --data-urlencode "content=$offline_marker" | jq -er '.id | numbers')
+    for _ in {1..25}; do
+        moved=$(query --set=user_id="$idle_user" --set=message_id="$offline_message" <<'SQL'
+UPDATE zulip.zerver_scheduledmessagenotificationemail SET scheduled_timestamp=now()-interval '1 second'
+WHERE user_profile_id=:'user_id' AND message_id=:'message_id' AND trigger='direct_message'
+RETURNING message_id;
+SQL
+)
+        if [ "$moved" = "$offline_message" ]; then break; fi
+        sleep 1
+    done
+    test "$moved" = "$offline_message"
+    for _ in {1..25}; do
+        docker logs "$relay" > "$scratch/offline-mail"
+        if python3 - "$scratch/offline-mail" "$offline_message" "$offline_marker" <<'PYTHON'
+import re
+import sys
+from email import policy
+from email.parser import BytesParser
+from pathlib import Path
+
+mail, message_id, marker = sys.argv[1:]
+for chunk in re.split(br"(?m)^(?=From: )", Path(mail).read_bytes()):
+    if not chunk:
+        continue
+    message = BytesParser(policy=policy.default).parsebytes(chunk)
+    if message["To"].addresses[0].addr_spec != "signup@example.test":
+        continue
+    if not message["Subject"].startswith("Unread messages in "):
+        continue
+    body = message.get_content()
+    if f"/near/{message_id}>" in body:
+        assert marker not in body
+        raise SystemExit(0)
+raise SystemExit(1)
+PYTHON
+        then
+            touch "$scratch/offline-mail-passed"
+            break
+        fi
+        sleep 1
+    done
+    test -f "$scratch/offline-mail-passed"
     idle_channel=$(schedule_request channels/create "${schedule_auth[@]}" \
         --data-urlencode 'name=Native idle fixture' --data-urlencode 'subscribers=[]' | jq -er '.id | numbers')
     for auth_file in "$scratch/schedule-auth" "$scratch/idle-auth"; do

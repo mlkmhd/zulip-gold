@@ -8583,6 +8583,13 @@ against the standard strength policy. A browser keeps its current sign-in
 through a replacement session cookie. Other sessions using the previous
 password expire. Changing a password from settings works without SMTP.
 
+Set `ZULIP_NATIVE_ENABLE_MISSED_EMAIL=1` alongside the native SMTP settings to
+schedule offline reminders for unread direct messages and channel topics with
+email notifications enabled. The worker groups due messages by recipient,
+rechecks unread state and access, and includes a short message preview only if
+both the account and organization allow message content in email. This profile
+currently delivers English notifications.
+
 Set `ZULIP_NATIVE_ENABLE_PASSWORD_RECOVERY=1` with
 `ZULIP_NATIVE_MAIL_CONFIG` when running `zulip-native start` or `install`
 to add browser password recovery to the active root organization.

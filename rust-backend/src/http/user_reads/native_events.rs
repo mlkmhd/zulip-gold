@@ -44,6 +44,7 @@ const NOTICE_QUEUE: &str = "notify_tornado";
 #[derive(Clone)]
 pub(in crate::http) struct NativeEvents {
     secret: Arc<str>,
+    missed_email: bool,
     queues: Arc<Mutex<HashMap<String, Queue>>>,
 }
 
@@ -282,7 +283,7 @@ impl Queue {
 }
 
 impl NativeEvents {
-    pub(in crate::http) fn load(path: &Path) -> io::Result<Self> {
+    pub(in crate::http) fn load(path: &Path, missed_email: bool) -> io::Result<Self> {
         let secret = fs::read_to_string(path)?;
         let secret = secret.trim_end_matches(['\r', '\n']);
         if secret.len() != 64
@@ -296,6 +297,7 @@ impl NativeEvents {
         }
         Ok(Self {
             secret: Arc::from(secret),
+            missed_email,
             queues: Arc::default(),
         })
     }
@@ -1707,6 +1709,22 @@ pub(in crate::http) async fn receive(
     let Ok(notice) = serde_json::from_slice(&bytes) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
+    if events.missed_email
+        && let Some((message, recipients)) = crate::native_missed_mail::due_recipients(&notice)
+        && !recipients.is_empty()
+    {
+        let Ok(mut writer) = state.database.writer().await else {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        };
+        if let Err(error) =
+            crate::native_missed_mail::schedule(&mut writer, message, recipients).await
+        {
+            eprintln!(
+                "Could not schedule native missed-message email for message {message}: {error}"
+            );
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+    }
     events.accept(&notice);
     StatusCode::NO_CONTENT.into_response()
 }
@@ -1719,6 +1737,7 @@ mod tests {
     async fn dispatches_only_to_the_target_and_retains_unacknowledged_events() {
         let registry = NativeEvents {
             secret: "".into(),
+            missed_email: false,
             queues: Arc::default(),
         };
         let sender = Owner { realm: 1, user: 2 };
@@ -1810,6 +1829,7 @@ mod tests {
     async fn queues_scheduled_changes_only_for_subscribed_recipients() {
         let registry = NativeEvents {
             secret: "".into(),
+            missed_email: false,
             queues: Arc::default(),
         };
         let owner = Owner { realm: 1, user: 2 };
@@ -1903,6 +1923,7 @@ mod tests {
     async fn typing_notifications_are_only_queued_for_the_published_audience() {
         let registry = NativeEvents {
             secret: "".into(),
+            missed_email: false,
             queues: Arc::default(),
         };
         let target = Owner { realm: 1, user: 2 };

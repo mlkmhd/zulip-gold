@@ -113,6 +113,13 @@ SQL
             "$0" "$operation"
         done
         ;;
+    configure-missed-mail)
+        exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
+GRANT INSERT (user_profile_id, message_id, trigger, scheduled_timestamp), UPDATE (scheduled_timestamp), DELETE
+    ON zulip.zerver_scheduledmessagenotificationemail TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.zerver_scheduledmessagenotificationemail_id_seq TO zulip_listener;
+SQL
+        ;;
     configure-scheduled-messaging)
         exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
 GRANT INSERT (sender_id, recipient_id, realm_id, sending_client_id, subject, content, rendered_content,

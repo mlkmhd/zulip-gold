@@ -1301,8 +1301,11 @@ impl UserReads {
     ) -> Result<Self, Box<dyn Error>> {
         let native_events = settings
             .native_events_secret
-            .map(native_events::NativeEvents::load)
+            .map(|path| native_events::NativeEvents::load(path, settings.native_missed_email))
             .transpose()?;
+        if settings.native_missed_email && native_events.is_none() {
+            return Err("Native missed-message email requires native event delivery".into());
+        }
         if native_events.is_some()
             && (settings.activity.is_none()
                 || (settings.own_profile_rehearsal.is_none()

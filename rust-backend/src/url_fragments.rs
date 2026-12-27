@@ -45,14 +45,24 @@ pub(crate) fn encode_hash_component(value: &str) -> String {
     encoded
 }
 
-#[cfg(any(feature = "http", feature = "python", test))]
+#[cfg(any(
+    feature = "http",
+    feature = "native-email-worker",
+    feature = "python",
+    test
+))]
 pub(crate) fn encode_channel(channel_id: i64, channel_name: &str, with_operator: bool) -> String {
     let encoded_name = encode_hash_component(&channel_name.replace(' ', "-"));
     let operator = if with_operator { "channel/" } else { "" };
     format!("{operator}{channel_id}-{encoded_name}")
 }
 
-#[cfg(any(feature = "http", feature = "python", test))]
+#[cfg(any(
+    feature = "http",
+    feature = "native-email-worker",
+    feature = "python",
+    test
+))]
 pub(crate) fn format_sorted_user_ids(user_ids: &mut [i64]) -> String {
     user_ids.sort_unstable();
     user_ids
@@ -62,7 +72,12 @@ pub(crate) fn format_sorted_user_ids(user_ids: &mut [i64]) -> String {
         .join(",")
 }
 
-#[cfg(any(feature = "http", feature = "python", test))]
+#[cfg(any(
+    feature = "http",
+    feature = "native-email-worker",
+    feature = "python",
+    test
+))]
 pub(crate) fn encode_user_ids(mut user_ids: Vec<i64>, with_operator: bool) -> String {
     let mut slug = format_sorted_user_ids(&mut user_ids);
     if user_ids.len() >= 3 {

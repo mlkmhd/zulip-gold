@@ -1,4 +1,4 @@
-use std::{env, error::Error, path::PathBuf};
+use std::{collections::HashMap, env, error::Error, path::PathBuf};
 
 use _zulip_backend::native_mail_worker::{self, ScheduledMail};
 
@@ -16,15 +16,41 @@ async fn main() -> Result<(), Box<dyn Error>> {
     };
     let welcome = env::var("ZULIP_RUST_NATIVE_WELCOME_DELIVERY").ok();
     let invitations = env::var("ZULIP_RUST_NATIVE_INVITATION_REMINDERS").ok();
-    if welcome.is_none() && invitations.is_none() {
+    let missed = env::var("ZULIP_RUST_NATIVE_MISSED_EMAIL").ok();
+    let origins: Option<HashMap<i32, String>> = if missed.as_deref() == Some("1") {
+        let origins: HashMap<i32, String> =
+            serde_json::from_str(&env::var("ZULIP_RUST_NATIVE_EMAIL_REALM_URLS")?)?;
+        if origins.is_empty()
+            || origins.values().any(|origin| {
+                url::Url::parse(origin).map_or(true, |url| {
+                    url.scheme() != "https" || url.origin().ascii_serialization() != *origin
+                })
+            })
+        {
+            return Err(
+                "Native missed-message email requires canonical HTTPS organization URLs".into(),
+            );
+        }
+        Some(origins)
+    } else {
+        None
+    };
+    if welcome.is_none() && invitations.is_none() && missed.is_none() {
         return native_mail_worker::run_with_database(&config, &broker, database.as_deref()).await;
     }
     let mail = ScheduledMail {
         welcome: welcome.as_deref() == Some("1"),
         invitations: invitations.as_deref() == Some("1"),
     };
-    if (mail.welcome || mail.invitations) && database.is_none() {
+    if (mail.welcome || mail.invitations || origins.is_some()) && database.is_none() {
         return Err("Scheduled native email requires a database connection".into());
     }
-    native_mail_worker::run_selected(&config, &broker, database.as_deref(), mail).await
+    native_mail_worker::run_selected(
+        &config,
+        &broker,
+        database.as_deref(),
+        mail,
+        origins.as_ref(),
+    )
+    .await
 }
