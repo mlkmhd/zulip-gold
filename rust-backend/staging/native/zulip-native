@@ -59,9 +59,11 @@ prepare() (
         fi
         install -m 755 -- "$binaries/$binary" "$staging/bin/"
     done
-    if [ -f "$binaries/zulip-scheduled-worker" ] && [ -x "$binaries/zulip-scheduled-worker" ]; then
-        install -m 755 -- "$binaries/zulip-scheduled-worker" "$staging/bin/"
-    fi
+    for binary in zulip-scheduled-worker zulip-native-email-worker; do
+        if [ -f "$binaries/$binary" ] && [ -x "$binaries/$binary" ]; then
+            install -m 755 -- "$binaries/$binary" "$staging/bin/"
+        fi
+    done
     install -m 644 -- "$dictionary/en_US.dic" "$staging/tsearch_data/en_us.dict"
     install -m 644 -- "$dictionary/en_US.aff" "$staging/tsearch_data/en_us.affix"
     install -m 644 -- "$directory/../../../puppet/zulip/files/postgresql/zulip_english.stop" "$staging/tsearch_data/"
@@ -209,6 +211,17 @@ scheduled_worker="$ZULIP_NATIVE_FILES/bin/zulip-scheduled-worker"
 if [ -x "$scheduled_worker" ]; then
     compose+=(-f "$directory/compose.scheduled-worker.yaml")
     workers+=(scheduled-worker)
+fi
+if [ -n "${ZULIP_NATIVE_MAIL_CONFIG:-}" ]; then
+    test -r "$ZULIP_NATIVE_MAIL_CONFIG"
+    if [ ! -x "$ZULIP_NATIVE_FILES/bin/zulip-native-email-worker" ]; then
+        echo "Install zulip-native-email-worker before enabling the native mail configuration" >&2
+        exit 1
+    fi
+    export ZULIP_NATIVE_MAIL_CONFIG
+    ZULIP_NATIVE_MAIL_CONFIG=$(realpath -- "$ZULIP_NATIVE_MAIL_CONFIG")
+    compose+=(-f "$directory/compose.mail-worker.yaml")
+    workers+=(mail-worker)
 fi
 avatar_upgrade=()
 avatar_bucket=${ZULIP_NATIVE_S3_AVATAR_BUCKET:-}

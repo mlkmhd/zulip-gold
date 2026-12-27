@@ -1,0 +1,21 @@
+services:
+  mail-worker:
+    build: .
+    init: true
+    restart: on-failure
+    entrypoint: ["/opt/zulip/start-mail-worker.sh"]
+    networks: [password-backend, default]
+    secrets:
+      - activity_broker_password
+      - native_mail_configuration
+    volumes:
+      - ./start-mail-worker.sh:/opt/zulip/start-mail-worker.sh:ro
+      - ./runtime-connections.sh:/run/zulip-connections.sh:ro
+      - ${ZULIP_NATIVE_FILES}/bin/zulip-native-email-worker:/opt/zulip/zulip-native-email-worker:ro
+    depends_on:
+      auth-broker:
+        condition: service_healthy
+
+secrets:
+  native_mail_configuration:
+    file: ${ZULIP_NATIVE_MAIL_CONFIG:?Set ZULIP_NATIVE_MAIL_CONFIG}

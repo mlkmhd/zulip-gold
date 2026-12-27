@@ -3,41 +3,12 @@ use std::time::Duration;
 
 use lettre::Address;
 use lettre::address::Envelope;
-use lettre::transport::smtp::Error;
-use lettre::transport::smtp::client::{AsyncSmtpConnection, TlsParameters, TlsVersion};
-use lettre::transport::smtp::extension::{ClientId, Extension};
 use pyo3::exceptions::{PyOSError, PyTimeoutError};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
-use tokio::time::{self, error::Elapsed};
+use tokio::time;
 
-#[derive(FromPyObject)]
-#[pyo3(from_item_all)]
-pub(super) struct SmtpSettings {
-    host: String,
-    port: u16,
-    hello_name: String,
-    timeout: f64,
-    starttls: bool,
-    implicit_tls: bool,
-}
-
-enum DeliveryError {
-    Smtp(Error),
-    Timeout,
-}
-
-impl From<Error> for DeliveryError {
-    fn from(error: Error) -> Self {
-        Self::Smtp(error)
-    }
-}
-
-impl From<Elapsed> for DeliveryError {
-    fn from(_: Elapsed) -> Self {
-        Self::Timeout
-    }
-}
+use crate::smtp_delivery::{DeliveryError, SmtpSettings, send};
 
 impl DeliveryError {
     fn into_python(self, py: Python<'_>) -> PyErr {
@@ -73,59 +44,6 @@ impl DeliveryError {
         }
         PyOSError::new_err(error.to_string())
     }
-}
-
-async fn send(
-    settings: SmtpSettings,
-    timeout: Duration,
-    envelope: Envelope,
-    message: &[u8],
-) -> Result<Option<AsyncSmtpConnection>, DeliveryError> {
-    let hello_name = ClientId::Domain(settings.hello_name);
-    let tls = if settings.starttls || settings.implicit_tls {
-        Some(
-            TlsParameters::builder(settings.host.clone())
-                .set_min_tls_version(TlsVersion::Tlsv12)
-                .build_native()?,
-        )
-    } else {
-        None
-    };
-    let (wrapped_tls, starttls) = if settings.implicit_tls {
-        (tls, None)
-    } else {
-        (None, tls)
-    };
-    let connection = time::timeout(
-        timeout,
-        AsyncSmtpConnection::connect_tokio1(
-            (settings.host.as_str(), settings.port),
-            Some(timeout),
-            &hello_name,
-            wrapped_tls,
-            None,
-        ),
-    )
-    .await?;
-    let mut connection = match connection {
-        Ok(connection) => connection,
-        // Django also supports legacy servers which reject EHLO and accept HELO.
-        Err(error) if matches!(error.status().map(u16::from), Some(500 | 502)) => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
-    if let Some(tls) = starttls {
-        time::timeout(timeout, connection.starttls(tls, &hello_name)).await??;
-    }
-    if !message.is_ascii()
-        && !connection
-            .server_info()
-            .supports_feature(Extension::EightBitMime)
-    {
-        return Ok(None);
-    }
-
-    time::timeout(timeout, connection.send(&envelope, message)).await??;
-    Ok(Some(connection))
 }
 
 #[pyfunction]

@@ -8475,6 +8475,32 @@ stop the Rust process and resume `process_queue --queue_name email_senders`
 or its deferred counterpart. The [SMTP fixture](https://github.com/mlkmhd/zulip-gold/blob/main/rust-backend/tests/check_smtp_transport.py)
 accepts `--rust-worker` to replay both queues and the Django consumer.
 
+## Deliver queued mail from the native profile
+
+Build `zulip-native-email-worker` with the `native-email-worker` feature
+and include it in the binary directory passed to `zulip-native prepare`.
+Set `ZULIP_NATIVE_MAIL_CONFIG` to the SMTP configuration file to start the
+worker in the native profile.
+
+```json
+{
+  "smtp": {
+    "host": "relay.example.com",
+    "port": 587,
+    "hello_name": "zulip.example.com",
+    "timeout": 15,
+    "starttls": true,
+    "implicit_tls": false
+  },
+  "from_address": "zulip@example.com"
+}
+```
+
+Configure a trusted unauthenticated relay. The worker accepts single-recipient
+plain-text messages from the durable `native_transactional_email` queue.
+The JSON job contains `recipient`, `subject` and `body` strings. It sends Unicode
+text through the configured relay and retries temporary delivery failures.
+
 ## Send message summary requests through Rust
 
 Build the Python extension with the `summary-provider` feature and set

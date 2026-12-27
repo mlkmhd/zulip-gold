@@ -44,6 +44,9 @@ pub mod django_queue_worker;
 #[cfg(feature = "email-worker")]
 pub mod email_worker;
 
+#[cfg(feature = "native-email-worker")]
+pub mod native_mail_worker;
+
 #[cfg(feature = "mobile-notification-worker")]
 pub mod mobile_notification_worker;
 
@@ -476,6 +479,9 @@ mod python_outbound_post;
     feature = "push-bouncer-transport"
 ))]
 mod outbound_post;
+
+#[cfg(any(feature = "smtp-transport", feature = "native-email-worker"))]
+mod smtp_delivery;
 
 #[cfg(feature = "smtp-transport")]
 mod python_smtp;

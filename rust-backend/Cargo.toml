@@ -24,6 +24,7 @@ smtp-transport = ["python", "dep:lettre", "dep:tokio"]
 django-queue-worker = ["activity-worker", "tokio/io-util", "tokio/process"]
 webhook-worker = ["django-queue-worker"]
 email-worker = ["django-queue-worker"]
+native-email-worker = ["activity-worker", "dep:base64", "dep:httpdate", "dep:lettre"]
 mobile-notification-worker = ["django-queue-worker"]
 event-notice-worker = ["activity-worker", "dep:axum", "dep:hyper-util"]
 event-storage-worker = ["dep:serde", "dep:serde_json"]
@@ -97,6 +98,11 @@ required-features = ["event-storage-worker"]
 name = "zulip-outgoing-webhook-worker"
 path = "src/bin/zulip-outgoing-webhook-worker.rs"
 required-features = ["webhook-worker"]
+
+[[bin]]
+name = "zulip-native-email-worker"
+path = "src/bin/zulip-native-email-worker.rs"
+required-features = ["native-email-worker"]
 
 [[bin]]
 name = "zulip-email-worker"
