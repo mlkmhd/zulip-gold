@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ASSET_NAME = re.compile(r"(?:files/)?[a-zA-Z0-9_][a-zA-Z0-9_.-]*")
 LOCALE_NAME = re.compile(r"[a-zA-Z0-9_]+")
 ENTRYPOINTS = {"app": False, "app-classic": True}
+MAX_SIGNUP_POLICY_BYTES = 2 * 1024 * 1024
 STATIC_ASSETS = (
     "images/favicon.svg",
     "images/favicon.png",
@@ -53,7 +54,29 @@ def copy_translations(destination: Path) -> None:
             copy_asset(translations, destination / name / translations.name)
 
 
-def export(destination: Path) -> None:
+def copy_signup_domain_policy(source: Path, destination: Path) -> None:
+    if not source.is_file():
+        raise ValueError("Expected a signup domain policy file")
+    with source.open("rb") as file:
+        contents = file.read(MAX_SIGNUP_POLICY_BYTES + 1)
+    if len(contents) > MAX_SIGNUP_POLICY_BYTES:
+        raise ValueError("The signup domain policy is too large")
+    policy = json.loads(contents)
+    if not isinstance(policy, dict) or set(policy) != {"domains"}:
+        raise ValueError("Expected an exported signup domain policy")
+    domains = policy["domains"]
+    if (
+        not isinstance(domains, list)
+        or not domains
+        or not all(isinstance(domain, str) for domain in domains)
+    ):
+        raise ValueError("The signup domain policy must contain a list of domains")
+    destination.parent.mkdir(parents=True)
+    destination.write_bytes(contents)
+    destination.chmod(0o644)
+
+
+def export(destination: Path, signup_domain_policy: Path | None = None) -> None:
     manifest = json.loads((ROOT / "webpack-stats-production.json").read_bytes())
     if manifest["status"] != "done":
         raise ValueError("Build the production webpack bundles before exporting them")
@@ -97,6 +120,8 @@ def export(destination: Path) -> None:
                 copy_asset(sound, static / sound_path / sound.name)
         copy_asset(ROOT / "docs/THIRDPARTY", stage / "licenses/THIRDPARTY")
         copy_translations(stage / "locale")
+        if signup_domain_policy is not None:
+            copy_signup_domain_policy(signup_domain_policy, stage / "policies/signup-domains.json")
 
         for name, classic in ENTRYPOINTS.items():
             html = template.render(
@@ -125,8 +150,13 @@ def export(destination: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path, help="A new directory for the web asset package")
+    parser.add_argument(
+        "--signup-domain-policy",
+        type=Path,
+        help="Disposable-domain policy from export_rust_disposable_email_domains",
+    )
     arguments = parser.parse_args()
-    export(arguments.destination.absolute())
+    export(arguments.destination.absolute(), arguments.signup_domain_policy)
 
 
 if __name__ == "__main__":

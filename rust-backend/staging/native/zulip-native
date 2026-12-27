@@ -249,6 +249,10 @@ if [ "${ZULIP_NATIVE_ENABLE_SIGNUP:-0}" = 1 ]; then
         exit 1
     fi
     compose+=(-f "$directory/compose.signup.yaml")
+    packaged_signup_policy="$ZULIP_NATIVE_FILES/web-assets/current/policies/signup-domains.json"
+    if [ -z "${ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG:-}" ] && [ -f "$packaged_signup_policy" ]; then
+        ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG="$packaged_signup_policy"
+    fi
 fi
 if [ -n "${ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG:-}" ]; then
     if [ "${ZULIP_NATIVE_ENABLE_SIGNUP:-0}" != 1 ]; then

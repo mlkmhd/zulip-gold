@@ -23,7 +23,7 @@ cleanup() {
 }
 trap cleanup EXIT
 set -- templates static
-for directory in locale licenses; do
+for directory in locale licenses policies; do
     if [ -e "$source/$directory" ] || [ -L "$source/$directory" ]; then
         set -- "$@" "$directory"
     fi

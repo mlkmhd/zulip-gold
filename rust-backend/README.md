@@ -8546,8 +8546,11 @@ Native signup checks allowed email domains and subdomains, including the
 restriction on plus-addresses in organizations with an allowed-domain list.
 Configure `ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG` with the effective disposable-domain
 list if the organization blocks disposable addresses outside an allowed-domain
-list. The file is a JSON object with a `domains` array of lowercase domain names.
-New users confirm their email address with a link valid for one day, choose a
+list. Export the policy with `manage.py export_rust_disposable_email_domains`.
+Pass that file to `tools/export-native-web-assets --signup-domain-policy` to
+include it in the web asset package. Native signup uses the packaged policy by
+default when available, and `ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG` can select an
+installation-specific file. New users confirm their email address with a link valid for one day, choose a
 name and password, and receive a signed-in session. New accounts join the default
 channels and receive the built-in welcome message.
 
