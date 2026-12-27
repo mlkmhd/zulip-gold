@@ -2891,6 +2891,8 @@ enum ApiError {
     ChannelListMissingBotOwner,
     MessageSummaryFailed,
     InvalidMessage,
+    AttachmentMissing,
+    AttachmentForbidden,
     MessageHistoryDisabled,
     ReadReceiptsDisabled,
     PublicSubscribersUnavailable,
@@ -7693,9 +7695,19 @@ async fn respond_with_target(
             if let Some(attachment) = &attachment {
                 let writer = attachment_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 let tx = writer.transaction().await?;
-                if !attachment.check_access(&tx, user.id, user.realm_id).await? {
-                    delegate = true;
-                    return Ok(String::new());
+                match attachment.check_access(&tx, user.id, user.realm_id).await? {
+                    attachment_url::Access::Allowed => {},
+                    access if attachment_url && state.native_events.is_some() && state.attachment_upload.is_some() => {
+                        return Err(match access {
+                            attachment_url::Access::Missing => ApiError::AttachmentMissing,
+                            attachment_url::Access::Forbidden => ApiError::AttachmentForbidden,
+                            attachment_url::Access::Allowed => unreachable!(),
+                        });
+                    }
+                    _ => {
+                        delegate = true;
+                        return Ok(String::new());
+                    }
                 }
                 if let Some(policy) = thumbnail {
                     thumbnail_ready = thumbnail_read::ready(&tx, attachment.path_id(), policy).await?;
@@ -8276,9 +8288,19 @@ async fn respond_with_target(
             if let Some(attachment) = &attachment {
                 let writer = attachment_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 let tx = writer.transaction().await?;
-                if !attachment.check_access(&tx, user.id, user.realm_id).await? {
-                    delegate = true;
-                    return Ok(String::new());
+                match attachment.check_access(&tx, user.id, user.realm_id).await? {
+                    attachment_url::Access::Allowed => {},
+                    access if attachment_url && state.native_events.is_some() && state.attachment_upload.is_some() => {
+                        return Err(match access {
+                            attachment_url::Access::Missing => ApiError::AttachmentMissing,
+                            attachment_url::Access::Forbidden => ApiError::AttachmentForbidden,
+                            attachment_url::Access::Allowed => unreachable!(),
+                        });
+                    }
+                    _ => {
+                        delegate = true;
+                        return Ok(String::new());
+                    }
                 }
                 if let Some(policy) = thumbnail {
                     thumbnail_ready = thumbnail_read::ready(&tx, attachment.path_id(), policy).await?;
@@ -10823,6 +10845,16 @@ fn error_response(
             StatusCode::BAD_REQUEST,
             "BAD_REQUEST",
             "Invalid channel name '{channel_name}'",
+        ),
+        ApiError::AttachmentMissing => (
+            StatusCode::NOT_FOUND,
+            "BAD_REQUEST",
+            "This file does not exist or has been deleted.",
+        ),
+        ApiError::AttachmentForbidden => (
+            StatusCode::FORBIDDEN,
+            "BAD_REQUEST",
+            "You are not authorized to view this file.",
         ),
         ApiError::AdministratorRequired => (
             StatusCode::BAD_REQUEST,

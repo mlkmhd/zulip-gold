@@ -7,6 +7,7 @@ origin=${1:?Pass the HTTPS organization origin}
 certificate=${2:?Pass the trusted server certificate}
 email=${3:?Pass the disposable owner email}
 password_file=${4:?Pass the disposable password file}
+other_account_auth=${5:-}
 [[ $origin =~ ^https://([a-z0-9.-]+):([0-9]+)$ ]]
 address=${BASH_REMATCH[1]}:${BASH_REMATCH[2]}:127.0.0.1
 scratch=$(mktemp -d)
@@ -69,6 +70,12 @@ request 200 "/api/v1$path" "${auth[@]}"
 signed=$(jq -er '.url | select(startswith("/user_uploads/temporary/"))' "$scratch/body")
 request 200 "$signed"
 cmp "$scratch/body" "$scratch/complete"
+request 404 "/api/v1${path%/*}/not-found.txt" "${auth[@]}"
+jq -e '.result == "error"' "$scratch/body" >/dev/null
+if [ -n "$other_account_auth" ]; then
+    request 403 "/api/v1$path" --config "$other_account_auth"
+    jq -e '.result == "error"' "$scratch/body" >/dev/null
+fi
 
 request 201 /api/v1/tus/ "${auth[@]}" "${tus[@]}" -X POST \
     -H "Upload-Length: $size" -H "Upload-Metadata: filename $filename,filetype $mime"

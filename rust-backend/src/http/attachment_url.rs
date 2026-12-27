@@ -16,6 +16,12 @@ use super::{database::postgres_sql, session::Sessions};
 pub(super) const PATH: &str = "/api/v1/user_uploads/{realm_id}/{*filename}";
 pub(super) const SESSION_PATH: &str = "/json/user_uploads/{realm_id}/{*filename}";
 
+pub(super) enum Access {
+    Missing,
+    Forbidden,
+    Allowed,
+}
+
 pub(super) struct Selection {
     path_id: String,
 }
@@ -90,13 +96,13 @@ impl Selection {
         tx: &Transaction<'_>,
         actor: i32,
         realm: i32,
-    ) -> Result<bool, Error> {
+    ) -> Result<Access, Error> {
         let Some(row) = tx.query_opt(
             "SELECT u.role FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r
                ON r.id=u.realm_id WHERE u.id=$1 AND u.realm_id=$2 AND u.is_active AND NOT r.deactivated
                FOR KEY SHARE OF u, r",
             &[&actor, &realm],
-        ).await? else { return Ok(false); };
+        ).await? else { return Ok(Access::Forbidden); };
         let guest = row.try_get::<_, i16>(0)? == 600;
         let paths = &[self.path_id.as_str()][..];
         tx.execute(
@@ -107,21 +113,27 @@ impl Selection {
         let Some(row) = tx.query_opt(
             "SELECT id,owner_id,realm_id,is_realm_public FROM zulip.zerver_attachment WHERE path_id=$1 FOR KEY SHARE",
             &[&self.path_id],
-        ).await? else { return Ok(false); };
+        ).await? else { return Ok(Access::Missing); };
         if row.try_get::<_, i32>("owner_id")? == actor
             || !guest
                 && row.try_get::<_, i32>("realm_id")? == realm
                 && row.try_get::<_, bool>("is_realm_public")?
         {
-            return Ok(true);
+            return Ok(Access::Allowed);
         }
         let id: i64 = row.try_get("id")?;
-        tx.query_one(
-            &postgres_sql(MESSAGE_ACCESS_SQL),
-            &[&id, &actor, &guest, &2_i16],
-        )
-        .await?
-        .try_get(0)
+        let allowed: bool = tx
+            .query_one(
+                &postgres_sql(MESSAGE_ACCESS_SQL),
+                &[&id, &actor, &guest, &2_i16],
+            )
+            .await?
+            .try_get(0)?;
+        Ok(if allowed {
+            Access::Allowed
+        } else {
+            Access::Forbidden
+        })
     }
 
     pub fn sign(&self, sessions: &Sessions, now: SystemTime) -> Option<String> {

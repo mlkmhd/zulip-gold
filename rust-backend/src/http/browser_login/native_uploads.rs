@@ -12,7 +12,7 @@ use tokio_postgres::Transaction;
 use super::{Login, native_host, native_session};
 use crate::http::{
     attachment_native_file_response::{self, Metadata},
-    attachment_url::Selection,
+    attachment_url::{Access, Selection},
 };
 
 pub(super) fn routes(router: Router<Arc<Login>>) -> Router<Arc<Login>> {
@@ -113,13 +113,16 @@ async fn attachment(
     user: Option<i32>,
     realm: i32,
 ) -> Result<Metadata, StatusCode> {
-    if let Some(user) = user
-        && !selection
+    if let Some(user) = user {
+        match selection
             .check_access(tx, user, realm)
             .await
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-    {
-        return Err(StatusCode::NOT_FOUND);
+        {
+            Access::Allowed => {}
+            Access::Forbidden => return Err(StatusCode::FORBIDDEN),
+            Access::Missing => return Err(StatusCode::NOT_FOUND),
+        }
     }
     let row = tx
         .query_opt(
