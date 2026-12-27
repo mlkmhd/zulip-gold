@@ -485,6 +485,25 @@ docker compose exec -T listener sh -euc '
     cat > "$directory/icon.png"
     chmod 644 "$directory/icon.png"
 ' sh "$realm_id" < "$realm_icon"
+printf %s R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7 | base64 --decode > "$scratch/recovery-emoji.gif"
+for path in abcdef12.gif still/abcdef12.png; do
+    if [[ "$path" = still/* ]]; then
+        bytes=$realm_icon
+    else
+        bytes="$scratch/recovery-emoji.gif"
+    fi
+    docker compose exec -T listener sh -euc '
+        destination="/opt/zulip/native-uploads/user_avatars/$1/emoji/images/$2"
+        install -d -m 755 "$(dirname -- "$destination")"
+        cat > "$destination"
+        chmod 644 "$destination"
+    ' sh "$realm_id" "$path" < "$bytes"
+done
+query --set=realm_id="$realm_id" --set=owner="$owner" <<'SQL' >/dev/null
+INSERT INTO zulip.zerver_realmemoji (realm_id, author_id, name, file_name, is_animated, deactivated)
+SELECT realm_id,id,'native-recovery-emoji','abcdef12.gif',true,false FROM zulip.zerver_userprofile
+WHERE realm_id=:'realm_id' AND delivery_email=:'owner';
+SQL
 mkdir "$ZULIP_NATIVE_FILES/backups/fixture-settings"
 printf 'Native settings fixture\n' > "$ZULIP_NATIVE_FILES/backups/fixture-settings/settings.txt"
 native backup-site fixture-site.tar.gz fixture-settings
@@ -518,6 +537,23 @@ schedule_request fetch_api_key --data-urlencode "username=$owner" --data-urlenco
 curl --silent --show-error --fail --max-time 35 --noproxy '*' \
     --cacert "$certificate" --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \
     "$ZULIP_NATIVE_BROWSER_ORIGIN/user_avatars/$realm_id/realm/icon.png?version=1" | cmp - "$realm_icon"
+emoji_state=$(schedule_request register "${schedule_auth[@]}" --data-urlencode 'event_types=["realm_emoji"]')
+emoji_queue=$(jq -er '.queue_id | strings' <<< "$emoji_state")
+emoji_root="/user_avatars/$realm_id/emoji/images"
+jq -e --arg root "$emoji_root" 'any(.realm_emoji[]; .name == "native-recovery-emoji"
+    and .source_url == ($root + "/abcdef12.gif") and .still_url == ($root + "/still/abcdef12.png"))' \
+    <<< "$emoji_state" >/dev/null
+for path in abcdef12.gif still/abcdef12.png; do
+    if [[ "$path" = still/* ]]; then
+        bytes=$realm_icon
+    else
+        bytes="$scratch/recovery-emoji.gif"
+    fi
+    curl --silent --show-error --fail --max-time 35 --noproxy '*' \
+        --cacert "$certificate" --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \
+        "$ZULIP_NATIVE_BROWSER_ORIGIN$emoji_root/$path" | cmp - "$bytes"
+done
+schedule_request events "${schedule_auth[@]}" --request DELETE --data-urlencode "queue_id=$emoji_queue" >/dev/null
 restored_avatar=$(schedule_request users/me "${schedule_auth[@]}" | jq -er '.avatar_url | strings')
 test "$avatar_path" = "$restored_avatar"
 for variant in "$avatar_path" "${avatar_path%.png}-medium.png"; do

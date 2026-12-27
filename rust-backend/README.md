@@ -4209,8 +4209,8 @@ native profile. The profile stores original files on the Compose `attachments`
 volume and supports multipart API uploads, temporary download links, signed-in
 browser downloads and deletion of supported unclaimed files. The same volume
 stores PNG profile avatars, their original uploads and the data used to keep
-their URLs stable after site recovery. The gateway also serves the organization
-icon and day and night logos stored in the volume. Keep the same
+their URLs stable after site recovery. The gateway also serves organization
+branding and local custom emoji, including still images of animated emoji. Keep the same
 setting for later `zulip-native` commands. Include the volume when backing
 up the deployment. The site archive utility accepts `/opt/zulip/native-uploads`
 as the upload directory with `compose.attachments.yaml` enabled.
