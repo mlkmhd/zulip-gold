@@ -1274,6 +1274,9 @@ SQL
     createdb --template=upgrade_0733 upgrade_0728
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0728 \
         -f "$(dirname "$0")/seed_native_upgrade_0728.sql"
+    createdb --template=upgrade_0728 upgrade_0718
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0718 \
+        -f "$(dirname "$0")/seed_native_upgrade_0718.sql"
     createdb --template=upgrade_0770 conflict_0770
     psql -X -v ON_ERROR_STOP=1 -d conflict_0770 \
         -c 'ALTER TABLE zulip.zerver_userprofile ADD COLUMN web_left_sidebar_show_avatars boolean'
@@ -1803,6 +1806,23 @@ WHERE ct.app_label = 'zerver' AND ct.model = 'externalauthid';
 SQL
     PGDATABASE=upgrade_0728 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0728-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0728-status.json"
+
+    ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false PGDATABASE=upgrade_0718 "$zulip_db" upgrade "$avatars"
+    PGDATABASE=upgrade_0718 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0718 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+SELECT count(*) > 0 AND bool_and((named.name = 'role:nobody' AND named.is_system_group
+    AND named.realm_id = stream.realm_id) IS TRUE)
+FROM zulip.zerver_stream stream
+CROSS JOIN LATERAL (VALUES (stream.can_move_messages_within_channel_group_id),
+    (stream.can_move_messages_out_of_channel_group_id), (stream.can_resolve_topics_group_id)) AS policies(group_id)
+LEFT JOIN zulip.zerver_namedusergroup named ON named.usergroup_ptr_id = policies.group_id;
+SELECT count(*) > 0 AND bool_and(web_left_sidebar_unreads_count_summary) FROM zulip.zerver_userprofile;
+SELECT count(*) > 0 AND bool_and(web_left_sidebar_unreads_count_summary) FROM zulip.zerver_realmuserdefault;
+SELECT count(*) = 10 FROM zulip.django_migrations WHERE app = 'zerver'
+AND substring(name FROM '^[0-9]{4}') BETWEEN '0719' AND '0728';
+SQL
+    PGDATABASE=upgrade_0718 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0718-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0718-status.json"
 
     createdb occupied
     psql -X -v ON_ERROR_STOP=1 -d occupied <<'SQL'

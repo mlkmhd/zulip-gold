@@ -3997,12 +3997,12 @@ from an organization archive. It records a password-change audit event.
 Email password sign-in requires the organization's Email authentication
 method and a configured listener for the destination host.
 
-## Upgrade a database from zerver migration 0728
+## Upgrade a database from zerver migration 0718
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0728_alter_stream_can_resolve_topics_group` or a later supported migration
+`0718_fix_topics_for_direct_messages` or a later supported migration
 applied. Databases before zerver 0750 need confirmation migration
 `0015_alter_confirmation_object_id` or a later confirmation migration.
 If the legacy Django installation customized `CAN_CREATE_REALM_LINK_VALIDITY_DAYS`,
@@ -4016,9 +4016,10 @@ For a database before zerver 0743, set
 PGDATABASE=zulip zulip-db upgrade
 ```
 
-The command applies pending zerver migrations from 0729 through 0822 and records them
-in the existing migration ledger. It fills in deletion policy group defaults
-for older channels and organizations. It deduplicates APNs tokens using the most
+The command applies pending zerver migrations from 0719 through 0822 and records them
+in the existing migration ledger. It fills in policy group defaults for message
+movement, topic resolution, and deletion, and enables the unread summary preference
+for older databases. It deduplicates APNs tokens using the most
 recent timestamp and carries forward the legacy push notification policy.
 It preserves legacy organization creation links and their expiration dates
 while migrating them to confirmations.
