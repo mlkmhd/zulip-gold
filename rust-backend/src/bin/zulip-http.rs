@@ -1311,10 +1311,11 @@ async fn user_read_router(
         return Err("Invitation-list policy does not match the authorized deployment host".into());
     }
     let native_invitation_email = enabled("ZULIP_RUST_NATIVE_INVITATION_EMAIL")?;
+    let native_invitation_reminders = enabled("ZULIP_RUST_NATIVE_INVITATION_REMINDERS")?;
     let invite_resend_policy = env::var_os("ZULIP_RUST_INVITE_RESEND_POLICY")
         .map(|path| {
             _zulip_backend::http::invite_resend::Policy::from_file(Path::new(&path))?
-                .with_native_mail(native_invitation_email)
+                .with_native_mail(native_invitation_email, native_invitation_reminders)
         })
         .transpose()?;
     if native_invitation_email && invite_resend_policy.is_none() {

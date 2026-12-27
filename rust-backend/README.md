@@ -8645,11 +8645,12 @@ Set `ZULIP_NATIVE_INVITATION_CONFIG` to the email invitation policy and
 let the native profile send, resend, list, and revoke email invitations.
 Enable native browser signup and use its HTTPS origin as `root_domain_uri`
 in the branding policy. The email policy uses a fixed sender and a default
-lifetime under four days. The native SMTP worker delivers single-recipient
-invitations with the standard welcome message and public channel assignments.
-When welcome delivery is enabled, email invitations with a requested lifetime
-of at least four days schedule one reminder two days before expiry. The SMTP
-worker checks that the invitation is still active before sending the reminder.
+lifetime of ten days. Set `initial_invitation_minutes` to override that lifetime.
+The native SMTP worker delivers single-recipient invitations with the standard
+welcome message and public channel assignments. Invitations valid for at least
+four days schedule one reminder two days before expiry. The worker checks that
+the invitation is still active before sending the reminder. Reminder delivery
+works independently of the welcome email setting.
 Native invitations support the configured signup domain policy, generated default
 avatars with local uploads, and the optional welcome email series.
 See [the email invitation policy](#create-email-invitations-through-rust).
@@ -8659,7 +8660,7 @@ links for an eligible root organization. A recipient opens `/join/` using the
 shared link, confirms their own email address, and signs up with the link's role
 and public channel assignments. The shared link remains valid for additional
 recipients until its expiry or revocation. Set `ZULIP_NATIVE_INVITATION_LINK_MINUTES`
-to change the default lifetime from 2,880 minutes.
+to change the default lifetime from 14,400 minutes (ten days).
 
 ## Send message summary requests through Rust
 

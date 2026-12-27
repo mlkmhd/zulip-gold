@@ -9,7 +9,19 @@ services:
       ZULIP_RUST_INVITE_RESEND_POLICY: /run/zulip-invitation-email.json
       ZULIP_RUST_INVITATION_WRITES: "1"
       ZULIP_RUST_NATIVE_INVITATION_EMAIL: "1"
-      ZULIP_RUST_MULTIUSE_INVITE_DEFAULT_MINUTES: "${ZULIP_NATIVE_INVITATION_LINK_MINUTES:-2880}"
+      ZULIP_RUST_NATIVE_INVITATION_REMINDERS: "1"
+      ZULIP_RUST_MULTIUSE_INVITE_DEFAULT_MINUTES: "${ZULIP_NATIVE_INVITATION_LINK_MINUTES:-14400}"
     volumes:
       - ${ZULIP_NATIVE_INVITATION_CONFIG:?Set ZULIP_NATIVE_INVITATION_CONFIG}:/run/secrets/invitation-email:ro
       - ${ZULIP_NATIVE_INVITATION_BRANDING_CONFIG:?Set ZULIP_NATIVE_INVITATION_BRANDING_CONFIG}:/run/secrets/invitation-branding:ro
+
+  mail-worker:
+    environment:
+      ZULIP_RUST_NATIVE_INVITATION_REMINDERS: "1"
+    secrets:
+      - listener_password
+    volumes:
+      - database-socket:/var/run/postgresql:ro
+    depends_on:
+      database:
+        condition: service_healthy

@@ -70,6 +70,7 @@ native() {
         --env ZULIP_NATIVE_MAIL_CONFIG --env ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG \
         --env ZULIP_NATIVE_ENABLE_PASSWORD_RECOVERY --env ZULIP_NATIVE_ENABLE_SIGNUP \
         --env ZULIP_NATIVE_ENABLE_WELCOME_EMAILS --env ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG \
+        --env ZULIP_NATIVE_INVITATION_CONFIG --env ZULIP_NATIVE_INVITATION_BRANDING_CONFIG \
         --env ZULIP_NATIVE_PORT --env ZULIP_NATIVE_HTTPS_PORT --env ZULIP_NATIVE_BROWSER_ORIGIN \
         debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 \
         bash -euc '
@@ -591,6 +592,29 @@ if [ -x "$binaries/zulip-native-email-worker" ]; then
     export ZULIP_NATIVE_ENABLE_PASSWORD_RECOVERY=1 ZULIP_NATIVE_ENABLE_SIGNUP=1
     export ZULIP_NATIVE_ENABLE_WELCOME_EMAILS=1
     export ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG="$scratch/signup-disposable-domains.json"
+    export ZULIP_NATIVE_INVITATION_CONFIG="$scratch/invitation-email.json"
+    export ZULIP_NATIVE_INVITATION_BRANDING_CONFIG="$scratch/invitation-branding.json"
+    cat > "$ZULIP_NATIVE_INVITATION_CONFIG" <<'JSON'
+{
+  "open_realm_creation": false,
+  "development_log_emails": false,
+  "corporate_enabled": false,
+  "from_address": "account-service@example.test",
+  "billing_enabled": false,
+  "reserved_system_bot_emails": ["welcome-bot@zulip.com", "notification-bot@zulip.com"],
+  "disposable_domains": []
+}
+JSON
+    jq -n --arg origin "$ZULIP_NATIVE_BROWSER_ORIGIN" --arg host "$ZULIP_NATIVE_HOST" '{
+        format: 1, zulip_version: "fixture", zulip_merge_base: "fixture", zulip_feature_level: 1,
+        push_notifications_enabled: false, root_subdomain_aliases: [], external_providers: [],
+        login: {root_landing_page: false, ldap_allows_non_email_usernames: false, methods: []},
+        branding: {
+            root_domain_uri: $origin, external_host: $host, external_uri_scheme: "https://",
+            realm_hosts: {}, markdown_version: 1, default_description: "", web_public_streams_enabled: false,
+            limited_plan: 1, enable_gravatar: false, default_icon_url: "/static/images/default-avatar.png"
+        }
+    }' > "$ZULIP_NATIVE_INVITATION_BRANDING_CONFIG"
     printf '%s\n' '{"domains":["disposable.example.test"]}' > "$ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG"
     cat > "$ZULIP_NATIVE_MAIL_CONFIG" <<'JSON'
 {
@@ -619,6 +643,7 @@ JSON
     COMPOSE_FILE+=:rust-backend/staging/native/compose.signup.yaml
     COMPOSE_FILE+=:rust-backend/staging/native/compose.signup-domains.yaml
     COMPOSE_FILE+=:rust-backend/staging/native/compose.welcome-delivery.yaml
+    COMPOSE_FILE+=:rust-backend/staging/native/compose.invitations.yaml
     ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG= native start
     test -s "$ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG"
     docker compose exec -T mail-worker sh -ec '
@@ -687,6 +712,29 @@ WHERE u.delivery_email='signup@example.test' AND mail.type=1
   AND mail.data::jsonb->>'template_prefix'='zerver/emails/onboarding_zulip_topics';
 SQL
 )" = 1
+    schedule_request invites "${schedule_auth[@]}" \
+        --data-urlencode invitee_emails=invite-reminder@example.test \
+        --data-urlencode 'stream_ids=[]' --data-urlencode include_realm_default_subscriptions=true \
+        | jq -e '.result == "success"' >/dev/null
+    invite=$(schedule_request invites "${schedule_auth[@]}" | jq -er '
+        .invites[] | select(.email == "invite-reminder@example.test" and (.is_multiuse | not)) | .id
+    ')
+    [[ "$invite" =~ ^[0-9]+$ ]]
+    schedule_request "invites/$invite/resend" "${schedule_auth[@]}" --data-urlencode client=NativeCompose \
+        | jq -e '.result == "success"' >/dev/null
+    test "$(query --set=invite_id="$invite" <<'SQL'
+SELECT count(*) FROM zulip.zerver_scheduledemail mail
+JOIN zulip.confirmation_confirmation c ON c.realm_id=mail.realm_id AND c.type=2 AND c.object_id=:'invite_id'
+JOIN zulip.django_content_type t ON t.id=c.content_type_id AND t.app_label='zerver' AND t.model='preregistrationuser'
+WHERE mail.address='invite-reminder@example.test' AND mail.type=3
+  AND mail.scheduled_timestamp=c.expiry_date-interval '2 days'
+  AND c.expiry_date>statement_timestamp()+interval '9 days 23 hours'
+  AND c.expiry_date<=statement_timestamp()+interval '10 days 1 minute';
+SQL
+)" = 1
+    schedule_request "invites/$invite" "${schedule_auth[@]}" --request DELETE \
+        | jq -e '.result == "success"' >/dev/null
+    test "$(query -c "SELECT count(*) FROM zulip.zerver_scheduledemail WHERE type=3 AND address='invite-reminder@example.test';")" = 0
 fi
 
 echo 'Native installation, upgrade, restart, browser authentication, messaging, scheduled delivery, reminders, search, site backup and recovery, and password reset passed without Python.'

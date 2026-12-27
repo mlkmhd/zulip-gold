@@ -1,6 +1,6 @@
 use std::{env, error::Error, path::PathBuf};
 
-use _zulip_backend::native_mail_worker;
+use _zulip_backend::native_mail_worker::{self, ScheduledMail};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -14,5 +14,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Err(env::VarError::NotPresent) => None,
         Err(error) => return Err(error.into()),
     };
-    native_mail_worker::run_with_database(&config, &broker, database.as_deref()).await
+    let welcome = env::var("ZULIP_RUST_NATIVE_WELCOME_DELIVERY").ok();
+    let invitations = env::var("ZULIP_RUST_NATIVE_INVITATION_REMINDERS").ok();
+    if welcome.is_none() && invitations.is_none() {
+        return native_mail_worker::run_with_database(&config, &broker, database.as_deref()).await;
+    }
+    let mail = ScheduledMail {
+        welcome: welcome.as_deref() == Some("1"),
+        invitations: invitations.as_deref() == Some("1"),
+    };
+    if (mail.welcome || mail.invitations) && database.is_none() {
+        return Err("Scheduled native email requires a database connection".into());
+    }
+    native_mail_worker::run_selected(&config, &broker, database.as_deref(), mail).await
 }

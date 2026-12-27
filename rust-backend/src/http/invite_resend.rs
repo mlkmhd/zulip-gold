@@ -17,6 +17,8 @@ use crate::native_mail_job::{self, TextEmail};
 pub(super) const PATH: &str = "/api/v1/invites/{id}/resend";
 pub(super) const SESSION_PATH: &str = "/json/invites/{id}/resend";
 pub(super) const QUEUE: &str = "email_senders";
+const DEFAULT_NATIVE_EXPIRY_MINUTES: i32 = 10 * 24 * 60;
+const MINIMUM_REMINDER_MINUTES: i32 = 4 * 24 * 60;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -32,6 +34,8 @@ pub struct Policy {
     disposable_domains: Option<std::collections::HashSet<String>>,
     #[serde(skip)]
     native_mail: bool,
+    #[serde(skip)]
+    native_reminders: bool,
 }
 
 impl Policy {
@@ -70,20 +74,31 @@ impl Policy {
         Ok(policy)
     }
 
-    pub fn with_native_mail(mut self, enabled: bool) -> io::Result<Self> {
-        if enabled
-            && (self.corporate_enabled
+    pub fn with_native_mail(mut self, enabled: bool, reminders: bool) -> io::Result<Self> {
+        if enabled {
+            let minutes = self
+                .initial_invitation_minutes
+                .unwrap_or(DEFAULT_NATIVE_EXPIRY_MINUTES);
+            if self.corporate_enabled
                 || self.tokenized_from_address.is_some()
-                || self
-                    .initial_invitation_minutes
-                    .is_none_or(|minutes| minutes >= 4 * 24 * 60))
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Native invitations require a single sender, billing disabled and a default expiry under four days",
-            ));
+                || self.billing_enabled != Some(false)
+                || self.reserved_system_bot_emails.is_none()
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Native invitations require a single sender, billing disabled and reserved bot addresses",
+                ));
+            }
+            if minutes >= MINIMUM_REMINDER_MINUTES && !reminders {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Native invitations lasting four days or more require scheduled invitation delivery",
+                ));
+            }
+            self.initial_invitation_minutes = Some(minutes);
         }
         self.native_mail = enabled;
+        self.native_reminders = reminders;
         Ok(self)
     }
 
@@ -253,7 +268,9 @@ pub(super) async fn prepare_email(
     let now: std::time::SystemTime = timestamp.try_get(0)?;
     let rfc2822_date: String = timestamp.try_get(1)?;
     let reminder = expiry.filter(|date| match delivery {
-        Delivery::Initial(minutes) => minutes.is_some_and(|minutes| minutes >= 4 * 24 * 60),
+        Delivery::Initial(minutes) => {
+            minutes.is_some_and(|minutes| minutes >= MINIMUM_REMINDER_MINUTES)
+        }
         Delivery::Resend => date
             .duration_since(now)
             .is_ok_and(|remaining| remaining.as_secs() >= 4 * 86_400),
@@ -262,7 +279,7 @@ pub(super) async fn prepare_email(
         let Some(account) = account_policy.filter(|account| account.public_signup_enabled()) else {
             return Ok(None);
         };
-        if (reminder.is_some() && !account.supports_welcome_delivery())
+        if (reminder.is_some() && !policy.native_reminders)
             || expiry.is_some_and(|date| date < now)
             || row.try_get::<_, &str>("default_language")? != "en"
             || row.try_get::<_, Option<&str>>("confirmation_realm")? != Some("")

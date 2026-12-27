@@ -155,7 +155,7 @@ SQL
     configure-welcome-delivery)
         exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
 GRANT SELECT (id, realm_id, type, address, data, scheduled_timestamp),
-    INSERT (realm_id, type, data, address, scheduled_timestamp), UPDATE (scheduled_timestamp), DELETE
+    INSERT (realm_id, type, data, scheduled_timestamp), UPDATE (scheduled_timestamp), DELETE
     ON zulip.zerver_scheduledemail TO zulip_listener;
 GRANT SELECT (scheduledemail_id, userprofile_id), INSERT (scheduledemail_id, userprofile_id), DELETE
     ON zulip.zerver_scheduledemail_users TO zulip_listener;
@@ -166,7 +166,6 @@ GRANT SELECT (object_id, content_type_id, type, realm_id, confirmation_key, expi
     INSERT (object_id, date_sent, confirmation_key, content_type_id, type, realm_id, expiry_date)
     ON zulip.confirmation_confirmation TO zulip_listener;
 GRANT USAGE ON SEQUENCE zulip.confirmation_confirmation_id_seq TO zulip_listener;
-GRANT SELECT (id, realm_id, status, email, referred_by_id) ON zulip.zerver_preregistrationuser TO zulip_listener;
 SQL
         ;;
     configure-account-creation)
@@ -222,6 +221,10 @@ GRANT USAGE ON SEQUENCE zulip.zerver_multiuseinvite_streams_id_seq TO zulip_list
 GRANT INSERT (realm_id, property, subgroup, end_time, value), UPDATE (value)
     ON zulip.analytics_realmcount TO zulip_listener;
 GRANT USAGE ON SEQUENCE zulip.analytics_realmcount_id_seq TO zulip_listener;
+GRANT SELECT (id, realm_id, type, address, data, scheduled_timestamp),
+    INSERT (realm_id, type, address, data, scheduled_timestamp), UPDATE (scheduled_timestamp), DELETE
+    ON zulip.zerver_scheduledemail TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.zerver_scheduledemail_id_seq TO zulip_listener;
 SQL
         ;;
     configure-search-worker)

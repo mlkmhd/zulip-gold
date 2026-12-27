@@ -6,7 +6,7 @@ use serde::Deserialize;
 use tokio::time::sleep;
 use tokio_postgres::{Client, Transaction};
 
-use crate::{native_mail_job::TextEmail, postgres_connection};
+use crate::{native_mail_job::TextEmail, native_mail_worker::ScheduledMail, postgres_connection};
 
 #[derive(Deserialize)]
 struct Scheduled {
@@ -124,11 +124,12 @@ impl Scheduled {
 pub(super) async fn watch(
     dsn: &str,
     support: &str,
+    mail: ScheduledMail,
     deliver: impl AsyncFn(TextEmail, Option<String>) -> Result<(), Box<dyn Error>>,
 ) -> Result<(), Box<dyn Error>> {
     let configuration = postgres_connection::local_config(dsn, "native scheduled mail")?;
     loop {
-        if let Err(error) = watch_connection(&configuration, support, &deliver).await {
+        if let Err(error) = watch_connection(&configuration, support, mail, &deliver).await {
             eprintln!("Native scheduled mail delivery will retry: {error}");
         }
         sleep(Duration::from_secs(10)).await;
@@ -138,12 +139,13 @@ pub(super) async fn watch(
 async fn watch_connection(
     configuration: &tokio_postgres::Config,
     support: &str,
+    mail: ScheduledMail,
     deliver: &impl AsyncFn(TextEmail, Option<String>) -> Result<(), Box<dyn Error>>,
 ) -> Result<(), Box<dyn Error>> {
     let mut connection = postgres_connection::open(configuration, false).await?;
     loop {
         let mut after_id = 0;
-        while let Some(id) = deliver_one(&mut connection, after_id, support, deliver).await? {
+        while let Some(id) = deliver_one(&mut connection, after_id, support, mail, deliver).await? {
             after_id = id;
         }
         sleep(Duration::from_secs(10)).await;
@@ -154,6 +156,7 @@ async fn deliver_one(
     client: &mut Client,
     after_id: i64,
     support: &str,
+    mail: ScheduledMail,
     deliver: &impl AsyncFn(TextEmail, Option<String>) -> Result<(), Box<dyn Error>>,
 ) -> Result<Option<i64>, Box<dyn Error>> {
     let tx = client.transaction().await?;
@@ -161,11 +164,11 @@ async fn deliver_one(
         .query_opt(
             "SELECT j.id::bigint, j.data, j.realm_id, j.address, r.default_language
            FROM zulip.zerver_scheduledemail j JOIN zulip.zerver_realm r ON r.id=j.realm_id
-          WHERE j.id > $1 AND (j.type=1 AND j.address IS NULL OR j.type=3 AND j.address IS NOT NULL
+          WHERE j.id > $1 AND ($2 AND j.type=1 AND j.address IS NULL OR $3 AND j.type=3 AND j.address IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM zulip.zerver_scheduledemail_users m WHERE m.scheduledemail_id=j.id))
             AND j.scheduled_timestamp <= statement_timestamp() AND NOT r.deactivated
           ORDER BY j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED",
-            &[&after_id],
+            &[&after_id, &mail.welcome, &mail.invitations],
         )
         .await?
     else {

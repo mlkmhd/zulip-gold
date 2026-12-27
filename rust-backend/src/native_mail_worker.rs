@@ -35,6 +35,12 @@ struct Authentication {
     password: String,
 }
 
+#[derive(Clone, Copy)]
+pub struct ScheduledMail {
+    pub welcome: bool,
+    pub invitations: bool,
+}
+
 pub async fn run(configuration: &Path, broker: &str) -> Result<(), Box<dyn Error>> {
     run_with_database(configuration, broker, None).await
 }
@@ -43,6 +49,24 @@ pub async fn run_with_database(
     configuration: &Path,
     broker: &str,
     database: Option<&str>,
+) -> Result<(), Box<dyn Error>> {
+    run_selected(
+        configuration,
+        broker,
+        database,
+        ScheduledMail {
+            welcome: true,
+            invitations: true,
+        },
+    )
+    .await
+}
+
+pub async fn run_selected(
+    configuration: &Path,
+    broker: &str,
+    database: Option<&str>,
+    mail: ScheduledMail,
 ) -> Result<(), Box<dyn Error>> {
     let config: Config = serde_json::from_reader(File::open(configuration)?)?;
     if !config.from_address.is_ascii()
@@ -92,7 +116,7 @@ pub async fn run_with_database(
     let scheduled = async {
         match database {
             Some(dsn) => {
-                native_scheduled_email::watch(dsn, support, async |job, unsubscribe| {
+                native_scheduled_email::watch(dsn, support, mail, async |job, unsubscribe| {
                     deliver(
                         &config.smtp,
                         deadline,

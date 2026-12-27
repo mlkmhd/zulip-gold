@@ -446,7 +446,7 @@ if [[ "$1" = backup || "$1" = backup-site ]]; then
         site_writers=()
         running=$("${compose[@]}" ps --services --status running)
         potential_writers=(listener tusd)
-        if [ "${ZULIP_NATIVE_ENABLE_WELCOME_EMAILS:-0}" = 1 ]; then
+        if [ "${ZULIP_NATIVE_ENABLE_WELCOME_EMAILS:-0}" = 1 ] || [ -n "${ZULIP_NATIVE_INVITATION_CONFIG:-}" ]; then
             potential_writers+=(mail-worker)
         fi
         for service in "${potential_writers[@]}"; do
