@@ -6,7 +6,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use tokio_postgres::{Client, Row, types::ToSql};
 
-use super::channel_metadata::channel_metadata_visible;
+use super::channel_metadata::{channel_metadata_group_match, channel_metadata_visible};
 use crate::channel_traffic::average_weekly_messages;
 
 pub(super) const PATH: &str = "/api/v1/streams/{id}";
@@ -441,6 +441,135 @@ pub enum OwnRoster {
     Partial { min_channel_size: i64 },
 }
 
+const SUBSCRIPTION_SNAPSHOT_SQL: &str = projection_query!(
+    concat!(
+        "WITH RECURSIVE actor AS (
+            SELECT id, realm_id, role, enable_stream_audible_notifications,
+                   enable_stream_desktop_notifications, enable_stream_email_notifications,
+                   enable_stream_push_notifications
+            FROM zulip.zerver_userprofile WHERE id = $1 AND realm_id = $2 AND is_active
+         ), member_groups(id) AS (
+            SELECT member.user_group_id FROM zulip.zerver_usergroupmembership AS member
+            JOIN actor ON actor.id = member.user_profile_id WHERE actor.role <> 600
+            UNION
+            SELECT membership.supergroup_id FROM zulip.zerver_groupgroupmembership AS membership
+            JOIN member_groups AS member ON member.id = membership.subgroup_id
+         ), visible AS (
+            SELECT s.id, own.id AS subscription_id
+            FROM actor JOIN zulip.zerver_stream AS s ON s.realm_id = actor.realm_id
+            JOIN zulip.zerver_recipient AS recipient ON recipient.id = s.recipient_id AND recipient.type = 2
+            LEFT JOIN zulip.zerver_subscription AS own ON own.user_profile_id = actor.id
+                 AND own.recipient_id = recipient.id
+            WHERE ($5 OR NOT s.deactivated) AND (
+                (own.id IS NOT NULL AND ",
+        channel_metadata_visible!(),
+        ") OR (own.id IS NULL AND (actor.role <> 600 OR s.is_web_public)
+                 AND (NOT s.invite_only OR actor.role IN (100, 200) OR ",
+        channel_metadata_group_match!(),
+        "))
+            )"
+    ),
+    ", CASE WHEN own.id IS NOT NULL THEN jsonb_build_object(
+        'color', own.color,
+        'is_muted', own.is_muted,
+        'in_home_view', NOT own.is_muted,
+        'pin_to_top', own.pin_to_top,
+        'audible_notifications', CASE WHEN $6 THEN own.audible_notifications
+            ELSE coalesce(own.audible_notifications, actor.enable_stream_audible_notifications) END,
+        'desktop_notifications', CASE WHEN $6 THEN own.desktop_notifications
+            ELSE coalesce(own.desktop_notifications, actor.enable_stream_desktop_notifications) END,
+        'email_notifications', CASE WHEN $6 THEN own.email_notifications
+            ELSE coalesce(own.email_notifications, actor.enable_stream_email_notifications) END,
+        'push_notifications', CASE WHEN $6 THEN own.push_notifications
+            ELSE coalesce(own.push_notifications, actor.enable_stream_push_notifications) END,
+        'wildcard_mentions_notify', own.wildcard_mentions_notify
+    )::text END,
+    CASE WHEN $3::boolean THEN ARRAY(
+        SELECT sub.user_profile_id FROM zulip.zerver_subscription AS sub
+        WHERE sub.recipient_id = s.recipient_id AND sub.active AND sub.is_user_active
+            AND ($4::bigint IS NULL OR s.subscriber_count < $4 OR EXISTS (
+                SELECT 1 FROM zulip.zerver_userprofile AS subscriber
+                WHERE subscriber.id = sub.user_profile_id
+                    AND (subscriber.is_bot OR NOT subscriber.long_term_idle)
+            ))
+        ORDER BY sub.user_profile_id
+    ) END,
+    ($4::bigint IS NOT NULL AND s.subscriber_count >= $4), own.active",
+    " LEFT JOIN zulip.zerver_subscription AS own ON own.id = visible.subscription_id
+      CROSS JOIN actor"
+);
+
+#[derive(Default, Serialize)]
+pub(super) struct SubscriptionSnapshot {
+    subscriptions: Vec<Projection>,
+    unsubscribed: Vec<Projection>,
+    never_subscribed: Vec<Projection>,
+}
+
+pub(super) async fn subscription_snapshot(
+    database: &Client,
+    viewer: i32,
+    realm: i32,
+    roster: OwnRoster,
+    include_archived: bool,
+    notification_settings_null: bool,
+) -> Result<SubscriptionSnapshot, Box<dyn Error + Send + Sync>> {
+    let include = !matches!(roster, OwnRoster::Omit);
+    let minimum = match roster {
+        OwnRoster::Partial { min_channel_size } => Some(min_channel_size),
+        _ => None,
+    };
+    let rows = database
+        .query(
+            SUBSCRIPTION_SNAPSHOT_SQL,
+            &[
+                &viewer,
+                &realm,
+                &include,
+                &minimum,
+                &include_archived,
+                &notification_settings_null,
+            ],
+        )
+        .await?;
+    let mut snapshot = SubscriptionSnapshot::default();
+    for row in rows {
+        let channel = project_own_subscription(&row)?;
+        match row.try_get::<_, Option<bool>>(8)? {
+            Some(true) => snapshot.subscriptions.push(channel),
+            Some(false) => snapshot.unsubscribed.push(channel),
+            None => snapshot.never_subscribed.push(channel),
+        }
+    }
+    for list in [
+        &mut snapshot.subscriptions,
+        &mut snapshot.unsubscribed,
+        &mut snapshot.never_subscribed,
+    ] {
+        list.sort_by(|left, right| left.name().cmp(right.name()));
+    }
+    Ok(snapshot)
+}
+
+pub(super) async fn default_channel_ids(
+    database: &Client,
+    viewer: i32,
+    realm: i32,
+) -> Result<Vec<i64>, tokio_postgres::Error> {
+    database
+        .query(
+            "SELECT channel.stream_id FROM zulip.zerver_defaultstream AS channel
+         JOIN zulip.zerver_userprofile AS viewer ON viewer.realm_id = channel.realm_id
+         WHERE viewer.id = $1 AND channel.realm_id = $2 AND viewer.is_active AND viewer.role <> 600
+         ORDER BY channel.stream_id",
+            &[&viewer, &realm],
+        )
+        .await?
+        .iter()
+        .map(|row| row.try_get(0))
+        .collect()
+}
+
 /// Current channel settings and the requested roster shape for an
 /// already authenticated member. Only active owned subscriptions are
 /// eligible for the roster query. No route is registered here.
@@ -474,8 +603,11 @@ pub async fn read_own_subscriptions(
 
 fn project_own_subscription(row: &Row) -> Result<Projection, Box<dyn Error + Send + Sync>> {
     let mut subscription = project(row, None)?;
-    let own: Map<String, Value> = serde_json::from_str(row.try_get(5)?)?;
-    subscription.fields.extend(own);
+    if let Some(own) = row.try_get::<_, Option<&str>>(5)? {
+        subscription
+            .fields
+            .extend(serde_json::from_str::<Map<String, Value>>(own)?);
+    }
     if let Some(roster) = row.try_get::<_, Option<Vec<i32>>>(6)? {
         let key = if row.try_get::<_, bool>(7)? {
             "partial_subscribers"

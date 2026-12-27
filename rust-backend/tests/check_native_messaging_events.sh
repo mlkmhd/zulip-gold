@@ -364,6 +364,41 @@ for queue_to_delete in "$settings_queue" "$settings_snapshot_queue"; do
         --data-urlencode "queue_id=$queue_to_delete")" 200
 done
 
+expect_status "$(request subscriptions /api/v1/users/me/subscriptions "${auth[@]}" --get \
+    --data-urlencode include_subscribers=partial)" 200
+subscriptions_registration=(--data-urlencode 'event_types=["subscription","default_streams"]'
+    --data-urlencode include_subscribers=partial \
+    --data-urlencode 'client_capabilities={"notification_settings_null":true}')
+expect_status "$(request subscription_snapshot /api/v1/register "${auth[@]}" "${subscriptions_registration[@]}")" 200
+subscriptions_queue=$(jq -er --argjson channel "$channel" --argjson actor "$actor" \
+    --slurpfile subscriptions "$scratch/subscriptions.json" '
+        select(.subscriptions == $subscriptions[0].subscriptions
+            and any(.subscriptions[]; .stream_id == $channel and (.subscribers | index($actor)) != null)
+            and (.realm_default_streams | type == "array")
+            and (.unsubscribed | type == "array") and (.never_subscribed | type == "array"))
+        | .queue_id | strings
+    ' "$scratch/subscription_snapshot.json")
+old_color=$(jq -er --argjson channel "$channel" '.subscriptions[] | select(.stream_id == $channel) | .color' \
+    "$scratch/subscriptions.json")
+new_color='#123abc'
+if [ "$old_color" = "$new_color" ]; then new_color='#321cba'; fi
+expect_status "$(request change_subscription "/api/v1/users/me/subscriptions/$channel" "${auth[@]}" --request PATCH \
+    --data-urlencode property=color --data-urlencode "value=$new_color")" 200
+poll_queue subscription_changed "$subscriptions_queue" -1
+jq -e --arg color "$new_color" --argjson channel "$channel" '
+    .events == [{id: 0, type: "subscription", op: "update", property: "color", value: $color, stream_id: $channel}]
+' "$scratch/subscription_changed.json" >/dev/null
+expect_status "$(request changed_subscription_snapshot /api/v1/register "${auth[@]}" "${subscriptions_registration[@]}")" 200
+changed_subscriptions_queue=$(jq -er --arg color "$new_color" --argjson channel "$channel" '
+    select(any(.subscriptions[]; .stream_id == $channel and .color == $color)) | .queue_id | strings
+' "$scratch/changed_subscription_snapshot.json")
+expect_status "$(request reset_subscription "/api/v1/users/me/subscriptions/$channel" "${auth[@]}" --request PATCH \
+    --data-urlencode property=color --data-urlencode "value=$old_color")" 200
+for queue_to_delete in "$subscriptions_queue" "$changed_subscriptions_queue"; do
+    expect_status "$(request subscriptions_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+        --data-urlencode "queue_id=$queue_to_delete")" 200
+done
+
 draft_registration=(--data-urlencode 'event_types=["drafts"]'
     --data-urlencode 'fetch_event_types=["drafts"]')
 expect_status "$(request draft_register /api/v1/register "${auth[@]}" "${draft_registration[@]}")" 200
@@ -407,4 +442,4 @@ expect_status "$(request deleted /api/v1/events "${auth[@]}" --request DELETE \
 expect_status "$(request missing "${poll[@]}" --data-urlencode last_event_id=0 \
     --data-urlencode dont_block=true)" 400
 jq -e '.code == "BAD_EVENT_QUEUE_ID"' "$scratch/missing.json" >/dev/null
-echo 'Native long polling, message, typing, presence, topic preferences, message flags, realm lists, settings, direct conversations and draft delivery, acknowledgment and queue deletion passed.'
+echo 'Native long polling, message, typing, presence, topic preferences, message flags, realm lists, settings, subscriptions, direct conversations and draft delivery, acknowledgment and queue deletion passed.'

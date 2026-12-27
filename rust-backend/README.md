@@ -4432,6 +4432,9 @@ their initial state and updates when registering an event queue.
 Clients can read their own profile and register for personal settings or
 organization defaults. Organization administrators can update supported
 default preferences and clients receive those changes through their queues.
+Clients can list their channel subscriptions and update per-channel
+preferences. Event registration can return the initial subscription lists,
+default channels, and the subscriber information the client requests.
 
 ### Enable native API message events
 

@@ -166,13 +166,15 @@ GRANT SELECT, INSERT (id, user_profile_id, recipient_id, topic, content, last_ed
     UPDATE (recipient_id, topic, content, last_edit_time), DELETE ON zulip.zerver_draft TO zulip_listener;
 GRANT SELECT (user_id, fragment, name, is_pinned), INSERT (user_id, fragment, name, is_pinned),
     UPDATE (name, is_pinned), DELETE ON zulip.zerver_navigationview TO zulip_listener;
-GRANT INSERT (realm_id, acting_user_id, modified_user_id, event_type, event_time, extra_data, backfilled),
+GRANT INSERT (realm_id, acting_user_id, modified_user_id, modified_stream_id, event_type, event_time, extra_data, backfilled),
     SELECT (id) ON zulip.zerver_realmauditlog TO zulip_listener;
 GRANT UPDATE (first_message_id, is_recently_active) ON zulip.zerver_stream TO zulip_listener;
 GRANT INSERT (huddle_hash, group_size), UPDATE (recipient_id) ON zulip.zerver_huddle TO zulip_listener;
 GRANT INSERT (type_id, type) ON zulip.zerver_recipient TO zulip_listener;
 GRANT INSERT (recipient_id, user_profile_id, active, is_user_active, is_muted, color, pin_to_top),
-    UPDATE (pin_to_top) ON zulip.zerver_subscription TO zulip_listener;
+    UPDATE (pin_to_top, color, is_muted, audible_notifications, desktop_notifications,
+        email_notifications, push_notifications, wildcard_mentions_notify)
+    ON zulip.zerver_subscription TO zulip_listener;
 GRANT INSERT (user_profile_id, stream_id, recipient_id, topic_name, last_updated, visibility_policy),
     UPDATE (last_updated, visibility_policy), DELETE ON zulip.zerver_usertopic TO zulip_listener;
 GRANT USAGE ON SEQUENCE

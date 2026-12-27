@@ -17,8 +17,12 @@ use serde_json::{Value, json};
 use tokio::{sync::watch, time::timeout};
 
 use super::super::{
-    channel_folders, dm_pin, message_unread_details, own_profile_presentation::TimezoneAliases,
-    realm_presence, unicode_lowercase::UnicodeLowercase, user_topics,
+    channel_details::{self, OwnRoster},
+    channel_folders, dm_pin, message_unread_details,
+    own_profile_presentation::TimezoneAliases,
+    realm_presence,
+    unicode_lowercase::UnicodeLowercase,
+    user_topics,
 };
 use super::{
     ApiError, Form, Locales, NEVER_CACHE, PresenceWritePolicy, SessionLookup, UserReads,
@@ -68,6 +72,11 @@ struct Subscription {
     channel_folder: bool,
     user_settings: bool,
     realm_defaults: bool,
+    channel_subscription: bool,
+    default_channels: bool,
+    subscription_roster: Option<OwnRoster>,
+    include_archived_channels: bool,
+    notification_settings_null: bool,
     presence: Option<PresenceFormat>,
     typing: bool,
     stream_typing_notifications: bool,
@@ -105,6 +114,7 @@ enum Notice {
     UserGroup(Arc<Value>),
     ChannelFolder(Arc<Value>),
     Settings(Arc<Value>),
+    ChannelSubscription(Arc<Value>),
     Presence(Arc<Value>),
     Typing(Arc<Value>),
 }
@@ -312,6 +322,9 @@ impl NativeEvents {
             Some("navigation_view") => vec![Notice::NavigationView(Arc::new(event.clone()))],
             Some("user_group") => vec![Notice::UserGroup(Arc::new(event.clone()))],
             Some("channel_folder") => vec![Notice::ChannelFolder(Arc::new(event.clone()))],
+            Some("subscription" | "default_streams") => {
+                vec![Notice::ChannelSubscription(Arc::new(event.clone()))]
+            }
             Some("user_settings" | "realm_user_settings_defaults") => {
                 vec![Notice::Settings(Arc::new(event.clone()))]
             }
@@ -368,6 +381,13 @@ impl NativeEvents {
                             )
                     }
                     Notice::ChannelFolder(_) => queue.subscription.channel_folder,
+                    Notice::ChannelSubscription(event) => {
+                        if event["type"] == "default_streams" {
+                            queue.subscription.default_channels
+                        } else {
+                            queue.subscription.channel_subscription
+                        }
+                    }
                     Notice::Settings(event) => {
                         if event["type"] == "user_settings" {
                             queue.subscription.user_settings
@@ -642,6 +662,7 @@ async fn register_queue(
         "event_types",
         "fetch_event_types",
         "client_capabilities",
+        "include_subscribers",
     ];
     if browser {
         fields.push("csrfmiddlewaretoken");
@@ -662,6 +683,8 @@ async fn register_queue(
     let user_group = types.iter().any(|kind| kind == "user_group");
     let channel_folder = types.iter().any(|kind| kind == "channel_folder");
     let user_settings = types.iter().any(|kind| kind == "user_settings");
+    let channel_subscription = types.iter().any(|kind| kind == "subscription");
+    let default_channels = types.iter().any(|kind| kind == "default_streams");
     let realm_defaults = types
         .iter()
         .any(|kind| kind == "realm_user_settings_defaults");
@@ -684,6 +707,8 @@ async fn register_queue(
         || user_group
         || channel_folder
         || user_settings
+        || channel_subscription
+        || default_channels
         || realm_defaults
         || types
             .iter()
@@ -712,6 +737,7 @@ async fn register_queue(
             "update_message" | "delete_message" => !browser,
             "user_group" | "realm_user_groups" | "channel_folder" | "channel_folders" => false,
             "user_settings" | "realm_user_settings_defaults" => false,
+            "subscription" | "default_streams" => false,
             _ => true,
         })
         || snapshot.iter().any(|kind| match kind.as_str() {
@@ -735,6 +761,7 @@ async fn register_queue(
             "update_message" | "delete_message" => !browser,
             "user_group" | "realm_user_groups" | "channel_folder" | "channel_folders" => false,
             "user_settings" | "realm_user_settings_defaults" => false,
+            "subscription" | "default_streams" => false,
             _ => true,
         })
         || !form.ignored_parameters(&fields).is_empty()
@@ -776,6 +803,14 @@ async fn register_queue(
                 },
             )
         });
+    let roster = match form.value("include_subscribers").unwrap_or("false") {
+        "false" => OwnRoster::Omit,
+        "true" => OwnRoster::Full,
+        "partial" => OwnRoster::Partial {
+            min_channel_size: runtime.own_subscription_threshold.ok_or_else(unsupported)?,
+        },
+        _ => return Err(unsupported()),
+    };
     let subscription = Subscription {
         rendered,
         messages,
@@ -795,6 +830,14 @@ async fn register_queue(
         channel_folder,
         user_settings,
         realm_defaults,
+        channel_subscription,
+        default_channels,
+        subscription_roster: snapshot
+            .iter()
+            .any(|kind| kind == "subscription")
+            .then_some(roster),
+        include_archived_channels: capabilities.get("archived_channels") == Some(&true),
+        notification_settings_null: capabilities.get("notification_settings_null") == Some(&true),
         presence: presence.then_some(if simplified {
             PresenceFormat::Simplified
         } else if slim {
@@ -939,6 +982,31 @@ async fn initial_snapshot(
     }
     if types.iter().any(|kind| kind == "channel_folders") {
         state["channel_folders"] = json!(channel_folders::list(database, owner.realm, true).await?);
+    }
+    if let Some(roster) = subscription.subscription_roster {
+        let lists = channel_details::subscription_snapshot(
+            database,
+            owner.user,
+            owner.realm,
+            roster,
+            subscription.include_archived_channels,
+            subscription.notification_settings_null,
+        )
+        .await
+        .map_err(ApiError::database_unavailable)?;
+        let Value::Object(lists) =
+            serde_json::to_value(lists).map_err(ApiError::database_unavailable)?
+        else {
+            return Err(ApiError::DatabaseUnavailable);
+        };
+        state
+            .as_object_mut()
+            .expect("initial state object")
+            .extend(lists);
+    }
+    if types.iter().any(|kind| kind == "default_streams") {
+        state["realm_default_streams"] =
+            json!(channel_details::default_channel_ids(database, owner.user, owner.realm).await?);
     }
     if let Some(aliases) = timezone_aliases {
         state["user_settings"] =
@@ -1090,6 +1158,7 @@ async fn poll_events(
                 | Notice::DirectConversation(payload)
                 | Notice::ChannelFolder(payload)
                 | Notice::Settings(payload)
+                | Notice::ChannelSubscription(payload)
                 | Notice::Flags(payload)
                 | Notice::Typing(payload) => {
                     let mut event = payload.as_ref().clone();
@@ -1164,6 +1233,7 @@ async fn poll_events(
                     | Notice::DirectConversation(_)
                     | Notice::ChannelFolder(_)
                     | Notice::Settings(_)
+                    | Notice::ChannelSubscription(_)
                     | Notice::UserGroup(_)
                     | Notice::Typing(_) => {
                         unreachable!("these events use the published payload")
