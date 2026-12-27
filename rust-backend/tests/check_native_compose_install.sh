@@ -617,6 +617,48 @@ FROM signup_realm WHERE realm_id=signup_realm.id;
 SQL
     bash rust-backend/tests/check_native_email_signup.sh \
         "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$relay" signup@example.test generated-avatar
+
+    idle_user=$(query -c "SELECT id FROM zulip.zerver_userprofile WHERE delivery_email='signup@example.test'")
+    query --set=user_id="$idle_user" <<'SQL' | jq -er '"user = \"" + .email + ":" + .key + "\""' > "$scratch/idle-auth"
+SELECT json_build_object('email',delivery_email,'key',api_key)
+FROM zulip.zerver_userprofile WHERE id=:'user_id';
+SQL
+    idle_auth=(--config "$scratch/idle-auth")
+    idle_channel=$(schedule_request channels/create "${schedule_auth[@]}" \
+        --data-urlencode 'name=Native idle fixture' --data-urlencode 'subscribers=[]' | jq -er '.id | numbers')
+    for auth_file in "$scratch/schedule-auth" "$scratch/idle-auth"; do
+        schedule_request users/me/subscriptions --config "$auth_file" \
+            --data-urlencode 'subscriptions=[{"name":"Native idle fixture"}]' | jq -e '.result == "success"' >/dev/null
+    done
+    watermark=$(query -c 'SELECT max(id) FROM zulip.zerver_message')
+    historical_message=$(schedule_request messages "${schedule_auth[@]}" \
+        --data-urlencode type=channel --data-urlencode "to=$idle_channel" \
+        --data-urlencode 'topic=Returning' --data-urlencode 'content=Stored before the Rust upgrade' | jq -er '.id | numbers')
+    # Model an imported channel message for which the old writer deferred an idle user's receipt.
+    query --set=user_id="$idle_user" --set=watermark="$watermark" --set=message_id="$historical_message" <<'SQL' >/dev/null
+UPDATE zulip.zerver_userprofile SET long_term_idle=true,last_active_message_id=:'watermark' WHERE id=:'user_id';
+DELETE FROM zulip.zerver_usermessage WHERE user_profile_id=:'user_id' AND message_id=:'message_id';
+SQL
+    current_message=$(schedule_request messages "${schedule_auth[@]}" \
+        --data-urlencode type=channel --data-urlencode "to=$idle_channel" \
+        --data-urlencode 'topic=Returning' --data-urlencode 'content=Sent by Rust while the account was idle' | jq -er '.id | numbers')
+    test "$(query --set=user_id="$idle_user" --set=old_id="$historical_message" --set=new_id="$current_message" <<'SQL'
+SELECT string_agg(message_id::text, ',' ORDER BY message_id) FROM zulip.zerver_usermessage
+WHERE user_profile_id=:'user_id' AND message_id IN (:'old_id', :'new_id') AND flags=0;
+SQL
+)" = "$current_message"
+    for _ in 1 2; do
+        idle_queue=$(schedule_request register "${idle_auth[@]}" --data-urlencode 'event_types=["message","update_message_flags"]' \
+            | jq -er --argjson old "$historical_message" --argjson new "$current_message" '
+                select(.max_message_id >= $new and any(.unread_msgs.streams[];
+                    .unread_message_ids | index($old) != null and index($new) != null)) | .queue_id | strings
+            ')
+        schedule_request events "${idle_auth[@]}" --request DELETE --data-urlencode "queue_id=$idle_queue" >/dev/null
+    done
+    test "$(query --set=user_id="$idle_user" <<'SQL'
+SELECT count(*) FROM zulip.zerver_realmauditlog WHERE modified_user_id=:'user_id' AND event_type=120;
+SQL
+)" = 1
     test "$(query <<'SQL'
 SELECT count(*) FROM zulip.zerver_scheduledemail mail
 JOIN zulip.zerver_scheduledemail_users recipient ON recipient.scheduledemail_id=mail.id

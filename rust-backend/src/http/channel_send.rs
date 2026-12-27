@@ -195,7 +195,7 @@ impl Target {
         let profiles = tx.query(
             "SELECT u.id, u.email, u.full_name, u.delivery_email, u.realm_id, r.string_id,
                     u.avatar_source, u.avatar_version, u.email_address_visibility,
-                    u.is_mirror_dummy, u.is_bot, u.is_active, u.role, u.long_term_idle,
+                    u.is_mirror_dummy, u.is_bot, u.is_active, u.role,
                     u.enable_online_push_notifications AS online,
                     u.enable_offline_email_notifications AS email_notify,
                     u.enable_offline_push_notifications AS push,
@@ -243,7 +243,6 @@ impl Target {
                 || !profile.try_get::<_, bool>("is_active")?
                 || profile.try_get::<_, bool>("is_bot")?
                 || profile.try_get::<_, bool>("is_mirror_dummy")?
-                || profile.try_get::<_, bool>("long_term_idle")?
             {
                 return Ok(None);
             }
@@ -475,6 +474,7 @@ impl Prepared<'_> {
         if self.members.contains(&sender) && input.read_by_sender(client.1) {
             muted.push(sender);
         }
+        // Persist receipts for idle subscribers so a concurrent return cannot miss this message.
         write_receipts(&self.tx, id, &self.members, &muted, &self.alerts, false).await?;
         let activation_recipients = match self
             .tx
