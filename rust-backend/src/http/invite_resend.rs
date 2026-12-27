@@ -354,7 +354,7 @@ async fn native_signup_invitation(
                   AND (channel.id IS NULL OR channel.invite_only OR channel.deactivated))
          FROM zulip.zerver_preregistrationuser p JOIN zulip.zerver_realm r ON r.id=p.realm_id
          WHERE p.id=$1 AND r.id=$2 AND r.string_id='' AND {VALID_REALM}
-           AND NOT r.emails_restricted_to_domains AND NOT r.disallow_disposable_email_addresses"),
+           AND r.default_avatar_source='G' AND NOT r.emails_restricted_to_domains AND NOT r.disallow_disposable_email_addresses"),
         &[&id, &realm],
     ).await?;
     row.map_or(Ok(false), |row| row.try_get(0))

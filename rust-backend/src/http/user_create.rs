@@ -19,6 +19,7 @@ use super::{
     ScheduledWriteConfig,
     activity::ActivityPublisher,
     email_domain_policy::{DisposableDomains, DomainCheck, check_domain},
+    generated_avatar::GeneratedAvatars,
     message_send::{self, DirectMode},
     own_profile_presentation::{DefaultAvatarPolicy, version_default_url},
     peer_profile_card::may_show_delivery_email,
@@ -69,6 +70,7 @@ pub struct Policy {
     settings: Settings,
     use_native_mail: bool,
     disposable_domains: Option<DisposableDomains>,
+    generated_avatars: Option<GeneratedAvatars>,
     slots: Arc<Semaphore>,
 }
 
@@ -110,6 +112,7 @@ impl Policy {
             settings,
             use_native_mail: false,
             disposable_domains: None,
+            generated_avatars: None,
             slots: Arc::new(Semaphore::new(2)),
         })
     }
@@ -122,6 +125,17 @@ impl Policy {
     pub fn with_native_disposable_domains(mut self, path: Option<&Path>) -> io::Result<Self> {
         self.disposable_domains = path.map(DisposableDomains::load).transpose()?;
         Ok(self)
+    }
+
+    pub(super) fn with_generated_avatars(mut self, avatars: Option<GeneratedAvatars>) -> Self {
+        if self.use_native_mail {
+            self.generated_avatars = avatars;
+        }
+        self
+    }
+
+    pub(super) fn supports_generated_avatars(&self) -> bool {
+        self.generated_avatars.is_some()
     }
 
     pub(super) fn checks_disposable_domains(&self) -> bool {
@@ -224,6 +238,7 @@ pub(super) struct Prepared<'a> {
     workplace_is_members: bool,
     welcome_bot: i32,
     internal_client: i32,
+    identicon_realm_uuid: Option<String>,
 }
 
 pub(super) struct AccountOptions<'a> {
@@ -365,7 +380,8 @@ async fn prepare_locked<'a>(
         "SELECT r.name, primary_group.usergroup_ptr_id, full_members.usergroup_ptr_id,
              workplace.name, bot.id, internal.id, user_access.name, defaults.email_address_visibility,
              EXISTS (SELECT 1 FROM zulip.zerver_defaultstream d WHERE d.realm_id=r.id),
-             EXISTS (SELECT 1 FROM zulip.zerver_onboardingusermessage o WHERE o.realm_id=r.id)
+             EXISTS (SELECT 1 FROM zulip.zerver_onboardingusermessage o WHERE o.realm_id=r.id),
+             CASE WHEN r.default_avatar_source='J' THEN r.uuid::text END
          FROM zulip.zerver_realm r
          JOIN zulip.zerver_realmuserdefault defaults ON defaults.realm_id=r.id
          JOIN zulip.zerver_namedusergroup primary_group ON primary_group.realm_id=r.id
@@ -381,7 +397,8 @@ async fn prepare_locked<'a>(
          JOIN zulip.zerver_userprofile bot ON upper(bot.email::text)=upper($4::text)
             AND bot.is_bot AND bot.is_active
          JOIN zulip.zerver_client internal ON internal.name='Internal'
-         WHERE r.id=$2 AND r.default_language='en' AND r.default_avatar_source='G'
+         WHERE r.id=$2 AND r.default_language='en'
+           AND (r.default_avatar_source='G' OR ($10 AND r.default_avatar_source='J'))
            AND ($1::integer IS NULL OR EXISTS (SELECT 1 FROM zulip.zerver_userprofile admin
                 WHERE admin.id=$1 AND admin.realm_id=r.id AND admin.can_create_users AND NOT admin.is_bot))
            AND r.waiting_period_threshold=0 AND r.emails_restricted_to_domains=$5
@@ -398,7 +415,7 @@ async fn prepare_locked<'a>(
                 WHERE e.type=3 AND upper(e.address::text)=upper($3::text))",
         &[&actor, &realm, &email, &policy.settings.welcome_bot_email,
           &checked_domain_restriction, &checked_disposable_restriction, &role.primary_group(),
-          &restricted_profile.is_some(), &signup_id],
+          &restricted_profile.is_some(), &signup_id, &policy.supports_generated_avatars()],
     ).await? else {
         return Ok(None);
     };
@@ -451,7 +468,7 @@ async fn prepare_locked<'a>(
                 &channels.recipient_ids(),
                 &policy.avatars(),
                 bot_emails,
-                policy.use_native_mail,
+                (policy.use_native_mail, policy.generated_avatars.as_ref()),
             )
             .await?
             else {
@@ -484,6 +501,7 @@ async fn prepare_locked<'a>(
         workplace_is_members: row.try_get::<_, &str>(3)? == "role:members",
         welcome_bot: row.try_get(4)?,
         internal_client: row.try_get(5)?,
+        identicon_realm_uuid: row.try_get(10)?,
     }))
 }
 
@@ -713,6 +731,11 @@ impl<'a> Prepared<'a> {
             .as_ref()
             .filter(|_| self.email_visibility != 1)
             .map(|profile| profile.email_domain.as_str());
+        let avatar_source = if self.identicon_realm_uuid.is_some() {
+            "J"
+        } else {
+            "G"
+        };
         let profile = user_create_profile::insert(
             tx,
             NewProfile {
@@ -723,6 +746,7 @@ impl<'a> Prepared<'a> {
                 full_name: &self.full_name,
                 password_hash: &password_hash,
                 api_key: &api_key,
+                avatar_source,
                 role: self.role,
                 bot: None,
             },
@@ -750,19 +774,27 @@ impl<'a> Prepared<'a> {
         )
         .await?;
         let settings = &policy.settings;
-        let avatar = if policy.use_native_mail && self.email_visibility != 1 {
+        let avatar = if let Some(uuid) = &self.identicon_realm_uuid {
+            policy
+                .generated_avatars
+                .as_ref()
+                .expect("generated avatar storage was checked under the realm lock")
+                .save(target, realm, uuid, 1)
+                .await?
+        } else if policy.use_native_mail && self.email_visibility != 1 {
             version_default_url(&policy.settings.default_avatar_uri, 1)
+                .ok_or("invalid default avatar URL")?
         } else {
             policy
                 .avatars()
                 .resolve(realm, 1, &self.email, str::to_lowercase, |_| None)
-        }
-        .ok_or("invalid default avatar URL")?;
+                .ok_or("invalid default avatar URL")?
+        };
         let data = user_create_profile::person_add_event(
             target,
             (display_email, &self.email),
             &self.full_name,
-            &avatar,
+            (avatar_source, &avatar),
             formatted_joined,
             self.role,
             None,

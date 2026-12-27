@@ -1671,6 +1671,13 @@ impl UserReads {
             }
             None => None,
         };
+        let generated_avatars = settings
+            .avatar_upload
+            .as_ref()
+            .zip(settings.own_profile_rehearsal.as_ref())
+            .and_then(|(upload, profiles)| {
+                super::generated_avatar::GeneratedAvatars::for_local_storage(upload, profiles)
+            });
         Ok(Self {
             database: Arc::new(database),
             external_host: Arc::from(settings.external_host.to_ascii_lowercase()),
@@ -1776,7 +1783,9 @@ impl UserReads {
             api_jwt_policy: settings.api_jwt_policy.map(Arc::new),
             password_api_key_policy: settings.password_api_key_policy.map(Arc::new),
             dev_api_key_policy: settings.dev_api_key_policy.map(Arc::new),
-            user_create_policy: settings.user_create_policy.map(Arc::new),
+            user_create_policy: settings
+                .user_create_policy
+                .map(|policy| Arc::new(policy.with_generated_avatars(generated_avatars))),
             bot_create_policy: settings.bot_create_policy.map(Arc::new),
             invitation_policy: settings.invitation_policy.map(Arc::new),
             multiuse_invite_default_minutes: settings.multiuse_invite_default_minutes,

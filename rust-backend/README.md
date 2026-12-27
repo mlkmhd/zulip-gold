@@ -8535,9 +8535,11 @@ In a supported English-language organization, administrators with
 account-creation permission can create password accounts. The native profile
 applies the organization's email visibility policy. New accounts join the default
 channels and receive the welcome direct message and their account details by email.
-The organization policy must use the Gravatar
-avatar source, with custom welcome text, signup announcements, and
-optional welcome emails disabled.
+The organization can use Gravatar or generated default avatars. With local
+attachments enabled, the native listener generates and stores both PNG sizes
+using the organization's UUID and the account ID. The profile uses the standard
+welcome direct message and requires signup announcements and the welcome email
+series to be disabled.
 
 Set `ZULIP_NATIVE_ENABLE_SIGNUP=1` alongside the native SMTP and account
 creation policies to enable browser signup for an open root organization

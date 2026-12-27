@@ -158,37 +158,44 @@ impl Input {
 
 impl Rendered {
     pub(super) async fn save(self, storage: Arc<LocalStorage>, relative: &str) -> io::Result<()> {
-        let Self {
-            data,
-            small,
-            medium,
-        } = self;
-        let relative = relative.to_owned();
-        tokio::task::spawn_blocking(move || {
-            let mut created: Vec<String> = Vec::new();
-            for (kind, data) in [
-                ("original", &data[..]),
-                ("small", &small),
-                ("medium", &medium),
-            ] {
-                let path = image_path(&relative, kind);
-                if let Err(error) = storage.create_file(&path, data) {
-                    for written in created {
-                        if let Err(error) = storage
-                            .plan_delete(&written)
-                            .and_then(|entry| entry.remove())
-                        {
-                            eprintln!("Could not remove an incomplete avatar upload: {error}");
-                        }
-                    }
-                    return Err(error);
-                }
-                created.push(path);
-            }
-            Ok(())
-        })
-        .await?
+        save_images(
+            storage,
+            relative.to_owned(),
+            [
+                ("original", self.data),
+                ("small", self.small.into()),
+                ("medium", self.medium.into()),
+            ],
+        )
+        .await
     }
+}
+
+pub(super) async fn save_images<const N: usize>(
+    storage: Arc<LocalStorage>,
+    relative: String,
+    images: [(&'static str, Bytes); N],
+) -> io::Result<()> {
+    tokio::task::spawn_blocking(move || {
+        let mut created: Vec<String> = Vec::new();
+        for (kind, data) in images {
+            let path = image_path(&relative, kind);
+            if let Err(error) = storage.create_file(&path, &data) {
+                for written in created {
+                    if let Err(error) = storage
+                        .plan_delete(&written)
+                        .and_then(|entry| entry.remove())
+                    {
+                        eprintln!("Could not remove an incomplete avatar upload: {error}");
+                    }
+                }
+                return Err(error);
+            }
+            created.push(path);
+        }
+        Ok(())
+    })
+    .await?
 }
 
 fn image_path(relative: &str, kind: &str) -> String {

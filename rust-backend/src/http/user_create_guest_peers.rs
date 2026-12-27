@@ -2,6 +2,7 @@ use serde_json::Value;
 use tokio_postgres::{Error, Transaction, error::SqlState};
 
 use super::{
+    generated_avatar::GeneratedAvatars,
     own_profile_presentation::{DefaultAvatarPolicy, version_default_url},
     peer_profile_card::may_show_delivery_email,
     user_create_profile::{AccountRole, person_add_event},
@@ -14,7 +15,7 @@ pub(super) async fn prepare_guest_peers(
     recipients: &[i32],
     avatars: &DefaultAvatarPolicy<'_>,
     bot_emails: &std::collections::HashSet<String>,
-    native_profile: bool,
+    (native_profile, storage): (bool, Option<&GeneratedAvatars>),
 ) -> Result<Option<Vec<Value>>, Error> {
     let rows = match tx
         .query(
@@ -60,8 +61,8 @@ pub(super) async fn prepare_guest_peers(
             return Ok(None);
         };
         let visibility: i16 = row.try_get(7)?;
-        if row.try_get::<_, &str>(4)? != "G"
-            || !row.try_get::<_, &str>(8)?.is_empty()
+        let source: &str = row.try_get(4)?;
+        if !row.try_get::<_, &str>(8)?.is_empty()
             || row.try_get::<_, bool>(9)?
             || !row.try_get::<_, bool>(10)?
             || !matches!(visibility, 1..=5)
@@ -72,12 +73,13 @@ pub(super) async fn prepare_guest_peers(
         }
         let version: i16 = row.try_get(5)?;
         let show_delivery = may_show_delivery_email(false, AccountRole::Guest.id(), visibility);
-        let avatar = if native_profile && !show_delivery {
-            avatars
+        let avatar = match source {
+            "G" if native_profile && !show_delivery => avatars
                 .default_avatar_uri
-                .and_then(|uri| version_default_url(uri, version))
-        } else {
-            avatars.resolve(realm, version, delivery, str::to_lowercase, |_| None)
+                .and_then(|uri| version_default_url(uri, version)),
+            "G" => avatars.resolve(realm, version, delivery, str::to_lowercase, |_| None),
+            "J" | "U" => storage.map(|storage| storage.url(id, realm, version)),
+            _ => None,
         };
         let Some(avatar) = avatar else {
             return Ok(None);
@@ -86,7 +88,7 @@ pub(super) async fn prepare_guest_peers(
             id,
             (row.try_get(1)?, delivery),
             row.try_get(3)?,
-            &avatar,
+            (source, &avatar),
             row.try_get(13)?,
             role,
             None,

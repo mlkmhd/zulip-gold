@@ -901,6 +901,8 @@ async fn native_browser_login_router(
             public_signup: enabled("ZULIP_RUST_NATIVE_SIGNUP")?,
             signup_disposable_domains: env::var_os("ZULIP_RUST_NATIVE_SIGNUP_DISPOSABLE_DOMAINS")
                 .is_some(),
+            signup_generated_avatars: env::var_os("ZULIP_RUST_AVATAR_UPLOAD_CONFIG").is_some()
+                && env::var_os("ZULIP_RUST_OWN_PROFILE_PILOT_DIR").is_some(),
             recovery_activity: recovery_broker.as_deref().map(|url| ActivityConfig {
                 url,
                 shards: 1,

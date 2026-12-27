@@ -53,6 +53,7 @@ pub struct NativeAssets<'a> {
     pub recovery_activity: Option<ActivityConfig<'a>>,
     pub public_signup: bool,
     pub signup_disposable_domains: bool,
+    pub signup_generated_avatars: bool,
 }
 
 const LOGIN: &str = "/accounts/login/";
@@ -94,6 +95,7 @@ struct Login {
     native_password_recovery: Option<native_password_recovery::Recovery>,
     public_signup: bool,
     signup_disposable_domains: bool,
+    signup_generated_avatars: bool,
     native_uploads: Option<Arc<LocalStorage>>,
 }
 
@@ -145,6 +147,7 @@ pub async fn router(
         native_password_recovery: None,
         public_signup: false,
         signup_disposable_domains: false,
+        signup_generated_avatars: false,
         native_uploads: None,
     });
     let router = Router::new()
@@ -263,6 +266,7 @@ pub async fn native_router(
         native_password_recovery,
         public_signup: assets.public_signup,
         signup_disposable_domains: assets.signup_disposable_domains,
+        signup_generated_avatars: assets.signup_generated_avatars,
         native_uploads,
     })))
 }
@@ -276,6 +280,7 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
             &state.database,
             state.realm_id,
             state.signup_disposable_domains,
+            state.signup_generated_avatars,
         )
         .await;
     let reject = |status| {
@@ -595,6 +600,7 @@ async fn native_login_page(State(state): State<Arc<Login>>, headers: HeaderMap) 
                     &state.database,
                     state.realm_id,
                     state.signup_disposable_domains,
+                    state.signup_generated_avatars,
                 )
                 .await;
             let mut response = native_login_form(&state, &headers, StatusCode::OK, signup);

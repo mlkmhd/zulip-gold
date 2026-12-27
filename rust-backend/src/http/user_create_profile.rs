@@ -151,6 +151,7 @@ pub(super) struct NewProfile<'a> {
     pub full_name: &'a str,
     pub password_hash: &'a str,
     pub api_key: &'a str,
+    pub avatar_source: &'a str,
     pub role: AccountRole,
     pub bot: Option<BotProfile<'a>>,
 }
@@ -201,7 +202,7 @@ pub(super) async fn insert(tx: &Transaction<'_>, input: NewProfile<'_>) -> Resul
                     'rate_limits', '',
                     'default_all_public_streams', false,
                     'timezone', '',
-                    'avatar_source', 'G',
+                    'avatar_source', $11::text,
                     'avatar_version', 1,
                     'third_party_api_state', '{}'::jsonb,
                     'web_calendar', 'auto',
@@ -222,7 +223,7 @@ pub(super) async fn insert(tx: &Transaction<'_>, input: NewProfile<'_>) -> Resul
             to_char(date_joined AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI') || '+00:00' AS date_joined_api",
         &[&input.realm, &input.email, &input.full_name, &input.password_hash, &input.api_key,
           &defaults, &bot_fields.to_string(), &input.role.id(), &input.email_visibility,
-          &input.fake_email_domain],
+          &input.fake_email_domain, &input.avatar_source],
     ).await
 }
 
@@ -256,13 +257,13 @@ pub(super) fn person_add_event(
     target: i32,
     (email, delivery_email): (&str, &str),
     name: &str,
-    avatar: &str,
+    (avatar_source, avatar): (&str, &str),
     joined: &str,
     role: AccountRole,
     bot_owner: Option<i32>,
 ) -> Value {
     let mut person = json!({
-        "user_id":target, "email":email, "avatar_url":avatar, "avatar_source":"G",
+        "user_id":target, "email":email, "avatar_url":avatar, "avatar_source":avatar_source,
         "avatar_version":1,"full_name":name,"is_admin":role.is_admin(),"is_owner":role == AccountRole::Owner,
         "is_guest":role == AccountRole::Guest,"role":role.id(),"is_active":true,"is_imported_stub":false,
         "timezone":"","date_joined":joined,"delivery_email":delivery_email,"is_bot":bot_owner.is_some(),

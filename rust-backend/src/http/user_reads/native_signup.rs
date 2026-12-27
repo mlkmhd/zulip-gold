@@ -51,7 +51,7 @@ const REUSABLE_INVITE: &str = "
             AND (channel.id IS NULL OR channel.invite_only OR channel.deactivated))";
 pub(in crate::http) const VALID_REALM: &str = "
     NOT r.deactivated AND NOT r.require_unique_names
-    AND r.default_language='en' AND r.default_avatar_source='G' AND r.waiting_period_threshold=0
+    AND r.default_language='en' AND r.default_avatar_source IN ('G','J') AND r.waiting_period_threshold=0
     AND r.signup_announcements_stream_id IS NULL AND NOT r.send_welcome_emails
     AND r.welcome_message_custom_text='' AND r.demo_organization_scheduled_deletion_date IS NULL
     AND r.org_type NOT IN (30,35)
@@ -115,6 +115,7 @@ pub(in crate::http) async fn public_signup_available(
     database: &Database,
     realm: i32,
     disposable_domains: bool,
+    generated_avatars: bool,
 ) -> bool {
     let Ok(db) = database.client().await else {
         return false;
@@ -123,9 +124,10 @@ pub(in crate::http) async fn public_signup_available(
         &format!(
             "SELECT 1 FROM zulip.zerver_realm r WHERE r.id=$1 AND r.string_id=''
                   AND {VALID_REALM} AND NOT r.invite_required
-                  AND (r.emails_restricted_to_domains OR NOT r.disallow_disposable_email_addresses OR $2)"
+                  AND (r.emails_restricted_to_domains OR NOT r.disallow_disposable_email_addresses OR $2)
+                  AND (r.default_avatar_source='G' OR $3)"
         ),
-            &[&realm, &disposable_domains],
+            &[&realm, &disposable_domains, &generated_avatars],
     )
     .await
     .is_ok_and(|row| row.is_some())
@@ -159,9 +161,10 @@ async fn realm<'a>(
             &format!(
                 "SELECT r.id FROM zulip.zerver_realm r WHERE r.string_id='' AND {VALID_REALM}
                    AND (NOT $1 OR NOT r.invite_required)
-                   AND (r.emails_restricted_to_domains OR NOT r.disallow_disposable_email_addresses OR $2)"
+                   AND (r.emails_restricted_to_domains OR NOT r.disallow_disposable_email_addresses OR $2)
+                   AND (r.default_avatar_source='G' OR $3)"
             ),
-            &[&public, &policy.checks_disposable_domains()],
+            &[&public, &policy.checks_disposable_domains(), &policy.supports_generated_avatars()],
         )
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
@@ -350,6 +353,10 @@ async fn request_signup_key(
     email: &str,
     invite: Option<&str>,
 ) -> Result<SignupKey, Box<dyn std::error::Error + Send + Sync>> {
+    let policy = state
+        .user_create_policy
+        .as_ref()
+        .ok_or("signup requires account creation")?;
     let mut db = state.database.writer().await?;
     let tx = db.transaction().await?;
     tx.query_one(
@@ -361,9 +368,14 @@ async fn request_signup_key(
         .query_opt(
             &format!(
                 "SELECT r.id FROM zulip.zerver_realm r WHERE r.id=$1 AND {VALID_REALM}
-            AND ($2 OR NOT r.invite_required) FOR SHARE OF r"
+            AND ($2 OR NOT r.invite_required) AND (r.default_avatar_source='G' OR $3)
+            FOR SHARE OF r"
             ),
-            &[&realm, &invite.is_some()],
+            &[
+                &realm,
+                &invite.is_some(),
+                &policy.supports_generated_avatars(),
+            ],
         )
         .await?
         .is_none()
@@ -399,10 +411,6 @@ async fn request_signup_key(
         return Ok(SignupKey::Skipped);
     };
     let content_type: i32 = settings.get(0);
-    let policy = state
-        .user_create_policy
-        .as_ref()
-        .ok_or("signup requires account creation")?;
     if policy.check_realm_email(&tx, realm, email).await?.is_none() {
         return Ok(SignupKey::Skipped);
     }
@@ -582,9 +590,9 @@ async fn finish_signup(
         .query_opt(
             &format!(
                 "SELECT r.id FROM zulip.zerver_realm r WHERE r.id=$1 AND {VALID_REALM}
-            FOR NO KEY UPDATE OF r"
+            AND (r.default_avatar_source='G' OR $2) FOR NO KEY UPDATE OF r"
             ),
-            &[&realm],
+            &[&realm, &policy.supports_generated_avatars()],
         )
         .await?
         .is_none()

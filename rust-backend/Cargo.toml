@@ -36,7 +36,7 @@ activity-worker = ["dep:futures-lite", "dep:lapin", "dep:serde", "dep:serde_json
 http = [
     "dep:aho-corasick", "dep:argon2", "dep:axum", "dep:base64", "dep:crypto_box", "dep:crypto_secretbox", "dep:ctutils", "dep:curl", "dep:flate2", "dep:form_urlencoded", "dep:gettext", "dep:hmac",
     "dep:futures-lite", "dep:httpdate", "dep:jiter", "dep:lapin", "dep:md-5", "dep:rand", "dep:redis", "dep:serde", "dep:serde_json", "native-markdown",
-    "dep:sha2", "dep:tokio", "dep:tokio-postgres", "dep:unicode-properties", "dep:zxcvbn", "tokio/fs", "tokio/io-util", "tokio/process", "tokio/signal",
+    "dep:sdenticon", "dep:sha2", "dep:tokio", "dep:tokio-postgres", "dep:unicode-properties", "dep:zxcvbn", "tokio/fs", "tokio/io-util", "tokio/process", "tokio/signal",
 ]
 
 [[bin]]
@@ -193,6 +193,7 @@ rand = { version = "0.10", optional = true }
 redis = { version = "~1.0.4", default-features = false, features = ["connection-manager", "script", "tokio-comp"], optional = true }
 regex = { version = "1.12", optional = true }
 rustix = { version = "1", features = ["fs"], optional = true }
+sdenticon = { version = "1", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1.0", optional = true }
 sha1_smol = "1.0.1"

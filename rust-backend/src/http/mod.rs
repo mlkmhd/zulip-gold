@@ -121,6 +121,7 @@ mod avatar_upload;
 mod bigbluebutton_link;
 mod bot_settings_write;
 pub mod event_register;
+mod generated_avatar;
 mod invite_create;
 pub mod invite_resend;
 pub mod local_images;

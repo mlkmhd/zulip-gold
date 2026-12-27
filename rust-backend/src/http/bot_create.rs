@@ -209,6 +209,7 @@ impl Prepared<'_> {
                 full_name: &self.input.full_name,
                 password_hash: &password,
                 api_key: &api_key,
+                avatar_source: "G",
                 role: user_create_profile::AccountRole::Member,
                 bot: Some(BotProfile {
                     model_defaults: &policy.default_properties,
@@ -240,7 +241,7 @@ impl Prepared<'_> {
             target,
             (&self.email, &self.email),
             &self.input.full_name,
-            &avatar,
+            ("G", &avatar),
             profile.try_get("date_joined_api")?,
             user_create_profile::AccountRole::Member,
             Some(owner),
