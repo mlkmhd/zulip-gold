@@ -834,6 +834,12 @@ if [ "$check_mode" = directory ]; then
     expect_status "$(request narrow_hidden /api/v1/messages/matches_narrow \
         --config "$guest_auth" "${narrow_filter[@]}")" 200
     jq -e '.messages == {}' "$scratch/narrow_hidden.json" >/dev/null
+    expect_status "$(request directory_presence_ping /api/v1/users/me/presence "${auth[@]}" \
+        --data-urlencode status=active --data-urlencode last_update_id=-1)" 200
+    expect_status "$(request directory_presence "/api/v1/users/$owner_id/presence" "${auth[@]}")" 200
+    jq -e '.presence.aggregated.status == "active"' "$scratch/directory_presence.json" >/dev/null
+    expect_status "$(request restricted_presence "/api/v1/users/$owner_id/presence" --config "$guest_auth")" 400
+    jq -e '.msg == "Insufficient permission"' "$scratch/restricted_presence.json" >/dev/null
     expect_status "$(request modern_guest /api/v1/register --config "$guest_auth" \
         --data-urlencode 'event_types=["realm_user"]' \
         --data-urlencode 'client_capabilities={"user_list_incomplete":true}')" 200
