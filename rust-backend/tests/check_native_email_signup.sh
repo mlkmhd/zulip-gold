@@ -1,0 +1,136 @@
+#!/bin/bash
+# Exercise account creation and password recovery on a disposable native site.
+set -Eeuo pipefail
+umask 077
+
+source "$(dirname -- "${BASH_SOURCE[0]}")/native_http_requests.sh"
+
+origin=${1:?Pass the HTTPS organization origin}
+certificate=${2:?Pass the trusted server certificate}
+relay=${3:?Pass the disposable SMTP relay container}
+email=${4:?Pass a new test account email}
+if [[ ! $origin =~ ^https://([a-z0-9.-]+)(:([0-9]+))?$ ]]; then
+    echo 'Expected a canonical HTTPS origin' >&2
+    exit 1
+fi
+host=${BASH_REMATCH[1]}
+port=${BASH_REMATCH[3]:-443}
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+trap 'printf "Native email account check failed at line %s\n" "$LINENO" >&2' ERR
+
+request() {
+    local expected=$1 actual
+    shift
+    actual=$(native_test_request "$scratch/headers" "$scratch/body" \
+        --silent --show-error --max-time 35 --noproxy '*' \
+        --cacert "$certificate" --resolve "$host:$port:127.0.0.1" "$@")
+    if [ "$expected" != "$actual" ]; then
+        printf 'Expected HTTP %s, received %s\n' "$expected" "$actual" >&2
+        return 1
+    fi
+}
+
+location() {
+    awk 'tolower($1) == "location:" {sub(/\r$/, "", $2); print $2}' "$scratch/headers"
+}
+
+csrf() {
+    sed -n 's/.*name="csrfmiddlewaretoken" value="\([A-Za-z0-9]\{64\}\)".*/\1/p' "$scratch/body"
+}
+
+read_email_link() {
+    local subject=$1 route=$2 result=$3
+    for _ in {1..30}; do
+        docker logs "$relay" > "$scratch/mail"
+        if python3 - "$scratch/mail" "$origin" "$email" "$subject" "$route" "$result" <<'PYTHON'
+import re
+import sys
+from email import policy
+from email.parser import BytesParser
+from pathlib import Path
+
+mail, origin, recipient, subject, route, output = sys.argv[1:]
+for chunk in reversed(re.split(br"(?m)^(?=From: )", Path(mail).read_bytes())):
+    if not chunk:
+        continue
+    message = BytesParser(policy=policy.default).parsebytes(chunk)
+    if message["Subject"] != subject or message["To"].addresses[0].addr_spec != recipient:
+        continue
+    links = re.findall(re.escape(origin + route) + r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)?/?",
+                       message.get_content())
+    if len(links) == 1:
+        Path(output).write_text(f'url = "{links[0]}"\n')
+        sys.exit(0)
+sys.exit(1)
+PYTHON
+        then
+            return 0
+        fi
+        sleep 1
+    done
+    printf 'Missing native email for %s\n' "$subject" >&2
+    return 1
+}
+
+jar="$scratch/signup.cookies"
+touch "$jar"
+get=(--cookie "$jar" --cookie-jar "$jar")
+post=("${get[@]}" -H "Origin: $origin")
+request 200 "$origin/login/"
+rg -q 'href="/register/"' "$scratch/body"
+request 200 "${get[@]}" "$origin/register/"
+token=$(csrf)
+test "${#token}" = 64
+request 403 "${get[@]}" -H 'Origin: https://untrusted.invalid' \
+    --data-urlencode "csrfmiddlewaretoken=$token" --data-urlencode "email=$email" "$origin/accounts/home/"
+request 302 "${post[@]}" --data-urlencode "csrfmiddlewaretoken=$token" --data-urlencode "email=$email" \
+    "$origin/accounts/home/"
+test "$(location)" = /accounts/send_confirm/
+read_email_link 'Confirm your Zulip email address' /accounts/do_confirm/ "$scratch/signup.link"
+request 400 "$origin/accounts/do_confirm/aaaaaaaaaaaaaaaaaaaaaaaa"
+request 302 "${get[@]}" --config "$scratch/signup.link"
+test "$(location)" = /accounts/finish-registration/
+request 200 "${get[@]}" "$origin/accounts/finish-registration/"
+token=$(csrf)
+test "${#token}" = 64
+request 400 "${post[@]}" --data-urlencode "csrfmiddlewaretoken=$token" \
+    --data-urlencode 'full_name=کاربر آزمایشی ثبت‌نام' --data-urlencode password=weak \
+    "$origin/accounts/finish-registration/"
+printf '%s' "$(openssl rand -hex 24)" > "$scratch/password"
+request 302 "${post[@]}" --data-urlencode "csrfmiddlewaretoken=$token" \
+    --data-urlencode 'full_name=کاربر آزمایشی ثبت‌نام' --data-urlencode "password@$scratch/password" \
+    "$origin/accounts/finish-registration/"
+test "$(location)" = /
+request 200 --cookie "$jar" "$origin/json/users/me"
+jq -e --arg email "$email" '.delivery_email == $email and .full_name == "کاربر آزمایشی ثبت‌نام"' \
+    "$scratch/body" >/dev/null
+request 400 --config "$scratch/signup.link"
+
+cp "$jar" "$scratch/old.cookies"
+request 200 "${get[@]}" "$origin/accounts/password/reset/"
+token=$(csrf)
+test "${#token}" = 64
+request 302 "${post[@]}" --data-urlencode "csrfmiddlewaretoken=$token" --data-urlencode "email=$email" \
+    "$origin/accounts/password/reset/"
+test "$(location)" = /accounts/password/reset/done/
+read_email_link 'Reset your Zulip password' /accounts/password/reset/ "$scratch/reset.link"
+request 302 "${get[@]}" --config "$scratch/reset.link"
+test "$(location)" = /accounts/password/reset/confirm/
+request 200 "${get[@]}" "$origin/accounts/password/reset/confirm/"
+token=$(csrf)
+test "${#token}" = 64
+printf '%s' "$(openssl rand -hex 24)" > "$scratch/replacement-password"
+request 302 "${post[@]}" --data-urlencode "csrfmiddlewaretoken=$token" \
+    --data-urlencode "new_password1@$scratch/replacement-password" \
+    --data-urlencode "new_password2@$scratch/replacement-password" "$origin/accounts/password/reset/confirm/"
+test "$(location)" = /accounts/password/done/
+request 400 --config "$scratch/reset.link"
+request 401 --cookie "$scratch/old.cookies" "$origin/json/direct-message-recipients"
+request 401 --data-urlencode "username=$email" --data-urlencode "password@$scratch/password" \
+    "$origin/api/v1/fetch_api_key"
+request 200 --data-urlencode "username=$email" --data-urlencode "password@$scratch/replacement-password" \
+    "$origin/api/v1/fetch_api_key"
+jq -e --arg email "$email" '.email == $email and (.api_key | test("^[A-Za-z0-9]{32}$"))' \
+    "$scratch/body" >/dev/null
+printf 'Native signup and password recovery delivered email, created and recovered the account, and rejected stale links and credentials.\n'

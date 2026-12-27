@@ -142,8 +142,8 @@ jobs:
       - name: Build the native runtime services
         run: |
           cargo build --manifest-path rust-backend/Cargo.toml --locked --no-default-features \
-            --features http,event-notice-worker \
+            --features http,event-notice-worker,native-email-worker \
             --bin zulip-http --bin zulip-activity-worker --bin zulip-event-notice-worker \
-            --bin zulip-scheduled-worker
+            --bin zulip-scheduled-worker --bin zulip-native-email-worker
       - name: Test native installation and operation without Python
         run: bash rust-backend/tests/check_native_compose_install.sh rust-backend/target/debug /usr/share/hunspell
