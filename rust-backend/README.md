@@ -2974,6 +2974,13 @@ Use `dev-user-list-map.conf` and `dev-user-list-routes.conf` in the
 private development proxy. Run `check_realm_domain_writes.py --dev-user-list`
 to compare directory contents, headers and rollback in an isolated fixture.
 
+## Discover a native organization from API clients
+
+`GET /api/v1/server_settings` on the native HTTPS gateway advertises the
+selected organization's URL, icon, name and available email sign-in. It
+reports the repository's Zulip release and API feature level. The native
+profile currently advertises no external authentication or push service.
+
 ## Confirm a browser password before returning an API key
 
 `POST /json/fetch_api_key` supports existing signed Django sessions

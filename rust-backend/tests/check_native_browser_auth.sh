@@ -48,6 +48,20 @@ submit_login() {
         "$origin/accounts/login/"
 }
 
+expect_status "$(request "$origin/api/v1/server_settings")" 200
+jq -e --arg origin "$origin" '
+    .result == "success" and .realm_url == $origin and .realm_uri == $origin
+    and (.realm_name | type == "string" and length > 0)
+    and (.zulip_version | test("^[0-9]+\\.[0-9]+")) and (.zulip_feature_level | type == "number" and . > 0)
+    and .authentication_methods.password and .authentication_methods.email
+    and .email_auth_enabled and .require_email_format_usernames and (.is_incompatible | not)
+' "$scratch/body" >/dev/null
+expect_status "$(request --user-agent ZulipInvalid "$origin/api/v1/server_settings")" 200
+jq -e '.is_incompatible' "$scratch/body" >/dev/null
+expect_status "$(request --head "$origin/api/v1/server_settings")" 200
+expect_status "$(request -H 'Host: unrelated.example.test' "$origin/api/v1/server_settings")" 400
+expect_status "$(request --data-urlencode request=invalid "$origin/api/v1/server_settings")" 405
+
 expect_status "$(request "$origin/")" 302
 grep -qi '^location: /login/' "$scratch/headers"
 expect_status "$(request "$origin/login/")" 200

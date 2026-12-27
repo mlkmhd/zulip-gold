@@ -900,6 +900,7 @@ async fn native_browser_login_router(
         messaging,
         _zulip_backend::http::browser_login::NativeAssets {
             realm_subdomain: &realm_subdomain,
+            serve_server_settings: env::var_os("ZULIP_RUST_PUBLIC_SETTINGS_POLICY").is_none(),
             public_signup: enabled("ZULIP_RUST_NATIVE_SIGNUP")?,
             signup_disposable_domains: env::var_os("ZULIP_RUST_NATIVE_SIGNUP_DISPOSABLE_DOMAINS")
                 .is_some(),

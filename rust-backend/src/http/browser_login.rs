@@ -37,6 +37,7 @@ use super::{
 
 mod messaging_page;
 mod native_password_recovery;
+mod native_server_settings;
 mod native_uploads;
 mod native_web;
 pub(super) use native_web::available_languages;
@@ -49,6 +50,7 @@ pub struct NativeMessaging {
 
 pub struct NativeAssets<'a> {
     pub realm_subdomain: &'a str,
+    pub serve_server_settings: bool,
     pub web_package: Option<&'a Path>,
     pub attachment_directory: Option<&'a Path>,
     pub recovery_activity: Option<ActivityConfig<'a>>,
@@ -94,6 +96,7 @@ struct Login {
     languages: HashSet<String>,
     native_messaging: Option<NativeMessaging>,
     native_web: Option<native_web::Home>,
+    native_version: Option<native_server_settings::Version>,
     native_password_recovery: Option<native_password_recovery::Recovery>,
     public_signup: bool,
     signup_disposable_domains: bool,
@@ -147,6 +150,7 @@ pub async fn router(
         languages: policy.languages,
         native_messaging: None,
         native_web: None,
+        native_version: None,
         native_password_recovery: None,
         public_signup: false,
         signup_disposable_domains: false,
@@ -248,6 +252,19 @@ pub async fn native_router(
         .route(LOGIN, get(native_login_page).post(login))
         .route(SHORT_LOGIN, get(native_login_page).post(login))
         .route(LOGOUT, post(native_logout));
+    let (router, native_version) = if assets.serve_server_settings {
+        let version = native_server_settings::Version::from_source()
+            .ok_or("Could not load the native server version")?;
+        (
+            router.route(
+                native_server_settings::PATH,
+                get(native_server_settings::serve),
+            ),
+            Some(version),
+        )
+    } else {
+        (router, None)
+    };
     let router = if native_messaging.is_some() {
         router
             .route(messaging_page::PATH, get(native_messages))
@@ -281,6 +298,7 @@ pub async fn native_router(
         languages: HashSet::new(),
         native_messaging,
         native_web,
+        native_version,
         native_password_recovery,
         public_signup: assets.public_signup,
         signup_disposable_domains: assets.signup_disposable_domains,
