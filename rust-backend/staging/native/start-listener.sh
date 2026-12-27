@@ -32,6 +32,12 @@ if [ -f /run/secrets/messaging-cache ]; then
     install -m 400 -o nobody -g nogroup /run/secrets/messaging-cache /run/zulip-message-cache.json
 fi
 
+for manifest in native-onboarding realm-settings-cache avatar-storage; do
+    if [ -f "/run/secrets/$manifest" ]; then
+        install -m 400 -o nobody -g nogroup "/run/secrets/$manifest" "/run/zulip-$manifest.json"
+    fi
+done
+
 if [ -d /run/secrets/messaging-read ]; then
     profile=/run/zulip-message-profile
     install -d -m 700 -o nobody -g nogroup "$profile"

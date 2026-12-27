@@ -18,7 +18,7 @@ services:
       ZULIP_RUST_LINKIFIER_CACHE_MANIFEST: /run/zulip-message-cache.json
       ZULIP_RUST_USER_SETTINGS_CACHE_MANIFEST: /run/zulip-message-cache.json
       ZULIP_RUST_PROFILE_FIELD_WRITES: "1"
-      ZULIP_RUST_ONBOARDING_WRITE_CONFIG: /opt/zulip/native-onboarding.json
+      ZULIP_RUST_ONBOARDING_WRITE_CONFIG: /run/zulip-native-onboarding.json
       ZULIP_RUST_MESSAGE_CONTENT_WRITES: "1"
       ZULIP_RUST_PRESENCE_WRITE_CONFIG: '{"min_update_seconds":55,"online_after_seconds":130,"legacy_offset_seconds":70,"event_limit":100,"visibility_limits":false}'
       ZULIP_RUST_SAVED_SNIPPET_WRITES: "1"
@@ -34,7 +34,7 @@ services:
       ZULIP_RUST_USER_TOPIC_WRITES: "1"
       ZULIP_RUST_DM_PIN_WRITES: "1"
       ZULIP_RUST_REALM_USER_DEFAULT_WRITES: "1"
-      ZULIP_RUST_REALM_SETTINGS_CACHE_MANIFEST: /opt/zulip/native-realm-settings-cache.json
+      ZULIP_RUST_REALM_SETTINGS_CACHE_MANIFEST: /run/zulip-realm-settings-cache.json
       ZULIP_RUST_SUBSCRIPTION_WRITES: "1"
       ZULIP_RUST_OWN_SUBSCRIPTION_WRITE_LIMIT: "100"
       ZULIP_RUST_DEFAULT_CHANNEL_WRITES: "1"
@@ -53,8 +53,8 @@ services:
       ZULIP_RUST_WEB_POST_SCHEME: https
     volumes:
       - ./message-cache-manifest.json:/run/secrets/messaging-cache:ro
-      - ./native-onboarding.json:/opt/zulip/native-onboarding.json:ro
-      - ./realm-settings-cache.json:/opt/zulip/native-realm-settings-cache.json:ro
+      - ./native-onboarding.json:/run/secrets/native-onboarding:ro
+      - ./realm-settings-cache.json:/run/secrets/realm-settings-cache:ro
     depends_on:
       message-cache:
         condition: service_healthy
