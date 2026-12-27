@@ -224,6 +224,7 @@ bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" 
     "$default_fixture_channel"
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" channel_folders
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" user_groups
+bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" group_membership
 
 bot_members=$(query -c "SELECT least(owner.id, bot.id) || ',' || greatest(owner.id, bot.id)
     FROM zulip.zerver_userprofile owner JOIN zulip.zerver_realm r ON r.id=owner.realm_id

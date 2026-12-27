@@ -70,6 +70,62 @@ if [ "$check_mode" = system_bot_dm ]; then
     exit 0
 fi
 
+if [ "$check_mode" = group_membership ]; then
+    owner_id=$(jq -er '.user_id | numbers' "$scratch/credentials.json")
+    expect_status "$(request membership_parent /api/v1/user_groups/create "${auth[@]}" \
+        --data-urlencode 'name=Native parent group' --data-urlencode 'description=Membership fixture' \
+        --data-urlencode "members=[$owner_id]")" 200
+    parent=$(jq -er '.group_id | numbers' "$scratch/membership_parent.json")
+    expect_status "$(request membership_child /api/v1/user_groups/create "${auth[@]}" \
+        --data-urlencode 'name=Native nested group' --data-urlencode 'description=Subgroup fixture' \
+        --data-urlencode "members=[$owner_id]")" 200
+    child=$(jq -er '.group_id | numbers' "$scratch/membership_child.json")
+    expect_status "$(request membership_queue /api/v1/register "${auth[@]}" \
+        --data-urlencode 'event_types=["user_group"]')" 200
+    queue=$(jq -er '.queue_id | strings' "$scratch/membership_queue.json")
+    events=(/api/v1/events "${auth[@]}" --get --data-urlencode "queue_id=$queue")
+    members="/api/v1/user_groups/$parent/members"
+    subgroups="/api/v1/user_groups/$parent/subgroups"
+    expect_status "$(request member_removed "$members" "${auth[@]}" \
+        --data-urlencode "delete=[$owner_id]")" 200
+    expect_status "$(request member_removed_event "${events[@]}" --data-urlencode last_event_id=-1)" 200
+    jq -e --argjson parent "$parent" --argjson owner "$owner_id" '.events == [
+        {id: 0, type: "user_group", op: "remove_members", group_id: $parent, user_ids: [$owner]}
+    ]' "$scratch/member_removed_event.json" >/dev/null
+    expect_status "$(request subgroup_added "$subgroups" "${auth[@]}" \
+        --data-urlencode "add=[$child]")" 200
+    expect_status "$(request subgroup_added_event "${events[@]}" --data-urlencode last_event_id=0)" 200
+    jq -e --argjson parent "$parent" --argjson child "$child" '.events == [
+        {id: 1, type: "user_group", op: "add_subgroups", group_id: $parent, direct_subgroup_ids: [$child]}
+    ]' "$scratch/subgroup_added_event.json" >/dev/null
+    expect_status "$(request direct_subgroups "$subgroups?direct_subgroup_only=true" "${auth[@]}")" 200
+    jq -e --argjson child "$child" '.subgroups == [$child]' "$scratch/direct_subgroups.json" >/dev/null
+    expect_status "$(request direct_members "$members?direct_member_only=true" "${auth[@]}")" 200
+    jq -e '.members == []' "$scratch/direct_members.json" >/dev/null
+    expect_status "$(request nested_members "$members" "${auth[@]}")" 200
+    jq -e --argjson owner "$owner_id" '.members == [$owner]' "$scratch/nested_members.json" >/dev/null
+    expect_status "$(request nested_membership "$members/$owner_id" "${auth[@]}")" 200
+    jq -e '.is_user_group_member == true' "$scratch/nested_membership.json" >/dev/null
+    expect_status "$(request direct_membership "$members/$owner_id?direct_member_only=true" "${auth[@]}")" 200
+    jq -e '.is_user_group_member == false' "$scratch/direct_membership.json" >/dev/null
+    expect_status "$(request subgroup_removed "$subgroups" "${auth[@]}" \
+        --data-urlencode "delete=[$child]")" 200
+    expect_status "$(request subgroup_removed_event "${events[@]}" --data-urlencode last_event_id=1)" 200
+    jq -e --argjson parent "$parent" --argjson child "$child" '.events == [
+        {id: 2, type: "user_group", op: "remove_subgroups", group_id: $parent, direct_subgroup_ids: [$child]}
+    ]' "$scratch/subgroup_removed_event.json" >/dev/null
+    expect_status "$(request member_joined "$members" "${auth[@]}" \
+        --data-urlencode "add=[$owner_id]")" 200
+    expect_status "$(request member_joined_event "${events[@]}" --data-urlencode last_event_id=2)" 200
+    jq -e --argjson parent "$parent" --argjson owner "$owner_id" '.events == [
+        {id: 3, type: "user_group", op: "add_members", group_id: $parent, user_ids: [$owner]}
+    ]' "$scratch/member_joined_event.json" >/dev/null
+    expect_status "$(request membership_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+        --data-urlencode "queue_id=$queue")" 200
+    echo 'Native group membership and nested subgroup changes synchronized over HTTPS.'
+    exit 0
+fi
+
 if [ "$check_mode" = user_groups ]; then
     expect_status "$(request initial_groups /api/v1/register "${auth[@]}" \
         --data-urlencode 'event_types=["user_group"]' \

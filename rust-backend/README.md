@@ -4468,6 +4468,8 @@ They can also create, rename, reorder, and archive channel folders.
 Channel folder changes are delivered to subscribed clients.
 Users with the required permissions can create groups, edit their metadata,
 and deactivate or reactivate them. Subscribed clients receive the changes.
+With the required group permissions, users can also join and leave groups
+and manage subgroups. The API can read direct and inherited memberships.
 
 ### Install the production web assets
 
