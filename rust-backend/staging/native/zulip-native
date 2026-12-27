@@ -243,6 +243,13 @@ if [ "${ZULIP_NATIVE_ENABLE_PASSWORD_RECOVERY:-0}" = 1 ]; then
     fi
     compose+=(-f "$directory/compose.password-recovery.yaml")
 fi
+if [ "${ZULIP_NATIVE_ENABLE_SIGNUP:-0}" = 1 ]; then
+    if [ -z "${ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG:-}" ]; then
+        echo "Configure the native account policy before enabling browser signup" >&2
+        exit 1
+    fi
+    compose+=(-f "$directory/compose.signup.yaml")
+fi
 avatar_upgrade=()
 avatar_bucket=${ZULIP_NATIVE_S3_AVATAR_BUCKET:-}
 if [ "$1" = upgrade ]; then
@@ -410,6 +417,9 @@ if [ -n "${ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG:-}" ]; then
 fi
 if [ "${ZULIP_NATIVE_ENABLE_PASSWORD_RECOVERY:-0}" = 1 ]; then
     admin configure-password-recovery
+fi
+if [ "${ZULIP_NATIVE_ENABLE_SIGNUP:-0}" = 1 ]; then
+    admin configure-public-signup
 fi
 ZULIP_NATIVE_ROOT_BROWSER_AUTH=$(admin root-browser-enabled)
 export ZULIP_NATIVE_ROOT_BROWSER_AUTH

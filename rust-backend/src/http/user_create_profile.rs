@@ -17,16 +17,51 @@ impl Identity {
         if form.value("method").is_some() {
             return None;
         }
-        let email = form.value("email")?;
+        let name = form.value("full_name")?;
         let password = form.post_value("password")?;
-        let full_name = form.value("full_name")?;
+        if !standard_full_name(name) || !password.is_ascii() {
+            return None;
+        }
+        Self::validated(
+            form.value("email")?,
+            name,
+            password,
+            minimum_length,
+            maximum_length,
+        )
+    }
+
+    pub(super) fn from_email(
+        form: &Form,
+        email: &str,
+        minimum_length: usize,
+        maximum_length: usize,
+    ) -> Option<Self> {
+        let name = super::user_name_write::supported_name(form.post_value("full_name")?)?;
+        if name.is_empty() {
+            return None;
+        }
+        Self::validated(
+            email,
+            name,
+            form.post_value("password")?,
+            minimum_length,
+            maximum_length,
+        )
+    }
+
+    fn validated(
+        email: &str,
+        full_name: &str,
+        password: &str,
+        minimum_length: usize,
+        maximum_length: usize,
+    ) -> Option<Self> {
         if email.len() > 254
             || !super::password_api_key::standard_email(email)
             || password.is_empty()
-            || !password.is_ascii()
-            || !(minimum_length..=maximum_length).contains(&password.len())
-            || password.as_bytes().iter().any(u8::is_ascii_control)
-            || !standard_full_name(full_name)
+            || !(minimum_length..=maximum_length).contains(&password.chars().count())
+            || password.chars().any(char::is_control)
         {
             return None;
         }

@@ -8533,6 +8533,14 @@ details by email. The organization policy must use the Gravatar
 avatar source, with custom welcome text, signup announcements, and
 optional welcome emails disabled.
 
+Set `ZULIP_NATIVE_ENABLE_SIGNUP=1` alongside the native SMTP and account
+creation policies to enable browser signup for an open root organization
+that accepts email and password authentication. The organization must allow
+signups from any email domain, permit disposable email addresses, and allow
+duplicate full names. New users confirm their email address with a link valid
+for one day, choose a name and password, and receive a signed-in session. New
+accounts join the default channels and receive the built-in welcome message.
+
 ## Send message summary requests through Rust
 
 Build the Python extension with the `summary-provider` feature and set

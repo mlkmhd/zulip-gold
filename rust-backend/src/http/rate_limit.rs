@@ -1,6 +1,6 @@
 use std::{
     error::Error,
-    net::{IpAddr, Ipv6Addr},
+    net::{IpAddr, Ipv6Addr, SocketAddr},
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -211,10 +211,26 @@ impl RateLimiter {
         email: &str,
         ip: IpAddr,
     ) -> Result<Option<f64>, Box<dyn Error + Send + Sync>> {
-        let email = format!(
-            "{}ratelimit:RateLimitedPasswordResetByEmail:{email}",
-            self.prefix
-        );
+        self.check_outbound_email("RateLimitedPasswordResetByEmail", email, ip)
+            .await
+    }
+
+    pub(super) async fn check_signup_email(
+        &self,
+        email: &str,
+        ip: IpAddr,
+    ) -> Result<Option<f64>, Box<dyn Error + Send + Sync>> {
+        self.check_outbound_email("RateLimitedSignupByEmail", email, ip)
+            .await
+    }
+
+    async fn check_outbound_email(
+        &self,
+        bucket: &str,
+        email: &str,
+        ip: IpAddr,
+    ) -> Result<Option<f64>, Box<dyn Error + Send + Sync>> {
+        let email = format!("{}ratelimit:{bucket}:{email}", self.prefix);
         let ip = match ip {
             IpAddr::V4(address) => address.to_string(),
             IpAddr::V6(address) => {
@@ -307,4 +323,18 @@ impl RateLimit {
         headers.insert("x-ratelimit-remaining", HeaderValue::from(self.remaining));
         headers.insert("x-ratelimit-reset", HeaderValue::from(reset));
     }
+}
+
+pub(super) fn client_address(peer: SocketAddr, headers: &HeaderMap) -> IpAddr {
+    let mut ips = headers.get_all("x-real-ip").iter();
+    if peer.ip().is_loopback()
+        && let Some(ip) = ips
+            .next()
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse().ok())
+        && ips.next().is_none()
+    {
+        return ip;
+    }
+    peer.ip()
 }

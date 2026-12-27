@@ -283,6 +283,7 @@ pub(super) async fn create(State(state): State<Arc<Reads>>, request: Request) ->
             restricted_profile,
             skip_default_channels: role == AccountRole::Guest
                 && policy.create_guests_without_streams,
+            signup_id: None,
         },
         &config.messages,
         &config.policy,

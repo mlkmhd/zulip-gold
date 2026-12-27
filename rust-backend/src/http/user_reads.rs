@@ -1194,6 +1194,7 @@ pub(super) async fn ready(State(state): State<UserReads>) -> Response {
 mod additional_registration_state;
 mod browser_registration_state;
 pub(super) mod native_events;
+pub(super) mod native_signup;
 pub(super) mod native_tus;
 mod realm_metadata_snapshot;
 mod realm_registration_snapshot;

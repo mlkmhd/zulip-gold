@@ -1,5 +1,5 @@
 use std::{
-    net::{IpAddr, SocketAddr},
+    net::SocketAddr,
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -23,7 +23,10 @@ use super::{
 };
 use crate::{
     django_signing::password_reset_token,
-    http::{activity::ActivityPublisher, session::cookie, user_create_profile::hash_password},
+    http::{
+        activity::ActivityPublisher, rate_limit::client_address, session::cookie,
+        user_create_profile::hash_password,
+    },
     native_mail_job::{self, TextEmail},
 };
 
@@ -72,7 +75,7 @@ async fn request_form(State(state): State<Arc<Login>>, headers: HeaderMap) -> Re
 }
 
 fn reset_form(state: &Login, headers: &HeaderMap, status: StatusCode) -> Response {
-    let (token, cookie) = csrf_for_page(state, headers);
+    let (token, cookie) = csrf_for_page(&state.sessions, headers);
     let error = if status == StatusCode::BAD_REQUEST {
         r#"<p role="alert">Enter a valid email address.</p>"#
     } else {
@@ -109,7 +112,7 @@ async fn send_link(
     else {
         return reset_form(&state, &headers, StatusCode::BAD_REQUEST);
     };
-    let ip = proxy_ip(peer, &headers);
+    let ip = client_address(peer, &headers);
     match state
         .limiter
         .check_password_reset(&email.to_ascii_lowercase(), ip)
@@ -322,7 +325,7 @@ async fn replace_password(
 }
 
 fn new_password_form(state: &Login, headers: &HeaderMap, status: StatusCode) -> Response {
-    let (token, cookie) = csrf_for_page(state, headers);
+    let (token, cookie) = csrf_for_page(&state.sessions, headers);
     let error = if status == StatusCode::BAD_REQUEST {
         r#"<p role="alert">Enter matching passwords with at least 8 characters. Choose a password that is hard to guess.</p>"#
     } else {
@@ -397,20 +400,6 @@ async fn parse_form(state: &Login, request: Request) -> Result<(HeaderMap, Form)
         )
         .map_err(|_| StatusCode::FORBIDDEN)?;
     Ok((parts.headers, form))
-}
-
-fn proxy_ip(peer: SocketAddr, headers: &HeaderMap) -> IpAddr {
-    let mut ips = headers.get_all("x-real-ip").iter();
-    if peer.ip().is_loopback()
-        && let Some(ip) = ips
-            .next()
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.parse().ok())
-        && ips.next().is_none()
-    {
-        return ip;
-    }
-    peer.ip()
 }
 
 fn browser_link(headers: &HeaderMap) -> Option<(&str, &str)> {

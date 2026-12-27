@@ -328,6 +328,7 @@ pub struct UserReadConfig<'a> {
     pub realm_emoji_cache_manifest: Option<&'a Path>,
     pub user_settings_cache_manifest: Option<&'a Path>,
     pub native_web_package: Option<&'a Path>,
+    pub native_signup: bool,
     pub api_key_cache_manifest: Option<&'a Path>,
     pub muted_user_cache_manifest: Option<&'a Path>,
     pub default_channels_writes: bool,
@@ -732,9 +733,6 @@ pub async fn router_with_user_reads(
         .as_ref()
         .is_some_and(|writes| writes.welcome_bot.is_some());
     let user_creates = config.user_create_policy.is_some();
-    if user_creates && !message_sends {
-        return Err("User creation requires native message sending".into());
-    }
     let message_reports = config
         .scheduled_writes
         .as_ref()
@@ -768,6 +766,23 @@ pub async fn router_with_user_reads(
         return Err("Alert-word POST requires ZULIP_RUST_ALERT_WORD_LOWERCASE_FILE".into());
     }
     let web_writes_enabled = config.web_post_scheme.is_some();
+    let native_signup = config.native_signup;
+    if native_signup
+        && (!browser_enabled
+            || !web_writes_enabled
+            || !config
+                .user_create_policy
+                .as_ref()
+                .is_some_and(user_create::Policy::public_signup_enabled))
+    {
+        return Err(
+            "Native signup requires browser authentication and the native account policy".into(),
+        );
+    }
+
+    if user_creates && !message_sends {
+        return Err("User creation requires native message sending".into());
+    }
     if web_writes_enabled
         && !(browser_enabled
             && (saved_snippet_writes
@@ -1331,6 +1346,9 @@ pub async fn router_with_user_reads(
         if browser_enabled && web_writes_enabled {
             routes = routes.route(message_fetch_read::SESSION_PATH, send);
         }
+    }
+    if native_signup {
+        routes = user_reads::native_signup::routes(routes);
     }
     if user_creates {
         let create =

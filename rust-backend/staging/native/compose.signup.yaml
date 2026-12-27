@@ -1,0 +1,8 @@
+services:
+  gateway:
+    volumes:
+      - ./nginx-signup.conf:/etc/nginx/zulip-native/tls/01-signup.conf:ro
+
+  listener:
+    environment:
+      ZULIP_RUST_NATIVE_SIGNUP: "1"

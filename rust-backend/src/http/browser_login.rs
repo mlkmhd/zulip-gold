@@ -51,12 +51,13 @@ pub struct NativeAssets<'a> {
     pub web_package: Option<&'a Path>,
     pub attachment_directory: Option<&'a Path>,
     pub recovery_activity: Option<ActivityConfig<'a>>,
+    pub public_signup: bool,
 }
 
 const LOGIN: &str = "/accounts/login/";
 const SHORT_LOGIN: &str = "/login/";
 const LOGOUT: &str = "/accounts/logout/";
-const DEFAULT_SESSION_AGE: u32 = 14 * 24 * 60 * 60;
+pub(super) const DEFAULT_SESSION_AGE: u32 = 14 * 24 * 60 * 60;
 const FIELDS: &[&str] = &["username", "password", "next", "csrfmiddlewaretoken"];
 
 #[derive(Deserialize)]
@@ -90,6 +91,7 @@ struct Login {
     native_messaging: Option<NativeMessaging>,
     native_web: Option<native_web::Home>,
     native_password_recovery: Option<native_password_recovery::Recovery>,
+    public_signup: bool,
     native_uploads: Option<Arc<LocalStorage>>,
 }
 
@@ -139,6 +141,7 @@ pub async fn router(
         native_messaging: None,
         native_web: None,
         native_password_recovery: None,
+        public_signup: false,
         native_uploads: None,
     });
     let router = Router::new()
@@ -255,6 +258,7 @@ pub async fn native_router(
         native_messaging,
         native_web,
         native_password_recovery,
+        public_signup: assets.public_signup,
         native_uploads,
     })))
 }
@@ -589,7 +593,7 @@ async fn native_login_page(State(state): State<Arc<Login>>, headers: HeaderMap) 
 async fn native_home(State(state): State<Arc<Login>>, headers: HeaderMap) -> Response {
     match native_session(&state, &headers).await {
         Ok(Some(user)) if state.native_web.is_some() => {
-            let (token, cookie) = csrf_for_page(&state, &headers);
+            let (token, cookie) = csrf_for_page(&state.sessions, &headers);
             let Ok(database) = state.database.client().await else {
                 return StatusCode::SERVICE_UNAVAILABLE.into_response();
             };
@@ -609,7 +613,7 @@ async fn native_home(State(state): State<Arc<Login>>, headers: HeaderMap) -> Res
         }
         Ok(Some(_)) if state.native_messaging.is_some() => native_redirect(messaging_page::PATH),
         Ok(Some(_)) => {
-            let (token, cookie) = csrf_for_page(&state, &headers);
+            let (token, cookie) = csrf_for_page(&state.sessions, &headers);
             native_page(
                 StatusCode::OK,
                 "Signed in",
@@ -629,7 +633,7 @@ async fn native_home(State(state): State<Arc<Login>>, headers: HeaderMap) -> Res
 async fn native_messages(State(state): State<Arc<Login>>, headers: HeaderMap) -> Response {
     match native_session(&state, &headers).await {
         Ok(Some(user_id)) => {
-            let (token, cookie) = csrf_for_page(&state, &headers);
+            let (token, cookie) = csrf_for_page(&state.sessions, &headers);
             let messaging = state
                 .native_messaging
                 .expect("native messages route configured");
@@ -743,9 +747,11 @@ async fn native_logout(State(state): State<Arc<Login>>, request: Request) -> Res
     response
 }
 
-fn csrf_for_page(state: &Login, headers: &HeaderMap) -> (String, Option<HeaderValue>) {
-    if let Some(token) = state
-        .sessions
+pub(super) fn csrf_for_page(
+    sessions: &Sessions,
+    headers: &HeaderMap,
+) -> (String, Option<HeaderValue>) {
+    if let Some(token) = sessions
         .unique_csrf_cookie(headers)
         .and_then(csrf::form_token_for_cookie)
     {
@@ -754,16 +760,12 @@ fn csrf_for_page(state: &Login, headers: &HeaderMap) -> (String, Option<HeaderVa
     let (secret, token) = csrf::new_cookie_and_form_token();
     (
         token,
-        Some(
-            state
-                .sessions
-                .csrf_cookie_header(&secret, SystemTime::now()),
-        ),
+        Some(sessions.csrf_cookie_header(&secret, SystemTime::now())),
     )
 }
 
 fn native_login_form(state: &Login, headers: &HeaderMap, status: StatusCode) -> Response {
-    let (token, cookie) = csrf_for_page(state, headers);
+    let (token, cookie) = csrf_for_page(&state.sessions, headers);
     let message = match status {
         StatusCode::OK => "",
         StatusCode::UNAUTHORIZED => r#"<p role="alert">Your email or password is incorrect.</p>"#,
@@ -784,6 +786,11 @@ fn native_login_form(state: &Login, headers: &HeaderMap, status: StatusCode) -> 
     } else {
         String::new()
     };
+    let signup = if state.public_signup {
+        r#"<p><a href="/register/">Create an account</a></p>"#
+    } else {
+        ""
+    };
     native_page(
         status,
         "Sign in",
@@ -792,13 +799,13 @@ fn native_login_form(state: &Login, headers: &HeaderMap, status: StatusCode) -> 
         <input type="hidden" name="csrfmiddlewaretoken" value="{token}">
         <label>Email <input type="email" name="username" autocomplete="username" required></label>
         <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
-        <button type="submit">Sign in</button></form>{reset}"#
+        <button type="submit">Sign in</button></form>{reset}{signup}"#
         ),
         cookie,
     )
 }
 
-fn native_page(
+pub(super) fn native_page(
     status: StatusCode,
     title: &str,
     content: &str,
@@ -837,7 +844,7 @@ button {{ font: inherit; padding: .65rem 1.2rem; background: #214da2; color: whi
     response
 }
 
-fn native_redirect(location: &'static str) -> Response {
+pub(super) fn native_redirect(location: &'static str) -> Response {
     (
         StatusCode::FOUND,
         [

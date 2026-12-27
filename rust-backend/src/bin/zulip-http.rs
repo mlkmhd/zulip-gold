@@ -898,6 +898,7 @@ async fn native_browser_login_router(
         &policy,
         messaging,
         _zulip_backend::http::browser_login::NativeAssets {
+            public_signup: enabled("ZULIP_RUST_NATIVE_SIGNUP")?,
             recovery_activity: recovery_broker.as_deref().map(|url| ActivityConfig {
                 url,
                 shards: 1,
@@ -1318,6 +1319,7 @@ async fn user_read_router(
             realm_emoji_cache_manifest: realm_emoji_cache_manifest.as_deref(),
             user_settings_cache_manifest: user_settings_cache_manifest.as_deref(),
             native_web_package: web_package.as_deref().map(Path::new),
+            native_signup: enabled("ZULIP_RUST_NATIVE_SIGNUP")?,
             api_key_cache_manifest: api_key_cache_manifest.as_deref(),
             muted_user_cache_manifest: muted_user_cache_manifest.as_deref(),
             message_interaction_cache_manifest: message_interaction_cache_manifest.as_deref(),

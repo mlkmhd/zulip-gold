@@ -119,6 +119,26 @@ impl Policy {
         }
     }
 
+    pub fn public_signup_enabled(&self) -> bool {
+        self.enabled() && self.use_native_mail && !self.settings.corporate_enabled
+    }
+
+    pub(super) fn signup_input(
+        &self,
+        form: &super::form::Form,
+        verified_email: &str,
+    ) -> Option<Identity> {
+        if !self.public_signup_enabled() {
+            return None;
+        }
+        Identity::from_email(
+            form,
+            verified_email,
+            self.settings.minimum_length,
+            self.settings.maximum_length,
+        )
+    }
+
     pub(super) fn input(&self, form: &super::form::Form) -> Option<Identity> {
         if !self.enabled() {
             return None;
@@ -157,6 +177,7 @@ pub(super) struct AccountOptions<'a> {
     pub role: AccountRole,
     pub restricted_profile: Option<&'a RestrictedProfile>,
     pub skip_default_channels: bool,
+    pub signup_id: Option<i64>,
 }
 
 pub(super) async fn prepare<'a>(
@@ -170,7 +191,7 @@ pub(super) async fn prepare<'a>(
     if !write.is_administrator() {
         return Ok(None);
     }
-    let Some(mut prepared) = prepare_locked(
+    let prepared = prepare_locked(
         write.transaction,
         (Some(actor), realm),
         (&identity.email, &identity.full_name),
@@ -179,27 +200,47 @@ pub(super) async fn prepare<'a>(
             role: AccountRole::Member,
             restricted_profile: None,
             skip_default_channels: false,
+            signup_id: None,
         },
         config,
         policy,
     )
-    .await?
-    else {
-        return Ok(None);
-    };
-    let Ok(slot) = policy.slots.clone().try_acquire_owned() else {
-        return Ok(None);
-    };
-    let password = identity.password.clone();
-    let guesses = policy.settings.minimum_guesses;
-    let Ok(true) =
-        tokio::task::spawn_blocking(move || zxcvbn::zxcvbn(&password, &[]).guesses() >= guesses)
-            .await
-    else {
-        return Ok(None);
-    };
-    prepared.password = Some((identity.password.clone(), slot));
-    Ok(Some(prepared))
+    .await?;
+    if let Some(prepared) = prepared {
+        Ok(prepared.with_password(policy, identity).await)
+    } else {
+        Ok(None)
+    }
+}
+
+pub(super) async fn prepare_signup<'a>(
+    transaction: Transaction<'a>,
+    realm: i32,
+    signup_id: i64,
+    identity: &Identity,
+    config: &ScheduledWriteConfig,
+    policy: &Policy,
+) -> Result<Option<Prepared<'a>>, Error> {
+    let prepared = prepare_locked(
+        transaction,
+        (None, realm),
+        (&identity.email, &identity.full_name),
+        (false, false),
+        AccountOptions {
+            role: AccountRole::Member,
+            restricted_profile: None,
+            skip_default_channels: false,
+            signup_id: Some(signup_id),
+        },
+        config,
+        policy,
+    )
+    .await?;
+    if let Some(prepared) = prepared {
+        Ok(prepared.with_password(policy, identity).await)
+    } else {
+        Ok(None)
+    }
 }
 
 pub(super) async fn prepare_scim<'a>(
@@ -232,6 +273,7 @@ async fn prepare_locked<'a>(
         role,
         restricted_profile,
         skip_default_channels,
+        signup_id,
     }: AccountOptions<'_>,
     config: &ScheduledWriteConfig,
     policy: &Policy,
@@ -277,12 +319,13 @@ async fn prepare_locked<'a>(
            AND NOT EXISTS (SELECT 1 FROM zulip.zerver_userprofile u WHERE u.realm_id=$2 AND
               upper(u.delivery_email::text)=upper($3::text))
            AND NOT EXISTS (SELECT 1 FROM zulip.zerver_preregistrationuser i
-                WHERE upper(i.email::text)=upper($3::text))
+                WHERE upper(i.email::text)=upper($3::text)
+                  AND ($9::bigint IS NULL OR (i.id<>$9 AND i.status=0 AND i.realm_id=r.id)))
            AND NOT EXISTS (SELECT 1 FROM zulip.zerver_scheduledemail e
                 WHERE e.type=3 AND upper(e.address::text)=upper($3::text))",
         &[&actor, &realm, &email, &policy.settings.welcome_bot_email,
           &checked_domain_restriction, &checked_disposable_restriction, &role.primary_group(),
-          &restricted_profile.is_some()],
+          &restricted_profile.is_some(), &signup_id],
     ).await? else {
         return Ok(None);
     };
@@ -523,6 +566,20 @@ impl<'a> PreparedCreation<'a> {
 }
 
 impl<'a> Prepared<'a> {
+    async fn with_password(mut self, policy: &Policy, identity: &Identity) -> Option<Self> {
+        let slot = policy.slots.clone().try_acquire_owned().ok()?;
+        let password = identity.password.clone();
+        let guesses = policy.settings.minimum_guesses;
+        if !tokio::task::spawn_blocking(move || zxcvbn::zxcvbn(&password, &[]).guesses() >= guesses)
+            .await
+            .ok()?
+        {
+            return None;
+        }
+        self.password = Some((identity.password.clone(), slot));
+        Some(self)
+    }
+
     pub(super) async fn create(
         self,
         policy: &Policy,

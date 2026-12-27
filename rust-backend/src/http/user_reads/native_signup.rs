@@ -1,0 +1,559 @@
+use std::net::SocketAddr;
+
+use axum::{
+    Router,
+    body::to_bytes,
+    extract::{ConnectInfo, Path, Request, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::get,
+};
+
+use crate::{
+    account_identity::standard_email,
+    http::{
+        browser_login::{DEFAULT_SESSION_AGE, csrf_for_page, native_page, native_redirect},
+        csrf::WebPostScheme,
+        invitation_write::confirmation_key,
+        rate_limit::client_address,
+        session::{EMAIL_BACKEND, cookie},
+    },
+    native_mail_job::{self, TextEmail},
+};
+
+use super::{Form, UserReads, subdomain, user_create};
+
+const REGISTER: &str = "/register/";
+const REQUEST: &str = "/accounts/home/";
+const SENT: &str = "/accounts/send_confirm/";
+const ACCEPT: &str = "/accounts/do_confirm/";
+const FINISH: &str = "/accounts/finish-registration/";
+const CHECKPOINT: &str = "__Host-zulip-signup";
+const VALID_REALM: &str = "
+    NOT r.deactivated AND NOT r.invite_required AND NOT r.emails_restricted_to_domains
+    AND NOT r.disallow_disposable_email_addresses AND NOT r.require_unique_names
+    AND r.default_language='en' AND r.default_avatar_source='G' AND r.waiting_period_threshold=0
+    AND r.signup_announcements_stream_id IS NULL AND NOT r.send_welcome_emails
+    AND r.welcome_message_custom_text='' AND r.demo_organization_scheduled_deletion_date IS NULL
+    AND r.org_type NOT IN (30,35)
+    AND EXISTS (SELECT 1 FROM zulip.zerver_realmauthenticationmethod m
+        WHERE m.realm_id=r.id AND m.name='Email')";
+const SIGNUP: &str = "
+    SELECT p.id, p.email FROM zulip.confirmation_confirmation c
+    JOIN zulip.django_content_type t ON t.id=c.content_type_id
+    JOIN zulip.zerver_preregistrationuser p ON p.id=c.object_id
+    JOIN zulip.zerver_realm r ON r.id=p.realm_id
+    WHERE c.realm_id=$1 AND c.type=1 AND c.confirmation_key=$2
+      AND c.expiry_date >= statement_timestamp() AND p.realm_id=$1 AND p.status=0
+      AND t.app_label='zerver' AND t.model='preregistrationuser'
+      AND p.created_user_id IS NULL AND p.referred_by_id IS NULL AND p.multiuse_invite_id IS NULL
+      AND NOT p.realm_creation AND p.password_required AND p.invited_as=400
+      AND p.include_realm_default_subscriptions AND p.external_auth_id IS NULL";
+
+pub(in crate::http) fn routes(router: Router<UserReads>) -> Router<UserReads> {
+    router
+        .route(REGISTER, get(form).post(request_confirmation))
+        .route(REQUEST, get(form).post(request_confirmation))
+        .route(SENT, get(sent))
+        .route("/accounts/do_confirm/{key}", get(accept))
+        .route(FINISH, get(finish).post(create))
+}
+
+struct Realm<'a> {
+    id: i32,
+    origin: &'a str,
+}
+
+async fn realm<'a>(
+    state: &'a UserReads,
+    headers: &HeaderMap,
+) -> Result<Option<Realm<'a>>, StatusCode> {
+    let Some(policy) = &state.user_create_policy else {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    if !policy.public_signup_enabled()
+        || subdomain(headers, &state.external_host).as_deref() != Some("")
+    {
+        return Ok(None);
+    }
+    let urls = &state
+        .scheduled_writes
+        .as_ref()
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?
+        .realm_urls;
+    let db = state
+        .database
+        .client()
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let Some(row) = db
+        .query_opt(
+            &format!(
+                "SELECT r.id FROM zulip.zerver_realm r WHERE r.string_id='' AND {VALID_REALM}"
+            ),
+            &[],
+        )
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    else {
+        return Ok(None);
+    };
+    let id = row.get("id");
+    let Some(origin) = urls.get(&id) else {
+        return Ok(None);
+    };
+    let host = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok());
+    if host != origin.strip_prefix("https://") {
+        return Ok(None);
+    }
+    Ok(Some(Realm { id, origin }))
+}
+
+fn available(result: Result<Option<Realm<'_>>, StatusCode>) -> Result<Realm<'_>, StatusCode> {
+    result?.ok_or(StatusCode::NOT_FOUND)
+}
+
+async fn form(State(state): State<UserReads>, headers: HeaderMap) -> Response {
+    if let Err(status) = available(realm(&state, &headers).await) {
+        return status.into_response();
+    }
+    email_form(&state, &headers, StatusCode::OK)
+}
+
+fn email_form(state: &UserReads, headers: &HeaderMap, status: StatusCode) -> Response {
+    let Some(sessions) = &state.sessions else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let (token, cookie) = csrf_for_page(sessions, headers);
+    let error = if status == StatusCode::BAD_REQUEST {
+        r#"<p role="alert">Enter a valid email address.</p>"#
+    } else {
+        ""
+    };
+    native_page(
+        status,
+        "Create an account",
+        &format!(
+            r#"{error}<form method="post" action="{REQUEST}">
+                <input type="hidden" name="csrfmiddlewaretoken" value="{token}">
+                <label>Email <input type="email" name="email" autocomplete="email" maxlength="254" required></label>
+                <button type="submit">Send confirmation link</button>
+            </form><p><a href="/login/">Sign in</a></p>"#
+        ),
+        cookie,
+    )
+}
+
+async fn request_confirmation(
+    State(state): State<UserReads>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    request: Request,
+) -> Response {
+    let realm = match available(realm(&state, request.headers()).await) {
+        Ok(realm) => realm,
+        Err(status) => return status.into_response(),
+    };
+    let (headers, form) = match parse_form(&state, request).await {
+        Ok(values) => values,
+        Err(status) => return status.into_response(),
+    };
+    let Some(email) = form
+        .post_value("email")
+        .map(str::trim)
+        .filter(|value| value.len() <= 254 && standard_email(value))
+    else {
+        return email_form(&state, &headers, StatusCode::BAD_REQUEST);
+    };
+    let Some(limiter) = state.rate_limiter.as_ref() else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    match limiter
+        .check_signup_email(&email.to_ascii_lowercase(), client_address(peer, &headers))
+        .await
+    {
+        Ok(Some(delay)) => {
+            let mut response = native_page(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many signup requests",
+                &format!(
+                    r#"<p>Try again later.</p><p><a href="{REGISTER}">Back to signup</a></p>"#
+                ),
+                None,
+            );
+            response.headers_mut().insert(
+                header::RETRY_AFTER,
+                HeaderValue::from(delay.ceil().max(1.0) as u64),
+            );
+            return response;
+        }
+        Ok(None) => {}
+        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+    let confirmation = match request_signup_key(&state, realm.id, email).await {
+        Ok(confirmation) => confirmation,
+        Err(error) => {
+            eprintln!("Could not prepare native account signup: {error}");
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+    };
+    if let Some(key) = confirmation {
+        let Some(activity) = &state.activity else {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        };
+        let url = format!("{}{ACCEPT}{key}", realm.origin);
+        let mail = TextEmail {
+            recipient: email.to_owned(),
+            subject: "Confirm your Zulip email address".to_owned(),
+            body: format!(
+                "To create your Zulip account, confirm your email address:\n\n{url}\n\nYou can ignore this message if you did not sign up.\n"
+            ),
+        };
+        let job = serde_json::to_value(mail).expect("native mail job is serializable");
+        if let Err(error) = activity.publish_durable(native_mail_job::QUEUE, job).await {
+            eprintln!("Could not queue a native registration email: {error}");
+        }
+    }
+    native_redirect(SENT)
+}
+
+async fn request_signup_key(
+    state: &UserReads,
+    realm: i32,
+    email: &str,
+) -> Result<Option<String>, Box<dyn std::error::Error + Send + Sync>> {
+    let mut db = state.database.writer().await?;
+    let tx = db.transaction().await?;
+    tx.query_one(
+        "SELECT pg_advisory_xact_lock($1, hashtext(lower($2::text)))",
+        &[&realm, &email],
+    )
+    .await?;
+    let Some(settings) = tx.query_opt(
+        &format!("SELECT t.id FROM zulip.zerver_realm r CROSS JOIN zulip.django_content_type t
+            WHERE r.id=$1 AND t.app_label='zerver' AND t.model='preregistrationuser'
+              AND {VALID_REALM}
+              AND NOT EXISTS (SELECT 1 FROM zulip.zerver_userprofile u
+                   WHERE u.realm_id=r.id AND upper(u.delivery_email::text)=upper($2::text))
+              AND NOT EXISTS (SELECT 1 FROM zulip.zerver_preregistrationuser i
+                   WHERE i.realm_id=r.id AND upper(i.email::text)=upper($2::text)
+                     AND i.status=0 AND (i.referred_by_id IS NOT NULL OR i.multiuse_invite_id IS NOT NULL))
+            FOR SHARE OF r"),
+        &[&realm, &email],
+    ).await? else {
+        return Ok(None);
+    };
+    let content_type: i32 = settings.get(0);
+    let previous = tx
+        .query_opt(
+            "SELECT c.id FROM zulip.confirmation_confirmation c
+         JOIN zulip.zerver_preregistrationuser p ON p.id=c.object_id
+         WHERE c.realm_id=$1 AND p.realm_id=$1 AND c.type=1 AND c.content_type_id=$3
+           AND upper(p.email::text)=upper($2::text) AND p.status=0 AND p.created_user_id IS NULL
+           AND p.referred_by_id IS NULL AND p.multiuse_invite_id IS NULL AND NOT p.realm_creation
+           AND p.password_required AND p.invited_as=400 AND p.include_realm_default_subscriptions
+           AND p.external_auth_id IS NULL
+         ORDER BY c.id DESC LIMIT 1 FOR UPDATE OF c, p",
+            &[&realm, &email, &content_type],
+        )
+        .await?;
+    let key = confirmation_key();
+    if let Some(previous) = previous {
+        let confirmation: i64 = previous.get(0);
+        tx.execute(
+            "UPDATE zulip.confirmation_confirmation SET confirmation_key=$1,
+                 date_sent=transaction_timestamp(), expiry_date=transaction_timestamp() + interval '1 day'
+             WHERE id=$2",
+            &[&key, &confirmation],
+        ).await?;
+    } else {
+        let signup: i64 = tx.query_one(
+            "INSERT INTO zulip.zerver_preregistrationuser
+                 (email, full_name, full_name_validated, notify_referrer_on_join, invited_at,
+                  realm_creation, password_required, status, invited_as, include_realm_default_subscriptions,
+                  realm_id, is_realm_importer)
+             VALUES ($1, '', false, false, transaction_timestamp(), false, true, 0, 400, true, $2, false)
+             RETURNING id",
+            &[&email, &realm],
+        ).await?.get(0);
+        tx.execute(
+            "INSERT INTO zulip.confirmation_confirmation
+                (object_id,date_sent,confirmation_key,content_type_id,type,realm_id,expiry_date)
+             VALUES ($1,transaction_timestamp(),$2,$3,1,$4,transaction_timestamp() + interval '1 day')",
+            &[&signup, &key, &content_type, &realm],
+        ).await?;
+    }
+    tx.commit().await?;
+    Ok(Some(key))
+}
+
+async fn sent(State(state): State<UserReads>, headers: HeaderMap) -> Response {
+    if let Err(status) = available(realm(&state, &headers).await) {
+        return status.into_response();
+    }
+    native_page(
+        StatusCode::OK,
+        "Check your email",
+        "<p>If this email address can be used to sign up, you’ll receive a confirmation link.</p>",
+        None,
+    )
+}
+
+async fn accept(
+    State(state): State<UserReads>,
+    Path(key): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let realm = match available(realm(&state, &headers).await) {
+        Ok(realm) => realm,
+        Err(status) => return status.into_response(),
+    };
+    if !valid_key(&key) || !key_exists(&state, realm.id, &key).await {
+        return invalid_link();
+    }
+    let mut response = native_redirect(FINISH);
+    response.headers_mut().insert(
+        header::SET_COOKIE,
+        HeaderValue::from_str(&format!(
+            "{CHECKPOINT}={key}; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=900"
+        ))
+        .expect("validated confirmation key"),
+    );
+    response.headers_mut().insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    response
+}
+
+async fn finish(State(state): State<UserReads>, headers: HeaderMap) -> Response {
+    let realm = match available(realm(&state, &headers).await) {
+        Ok(realm) => realm,
+        Err(status) => return status.into_response(),
+    };
+    let Some(key) = cookie(&headers, CHECKPOINT).filter(|key| valid_key(key)) else {
+        return invalid_link();
+    };
+    if !key_exists(&state, realm.id, key).await {
+        return invalid_link();
+    }
+    password_form(&state, &headers, StatusCode::OK)
+}
+
+async fn create(State(state): State<UserReads>, request: Request) -> Response {
+    let realm = match available(realm(&state, request.headers()).await) {
+        Ok(realm) => realm,
+        Err(status) => return status.into_response(),
+    };
+    let (headers, form) = match parse_form(&state, request).await {
+        Ok(values) => values,
+        Err(status) => return status.into_response(),
+    };
+    let Some(key) = cookie(&headers, CHECKPOINT).filter(|key| valid_key(key)) else {
+        return invalid_link();
+    };
+    match finish_signup(&state, realm.id, key, &form).await {
+        Ok(Some(cookies)) => {
+            let mut response = native_redirect("/");
+            for cookie in cookies {
+                response.headers_mut().append(header::SET_COOKIE, cookie);
+            }
+            response.headers_mut().append(
+                header::SET_COOKIE,
+                HeaderValue::from_static(
+                    "__Host-zulip-signup=; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=0",
+                ),
+            );
+            response
+        }
+        Ok(None) => {
+            if key_exists(&state, realm.id, key).await {
+                password_form(&state, &headers, StatusCode::BAD_REQUEST)
+            } else {
+                invalid_link()
+            }
+        }
+        Err(error) => {
+            eprintln!(
+                "Native registration failed for organization {}: {error}",
+                realm.id
+            );
+            StatusCode::SERVICE_UNAVAILABLE.into_response()
+        }
+    }
+}
+
+async fn finish_signup(
+    state: &UserReads,
+    realm: i32,
+    key: &str,
+    form: &Form,
+) -> Result<Option<[HeaderValue; 2]>, Box<dyn std::error::Error + Send + Sync>> {
+    let config = state
+        .scheduled_writes
+        .as_ref()
+        .ok_or("signup requires messaging")?;
+    let policy = state
+        .user_create_policy
+        .as_ref()
+        .ok_or("signup requires account creation")?;
+    let sessions = state
+        .sessions
+        .as_ref()
+        .ok_or("signup requires browser sessions")?;
+    let activity = state
+        .activity
+        .as_ref()
+        .ok_or("signup requires the mail queue")?;
+    let mut db = state.database.writer().await?;
+    let tx = db.transaction().await?;
+    let Some(row) = tx
+        .query_opt(
+            &format!("{SIGNUP} AND {VALID_REALM} FOR UPDATE OF c,p FOR SHARE OF r"),
+            &[&realm, &key],
+        )
+        .await?
+    else {
+        return Ok(None);
+    };
+    let signup = row.get("id");
+    let email: &str = row.get("email");
+    let Some(input) = policy.signup_input(form, email) else {
+        return Ok(None);
+    };
+    let Some(prepared) =
+        user_create::prepare_signup(tx, realm, signup, &input, config, policy).await?
+    else {
+        return Ok(None);
+    };
+    let user_create::StagedCreation {
+        account,
+        transaction: tx,
+        mut notices,
+        ..
+    } = prepared
+        .prepare_creation(policy, config)
+        .await?
+        .stage(config)
+        .await?;
+    let id = account.id;
+    let profile = tx.query_one(
+        "UPDATE zulip.zerver_userprofile SET last_login=clock_timestamp() WHERE id=$1 RETURNING password",
+        &[&id],
+    ).await?;
+    let password: &str = profile.try_get("password")?;
+    let Some(session) = sessions
+        .new_authenticated_session(&tx, id, password, EMAIL_BACKEND, DEFAULT_SESSION_AGE, None)
+        .await?
+    else {
+        return Err("could not create registration session".into());
+    };
+    tx.execute(
+        "UPDATE zulip.zerver_preregistrationuser SET status=1, created_user_id=$1 WHERE id=$2",
+        &[&id, &signup],
+    )
+    .await?;
+    let queues = notices
+        .queues(activity, realm)
+        .await
+        .ok_or("no signup event queues")?;
+    notices
+        .warm(
+            config
+                .send_cache
+                .as_ref()
+                .ok_or("signup requires message caching")?,
+        )
+        .await;
+    tx.commit().await?;
+    let cookies = session.cache_after_commit().await;
+    if let Err(error) = notices.publish(activity, queues).await {
+        eprintln!("Could not publish native signup notifications for user {id}: {error}");
+    }
+    Ok(Some(cookies))
+}
+
+fn password_form(state: &UserReads, headers: &HeaderMap, status: StatusCode) -> Response {
+    let Some(sessions) = &state.sessions else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let (token, cookie) = csrf_for_page(sessions, headers);
+    let error = if status == StatusCode::BAD_REQUEST {
+        r#"<p role="alert">Enter a valid name and a password that is hard to guess.</p>"#
+    } else {
+        ""
+    };
+    native_page(
+        status,
+        "Finish creating your account",
+        &format!(
+            r#"{error}<form method="post" action="{FINISH}">
+                <input type="hidden" name="csrfmiddlewaretoken" value="{token}">
+                <label>Full name <input name="full_name" autocomplete="name" maxlength="100" required></label>
+                <label>Password <input type="password" name="password" autocomplete="new-password" minlength="8" maxlength="100" required></label>
+                <button type="submit">Create account</button>
+            </form>"#
+        ),
+        cookie,
+    )
+}
+
+fn invalid_link() -> Response {
+    native_page(
+        StatusCode::BAD_REQUEST,
+        "Signup link expired",
+        &format!(r#"<p><a href="{REGISTER}">Request a new confirmation email</a></p>"#),
+        None,
+    )
+}
+
+fn valid_key(key: &str) -> bool {
+    key.len() == 24
+        && key
+            .bytes()
+            .all(|byte| matches!(byte, b'a'..=b'z' | b'2'..=b'7'))
+}
+
+async fn key_exists(state: &UserReads, realm: i32, key: &str) -> bool {
+    let Ok(db) = state.database.client().await else {
+        return false;
+    };
+    db.query_opt(SIGNUP, &[&realm, &key])
+        .await
+        .is_ok_and(|row| row.is_some())
+}
+
+async fn parse_form(state: &UserReads, request: Request) -> Result<(HeaderMap, Form), StatusCode> {
+    let sessions = state
+        .sessions
+        .as_ref()
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let (parts, body) = request.into_parts();
+    if !parts
+        .headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| {
+            value.split(';').next().is_some_and(|value| {
+                value
+                    .trim()
+                    .eq_ignore_ascii_case("application/x-www-form-urlencoded")
+            })
+        })
+    {
+        return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
+    let bytes = to_bytes(body, 16 * 1024)
+        .await
+        .map_err(|_| StatusCode::BAD_REQUEST)?;
+    let form = Form::from_urlencoded(None, &bytes).map_err(|_| StatusCode::BAD_REQUEST)?;
+    WebPostScheme::Https
+        .validate(
+            &parts.headers,
+            sessions.unique_csrf_cookie(&parts.headers),
+            form.post_value("csrfmiddlewaretoken"),
+        )
+        .map_err(|_| StatusCode::FORBIDDEN)?;
+    Ok((parts.headers, form))
+}
