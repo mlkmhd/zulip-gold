@@ -4470,11 +4470,13 @@ Channel folder changes are delivered to subscribed clients.
 
 After building the production frontend, run `tools/export-native-web-assets`
 with a new destination directory. The package contains the modern and classic
-app templates and their static assets.
+app templates and their static assets. Run the existing `compilemessages`
+management command before exporting to include the web translation catalog.
 
 Use `zulip-native install-web-assets PACKAGE_DIR` to publish an exported
 package in an existing native runtime directory. The next `start`, `install`,
-or `upgrade` serves the package's static files over HTTPS.
+or `upgrade` serves the package's static files over HTTPS. Existing tabs
+can still load versioned Webpack files from previous packages.
 
 ### Enable native API message events
 

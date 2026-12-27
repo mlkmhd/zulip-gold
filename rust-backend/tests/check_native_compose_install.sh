@@ -85,7 +85,8 @@ openssl rand -hex 16 >"$password"
 native prepare "$binaries" "$dictionaries" "$certificate" "$scratch/tls-key"
 web_package="$scratch/web-package"
 mkdir -p "$web_package/templates" "$web_package/static/webpack-bundles"
-printf '<!doctype html>native app fixture\n' > "$web_package/templates/app.html"
+printf '<!doctype html><script src="/static/webpack-bundles/native-fixture.js"></script>\n' \
+    > "$web_package/templates/app.html"
 printf '<!doctype html>native classic app fixture\n' > "$web_package/templates/app-classic.html"
 printf 'console.log("Native browser assets");\n' > "$web_package/static/webpack-bundles/native-fixture.js"
 native install-web-assets "$web_package"
@@ -94,6 +95,11 @@ native install 'Native Compose fixture' "$owner" 'Fixture Owner' - <"$password"
 curl --fail --silent --show-error --max-time 10 --noproxy '*' \
     --cacert "$certificate" --resolve "example.test:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \
     "$ZULIP_NATIVE_BROWSER_ORIGIN/static/webpack-bundles/native-fixture.js" \
+    | cmp - "$web_package/static/webpack-bundles/native-fixture.js"
+web_release=$(readlink -- "$ZULIP_NATIVE_FILES/web-assets/current")
+curl --fail --silent --show-error --max-time 10 --noproxy '*' \
+    --cacert "$certificate" --resolve "example.test:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \
+    "$ZULIP_NATIVE_BROWSER_ORIGIN/static/native-web/$web_release/webpack-bundles/native-fixture.js" \
     | cmp - "$web_package/static/webpack-bundles/native-fixture.js"
 
 export ZULIP_NATIVE_MESSAGE_REALM_URLS='{}'

@@ -15,12 +15,17 @@ from markupsafe import Markup
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSET_NAME = re.compile(r"(?:files/)?[a-zA-Z0-9_][a-zA-Z0-9_.-]*")
+LOCALE_NAME = re.compile(r"[a-zA-Z0-9_]+")
 ENTRYPOINTS = {"app": False, "app-classic": True}
 STATIC_ASSETS = (
     "images/favicon.svg",
     "images/favicon.png",
     "images/logo/apple-touch-icon-precomposed.png",
+    "images/errors/image-not-exist.png",
+    "images/muted-user/muted-sender.png",
+    "images/navigation-tour-video-thumbnail.png",
     "generated/emoji/emoji_api.json",
+    "generated/emoji/images/emoji/unicode/zulip.png",
 )
 
 
@@ -30,6 +35,22 @@ def copy_asset(source: Path, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, destination)
     destination.chmod(0o644)
+
+
+def copy_translations(destination: Path) -> None:
+    locale = ROOT / "locale"
+    catalog = locale / "language_name_map.json"
+    if not catalog.is_file():
+        return
+    languages = json.loads(catalog.read_bytes())["name_map"]
+    copy_asset(catalog, destination / catalog.name)
+    for language in languages:
+        name = language["locale"]
+        if not LOCALE_NAME.fullmatch(name):
+            raise ValueError(f"Unexpected locale name {name!r}")
+        translations = locale / name / "translations.json"
+        if translations.is_file():
+            copy_asset(translations, destination / name / translations.name)
 
 
 def export(destination: Path) -> None:
@@ -70,6 +91,12 @@ def export(destination: Path) -> None:
             copy_asset(source, static / "webpack-bundles" / name)
         for name in STATIC_ASSETS:
             copy_asset(ROOT / "static" / name, static / name)
+        sound_path = Path("audio/notification_sounds")
+        for sound in sorted((ROOT / "static" / sound_path).iterdir()):
+            if sound.suffix in {".mp3", ".ogg"}:
+                copy_asset(sound, static / sound_path / sound.name)
+        copy_asset(ROOT / "docs/THIRDPARTY", stage / "licenses/THIRDPARTY")
+        copy_translations(stage / "locale")
 
         for name, classic in ENTRYPOINTS.items():
             html = template.render(
