@@ -52,7 +52,12 @@ restore_attachment_site() (
     mv -T -- "$staging/files" "$uploads/files"
     if [ -d "$staging/user_avatars" ]; then
         chown -R -- 65534:65534 "$staging/user_avatars" "$staging/.avatar-salt"
-        find "$staging/user_avatars" -type f -name '*.png' -exec chmod a+r -- {} +
+        (
+            cd -- "$staging/user_avatars"
+            find . -regextype posix-extended -type f \
+                \( -name '*.png' -o -regex '\./[0-9]+/emoji/images/[0-9a-f]{8}\.(avif|gif|jpe?g|webp)' \) \
+                -exec chmod a+r -- {} +
+        )
         mv -T -- "$staging/user_avatars" "$uploads/user_avatars"
         mv -T -- "$staging/.avatar-salt" "$uploads/.avatar-salt"
     fi
