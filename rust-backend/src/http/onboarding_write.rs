@@ -11,7 +11,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio_postgres::{Error, Transaction};
+use tokio_postgres::{Error, GenericClient, Transaction};
 
 use super::{
     ScheduledWriteConfig,
@@ -91,9 +91,21 @@ impl Policy {
             &[&actor, &step],
         )
         .await?;
+        Ok(json!({"type": "onboarding_steps", "onboarding_steps": self.unseen(tx, actor).await?}))
+    }
+
+    pub(super) fn navigation_tour_video_url(&self) -> Option<&str> {
+        self.navigation_tour_video_url.as_deref()
+    }
+
+    pub(super) async fn unseen(
+        &self,
+        database: &impl GenericClient,
+        actor: i32,
+    ) -> Result<Value, Error> {
         let mut unseen = Vec::new();
         if self.tutorial_enabled {
-            let seen: HashSet<String> = tx
+            let seen: HashSet<String> = database
                 .query(
                     "SELECT onboarding_step FROM zulip.zerver_onboardingstep WHERE user_id=$1",
                     &[&actor],
@@ -107,7 +119,7 @@ impl Policy {
                     && (self.navigation_tour_video_url.is_some() || step.name != NAVIGATION_VIDEO)
             }));
         }
-        Ok(json!({"type":"onboarding_steps", "onboarding_steps":unseen}))
+        Ok(json!(unseen))
     }
 }
 

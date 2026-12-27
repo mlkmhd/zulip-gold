@@ -257,6 +257,31 @@ if [ "$messaging_mode" = events ]; then
         --header "Origin: $origin" "${register[@]}" "$origin/json/register")" 403
     expect_status "$(request "${web_write[@]}" --data-urlencode 'event_types=["message","heartbeat"]' \
         --data-urlencode 'fetch_event_types=["realm_presence_disabled_at_server"]' "$origin/json/register")" 501
+
+    step=intro_inbox_view_modal
+    expect_status "$(request "${web_write[@]}" \
+        --data-urlencode 'fetch_event_types=["realm_emoji","realm_bot","realm_billing","onboarding_steps"]' \
+        "$origin/json/register")" 200
+    onboarding_queue=$(jq -er --arg step "$step" '
+        select(.realm_emoji == {} and (.realm_bots | type == "array")
+            and .realm_billing.has_pending_sponsorship_request == false
+            and (.navigation_tour_video_url | startswith("https://"))
+            and any(.onboarding_steps[]; .name == $step and .type == "one_time_notice"))
+        | .queue_id | strings
+    ' "$scratch/body")
+    expect_status "$(request --header "Origin: $origin" --data-urlencode "onboarding_step=$step" \
+        "$origin/json/users/me/onboarding_steps")" 403
+    expect_status "$(request "${web_write[@]}" --data-urlencode "onboarding_step=$step" \
+        "$origin/json/users/me/onboarding_steps")" 200
+    expect_status "$(request --get --data-urlencode "queue_id=$onboarding_queue" \
+        --data-urlencode last_event_id=-1 "$origin/json/events")" 200
+    jq -e --arg step "$step" '
+        .events[0] | .type == "onboarding_steps" and .id == 0
+        and (.onboarding_steps | length > 0) and all(.onboarding_steps[]; .name != $step)
+    ' "$scratch/body" >/dev/null
+    expect_status "$(request "${web_write[@]}" --request DELETE \
+        --data-urlencode "queue_id=$onboarding_queue" "$origin/json/events")" 200
+
     expect_status "$(request "${web_write[@]}" "${register[@]}" "$origin/json/register")" 200
     grep -qi '^cache-control: .*no-store' "$scratch/headers"
     queue=$(jq -er --argjson words "$alert_words" '

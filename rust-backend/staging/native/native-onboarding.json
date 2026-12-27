@@ -1,0 +1,50 @@
+{
+  "tutorial_enabled": true,
+  "navigation_tour_video_url": "https://static.zulipchat.com/static/navigation-tour-video/zulip-10.mp4",
+  "steps": [
+    {
+      "type": "one_time_notice",
+      "name": "visibility_policy_banner"
+    },
+    {
+      "type": "one_time_notice",
+      "name": "intro_inbox_view_modal"
+    },
+    {
+      "type": "one_time_notice",
+      "name": "intro_recent_view_modal"
+    },
+    {
+      "type": "one_time_notice",
+      "name": "first_stream_created_banner"
+    },
+    {
+      "type": "one_time_notice",
+      "name": "jump_to_conversation_banner"
+    },
+    {
+      "type": "one_time_notice",
+      "name": "non_interleaved_view_messages_fading"
+    },
+    {
+      "type": "one_time_notice",
+      "name": "interleaved_view_messages_fading"
+    },
+    {
+      "type": "one_time_notice",
+      "name": "intro_resolve_topic"
+    },
+    {
+      "type": "one_time_notice",
+      "name": "navigation_tour_video"
+    },
+    {
+      "type": "one_time_notice",
+      "name": "intro_go_to_conversation_tooltip"
+    },
+    {
+      "type": "one_time_action",
+      "name": "narrow_to_dm_with_welcome_bot_new_user"
+    }
+  ]
+}

@@ -26,9 +26,9 @@ use super::super::{
 };
 use super::{
     ApiError, Form, Locales, NEVER_CACHE, PresenceWritePolicy, SessionLookup, UserReads,
-    additional_registration_state, alert_words, drafts, error_response, event_register,
-    navigation_views, read_message, realm_metadata_snapshot, realm_registration_snapshot,
-    saved_snippets,
+    additional_registration_state, alert_words, browser_registration_state, drafts, error_response,
+    event_register, navigation_views, read_message, realm_metadata_snapshot,
+    realm_registration_snapshot, saved_snippets,
     scheduled_messages::{self, JobKind},
     settings_snapshot, subdomain, user_directory_snapshot,
 };
@@ -80,6 +80,7 @@ struct Subscription {
     realm_playgrounds: bool,
     realm_user: bool,
     realm: bool,
+    onboarding: bool,
     custom_profile_fields: bool,
     pronouns: bool,
     device: bool,
@@ -350,7 +351,9 @@ impl NativeEvents {
             Some("user_status") => vec![Notice::UserStatus(Arc::new(event.clone()))],
             Some("realm_user") => vec![Notice::RealmUser(Arc::new(event.clone()))],
             Some("realm") => vec![Notice::Realm(Arc::new(event.clone()))],
-            Some("custom_profile_fields" | "device" | "default_stream_groups") => {
+            Some(
+                "custom_profile_fields" | "device" | "default_stream_groups" | "onboarding_steps",
+            ) => {
                 vec![Notice::RegistrationState(Arc::new(event.clone()))]
             }
             Some("realm_domains" | "realm_linkifiers" | "realm_playgrounds") => {
@@ -427,6 +430,7 @@ impl NativeEvents {
                     Notice::RegistrationState(event) => match event["type"].as_str() {
                         Some("custom_profile_fields") => queue.subscription.custom_profile_fields,
                         Some("device") => queue.subscription.device,
+                        Some("onboarding_steps") => queue.subscription.onboarding,
                         Some("default_stream_groups") => queue.subscription.default_stream_groups,
                         _ => false,
                     },
@@ -721,13 +725,33 @@ async fn register_queue(
         form.value(field)
             .and_then(|value| serde_json::from_str::<Vec<String>>(value).ok())
     };
-    let Some(types) = parse_list("event_types") else {
-        return Err(unsupported());
+    let fetch = form
+        .value("fetch_event_types")
+        .map(|_| parse_list("fetch_event_types").ok_or_else(unsupported))
+        .transpose()?;
+    let types = match form.value("event_types") {
+        Some(_) => parse_list("event_types").ok_or_else(unsupported)?,
+        None if browser => {
+            let fetch = fetch.as_ref().ok_or_else(unsupported)?;
+            let mut types: Vec<String> = fetch
+                .iter()
+                .map(|kind| match kind.as_str() {
+                    "navigation_views" => "navigation_view",
+                    "realm_user_groups" => "user_group",
+                    "channel_folders" => "channel_folder",
+                    "recent_private_conversations" => "direct_message_conversation",
+                    other => other,
+                })
+                .map(str::to_owned)
+                .collect();
+            // Web clients use fetch_event_types to limit the snapshot while
+            // relying on the available live event types for the whole app.
+            types.extend(["update_message", "delete_message", "typing"].map(str::to_owned));
+            types
+        }
+        None => return Err(unsupported()),
     };
-    let snapshot = match form.value("fetch_event_types") {
-        Some(_) => parse_list("fetch_event_types").ok_or_else(unsupported)?,
-        None => types.clone(),
-    };
+    let snapshot = fetch.unwrap_or_else(|| types.clone());
     let mut fields = vec![
         "client",
         "apply_markdown",
@@ -796,10 +820,10 @@ async fn register_queue(
         || realm_playgrounds
         || realm_user
         || realm
-        || types
-            .iter()
-            .chain(&snapshot)
-            .any(|kind| additional_registration_state::supports(kind))
+        || types.iter().chain(&snapshot).any(|kind| {
+            additional_registration_state::supports(kind)
+                || browser_registration_state::supports(kind)
+        })
         || snapshot.iter().any(|kind| kind == "realm_filters")
         || channel_subscription
         || default_channels
@@ -835,7 +859,12 @@ async fn register_queue(
             "subscription" | "default_streams" | "muted_users" | "user_status" => false,
             "realm_domains" | "realm_linkifiers" | "realm_filters" | "realm_playgrounds" => false,
             "realm_user" | "realm" => false,
-            extra if additional_registration_state::supports(extra) => false,
+            extra
+                if additional_registration_state::supports(extra)
+                    || browser_registration_state::supports(extra) =>
+            {
+                false
+            }
             _ => true,
         })
         || snapshot.iter().any(|kind| match kind.as_str() {
@@ -862,7 +891,12 @@ async fn register_queue(
             "subscription" | "default_streams" | "muted_users" | "user_status" => false,
             "realm_domains" | "realm_linkifiers" | "realm_filters" | "realm_playgrounds" => false,
             "realm_user" | "realm" => false,
-            extra if additional_registration_state::supports(extra) => false,
+            extra
+                if additional_registration_state::supports(extra)
+                    || browser_registration_state::supports(extra) =>
+            {
+                false
+            }
             _ => true,
         })
         || !form.ignored_parameters(&fields).is_empty()
@@ -938,6 +972,7 @@ async fn register_queue(
         realm_playgrounds,
         realm_user,
         realm,
+        onboarding: types.iter().any(|kind| kind == "onboarding_steps"),
         custom_profile_fields: types.iter().any(|kind| kind == "custom_profile_fields"),
         pronouns: event_register::supports_pronouns(user_agent).unwrap_or(true),
         device: types.iter().any(|kind| kind == "device"),
@@ -1024,6 +1059,11 @@ async fn register_queue(
             external_host: &runtime.external_host,
             locales: &runtime.locales,
             realm,
+            onboarding: runtime.onboarding_write_policy.as_deref(),
+            emoji_url_base: runtime
+                .emoji_url_base
+                .as_deref()
+                .unwrap_or("/user_uploads/"),
         },
     )
     .await;
@@ -1052,6 +1092,8 @@ struct SnapshotConfig<'a> {
     external_host: &'a str,
     locales: &'a Locales,
     realm: Option<(&'a str, usize)>,
+    onboarding: Option<&'a super::onboarding_write::Policy>,
+    emoji_url_base: &'a str,
 }
 
 async fn initial_snapshot(
@@ -1070,6 +1112,8 @@ async fn initial_snapshot(
         external_host,
         locales,
         realm,
+        onboarding,
+        emoji_url_base,
     } = runtime;
     if let Some((origin, max_message_length)) = realm {
         realm_registration_snapshot::add(
@@ -1081,6 +1125,15 @@ async fn initial_snapshot(
         )
         .await?;
     }
+    browser_registration_state::add(
+        &mut state,
+        database,
+        (owner.user, owner.realm),
+        types,
+        onboarding,
+        emoji_url_base,
+    )
+    .await?;
     additional_registration_state::add(
         &mut state,
         database,

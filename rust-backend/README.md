@@ -4456,6 +4456,10 @@ Organization administrators can configure supported custom profile fields,
 and clients can subscribe to their changes.
 Request `realm` for the organization's settings, server limits and permission
 catalog in the native registration response.
+Browser sessions can register with `fetch_event_types` alone. Registration
+includes custom emoji, the bots the account can manage, and its onboarding
+steps. Users can mark a step as seen and receive the revised list through
+their event queue.
 
 ### Install the production web assets
 
