@@ -220,6 +220,8 @@ if [ "$messaging_mode" = send ]; then
 fi
 
 if [ "$messaging_mode" = events ]; then
+    expect_status "$(request "$origin/json/users/me")" 200
+    jq -e --arg email "$owner" '.delivery_email == $email and .is_owner' "$scratch/body" >/dev/null
     expect_status "$(request "$origin/json/user_groups")" 200
     jq -e 'any(.user_groups[]; .is_system_group)' "$scratch/body" >/dev/null
     expect_status "$(request "$origin/json/channel_folders?include_archived=true")" 200

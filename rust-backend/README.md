@@ -4429,6 +4429,9 @@ older pinned conversations. The pin endpoint updates the list across a
 user's subscribed clients.
 Clients can list user groups and channel folders over HTTPS and request
 their initial state and updates when registering an event queue.
+Clients can read their own profile and register for personal settings or
+organization defaults. Organization administrators can update supported
+default preferences and clients receive those changes through their queues.
 
 ### Enable native API message events
 

@@ -328,6 +328,42 @@ realm_lists_queue=$(jq -er --slurpfile groups "$scratch/groups.json" --slurpfile
 expect_status "$(request realm_lists_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
     --data-urlencode "queue_id=$realm_lists_queue")" 200
 
+expect_status "$(request own_profile /api/v1/users/me "${auth[@]}")" 200
+jq -e --arg email "$owner" --argjson actor "$actor" '
+    .result == "success" and .delivery_email == $email and .user_id == $actor and .is_owner
+' "$scratch/own_profile.json" >/dev/null
+settings_registration=(--data-urlencode 'event_types=["user_settings","realm_user_settings_defaults"]')
+expect_status "$(request settings /api/v1/register "${auth[@]}" "${settings_registration[@]}")" 200
+settings_queue=$(jq -er '
+    select((.user_settings.timezone | type) == "string"
+        and (.user_settings.emojiset_choices | length) == 3
+        and (.user_settings.available_notification_sounds | index("zulip")) != null
+        and (.user_settings | has("api_key") | not)
+        and (.realm_user_settings_defaults | has("timezone") | not)
+        and (.realm_user_settings_defaults.resolved_topic_notice_auto_read_policy | type) == "string")
+    | .queue_id | strings
+' "$scratch/settings.json")
+old_theme=$(jq -er '.realm_user_settings_defaults.color_scheme | numbers' "$scratch/settings.json")
+new_theme=2
+if [ "$old_theme" = 2 ]; then new_theme=1; fi
+expect_status "$(request change_default /api/v1/realm/user_settings_defaults "${auth[@]}" --request PATCH \
+    --data-urlencode "color_scheme=$new_theme")" 200
+poll_queue default_changed "$settings_queue" -1
+jq -e --argjson theme "$new_theme" '
+    .events == [{id: 0, type: "realm_user_settings_defaults", op: "update", property: "color_scheme", value: $theme}]
+' "$scratch/default_changed.json" >/dev/null
+expect_status "$(request settings_snapshot /api/v1/register "${auth[@]}" "${settings_registration[@]}")" 200
+settings_snapshot_queue=$(jq -er --argjson theme "$new_theme" --slurpfile original "$scratch/settings.json" '
+    select(.realm_user_settings_defaults.color_scheme == $theme and .user_settings == $original[0].user_settings)
+    | .queue_id | strings
+' "$scratch/settings_snapshot.json")
+expect_status "$(request reset_default /api/v1/realm/user_settings_defaults "${auth[@]}" --request PATCH \
+    --data-urlencode "color_scheme=$old_theme")" 200
+for queue_to_delete in "$settings_queue" "$settings_snapshot_queue"; do
+    expect_status "$(request settings_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+        --data-urlencode "queue_id=$queue_to_delete")" 200
+done
+
 draft_registration=(--data-urlencode 'event_types=["drafts"]'
     --data-urlencode 'fetch_event_types=["drafts"]')
 expect_status "$(request draft_register /api/v1/register "${auth[@]}" "${draft_registration[@]}")" 200
@@ -371,4 +407,4 @@ expect_status "$(request deleted /api/v1/events "${auth[@]}" --request DELETE \
 expect_status "$(request missing "${poll[@]}" --data-urlencode last_event_id=0 \
     --data-urlencode dont_block=true)" 400
 jq -e '.code == "BAD_EVENT_QUEUE_ID"' "$scratch/missing.json" >/dev/null
-echo 'Native long polling, message, typing, presence, topic preferences, message flags, realm lists, direct conversations and draft delivery, acknowledgment and queue deletion passed.'
+echo 'Native long polling, message, typing, presence, topic preferences, message flags, realm lists, settings, direct conversations and draft delivery, acknowledgment and queue deletion passed.'

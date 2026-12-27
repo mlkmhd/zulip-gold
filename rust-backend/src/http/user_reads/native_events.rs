@@ -17,15 +17,15 @@ use serde_json::{Value, json};
 use tokio::{sync::watch, time::timeout};
 
 use super::super::{
-    channel_folders, dm_pin, message_unread_details, realm_presence,
-    unicode_lowercase::UnicodeLowercase, user_topics,
+    channel_folders, dm_pin, message_unread_details, own_profile_presentation::TimezoneAliases,
+    realm_presence, unicode_lowercase::UnicodeLowercase, user_topics,
 };
 use super::{
     ApiError, Form, Locales, NEVER_CACHE, PresenceWritePolicy, SessionLookup, UserReads,
     alert_words, drafts, error_response, event_register, navigation_views, read_message,
     saved_snippets,
     scheduled_messages::{self, JobKind},
-    subdomain,
+    settings_snapshot, subdomain,
 };
 use crate::group_listing::load_user_group_listing;
 
@@ -66,6 +66,8 @@ struct Subscription {
     user_group: bool,
     include_deactivated_groups: bool,
     channel_folder: bool,
+    user_settings: bool,
+    realm_defaults: bool,
     presence: Option<PresenceFormat>,
     typing: bool,
     stream_typing_notifications: bool,
@@ -102,6 +104,7 @@ enum Notice {
     DirectConversation(Arc<Value>),
     UserGroup(Arc<Value>),
     ChannelFolder(Arc<Value>),
+    Settings(Arc<Value>),
     Presence(Arc<Value>),
     Typing(Arc<Value>),
 }
@@ -309,6 +312,9 @@ impl NativeEvents {
             Some("navigation_view") => vec![Notice::NavigationView(Arc::new(event.clone()))],
             Some("user_group") => vec![Notice::UserGroup(Arc::new(event.clone()))],
             Some("channel_folder") => vec![Notice::ChannelFolder(Arc::new(event.clone()))],
+            Some("user_settings" | "realm_user_settings_defaults") => {
+                vec![Notice::Settings(Arc::new(event.clone()))]
+            }
             Some("direct_message_conversation") => {
                 vec![Notice::DirectConversation(Arc::new(event.clone()))]
             }
@@ -362,6 +368,13 @@ impl NativeEvents {
                             )
                     }
                     Notice::ChannelFolder(_) => queue.subscription.channel_folder,
+                    Notice::Settings(event) => {
+                        if event["type"] == "user_settings" {
+                            queue.subscription.user_settings
+                        } else {
+                            queue.subscription.realm_defaults
+                        }
+                    }
                     Notice::TopicPreference(event) => {
                         if event["type"] == "user_topic" {
                             queue.subscription.user_topic
@@ -648,6 +661,10 @@ async fn register_queue(
     let muted_topics = types.iter().any(|kind| kind == "muted_topics");
     let user_group = types.iter().any(|kind| kind == "user_group");
     let channel_folder = types.iter().any(|kind| kind == "channel_folder");
+    let user_settings = types.iter().any(|kind| kind == "user_settings");
+    let realm_defaults = types
+        .iter()
+        .any(|kind| kind == "realm_user_settings_defaults");
     let direct_conversation = types
         .iter()
         .any(|kind| kind == "direct_message_conversation");
@@ -666,6 +683,8 @@ async fn register_queue(
         || direct_conversation
         || user_group
         || channel_folder
+        || user_settings
+        || realm_defaults
         || types
             .iter()
             .any(|kind| matches!(kind.as_str(), "realm_user_groups" | "channel_folders"))
@@ -692,6 +711,7 @@ async fn register_queue(
             | "direct_message_conversation" => false,
             "update_message" | "delete_message" => !browser,
             "user_group" | "realm_user_groups" | "channel_folder" | "channel_folders" => false,
+            "user_settings" | "realm_user_settings_defaults" => false,
             _ => true,
         })
         || snapshot.iter().any(|kind| match kind.as_str() {
@@ -714,6 +734,7 @@ async fn register_queue(
             | "direct_message_conversation" => false,
             "update_message" | "delete_message" => !browser,
             "user_group" | "realm_user_groups" | "channel_folder" | "channel_folders" => false,
+            "user_settings" | "realm_user_settings_defaults" => false,
             _ => true,
         })
         || !form.ignored_parameters(&fields).is_empty()
@@ -772,6 +793,8 @@ async fn register_queue(
         user_group,
         include_deactivated_groups: capabilities.get("include_deactivated_groups") == Some(&true),
         channel_folder,
+        user_settings,
+        realm_defaults,
         presence: presence.then_some(if simplified {
             PresenceFormat::Simplified
         } else if slim {
@@ -795,6 +818,17 @@ async fn register_queue(
     } else {
         None
     };
+    let timezone_aliases = if snapshot.iter().any(|kind| kind == "user_settings") {
+        Some(
+            &runtime
+                .own_profile_rehearsal
+                .as_ref()
+                .ok_or_else(unsupported)?
+                .aliases,
+        )
+    } else {
+        None
+    };
     let queue_id = events.register(owner, subscription).ok_or_else(|| {
         failure(
             StatusCode::TOO_MANY_REQUESTS,
@@ -811,6 +845,7 @@ async fn register_queue(
         presence_snapshot,
         unread,
         subscription,
+        timezone_aliases,
     )
     .await;
     let Ok(mut state) = state else {
@@ -840,6 +875,7 @@ async fn initial_snapshot(
     presence: Option<(&PresenceWritePolicy, realm_presence::Selection)>,
     unread: Option<&UnicodeLowercase>,
     subscription: Subscription,
+    timezone_aliases: Option<&TimezoneAliases>,
 ) -> Result<Value, ApiError> {
     let empty_topic_name = subscription.empty_topic_name;
     let mut state = json!({});
@@ -903,6 +939,17 @@ async fn initial_snapshot(
     }
     if types.iter().any(|kind| kind == "channel_folders") {
         state["channel_folders"] = json!(channel_folders::list(database, owner.realm, true).await?);
+    }
+    if let Some(aliases) = timezone_aliases {
+        state["user_settings"] =
+            settings_snapshot::personal(database, owner.user, owner.realm, aliases).await?;
+    }
+    if types
+        .iter()
+        .any(|kind| kind == "realm_user_settings_defaults")
+    {
+        state["realm_user_settings_defaults"] =
+            settings_snapshot::defaults(database, owner.realm).await?;
     }
     if let Some((policy, selection)) = presence {
         let timing = realm_presence::Timing::now(policy.legacy_offset_seconds)
@@ -1042,6 +1089,7 @@ async fn poll_events(
                 | Notice::TopicPreference(payload)
                 | Notice::DirectConversation(payload)
                 | Notice::ChannelFolder(payload)
+                | Notice::Settings(payload)
                 | Notice::Flags(payload)
                 | Notice::Typing(payload) => {
                     let mut event = payload.as_ref().clone();
@@ -1115,6 +1163,7 @@ async fn poll_events(
                     | Notice::TopicPreference(_)
                     | Notice::DirectConversation(_)
                     | Notice::ChannelFolder(_)
+                    | Notice::Settings(_)
                     | Notice::UserGroup(_)
                     | Notice::Typing(_) => {
                         unreachable!("these events use the published payload")

@@ -1192,6 +1192,7 @@ pub(super) async fn ready(State(state): State<UserReads>) -> Response {
 }
 
 pub(super) mod native_events;
+mod settings_snapshot;
 
 #[derive(Clone)]
 pub(super) struct UserReads {

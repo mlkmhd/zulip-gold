@@ -94,6 +94,10 @@ const FIELDS: &[(&str, Kind)] = &[
     ("wildcard_mentions_notify", Kind::Bool),
 ];
 
+pub(super) fn writable_fields() -> impl Iterator<Item = &'static str> {
+    FIELDS.iter().map(|(field, _)| *field)
+}
+
 pub(super) struct Change {
     pub settings: Vec<Setting>,
 }

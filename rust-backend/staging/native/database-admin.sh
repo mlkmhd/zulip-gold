@@ -133,6 +133,32 @@ GRANT SELECT (user_id, property, subgroup, end_time, value),
     INSERT (realm_id, user_id, property, subgroup, end_time, value), UPDATE (value)
     ON zulip.analytics_usercount TO zulip_listener;
 GRANT USAGE ON SEQUENCE zulip.analytics_usercount_id_seq TO zulip_listener;
+GRANT UPDATE (
+    automatically_follow_topics_policy, automatically_follow_topics_where_mentioned,
+    automatically_unmute_topics_in_muted_streams_policy, color_scheme,
+    demote_inactive_streams, desktop_icon_count_display, display_emoji_reaction_users,
+    email_address_visibility, email_notifications_batching_period_seconds, emojiset,
+    enable_desktop_notifications, enable_digest_emails, enable_drafts_synchronization,
+    enable_followed_topic_audible_notifications, enable_followed_topic_desktop_notifications,
+    enable_followed_topic_email_notifications, enable_followed_topic_push_notifications,
+    enable_followed_topic_wildcard_mentions_notify, enable_offline_email_notifications,
+    enable_offline_push_notifications, enable_online_push_notifications, enable_sounds,
+    enable_stream_audible_notifications, enable_stream_desktop_notifications,
+    enable_stream_email_notifications, enable_stream_push_notifications, enter_sends,
+    fluid_layout_width, hide_ai_features, high_contrast_mode, left_side_userlist,
+    message_content_in_email_notifications, notification_sound,
+    pm_content_in_desktop_notifications, presence_enabled,
+    realm_name_in_email_notifications_policy, receives_typing_notifications,
+    resolved_topic_notice_auto_read_policy, send_private_typing_notifications,
+    send_read_receipts, send_stream_typing_notifications, starred_message_counts,
+    translate_emoticons, twenty_four_hour_time, user_list_style, web_animate_image_previews,
+    web_channel_default_view, web_escape_navigates_to_home_view, web_font_size_px,
+    web_home_view, web_inbox_show_channel_folders, web_left_sidebar_show_channel_folders,
+    web_left_sidebar_unreads_count_summary, web_line_height_percent,
+    web_mark_read_on_scroll_policy, web_navigate_to_sent_message,
+    web_stream_unreads_count_display_policy, web_suggest_update_timezone,
+    wildcard_mentions_notify
+) ON zulip.zerver_realmuserdefault TO zulip_listener;
 GRANT SELECT (id, user_profile_id, title, content, date_created),
     INSERT (user_profile_id, realm_id, title, content, date_created), UPDATE (title, content), DELETE
     ON zulip.zerver_savedsnippet TO zulip_listener;
@@ -161,7 +187,8 @@ SQL
     configure-messaging-read)
         exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
 GRANT SELECT ON
-    zulip.analytics_streamcount, zulip.zerver_channelfolder, zulip.zerver_defaultstream,
+    zulip.analytics_streamcount, zulip.zerver_channelfolder, zulip.zerver_customprofilefield,
+    zulip.zerver_customprofilefieldvalue, zulip.zerver_defaultstream, zulip.zerver_realmuserdefault,
     zulip.zerver_groupgroupmembership,
     zulip.zerver_huddle, zulip.zerver_message, zulip.zerver_namedusergroup, zulip.zerver_reaction,
     zulip.zerver_realmfilter, zulip.zerver_recipient, zulip.zerver_stream, zulip.zerver_submessage,
