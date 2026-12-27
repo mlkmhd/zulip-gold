@@ -3,7 +3,62 @@ set -eu
 
 export PGPASSWORD
 PGPASSWORD=$(cat /run/secrets/database_password)
+restore_attachment_site() (
+    archive=$1
+    uploads=/opt/zulip/native-uploads
+    staging="$uploads/.restore-site"
+    digest=$(sha256sum <"$archive" | cut -d ' ' -f1)
+    test "${#digest}" = 64
+    state=$("$0" installation-state)
+    if [ -e "$staging/digest" ]; then
+        if [ "$(cat "$staging/digest")" != "$digest" ]; then
+            echo "Recover the original site archive to resume the interrupted restore" >&2
+            exit 1
+        fi
+        if [ "$state" = initialized ]; then
+            test -d "$uploads/files"
+            rm -rf -- "$staging"
+            exit 0
+        fi
+        rm -rf -- "$uploads/files"
+    elif [ "$state" != empty ] || [ -n "$(find "$uploads" -mindepth 1 -maxdepth 1 ! -name '.restore-site' -print -quit)" ]; then
+        echo "Site recovery requires an empty database and attachment volume" >&2
+        exit 1
+    fi
+    rm -rf -- "$staging"
+    install -d -m 700 -- "$staging"
+    temporary=$(mktemp -d /backups/.site-restore.XXXXXX)
+    trap 'rm -rf -- "$temporary"' EXIT
+    /opt/zulip/zulip-db unpack-site "$archive" "$temporary/site"
+    test -f "$temporary/site/database/toc.dat"
+    test -d "$temporary/site/uploads"
+    if [ -n "$(find "$temporary/site/uploads" -mindepth 1 -maxdepth 1 ! -name files -print -quit)" ]; then
+        echo "The archive includes files outside the native attachment store" >&2
+        exit 1
+    fi
+    if [ -d "$temporary/site/uploads/files" ]; then
+        cp -a -- "$temporary/site/uploads/files" "$staging/files"
+    else
+        install -d -m 700 -- "$staging/files"
+    fi
+    chown -R -- 65534:65534 "$staging/files"
+    printf '%s\n' "$digest" >"$staging/digest"
+    mv -T -- "$staging/files" "$uploads/files"
+    sync -f -- "$uploads"
+    /opt/zulip/zulip-db restore-empty "$temporary/site/database"
+    rm -rf -- "$staging"
+)
+
 case "${1:-}" in
+    backup-attachment-site)
+        temporary=$(mktemp -d /backups/.site-backup.XXXXXX)
+        trap 'rm -rf -- "$temporary"' EXIT
+        /opt/zulip/zulip-db backup-site "$temporary/site.tar.gz" "$2" /opt/zulip/native-uploads
+        cat -- "$temporary/site.tar.gz"
+        ;;
+    restore-attachment-site)
+        restore_attachment_site "$2"
+        ;;
     installation-state)
         exec psql -X -w -A -t --set=ON_ERROR_STOP=1 \
             --command="SELECT CASE WHEN to_regclass('zulip.zerver_realm') IS NULL THEN 'empty' ELSE 'initialized' END"

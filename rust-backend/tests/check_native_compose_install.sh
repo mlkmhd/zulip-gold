@@ -447,6 +447,14 @@ if native restore fixture.dump; then
     exit 1
 fi
 
+printf 'Recovered native attachment\n' > "$scratch/recovery-attachment.txt"
+recovery_attachment=$(schedule_request user_uploads "${schedule_auth[@]}" \
+    --form "file=@$scratch/recovery-attachment.txt;type=text/plain" | jq -er '.url | select(startswith("/user_uploads/"))')
+mkdir "$ZULIP_NATIVE_FILES/backups/fixture-settings"
+printf 'Native settings fixture\n' > "$ZULIP_NATIVE_FILES/backups/fixture-settings/settings.txt"
+native backup-site fixture-site.tar.gz fixture-settings
+test "$(tar -xOf "$ZULIP_NATIVE_FILES/backups/fixture-site.tar.gz" zulip-backup/settings/settings.txt)" = 'Native settings fixture'
+
 openssl rand -hex 16 >"$scratch/replacement-password"
 native set-user-password '' "$owner" - <"$scratch/replacement-password"
 printf '%s' "$(cat "$scratch/replacement-password")" \
@@ -462,8 +470,8 @@ if cmp -s "$source_runtime/secrets/listener_password" "$ZULIP_NATIVE_FILES/secre
     echo 'Recovery must exercise new service credentials.' >&2
     exit 1
 fi
-install -m 600 "$source_runtime/backups/fixture.dump" "$ZULIP_NATIVE_FILES/backups/fixture.dump"
-native restore fixture.dump
+install -m 600 "$source_runtime/backups/fixture-site.tar.gz" "$ZULIP_NATIVE_FILES/backups/fixture-site.tar.gz"
+native restore-site fixture-site.tar.gz
 native start
 test "$(query -c "$owner_query")" = "$installed_owner"
 test "$(query -c "SELECT count(*) FROM zulip.zerver_message WHERE content = 'On-time native scheduled message'")" = 1
@@ -473,4 +481,8 @@ test "$(query -c "SELECT count(*) FROM zulip.zerver_message m
 printf '%s' "$(cat "$password")" \
     | schedule_request fetch_api_key --data-urlencode "username=$owner" --data-urlencode 'password@-' \
     | jq -e --arg owner "$owner" '.result == "success" and .email == $owner' >/dev/null
-echo 'Native installation, upgrade, restart, browser authentication, messaging, scheduled delivery, reminders, search, backup, restore, and password reset passed without Python.'
+signed_attachment=$(schedule_request "${recovery_attachment#/}" "${schedule_auth[@]}" | jq -er '.url')
+curl --silent --show-error --fail --max-time 35 --noproxy '*' \
+    --cacert "$certificate" --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \
+    "$ZULIP_NATIVE_BROWSER_ORIGIN$signed_attachment" | cmp - "$scratch/recovery-attachment.txt"
+echo 'Native installation, upgrade, restart, browser authentication, messaging, scheduled delivery, reminders, search, site backup and recovery, and password reset passed without Python.'

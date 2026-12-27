@@ -4182,8 +4182,18 @@ To recover into an empty Compose database, put a trusted database archive in
 `$ZULIP_NATIVE_FILES/backups` and use `zulip-native restore site.dump`.
 Then use `zulip-native start` for the current schema or `zulip-native upgrade`
 for a supported older schema. The installer configures the destination's
-service accounts when it starts the runtime. Recover site settings and media
-from their backups as needed.
+service accounts when it starts the runtime.
+
+For a site with local attachments, put the deployment settings you want to
+archive in a subdirectory of `$ZULIP_NATIVE_FILES/backups`. Use
+`zulip-native backup-site site.tar.gz SETTINGS_DIRECTORY` to archive them
+with PostgreSQL and the attachment volume. The command pauses the upload
+and HTTP services during the archive and resumes services that were running.
+Use `zulip-native restore-site site.tar.gz` in a newly prepared installation
+with attachments enabled. It restores the database and original files into
+empty volumes. Then run `zulip-native start` with the destination's settings
+and credentials. Use the `unpack-site` utility to retrieve copies of the
+archived settings.
 
 Use `zulip-native set-user-password SUBDOMAIN EMAIL PASSWORD_FILE` to reset
 an active human account's password. Pass an empty subdomain for the root

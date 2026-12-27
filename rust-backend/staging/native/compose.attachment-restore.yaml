@@ -1,0 +1,4 @@
+services:
+  database-admin:
+    volumes:
+      - attachments:/opt/zulip/native-uploads
