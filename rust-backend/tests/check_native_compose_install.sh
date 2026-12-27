@@ -184,6 +184,22 @@ FROM zulip.zerver_userprofile u WHERE u.id = :peer AND u.realm_id = r.id;
 UPDATE zulip.zerver_userprofile SET role = 400 WHERE id = :peer;
 SQL
 
+query <<'SQL' >/dev/null
+WITH realm AS (
+    SELECT id FROM zulip.zerver_realm WHERE string_id=''
+), added AS (
+    INSERT INTO zulip.zerver_defaultstreamgroup (realm_id, name, description)
+    SELECT id, 'Native example group', 'Native registration fixture' FROM realm RETURNING id, realm_id
+)
+INSERT INTO zulip.zerver_defaultstreamgroup_streams (defaultstreamgroup_id, stream_id)
+SELECT added.id, s.id FROM added JOIN zulip.zerver_stream s ON s.realm_id = added.realm_id
+WHERE s.name = 'general';
+INSERT INTO zulip.zerver_device (user_id, push_key_id, push_token_id)
+SELECT u.id, 7, 1 FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id = u.realm_id
+WHERE r.string_id = '' AND u.role = 100;
+SQL
+bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" registration_extras
+
 activity_query=$(cat <<'SQL'
 SELECT count(*) FROM zulip.zerver_useractivityinterval i
 JOIN zulip.zerver_userprofile u ON u.id = i.user_profile_id

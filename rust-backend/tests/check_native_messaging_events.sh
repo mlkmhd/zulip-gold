@@ -6,7 +6,7 @@ origin=${1:?Pass the HTTPS organization origin}
 certificate=${2:?Pass the trusted server certificate or CA bundle}
 owner=${3:?Pass the disposable owner email}
 password_file=${4:?Pass the disposable password file}
-presence_mode=${5:-enabled}
+check_mode=${5:-enabled}
 if [[ ! $origin =~ ^https://([a-z0-9.-]+)(:([0-9]+))?$ ]]; then
     echo "Expected a canonical HTTPS origin" >&2
     exit 1
@@ -51,7 +51,7 @@ register_presence() {
     jq -er 'select(.last_event_id == -1) | .queue_id | strings' "$scratch/$name.json"
 }
 
-if [ "$presence_mode" = mute ]; then
+if [ "$check_mode" = mute ]; then
     peer=${6:?Pass the disposable mute target}
     unread=${7:?Pass the unread message from the disposable mute target}
     expect_status "$(request initial_mutes /api/v1/register "${auth[@]}" \
@@ -86,7 +86,7 @@ if [ "$presence_mode" = mute ]; then
     exit 0
 fi
 
-if [ "$presence_mode" = status ]; then
+if [ "$check_mode" = status ]; then
     peer=${6:?Pass the disposable status target}
     expect_status "$(request status_profile /api/v1/users/me "${auth[@]}")" 200
     own_id=$(jq -er '.user_id | numbers' "$scratch/status_profile.json")
@@ -134,7 +134,7 @@ if [ "$presence_mode" = status ]; then
     exit 0
 fi
 
-if [ "$presence_mode" = realm_metadata ]; then
+if [ "$check_mode" = realm_metadata ]; then
     realm_types='event_types=["realm_domains","realm_linkifiers","realm_playgrounds","realm_filters"]'
     modern='client_capabilities={"linkifier_url_template":true}'
     domain=rust-native.example.test
@@ -193,7 +193,7 @@ if [ "$presence_mode" = realm_metadata ]; then
     exit 0
 fi
 
-if [ "$presence_mode" = preferences ]; then
+if [ "$check_mode" = preferences ]; then
     expect_status "$(request initial_preferences /api/v1/register "${auth[@]}" \
         --data-urlencode 'event_types=["user_settings"]')" 200
     preferences_queue=$(jq -er '.queue_id | strings' "$scratch/initial_preferences.json")
@@ -225,7 +225,7 @@ if [ "$presence_mode" = preferences ]; then
     exit 0
 fi
 
-if [ "$presence_mode" = directory ]; then
+if [ "$check_mode" = directory ]; then
     peer=${6:?Pass the disposable directory peer}
     expect_status "$(request initial_directory /api/v1/register "${auth[@]}" \
         --data-urlencode 'event_types=["realm_user"]' \
@@ -266,7 +266,45 @@ if [ "$presence_mode" = directory ]; then
     exit 0
 fi
 
-if [ "$presence_mode" = disabled ]; then
+if [ "$check_mode" = registration_extras ]; then
+    extras='event_types=["custom_profile_fields","stop_words","default_stream_groups","device","video_calls"]'
+    expect_status "$(request initial_extras /api/v1/register "${auth[@]}" \
+        --data-urlencode "$extras")" 200
+    extras_queue=$(jq -er '
+        select(.stop_words | index("the"))
+        | select(.custom_profile_field_types.PRONOUNS.id == 8
+            and any(.realm_default_stream_groups[]; .name == "Native example group" and (.streams | length == 1))
+            and any(.devices[]; .push_key_id == 7 and .push_token_id == "AAAAAAAAAAE="))
+        | select(.has_google_meet_token == false and .has_webex_token == false and .has_zoom_token == false)
+        | .queue_id | strings
+    ' "$scratch/initial_extras.json")
+    expect_status "$(request initial_old_profile_fields /api/v1/register "${auth[@]}" \
+        --user-agent 'ZulipMobile/27.191 (Android)' \
+        --data-urlencode 'event_types=["custom_profile_fields"]')" 200
+    old_extras_queue=$(jq -er 'select(.custom_profile_field_types | has("PRONOUNS") | not) | .queue_id | strings' \
+        "$scratch/initial_old_profile_fields.json")
+    expect_status "$(request native_profile_field /api/v1/realm/profile_fields "${auth[@]}" \
+        --data-urlencode 'name=Native pronouns' --data-urlencode field_type=8)" 200
+    field=$(jq -er '.id | numbers' "$scratch/native_profile_field.json")
+    expect_status "$(request profile_fields_event /api/v1/events "${auth[@]}" --get \
+        --data-urlencode "queue_id=$extras_queue" --data-urlencode last_event_id=-1)" 200
+    jq -e --argjson field "$field" '.events[0] | .type == "custom_profile_fields"
+        and any(.fields[]; .id == $field and .type == 8)' "$scratch/profile_fields_event.json" >/dev/null
+    expect_status "$(request legacy_profile_fields_event /api/v1/events "${auth[@]}" --get \
+        --data-urlencode "queue_id=$old_extras_queue" --data-urlencode last_event_id=-1)" 200
+    jq -e --argjson field "$field" '.events[0] | .type == "custom_profile_fields"
+        and any(.fields[]; .id == $field and .type == 1)' "$scratch/legacy_profile_fields_event.json" >/dev/null
+    expect_status "$(request remove_native_profile_field "/api/v1/realm/profile_fields/$field" "${auth[@]}" \
+        --request DELETE)" 200
+    for queue_to_delete in "$extras_queue" "$old_extras_queue"; do
+        expect_status "$(request extras_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+            --data-urlencode "queue_id=$queue_to_delete")" 200
+    done
+    echo 'Native registration included profile fields, devices, channel groups, search stop words and video-call settings.'
+    exit 0
+fi
+
+if [ "$check_mode" = disabled ]; then
     disabled_queue=$(register_presence presence_disabled \
         --data-urlencode 'client_capabilities={"simplified_presence_events":true}')
     jq -e '.presences == {} and .presence_last_update_id == -1' "$scratch/presence_disabled.json" >/dev/null
@@ -375,22 +413,22 @@ for typing_queue in "$modern_queue" "$legacy_queue" "$direct_queue"; do
         --data-urlencode "queue_id=$typing_queue")" 200
 done
 
-modern_presence_queue=$(register_presence presence_modern \
+modern_presence_queue=$(register_presence check_modern \
     --data-urlencode 'client_capabilities={"simplified_presence_events":true}' \
     --data-urlencode presence_history_limit_days=0)
 slim_presence_queue=$(register_presence presence_slim --data-urlencode slim_presence=true)
 legacy_presence_queue=$(register_presence presence_legacy)
-jq -e '.presences == {} and .presence_last_update_id == -1' "$scratch/presence_modern.json" >/dev/null
+jq -e '.presences == {} and .presence_last_update_id == -1' "$scratch/check_modern.json" >/dev/null
 expect_status "$(request presence_update /api/v1/users/me/presence "${auth[@]}" \
     --data-urlencode status=active --data-urlencode last_update_id=-1)" 200
 presence_cursor=$(jq -er --arg actor "$actor" '
     select(.presences[$actor].active_timestamp > 0 and .server_timestamp > 0)
     | .presence_last_update_id | select(. > 0)
 ' "$scratch/presence_update.json")
-poll_queue presence_modern_event "$modern_presence_queue" -1
+poll_queue check_modern_event "$modern_presence_queue" -1
 jq -e --arg actor "$actor" --slurpfile updated "$scratch/presence_update.json" '
     .events == [{id: 0, type: "presence", presences: {($actor): $updated[0].presences[$actor]}}]
-' "$scratch/presence_modern_event.json" >/dev/null
+' "$scratch/check_modern_event.json" >/dev/null
 poll_queue presence_slim_event "$slim_presence_queue" -1
 poll_queue presence_legacy_event "$legacy_presence_queue" -1
 jq -e --arg email "$actor_email" --argjson actor "$actor" --slurpfile slim "$scratch/presence_slim_event.json" '

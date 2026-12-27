@@ -5,7 +5,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
-use tokio_postgres::{Error, Transaction};
+use tokio_postgres::{Error, GenericClient, Transaction};
 
 use crate::{draft_recipients::CHANNEL_ID_BY_NAME_SQL, draft_text::is_python_whitespace};
 
@@ -441,8 +441,8 @@ async fn add_streams(transaction: &Transaction<'_>, id: i64, ids: &[i64]) -> Res
     Ok(())
 }
 
-async fn group_event(transaction: &Transaction<'_>, realm: i32) -> Result<Value, Error> {
-    let row = transaction
+pub(super) async fn list_groups(db: &impl GenericClient, realm: i32) -> Result<Value, Error> {
+    let row = db
         .query_one(
             "SELECT COALESCE(jsonb_agg(jsonb_build_object(
                'id', grp.id, 'name', grp.name, 'description', grp.description,
@@ -456,8 +456,11 @@ async fn group_event(transaction: &Transaction<'_>, realm: i32) -> Result<Value,
             &[&realm],
         )
         .await?;
-    let groups: Value =
-        serde_json::from_str(row.try_get(0)?).expect("database formatted default groups");
+    Ok(serde_json::from_str(row.try_get(0)?).expect("database formatted default groups"))
+}
+
+async fn group_event(transaction: &Transaction<'_>, realm: i32) -> Result<Value, Error> {
+    let groups = list_groups(transaction, realm).await?;
     Ok(json!({"type": "default_stream_groups", "default_stream_groups": groups}))
 }
 

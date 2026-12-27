@@ -4450,6 +4450,10 @@ Clients can change supported personal notification and display preferences.
 Changes to general preferences are delivered to the account's event queues.
 Request `realm_user` at event registration for the visible user directory,
 shared system bots and the current account's channel and invitation permissions.
+Registration also returns custom profile fields, account devices, default
+channel groups, search stop words, and connected video-call provider flags.
+Organization administrators can configure supported custom profile fields,
+and clients can subscribe to their changes.
 
 ### Enable native API message events
 

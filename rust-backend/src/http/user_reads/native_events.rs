@@ -26,8 +26,8 @@ use super::super::{
 };
 use super::{
     ApiError, Form, Locales, NEVER_CACHE, PresenceWritePolicy, SessionLookup, UserReads,
-    alert_words, drafts, error_response, event_register, navigation_views, read_message,
-    realm_metadata_snapshot, saved_snippets,
+    additional_registration_state, alert_words, drafts, error_response, event_register,
+    navigation_views, read_message, realm_metadata_snapshot, saved_snippets,
     scheduled_messages::{self, JobKind},
     settings_snapshot, subdomain, user_directory_snapshot,
 };
@@ -78,6 +78,10 @@ struct Subscription {
     realm_linkifiers: bool,
     realm_playgrounds: bool,
     realm_user: bool,
+    custom_profile_fields: bool,
+    pronouns: bool,
+    device: bool,
+    default_stream_groups: bool,
     incomplete_users: bool,
     client_gravatar: bool,
     linkifier_url_template: bool,
@@ -129,6 +133,7 @@ enum Notice {
     UserStatus(Arc<Value>),
     RealmMetadata(Arc<Value>),
     RealmUser(Arc<Value>),
+    RegistrationState(Arc<Value>),
     ChannelSubscription(Arc<Value>),
     Presence(Arc<Value>),
     Typing(Arc<Value>),
@@ -341,6 +346,9 @@ impl NativeEvents {
             Some("muted_users") => vec![Notice::MutedUsers(Arc::new(event.clone()))],
             Some("user_status") => vec![Notice::UserStatus(Arc::new(event.clone()))],
             Some("realm_user") => vec![Notice::RealmUser(Arc::new(event.clone()))],
+            Some("custom_profile_fields" | "device" | "default_stream_groups") => {
+                vec![Notice::RegistrationState(Arc::new(event.clone()))]
+            }
             Some("realm_domains" | "realm_linkifiers" | "realm_playgrounds") => {
                 vec![Notice::RealmMetadata(Arc::new(event.clone()))]
             }
@@ -411,6 +419,12 @@ impl NativeEvents {
                             && !(queue.subscription.incomplete_users
                                 && event["inaccessible_user"] == true)
                     }
+                    Notice::RegistrationState(event) => match event["type"].as_str() {
+                        Some("custom_profile_fields") => queue.subscription.custom_profile_fields,
+                        Some("device") => queue.subscription.device,
+                        Some("default_stream_groups") => queue.subscription.default_stream_groups,
+                        _ => false,
+                    },
                     Notice::RealmMetadata(event) => match event["type"].as_str() {
                         Some("realm_domains") => queue.subscription.realm_domains,
                         Some("realm_linkifiers") => {
@@ -603,7 +617,20 @@ async fn client_request(state: UserReads, request: Request, action: Action) -> R
         return bad_form();
     };
     let response = match action {
-        Action::Register => register_queue(&state, events, &database, owner, &form, browser).await,
+        Action::Register => {
+            register_queue(
+                &state,
+                events,
+                &database,
+                owner,
+                &form,
+                browser,
+                headers
+                    .get(header::USER_AGENT)
+                    .and_then(|value| value.to_str().ok()),
+            )
+            .await
+        }
         Action::Delete => delete_queue(events, owner, &form),
         Action::Poll => poll_events(&state, &database, events, owner, &form).await,
     };
@@ -682,6 +709,7 @@ async fn register_queue(
     owner: Owner,
     form: &Form,
     browser: bool,
+    user_agent: Option<&str>,
 ) -> Result<Value, QueueError> {
     let presence_policy = runtime.presence_writes.as_ref();
     let parse_list = |field| {
@@ -761,6 +789,10 @@ async fn register_queue(
         || realm_linkifiers
         || realm_playgrounds
         || realm_user
+        || types
+            .iter()
+            .chain(&snapshot)
+            .any(|kind| additional_registration_state::supports(kind))
         || snapshot.iter().any(|kind| kind == "realm_filters")
         || channel_subscription
         || default_channels
@@ -796,6 +828,7 @@ async fn register_queue(
             "subscription" | "default_streams" | "muted_users" | "user_status" => false,
             "realm_domains" | "realm_linkifiers" | "realm_filters" | "realm_playgrounds" => false,
             "realm_user" => false,
+            extra if additional_registration_state::supports(extra) => false,
             _ => true,
         })
         || snapshot.iter().any(|kind| match kind.as_str() {
@@ -822,6 +855,7 @@ async fn register_queue(
             "subscription" | "default_streams" | "muted_users" | "user_status" => false,
             "realm_domains" | "realm_linkifiers" | "realm_filters" | "realm_playgrounds" => false,
             "realm_user" => false,
+            extra if additional_registration_state::supports(extra) => false,
             _ => true,
         })
         || !form.ignored_parameters(&fields).is_empty()
@@ -896,6 +930,10 @@ async fn register_queue(
         realm_linkifiers,
         realm_playgrounds,
         realm_user,
+        custom_profile_fields: types.iter().any(|kind| kind == "custom_profile_fields"),
+        pronouns: event_register::supports_pronouns(user_agent).unwrap_or(true),
+        device: types.iter().any(|kind| kind == "device"),
+        default_stream_groups: types.iter().any(|kind| kind == "default_stream_groups"),
         incomplete_users: capabilities.get("user_list_incomplete") == Some(&true),
         client_gravatar: form
             .json_bool("client_gravatar")
@@ -963,7 +1001,7 @@ async fn register_queue(
         presence_snapshot,
         unread,
         subscription,
-        profile.map(|profile| (profile, runtime.external_host.as_ref())),
+        (profile, runtime.external_host.as_ref(), &runtime.locales),
     )
     .await;
     let Ok(mut state) = state else {
@@ -993,10 +1031,20 @@ async fn initial_snapshot(
     presence: Option<(&PresenceWritePolicy, realm_presence::Selection)>,
     unread: Option<&UnicodeLowercase>,
     subscription: Subscription,
-    profile: Option<(&ProfileReadRehearsal, &str)>,
+    runtime: (Option<&ProfileReadRehearsal>, &str, &Locales),
 ) -> Result<Value, ApiError> {
     let empty_topic_name = subscription.empty_topic_name;
     let mut state = json!({});
+    let (profile, external_host, locales) = runtime;
+    additional_registration_state::add(
+        &mut state,
+        database,
+        (owner.user, owner.realm),
+        types,
+        locales,
+        subscription.pronouns,
+    )
+    .await?;
     realm_metadata_snapshot::add(
         &mut state,
         database,
@@ -1098,7 +1146,7 @@ async fn initial_snapshot(
         state["realm_default_streams"] =
             json!(channel_details::default_channel_ids(database, owner.user, owner.realm).await?);
     }
-    if let Some((profile, external_host)) = profile {
+    if let Some(profile) = profile {
         if types.iter().any(|kind| kind == "user_settings") {
             state["user_settings"] =
                 settings_snapshot::personal(database, owner.user, owner.realm, &profile.aliases)
@@ -1271,10 +1319,14 @@ async fn poll_events(
                 | Notice::UserStatus(payload)
                 | Notice::RealmMetadata(payload)
                 | Notice::RealmUser(payload)
+                | Notice::RegistrationState(payload)
                 | Notice::ChannelSubscription(payload)
                 | Notice::Flags(payload)
                 | Notice::Typing(payload) => {
                     let mut event = payload.as_ref().clone();
+                    if !subscription.pronouns && event["type"] == "custom_profile_fields" {
+                        additional_registration_state::downgrade_pronouns(&mut event["fields"]);
+                    }
                     if !subscription.empty_topic_name {
                         if event["type"] == "typing" {
                             legacy_topic_name(&mut event, "topic");
@@ -1351,6 +1403,7 @@ async fn poll_events(
                     | Notice::UserStatus(_)
                     | Notice::RealmMetadata(_)
                     | Notice::RealmUser(_)
+                    | Notice::RegistrationState(_)
                     | Notice::ChannelSubscription(_)
                     | Notice::UserGroup(_)
                     | Notice::Typing(_) => {

@@ -332,7 +332,7 @@ impl Input {
     }
 }
 
-fn supports_pronouns(user_agent: Option<&str>) -> Option<bool> {
+pub(super) fn supports_pronouns(user_agent: Option<&str>) -> Option<bool> {
     let Some(user_agent) = user_agent else {
         return Some(true);
     };
