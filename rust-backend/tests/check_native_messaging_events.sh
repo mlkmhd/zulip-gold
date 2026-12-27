@@ -232,6 +232,9 @@ expect_status "$(request clear_topic /api/v1/users/me/subscriptions/muted_topics
 poll_queue clear_topic_event "$modern_topic_queue" 0
 jq -e '.events[0] | .id == 1 and .topic_name == "" and .visibility_policy == 0' \
     "$scratch/clear_topic_event.json" >/dev/null
+poll_queue clear_topic_snapshot_event "$snapshot_topic_queue" -1
+jq -e '.events | length == 1 and .[0].type == "user_topic" and .[0].visibility_policy == 0' \
+    "$scratch/clear_topic_snapshot_event.json" >/dev/null
 for queue_to_delete in "$modern_topic_queue" "$legacy_topic_queue" "$muted_topic_queue" "$snapshot_topic_queue"; do
     expect_status "$(request topic_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
         --data-urlencode "queue_id=$queue_to_delete")" 200
@@ -305,6 +308,26 @@ for queue_to_delete in "$conversation_queue" "$pinned_queue"; do
         --data-urlencode "queue_id=$queue_to_delete")" 200
 done
 
+expect_status "$(request groups /api/v1/user_groups "${auth[@]}" --get \
+    --data-urlencode include_deactivated_groups=true)" 200
+expect_status "$(request folders /api/v1/channel_folders "${auth[@]}" --get \
+    --data-urlencode include_archived=true)" 200
+expect_status "$(request active_folders /api/v1/channel_folders "${auth[@]}")" 200
+jq -e --slurpfile folders "$scratch/folders.json" '
+    .channel_folders == [$folders[0].channel_folders[] | select(.is_archived | not)]
+' "$scratch/active_folders.json" >/dev/null
+expect_status "$(request realm_lists /api/v1/register "${auth[@]}" \
+    --data-urlencode 'event_types=["user_group","channel_folder"]' \
+    --data-urlencode 'fetch_event_types=["realm_user_groups","channel_folders"]' \
+    --data-urlencode 'client_capabilities={"include_deactivated_groups":true}')" 200
+realm_lists_queue=$(jq -er --slurpfile groups "$scratch/groups.json" --slurpfile folders "$scratch/folders.json" '
+    select(.realm_user_groups == $groups[0].user_groups and any(.realm_user_groups[]; .is_system_group)
+        and .channel_folders == $folders[0].channel_folders and any(.channel_folders[]; .is_archived))
+    | .queue_id | strings
+' "$scratch/realm_lists.json")
+expect_status "$(request realm_lists_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+    --data-urlencode "queue_id=$realm_lists_queue")" 200
+
 draft_registration=(--data-urlencode 'event_types=["drafts"]'
     --data-urlencode 'fetch_event_types=["drafts"]')
 expect_status "$(request draft_register /api/v1/register "${auth[@]}" "${draft_registration[@]}")" 200
@@ -348,4 +371,4 @@ expect_status "$(request deleted /api/v1/events "${auth[@]}" --request DELETE \
 expect_status "$(request missing "${poll[@]}" --data-urlencode last_event_id=0 \
     --data-urlencode dont_block=true)" 400
 jq -e '.code == "BAD_EVENT_QUEUE_ID"' "$scratch/missing.json" >/dev/null
-echo 'Native long polling, message, typing, presence, topic preferences, message flags, direct conversations and draft delivery, acknowledgment and queue deletion passed.'
+echo 'Native long polling, message, typing, presence, topic preferences, message flags, realm lists, direct conversations and draft delivery, acknowledgment and queue deletion passed.'

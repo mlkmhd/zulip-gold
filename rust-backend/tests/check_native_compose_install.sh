@@ -98,6 +98,13 @@ INSERT INTO zulip.zerver_alertword (word, user_profile_id, realm_id)
 SELECT 'event snapshot marker', u.id, u.realm_id
 FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id = u.realm_id
 WHERE r.string_id = '' AND u.role = 100;
+INSERT INTO zulip.zerver_channelfolder
+    (realm_id, name, description, rendered_description, date_created, is_archived, creator_id, "order")
+SELECT r.id, fixture.name, '', '', clock_timestamp(), fixture.archived, u.id, fixture.position
+FROM zulip.zerver_realm r JOIN zulip.zerver_userprofile u ON u.realm_id = r.id
+CROSS JOIN (VALUES ('Event fixture folder', false, 1), ('Archived fixture folder', true, 2))
+    AS fixture(name, archived, position)
+WHERE r.string_id = '' AND u.role = 100;
 SQL
 test_arguments=("$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$password")
 bash rust-backend/tests/check_native_browser_auth.sh "${test_arguments[@]}" '' events

@@ -17,8 +17,8 @@ use serde_json::{Value, json};
 use tokio::{sync::watch, time::timeout};
 
 use super::super::{
-    dm_pin, message_unread_details, realm_presence, unicode_lowercase::UnicodeLowercase,
-    user_topics,
+    channel_folders, dm_pin, message_unread_details, realm_presence,
+    unicode_lowercase::UnicodeLowercase, user_topics,
 };
 use super::{
     ApiError, Form, Locales, NEVER_CACHE, PresenceWritePolicy, SessionLookup, UserReads,
@@ -27,6 +27,7 @@ use super::{
     scheduled_messages::{self, JobKind},
     subdomain,
 };
+use crate::group_listing::load_user_group_listing;
 
 const QUEUE_LIMIT: usize = 4096;
 const USER_QUEUE_LIMIT: usize = 16;
@@ -62,6 +63,9 @@ struct Subscription {
     user_topic: bool,
     muted_topics: bool,
     direct_conversation: bool,
+    user_group: bool,
+    include_deactivated_groups: bool,
+    channel_folder: bool,
     presence: Option<PresenceFormat>,
     typing: bool,
     stream_typing_notifications: bool,
@@ -96,6 +100,8 @@ enum Notice {
     NavigationView(Arc<Value>),
     TopicPreference(Arc<Value>),
     DirectConversation(Arc<Value>),
+    UserGroup(Arc<Value>),
+    ChannelFolder(Arc<Value>),
     Presence(Arc<Value>),
     Typing(Arc<Value>),
 }
@@ -131,6 +137,18 @@ enum ScheduledChange {
     Add,
     Update,
     Remove,
+}
+
+fn accepts_group_event(event: &Value, include_deactivated: bool) -> bool {
+    match event["op"].as_str() {
+        Some("remove") => !include_deactivated,
+        Some("add") => !include_deactivated || event["for_reactivation"].as_bool() != Some(true),
+        Some("update") if event["data"].get("deactivated").is_some() => include_deactivated,
+        Some("update") if event["data"].get("name").is_some() => {
+            include_deactivated || event["deactivated"].as_bool() != Some(true)
+        }
+        _ => true,
+    }
 }
 
 fn scheduled_changes(kind: JobKind, event: &Value) -> Vec<Notice> {
@@ -289,6 +307,8 @@ impl NativeEvents {
             Some("saved_snippets") => vec![Notice::SavedSnippets(Arc::new(event.clone()))],
             Some("drafts") => vec![Notice::Drafts(Arc::new(event.clone()))],
             Some("navigation_view") => vec![Notice::NavigationView(Arc::new(event.clone()))],
+            Some("user_group") => vec![Notice::UserGroup(Arc::new(event.clone()))],
+            Some("channel_folder") => vec![Notice::ChannelFolder(Arc::new(event.clone()))],
             Some("direct_message_conversation") => {
                 vec![Notice::DirectConversation(Arc::new(event.clone()))]
             }
@@ -334,11 +354,19 @@ impl NativeEvents {
                     Notice::Drafts(_) => queue.subscription.drafts,
                     Notice::NavigationView(_) => queue.subscription.navigation_view,
                     Notice::DirectConversation(_) => queue.subscription.direct_conversation,
+                    Notice::UserGroup(event) => {
+                        queue.subscription.user_group
+                            && accepts_group_event(
+                                event,
+                                queue.subscription.include_deactivated_groups,
+                            )
+                    }
+                    Notice::ChannelFolder(_) => queue.subscription.channel_folder,
                     Notice::TopicPreference(event) => {
                         if event["type"] == "user_topic" {
                             queue.subscription.user_topic
                         } else {
-                            queue.subscription.muted_topics
+                            queue.subscription.muted_topics && !queue.subscription.user_topic
                         }
                     }
                     Notice::Presence(_) => queue.subscription.presence.is_some(),
@@ -618,6 +646,8 @@ async fn register_queue(
     let navigation_view = types.iter().any(|kind| kind == "navigation_view");
     let user_topic = types.iter().any(|kind| kind == "user_topic");
     let muted_topics = types.iter().any(|kind| kind == "muted_topics");
+    let user_group = types.iter().any(|kind| kind == "user_group");
+    let channel_folder = types.iter().any(|kind| kind == "channel_folder");
     let direct_conversation = types
         .iter()
         .any(|kind| kind == "direct_message_conversation");
@@ -634,6 +664,11 @@ async fn register_queue(
         || user_topic
         || muted_topics
         || direct_conversation
+        || user_group
+        || channel_folder
+        || types
+            .iter()
+            .any(|kind| matches!(kind.as_str(), "realm_user_groups" | "channel_folders"))
         || types
             .iter()
             .any(|kind| kind == "recent_private_conversations")
@@ -656,6 +691,7 @@ async fn register_queue(
             | "recent_private_conversations"
             | "direct_message_conversation" => false,
             "update_message" | "delete_message" => !browser,
+            "user_group" | "realm_user_groups" | "channel_folder" | "channel_folders" => false,
             _ => true,
         })
         || snapshot.iter().any(|kind| match kind.as_str() {
@@ -677,6 +713,7 @@ async fn register_queue(
             | "recent_private_conversations"
             | "direct_message_conversation" => false,
             "update_message" | "delete_message" => !browser,
+            "user_group" | "realm_user_groups" | "channel_folder" | "channel_folders" => false,
             _ => true,
         })
         || !form.ignored_parameters(&fields).is_empty()
@@ -732,6 +769,9 @@ async fn register_queue(
         user_topic,
         muted_topics,
         direct_conversation,
+        user_group,
+        include_deactivated_groups: capabilities.get("include_deactivated_groups") == Some(&true),
+        channel_folder,
         presence: presence.then_some(if simplified {
             PresenceFormat::Simplified
         } else if slim {
@@ -770,7 +810,7 @@ async fn register_queue(
         &snapshot,
         presence_snapshot,
         unread,
-        subscription.empty_topic_name,
+        subscription,
     )
     .await;
     let Ok(mut state) = state else {
@@ -799,8 +839,9 @@ async fn initial_snapshot(
     types: &[String],
     presence: Option<(&PresenceWritePolicy, realm_presence::Selection)>,
     unread: Option<&UnicodeLowercase>,
-    empty_topic_name: bool,
+    subscription: Subscription,
 ) -> Result<Value, ApiError> {
+    let empty_topic_name = subscription.empty_topic_name;
     let mut state = json!({});
     if types.iter().any(|kind| kind == "message") {
         state["max_message_id"] = event_register::max_message_id(database, owner.user)
@@ -849,6 +890,19 @@ async fn initial_snapshot(
         .any(|kind| kind == "recent_private_conversations")
     {
         state["recent_private_conversations"] = json!(dm_pin::recent(database, owner.user).await?);
+    }
+    if types.iter().any(|kind| kind == "realm_user_groups") {
+        let groups = load_user_group_listing(
+            database,
+            owner.realm,
+            subscription.include_deactivated_groups,
+        )
+        .await
+        .map_err(ApiError::database_unavailable)?;
+        state["realm_user_groups"] = json!(groups);
+    }
+    if types.iter().any(|kind| kind == "channel_folders") {
+        state["channel_folders"] = json!(channel_folders::list(database, owner.realm, true).await?);
     }
     if let Some((policy, selection)) = presence {
         let timing = realm_presence::Timing::now(policy.legacy_offset_seconds)
@@ -987,6 +1041,7 @@ async fn poll_events(
                 | Notice::NavigationView(payload)
                 | Notice::TopicPreference(payload)
                 | Notice::DirectConversation(payload)
+                | Notice::ChannelFolder(payload)
                 | Notice::Flags(payload)
                 | Notice::Typing(payload) => {
                     let mut event = payload.as_ref().clone();
@@ -1009,6 +1064,18 @@ async fn poll_events(
                     }
                     event["id"] = item.id.into();
                     output.push(event);
+                    continue;
+                }
+                Notice::UserGroup(payload) => {
+                    let mut event = payload.as_object().expect("received event object").clone();
+                    if event.get("op").and_then(Value::as_str) == Some("add") {
+                        event.remove("for_reactivation");
+                    }
+                    if payload["op"] == "update" && payload["data"].get("name").is_some() {
+                        event.remove("deactivated");
+                    }
+                    event.insert("id".into(), item.id.into());
+                    output.push(Value::Object(event));
                     continue;
                 }
             };
@@ -1047,6 +1114,8 @@ async fn poll_events(
                     | Notice::Flags(_)
                     | Notice::TopicPreference(_)
                     | Notice::DirectConversation(_)
+                    | Notice::ChannelFolder(_)
+                    | Notice::UserGroup(_)
                     | Notice::Typing(_) => {
                         unreachable!("these events use the published payload")
                     }

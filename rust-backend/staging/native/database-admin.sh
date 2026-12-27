@@ -161,7 +161,8 @@ SQL
     configure-messaging-read)
         exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
 GRANT SELECT ON
-    zulip.analytics_streamcount, zulip.zerver_defaultstream, zulip.zerver_groupgroupmembership,
+    zulip.analytics_streamcount, zulip.zerver_channelfolder, zulip.zerver_defaultstream,
+    zulip.zerver_groupgroupmembership,
     zulip.zerver_huddle, zulip.zerver_message, zulip.zerver_namedusergroup, zulip.zerver_reaction,
     zulip.zerver_realmfilter, zulip.zerver_recipient, zulip.zerver_stream, zulip.zerver_submessage,
     zulip.zerver_subscription, zulip.zerver_usergroupmembership, zulip.zerver_usermessage,

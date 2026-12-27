@@ -4427,6 +4427,8 @@ stored preferences and subsequent updates from the event queue.
 Event registration can also list recent direct conversations, including
 older pinned conversations. The pin endpoint updates the list across a
 user's subscribed clients.
+Clients can list user groups and channel folders over HTTPS and request
+their initial state and updates when registering an event queue.
 
 ### Enable native API message events
 
