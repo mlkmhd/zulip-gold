@@ -4402,6 +4402,11 @@ That check writes test messages. RabbitMQ receives events, and this
 profile still needs an event consumer and browser messaging UI for
 live delivery.
 
+The overlay also exposes saved snippets over `/api/v1/saved_snippets` and
+`/json/saved_snippets`. Authenticated clients can list and create snippets
+or edit and delete them by ID. The event overlay delivers those changes
+to the owner's subscribed clients.
+
 ### Enable native API message events
 
 The messaging-events overlay runs the existing Rust RabbitMQ consumer in
@@ -4432,6 +4437,8 @@ accepts `dont_block=true`. Delete a queue with `DELETE /api/v1/events`.
 Clients of the scheduling APIs can request `scheduled_messages` and
 `reminders` in `event_types` and `fetch_event_types` to receive their
 pending jobs and subsequent changes.
+Request `saved_snippets` in `event_types` and `fetch_event_types` to receive
+the current account's snippets and their subsequent changes.
 Subscribe to `typing` for direct-message composition notifications. To also
 receive channel typing notifications, set `stream_typing_notifications` in
 `client_capabilities`. Clients can set `empty_topic_name` there to receive

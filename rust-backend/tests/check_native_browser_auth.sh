@@ -264,6 +264,45 @@ if [ "$messaging_mode" = events ]; then
     expect_status "$(request "${web_write[@]}" --request DELETE \
         --data-urlencode "queue_id=$typing_queue" "$origin/json/events")" 200
 
+    snippet_registration=(--data-urlencode 'event_types=["saved_snippets"]'
+        --data-urlencode 'fetch_event_types=["saved_snippets"]')
+    expect_status "$(request "${web_write[@]}" "${snippet_registration[@]}" "$origin/json/register")" 200
+    snippet_queue=$(jq -er 'select(.saved_snippets | type == "array") | .queue_id | strings' "$scratch/body")
+    title="Native snippet ${scratch##*.}"
+    expect_status "$(request "${web_write[@]}" --data-urlencode "title=$title" \
+        --data-urlencode 'content=Original snippet' "$origin/json/saved_snippets")" 200
+    snippet=$(jq -er '.saved_snippet_id | numbers' "$scratch/body")
+    snippet_events=(--get --data-urlencode "queue_id=$snippet_queue")
+    expect_status "$(request "${snippet_events[@]}" --data-urlencode last_event_id=-1 "$origin/json/events")" 200
+    jq -e --arg title "$title" --argjson snippet "$snippet" '
+        .events[0] | .id == 0 and .type == "saved_snippets" and .op == "add"
+        and .saved_snippet.id == $snippet and .saved_snippet.title == $title
+        and .saved_snippet.content == "Original snippet"
+    ' "$scratch/body" >/dev/null
+    expect_status "$(request "${web_write[@]}" "${snippet_registration[@]}" "$origin/json/register")" 200
+    snapshot_queue=$(jq -er --argjson snippet "$snippet" '
+        select(any(.saved_snippets[]; .id == $snippet and .content == "Original snippet"))
+        | .queue_id | strings
+    ' "$scratch/body")
+    expect_status "$(request "${web_write[@]}" --request PATCH --data-urlencode 'content=Updated snippet' \
+        "$origin/json/saved_snippets/$snippet")" 200
+    expect_status "$(request "${snippet_events[@]}" --data-urlencode last_event_id=0 "$origin/json/events")" 200
+    jq -e --argjson snippet "$snippet" '
+        .events[0] | .id == 1 and .type == "saved_snippets" and .op == "update"
+        and .saved_snippet.id == $snippet and .saved_snippet.content == "Updated snippet"
+    ' "$scratch/body" >/dev/null
+    expect_status "$(request "${web_write[@]}" --request DELETE "$origin/json/saved_snippets/$snippet")" 200
+    expect_status "$(request "${snippet_events[@]}" --data-urlencode last_event_id=1 "$origin/json/events")" 200
+    jq -e --argjson snippet "$snippet" '
+        .events[0] == {id: 2, type: "saved_snippets", op: "remove", saved_snippet_id: $snippet}
+    ' "$scratch/body" >/dev/null
+    expect_status "$(request "$origin/json/saved_snippets")" 200
+    jq -e --argjson snippet "$snippet" 'all(.saved_snippets[]; .id != $snippet)' "$scratch/body" >/dev/null
+    for queue_to_delete in "$snippet_queue" "$snapshot_queue"; do
+        expect_status "$(request "${web_write[@]}" --request DELETE \
+            --data-urlencode "queue_id=$queue_to_delete" "$origin/json/events")" 200
+    done
+
     expect_status "$(request --request DELETE --header "Origin: $origin" \
         --data-urlencode "queue_id=$queue" "$origin/json/events")" 403
     expect_status "$(request "${web_write[@]}" --request DELETE \
@@ -274,7 +313,7 @@ if [ "$messaging_mode" = events ]; then
 
     expect_status "$(request "${web_write[@]}" "${register[@]}" "$origin/json/register")" 200
     queue=$(jq -er --argjson sent "$sent" 'select(.max_message_id == $sent) | .queue_id | strings' "$scratch/body")
-    echo 'Native browser sessions received message and typing events and read the updated snapshot.'
+    echo 'Native browser sessions received message, typing, and saved snippet events and read the updated snapshots.'
 fi
 
 expect_status "$(request --header "Origin: $origin" --data-urlencode csrfmiddlewaretoken=invalid \
