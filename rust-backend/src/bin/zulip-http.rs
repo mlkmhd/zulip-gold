@@ -844,8 +844,7 @@ async fn native_browser_login_router(
     } else {
         None
     };
-    let web_package =
-        optional_env("ZULIP_RUST_NATIVE_WEB_PACKAGE")?.filter(|path| !path.is_empty());
+    let web_package = native_web_package()?;
     if web_package.is_some() && messaging.is_none() {
         return Err("The native web app requires browser messaging and event queues".into());
     }
@@ -1145,6 +1144,7 @@ async fn user_read_router(
         env::var_os("ZULIP_RUST_API_KEY_CACHE_MANIFEST").map(PathBuf::from);
     let user_settings_cache_manifest =
         env::var_os("ZULIP_RUST_USER_SETTINGS_CACHE_MANIFEST").map(PathBuf::from);
+    let web_package = native_web_package()?;
     let cookie_name = optional_env("ZULIP_RUST_SESSION_COOKIE_NAME")?;
     let csrf_cookie_name = optional_env("ZULIP_RUST_CSRF_COOKIE_NAME")?;
     let own_profile_rehearsal = env::var_os("ZULIP_RUST_OWN_PROFILE_PILOT_DIR")
@@ -1276,6 +1276,7 @@ async fn user_read_router(
                 .transpose()?,
             realm_emoji_cache_manifest: realm_emoji_cache_manifest.as_deref(),
             user_settings_cache_manifest: user_settings_cache_manifest.as_deref(),
+            native_web_package: web_package.as_deref().map(Path::new),
             api_key_cache_manifest: api_key_cache_manifest.as_deref(),
             muted_user_cache_manifest: muted_user_cache_manifest.as_deref(),
             message_interaction_cache_manifest: message_interaction_cache_manifest.as_deref(),
@@ -1561,6 +1562,10 @@ fn optional_env(name: &str) -> Result<Option<String>, env::VarError> {
         Err(env::VarError::NotPresent) => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+fn native_web_package() -> Result<Option<String>, env::VarError> {
+    Ok(optional_env("ZULIP_RUST_NATIVE_WEB_PACKAGE")?.filter(|path| !path.is_empty()))
 }
 
 fn enabled(name: &str) -> Result<bool, Box<dyn Error>> {

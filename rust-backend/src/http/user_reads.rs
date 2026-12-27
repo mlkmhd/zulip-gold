@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     error::Error,
     fmt::Display,
     io,
@@ -1221,6 +1221,7 @@ pub(super) struct UserReads {
     realm_emoji_upload: Option<Arc<local_images::Config>>,
     realm_emoji_cache_manifest: Option<Arc<FsPath>>,
     user_settings_cache_manifest: Option<Arc<FsPath>>,
+    default_language_choices: Option<Arc<HashSet<String>>>,
     api_key_cache_manifest: Option<Arc<api_key_write::CacheManifest>>,
     muted_user_cache_manifest: Option<Arc<FsPath>>,
     message_interaction_cache_manifest: Option<Arc<FsPath>>,
@@ -1677,6 +1678,11 @@ impl UserReads {
             realm_emoji_upload: settings.realm_emoji_upload.map(Arc::new),
             realm_emoji_cache_manifest: settings.realm_emoji_cache_manifest.map(Arc::from),
             user_settings_cache_manifest: settings.user_settings_cache_manifest.map(Arc::from),
+            default_language_choices: settings
+                .native_web_package
+                .map(super::browser_login::available_languages)
+                .transpose()?
+                .map(Arc::new),
             api_key_cache_manifest: settings
                 .api_key_cache_manifest
                 .map(api_key_write::CacheManifest::load)
@@ -5678,7 +5684,9 @@ async fn user_settings_from_request(
     let Ok(form) = Form::parse(request).await else {
         return user_settings_write::django_fallback(browser);
     };
-    let Some(change) = UserSettingsChange::from_form(&form, target) else {
+    let Some(change) =
+        UserSettingsChange::from_form(&form, target, state.default_language_choices.is_some())
+    else {
         return user_settings_write::django_fallback(browser);
     };
     respond(
@@ -9207,6 +9215,11 @@ async fn respond_with_target(
                 return Ok(format!("{{\"result\":\"success\",\"msg\":{msg}{extra}}}\n"));
             }
             if let WriteOperation::UserSettings(change) = write {
+                if let Some(language) = change.default_language()
+                    && !state.default_language_choices.as_ref().is_some_and(|choices| choices.contains(language))
+                {
+                    return Err(ApiError::BadRequest("Invalid default_language"));
+                }
                 state.save_user_settings(change, user_id, realm_id).await?;
                 let extra = ignored_parameters(&form, &change.processed(&form));
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));

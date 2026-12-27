@@ -121,7 +121,8 @@ GRANT SELECT (user_profile_id, client_id, timestamp, status_text, emoji_name, em
     ON zulip.zerver_userstatus TO zulip_listener;
 GRANT USAGE ON SEQUENCE zulip.zerver_userstatus_id_seq TO zulip_listener;
 GRANT UPDATE (
-    automatically_follow_topics_where_mentioned, color_scheme, display_emoji_reaction_users,
+    automatically_follow_topics_where_mentioned, color_scheme, default_language,
+    display_emoji_reaction_users,
     enable_desktop_notifications, enable_followed_topic_audible_notifications,
     enable_followed_topic_desktop_notifications, enable_followed_topic_email_notifications,
     enable_followed_topic_push_notifications, enable_followed_topic_wildcard_mentions_notify,

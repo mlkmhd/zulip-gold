@@ -58,8 +58,6 @@ const DELEGATED_FIELDS: &[&str] = &[
     "allow_private_data_export",
     "automatically_follow_topics_policy",
     "automatically_unmute_topics_in_muted_streams_policy",
-    "color_scheme",
-    "default_language",
     "demote_inactive_streams",
     "desktop_icon_count_display",
     "email",
@@ -208,7 +206,7 @@ pub(super) fn django_fallback(browser: bool) -> Response {
 }
 
 impl Change {
-    pub fn from_form(form: &Form, target: Target) -> Option<Self> {
+    pub fn from_form(form: &Form, target: Target, support_languages: bool) -> Option<Self> {
         let mut values = Vec::new();
         match target {
             Target::General => {
@@ -222,6 +220,19 @@ impl Change {
                     if let Some(value) = form.json_bool(field).ok()? {
                         values.push((field, Setting::Boolean(value)));
                     }
+                }
+                if let Some(value) = form.value("default_language") {
+                    if !support_languages {
+                        return None;
+                    }
+                    values.push(("default_language", Setting::Text(value.to_owned())));
+                }
+                if let Some(value) = form.value("color_scheme") {
+                    let color = serde_json::from_str::<i16>(value).ok()?;
+                    if !(1..=3).contains(&color) {
+                        return None;
+                    }
+                    values.push(("color_scheme", Setting::SmallInteger(color)));
                 }
             }
             Target::Display => {
@@ -274,6 +285,10 @@ impl Change {
             Target::Version => &["version"],
         };
         let mut processed = fields.to_vec();
+        processed.extend(
+            self.setting_names()
+                .filter(|name| matches!(*name, "default_language" | "color_scheme")),
+        );
         if form.has_query_client() {
             processed.push("client");
         }
@@ -286,6 +301,15 @@ impl Change {
 
     pub fn setting_names(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.values.iter().map(|(field, _)| *field)
+    }
+
+    pub fn default_language(&self) -> Option<&str> {
+        self.values
+            .iter()
+            .find_map(|(name, value)| match (*name, value) {
+                ("default_language", Setting::Text(language)) => Some(language.as_str()),
+                _ => None,
+            })
     }
 
     pub async fn update(

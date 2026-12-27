@@ -4486,6 +4486,8 @@ can still load versioned Webpack files from previous packages.
 Set `ZULIP_NATIVE_ENABLE_WEB_APP=1` when starting the native runtime to load
 the packaged app after browser sign-in. The app selects the account's modern
 or classic interface and registers its initial state with the Rust listener.
+With a translation catalog installed, users can change their language in
+the account settings. The native app also applies the saved color scheme.
 
 ### Enable native API message events
 

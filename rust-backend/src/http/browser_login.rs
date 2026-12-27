@@ -35,6 +35,7 @@ use super::{
 
 mod messaging_page;
 mod native_web;
+pub(super) use native_web::available_languages;
 
 #[derive(Clone, Copy)]
 pub struct NativeMessaging {

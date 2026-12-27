@@ -325,6 +325,7 @@ pub struct UserReadConfig<'a> {
     pub realm_emoji_upload: Option<local_images::Config>,
     pub realm_emoji_cache_manifest: Option<&'a Path>,
     pub user_settings_cache_manifest: Option<&'a Path>,
+    pub native_web_package: Option<&'a Path>,
     pub api_key_cache_manifest: Option<&'a Path>,
     pub muted_user_cache_manifest: Option<&'a Path>,
     pub default_channels_writes: bool,

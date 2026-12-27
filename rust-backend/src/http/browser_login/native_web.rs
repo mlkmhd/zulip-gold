@@ -1,4 +1,8 @@
-use std::{collections::HashMap, fs, io, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    fs, io,
+    path::Path,
+};
 
 use aho_corasick::AhoCorasick;
 use axum::{
@@ -32,6 +36,27 @@ struct LanguageMap {
     name_map: Vec<Value>,
 }
 
+fn language_list(package: &Path) -> io::Result<Vec<Value>> {
+    match fs::read(package.join("locale/language_name_map.json")) {
+        Ok(catalog) => Ok(serde_json::from_slice::<LanguageMap>(&catalog)?.name_map),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(vec![
+            json!({"code": "en", "locale": "en", "name": "English"}),
+        ]),
+        Err(error) => Err(error),
+    }
+}
+
+pub(in crate::http) fn available_languages(package: &Path) -> io::Result<HashSet<String>> {
+    Ok(language_list(package)?
+        .iter()
+        .filter_map(|entry| {
+            let code = entry["code"].as_str()?;
+            (code == "en" || entry["percent_translated"].as_u64().unwrap_or_default() >= 5)
+                .then(|| code.to_owned())
+        })
+        .collect())
+}
+
 pub(super) struct Home {
     modern: String,
     classic: String,
@@ -54,13 +79,7 @@ impl Home {
             ));
         }
         let locale = package.join("locale");
-        let languages = match fs::read(locale.join("language_name_map.json")) {
-            Ok(catalog) => serde_json::from_slice::<LanguageMap>(&catalog)?.name_map,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                vec![json!({"code": "en", "locale": "en", "name": "English"})]
-            }
-            Err(error) => return Err(error),
-        };
+        let languages = language_list(package)?;
         let mut translations = HashMap::with_capacity(languages.len());
         for entry in &languages {
             let lang: Language = serde_json::from_value(entry.clone())?;
