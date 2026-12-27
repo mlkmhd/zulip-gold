@@ -8608,6 +8608,8 @@ organization icon and its light and dark logos. The native gateway serves the
 current public renditions and restores the default artwork after removal.
 Administrators can upload static PNG custom emoji and deactivate them. The
 existing rendition remains available for messages that already use the emoji.
+Account holders can update or remove supported custom profile values through the
+native gateway. Clients receive the profile update event after the database change.
 
 Set `ZULIP_NATIVE_ENABLE_WELCOME_EMAILS=1` alongside native accounts and SMTP to
 support organizations that schedule welcome emails. The listener schedules the

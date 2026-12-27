@@ -357,8 +357,10 @@ GRANT INSERT (realm_id, name, hint, field_type, field_data, "order", required, e
     display_in_profile_summary, use_for_user_matching),
     UPDATE (name, hint, "order", required, editable_by_user, display_in_profile_summary, use_for_user_matching),
     DELETE ON zulip.zerver_customprofilefield TO zulip_listener;
-GRANT DELETE ON zulip.zerver_customprofilefieldvalue TO zulip_listener;
-GRANT USAGE ON SEQUENCE zulip.zerver_customprofilefield_id_seq TO zulip_listener;
+GRANT INSERT (user_profile_id, field_id, value, rendered_value), UPDATE (value, rendered_value), DELETE
+    ON zulip.zerver_customprofilefieldvalue TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.zerver_customprofilefield_id_seq, zulip.zerver_customprofilefieldvalue_id_seq
+    TO zulip_listener;
 GRANT INSERT (timestamp, restored, restored_timestamp, type, realm_id, protect_from_deletion),
     SELECT (id) ON zulip.zerver_archivetransaction TO zulip_listener;
 GRANT INSERT (id, type, subject, content, rendered_content, rendered_content_version, date_sent,
