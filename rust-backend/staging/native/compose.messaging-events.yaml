@@ -19,7 +19,7 @@ services:
       - activity_broker_password
       - event_notice_secret
     volumes:
-      - ${ZULIP_NATIVE_FILES}/bin/zulip-event-notice-worker:/opt/zulip/zulip-event-notice-worker:ro
+      - ${ZULIP_NATIVE_BIN_DIR:-${ZULIP_NATIVE_FILES}/bin}/zulip-event-notice-worker:/opt/zulip/zulip-event-notice-worker:ro
     depends_on:
       listener:
         condition: service_healthy

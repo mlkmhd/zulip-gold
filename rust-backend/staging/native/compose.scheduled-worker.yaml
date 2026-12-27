@@ -30,7 +30,7 @@ services:
     volumes:
       - database-socket:/var/run/postgresql:ro
       - ./start-scheduled-worker.sh:/opt/zulip/start-scheduled-worker.sh:ro
-      - ${ZULIP_NATIVE_FILES}/bin/zulip-scheduled-worker:/opt/zulip/zulip-scheduled-worker:ro
+      - ${ZULIP_NATIVE_BIN_DIR:-${ZULIP_NATIVE_FILES}/bin}/zulip-scheduled-worker:/opt/zulip/zulip-scheduled-worker:ro
     depends_on:
       listener:
         condition: service_healthy

@@ -449,6 +449,7 @@ test "$(query -c "SELECT max(substring(name FROM '^[0-9]{4}')) FROM zulip.django
 # Older native installations may lack the directory placeholder asset.
 unknown_avatar="$ZULIP_NATIVE_FILES/message-profile/static/images/unknown-user-avatar.png"
 rm -- "$unknown_avatar"
+native install-binaries "$binaries"
 native upgrade
 native start
 test -r "$unknown_avatar"

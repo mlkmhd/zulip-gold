@@ -16,6 +16,7 @@ Usage:
   zulip-native set-user-password SUBDOMAIN EMAIL PASSWORD_FILE
   zulip-native install-web-assets PACKAGE_DIR
   zulip-native install-tls TLS_CERTIFICATE TLS_KEY
+  zulip-native install-binaries BINARY_DIR
 
 Set ZULIP_NATIVE_FILES to a new directory for prepare. For the other commands,
 also set ZULIP_NATIVE_HOST and ZULIP_NATIVE_BROWSER_ORIGIN.
@@ -29,9 +30,9 @@ USAGE
 }
 
 install_tls_files() (
-    certificate=$1
-    key=$2
-    target=$3
+    target=$1
+    certificate=$2
+    key=$3
     install -m 600 -- "$certificate" "$target/browser_tls_certificate"
     install -m 600 -- "$key" "$target/browser_tls_key"
     certificate_public_key=$(openssl x509 -in "$target/browser_tls_certificate" -noout -pubkey)
@@ -42,8 +43,10 @@ install_tls_files() (
     fi
 )
 
-publish_tls() (
-    directory="$ZULIP_NATIVE_FILES/tls"
+publish_release() (
+    directory=$1
+    installer=$2
+    shift 2
     install -d -m 700 -- "$directory"
     release=$(mktemp -d "$directory/release.XXXXXXXX")
     link="$release.link"
@@ -55,9 +58,30 @@ publish_tls() (
         rm -f -- "$link"
     }
     trap cleanup EXIT
-    install_tls_files "$1" "$2" "$release"
+    "$installer" "$release" "$@"
     ln -s -- "$name" "$link"
     mv -Tf -- "$link" "$directory/current"
+)
+
+install_binaries() (
+    target=$1
+    binaries=$2
+    previous=${3:-}
+    for binary in zulip-http zulip-db zulip-activity-worker zulip-event-notice-worker zulip-search-worker; do
+        if [ ! -f "$binaries/$binary" ] || [ ! -x "$binaries/$binary" ]; then
+            printf 'Expected an executable at %s\n' "$binaries/$binary" >&2
+            exit 1
+        fi
+        install -m 755 -- "$binaries/$binary" "$target/"
+    done
+    for binary in zulip-scheduled-worker zulip-native-email-worker; do
+        if [ -f "$binaries/$binary" ] && [ -x "$binaries/$binary" ]; then
+            install -m 755 -- "$binaries/$binary" "$target/"
+        elif [ -n "$previous" ] && [ -x "$previous/$binary" ]; then
+            printf 'Include the currently installed worker %s in the replacement binaries\n' "$binary" >&2
+            exit 1
+        fi
+    done
 )
 
 prepare() (
@@ -76,20 +100,8 @@ prepare() (
     trap 'rm -rf -- "$staging"' EXIT
     install -d -m 755 "$staging/bin" "$staging/locale" "$staging/tsearch_data"
     install -d -m 700 "$staging/backups" "$staging/secrets"
-    install_tls_files "$certificate" "$key" "$staging/secrets"
-
-    for binary in zulip-http zulip-db zulip-activity-worker zulip-event-notice-worker zulip-search-worker; do
-        if [ ! -f "$binaries/$binary" ] || [ ! -x "$binaries/$binary" ]; then
-            printf 'Expected an executable at %s\n' "$binaries/$binary" >&2
-            exit 1
-        fi
-        install -m 755 -- "$binaries/$binary" "$staging/bin/"
-    done
-    for binary in zulip-scheduled-worker zulip-native-email-worker; do
-        if [ -f "$binaries/$binary" ] && [ -x "$binaries/$binary" ]; then
-            install -m 755 -- "$binaries/$binary" "$staging/bin/"
-        fi
-    done
+    install_tls_files "$staging/secrets" "$certificate" "$key"
+    install_binaries "$staging/bin" "$binaries"
     install -m 644 -- "$dictionary/en_US.dic" "$staging/tsearch_data/en_us.dict"
     install -m 644 -- "$dictionary/en_US.aff" "$staging/tsearch_data/en_us.affix"
     install -m 644 -- "$directory/../../../puppet/zulip/files/postgresql/zulip_english.stop" "$staging/tsearch_data/"
@@ -179,7 +191,7 @@ case "${1:-}" in
             exit 2
         fi
         ;;
-    install-web-assets)
+    install-web-assets | install-binaries)
         if [ "$#" -ne 2 ]; then
             usage >&2
             exit 2
@@ -237,12 +249,21 @@ if ! flock -n 9; then
     exit 1
 fi
 
+export ZULIP_NATIVE_BIN_DIR="$ZULIP_NATIVE_FILES/bin"
+if [ -L "$ZULIP_NATIVE_FILES/binaries/current" ]; then
+    ZULIP_NATIVE_BIN_DIR=$(realpath -e -- "$ZULIP_NATIVE_FILES/binaries/current")
+fi
+
 case "$1" in
     install-web-assets)
         exec "$directory/install-web-assets.sh" "$2" "$ZULIP_NATIVE_FILES/web-assets"
         ;;
     install-tls)
-        publish_tls "$2" "$3"
+        publish_release "$ZULIP_NATIVE_FILES/tls" install_tls_files "$2" "$3"
+        exit 0
+        ;;
+    install-binaries)
+        publish_release "$ZULIP_NATIVE_FILES/binaries" install_binaries "$2" "$ZULIP_NATIVE_BIN_DIR"
         exit 0
         ;;
 esac
@@ -288,14 +309,14 @@ workers=(listener activity-worker activity-interval-worker event-notice-worker s
 if [ "${ZULIP_NATIVE_ENABLE_ATTACHMENTS:-0}" = 1 ]; then
     workers+=(tusd)
 fi
-scheduled_worker="$ZULIP_NATIVE_FILES/bin/zulip-scheduled-worker"
+scheduled_worker="$ZULIP_NATIVE_BIN_DIR/zulip-scheduled-worker"
 if [ -x "$scheduled_worker" ]; then
     compose+=(-f "$directory/compose.scheduled-worker.yaml")
     workers+=(scheduled-worker)
 fi
 if [ -n "${ZULIP_NATIVE_MAIL_CONFIG:-}" ]; then
     test -r "$ZULIP_NATIVE_MAIL_CONFIG"
-    if [ ! -x "$ZULIP_NATIVE_FILES/bin/zulip-native-email-worker" ]; then
+    if [ ! -x "$ZULIP_NATIVE_BIN_DIR/zulip-native-email-worker" ]; then
         echo "Install zulip-native-email-worker before enabling the native mail configuration" >&2
         exit 1
     fi

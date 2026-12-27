@@ -11,7 +11,7 @@ services:
     volumes:
       - ./start-mail-worker.sh:/opt/zulip/start-mail-worker.sh:ro
       - ./runtime-connections.sh:/run/zulip-connections.sh:ro
-      - ${ZULIP_NATIVE_FILES}/bin/zulip-native-email-worker:/opt/zulip/zulip-native-email-worker:ro
+      - ${ZULIP_NATIVE_BIN_DIR:-${ZULIP_NATIVE_FILES}/bin}/zulip-native-email-worker:/opt/zulip/zulip-native-email-worker:ro
     depends_on:
       auth-broker:
         condition: service_healthy

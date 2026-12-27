@@ -19,7 +19,7 @@ services:
       - database-socket:/var/run/postgresql:ro
       - ./runtime-connections.sh:/opt/zulip/runtime-connections.sh:ro
       - ./start-search-worker.sh:/opt/zulip/start-search-worker.sh:ro
-      - ${ZULIP_NATIVE_FILES}/bin/zulip-search-worker:/opt/zulip/zulip-search-worker:ro
+      - ${ZULIP_NATIVE_BIN_DIR:-${ZULIP_NATIVE_FILES}/bin}/zulip-search-worker:/opt/zulip/zulip-search-worker:ro
     depends_on:
       database:
         condition: service_healthy

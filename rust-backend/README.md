@@ -4258,9 +4258,13 @@ organization, and use `-` as the password file to read from standard input.
 For a supported upgrade of an existing database or a database already
 restored into the Compose volume, prepare the original message assets and
 stop any external application writers. Then run
-`rust-backend/staging/native/zulip-native upgrade`. The command stops the
-profile's database writers, applies the schema migrations, and starts the
-services after the database passes the migration check. By default, the
+`rust-backend/staging/native/zulip-native upgrade`. To prepare a new version,
+first verify the runtime bundle for that revision and use
+`zulip-native install-binaries BINARY_DIR` to publish its executables. Include
+all workers used by the current installation. The next `start` or `upgrade`
+selects the complete replacement directory. `upgrade` stops the profile's
+database writers, applies the schema migrations, and starts the services
+after the database passes the migration check. By default, the
 listener derives message origins for the active organizations from the
 canonical HTTPS origin. Set `ZULIP_NATIVE_MESSAGE_REALM_URLS` to supply
 installation-specific organization origins.

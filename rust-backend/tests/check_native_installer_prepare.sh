@@ -97,3 +97,25 @@ grep -Fxq 'The TLS certificate and private key do not match' "$scratch/output"
 test "$(readlink -- "$tls_current")" = "$tls_release"
 test "$(find "$ZULIP_NATIVE_FILES/tls" -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 1
 cmp "$scratch/cert" "$ZULIP_NATIVE_FILES/secrets/browser_tls_certificate"
+
+cp -r "$scratch/bin" "$scratch/replacement-bin"
+rm "$scratch/replacement-bin/zulip-scheduled-worker"
+if "$installer" --native install-binaries "$scratch/replacement-bin" >"$scratch/output" 2>&1; then
+    echo "Expected a replacement without an installed worker to be rejected" >&2
+    exit 1
+fi
+grep -Fxq 'Include the currently installed worker zulip-scheduled-worker in the replacement binaries' "$scratch/output"
+test ! -e "$ZULIP_NATIVE_FILES/binaries/current"
+cp -p "$scratch/bin/zulip-scheduled-worker" "$scratch/replacement-bin/zulip-scheduled-worker"
+printf '#!/bin/sh\nprintf "replacement binary\\n"\n' > "$scratch/replacement-bin/zulip-db"
+"$installer" --native install-binaries "$scratch/replacement-bin"
+binary_release=$(readlink -- "$ZULIP_NATIVE_FILES/binaries/current")
+test "$("$ZULIP_NATIVE_FILES/binaries/current/zulip-db")" = 'replacement binary'
+test -x "$ZULIP_NATIVE_FILES/binaries/current/zulip-scheduled-worker"
+rm "$scratch/replacement-bin/zulip-http"
+if "$installer" --native install-binaries "$scratch/replacement-bin" >"$scratch/output" 2>&1; then
+    echo "Expected a replacement without the HTTP executable to be rejected" >&2
+    exit 1
+fi
+test "$(readlink -- "$ZULIP_NATIVE_FILES/binaries/current")" = "$binary_release"
+test "$(find "$ZULIP_NATIVE_FILES/binaries" -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 1
