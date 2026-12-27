@@ -6,7 +6,7 @@ use std::{
 };
 
 use axum::{
-    http::StatusCode,
+    http::{StatusCode, Uri},
     response::{IntoResponse, Response},
 };
 use rand::distr::{Alphanumeric, SampleString};
@@ -19,7 +19,7 @@ use super::{
     ScheduledWriteConfig,
     activity::ActivityPublisher,
     message_send::{self, DirectMode},
-    own_profile_presentation::DefaultAvatarPolicy,
+    own_profile_presentation::{DefaultAvatarPolicy, version_default_url},
     peer_profile_card::may_show_delivery_email,
     realm_write::{RealmWrite, active_recipients},
     scheduled_body::{self, Body},
@@ -32,6 +32,7 @@ use super::{
     user_settings_write::UserCache,
 };
 use crate::{
+    account_identity::standard_domain,
     draft_recipients::is_cross_realm_bot,
     native_mail_job::{self, TextEmail},
 };
@@ -74,6 +75,17 @@ pub struct Policy {
 pub(super) struct RestrictedProfile {
     email_domain: String,
     avatar_url: String,
+}
+
+impl RestrictedProfile {
+    fn for_native_realm(origin: &str) -> Option<Self> {
+        let uri: Uri = origin.parse().ok()?;
+        let email_domain = uri.host().filter(|host| standard_domain(host))?;
+        Some(Self {
+            email_domain: email_domain.to_ascii_lowercase(),
+            avatar_url: "/static/images/unknown-user-avatar.png".to_owned(),
+        })
+    }
 }
 
 impl Policy {
@@ -286,6 +298,12 @@ async fn prepare_locked<'a>(
     if !policy.enabled() || !is_cross_realm_bot(&policy.settings.welcome_bot_email, bot_emails) {
         return Ok(None);
     }
+    let native_profile = if policy.use_native_mail {
+        RestrictedProfile::for_native_realm(origin)
+    } else {
+        None
+    };
+    let restricted_profile = restricted_profile.or(native_profile.as_ref());
     let Some(row) = transaction.query_opt(
         "SELECT r.name, primary_group.usergroup_ptr_id, full_members.usergroup_ptr_id,
              workplace.name, bot.id, internal.id, user_access.name, defaults.email_address_visibility,
@@ -376,6 +394,7 @@ async fn prepare_locked<'a>(
                 &channels.recipient_ids(),
                 &policy.avatars(),
                 bot_emails,
+                policy.use_native_mail,
             )
             .await?
             else {
@@ -674,10 +693,14 @@ impl<'a> Prepared<'a> {
         )
         .await?;
         let settings = &policy.settings;
-        let avatar = policy
-            .avatars()
-            .resolve(realm, 1, &self.email, str::to_lowercase, |_| None)
-            .ok_or("invalid default avatar URL")?;
+        let avatar = if policy.use_native_mail && self.email_visibility != 1 {
+            version_default_url(&policy.settings.default_avatar_uri, 1)
+        } else {
+            policy
+                .avatars()
+                .resolve(realm, 1, &self.email, str::to_lowercase, |_| None)
+        }
+        .ok_or("invalid default avatar URL")?;
         let data = user_create_profile::person_add_event(
             target,
             (display_email, &self.email),

@@ -8532,10 +8532,10 @@ Point its `profile_cache_manifest` to `/run/zulip-message-cache.json`
 and configure the built-in `welcome-bot@zulip.com`.
 
 In a supported English-language organization, administrators with
-account-creation permission can create password accounts with public
-email-address visibility. New accounts join the default channels and
-receive the welcome direct message and their account
-details by email. The organization policy must use the Gravatar
+account-creation permission can create password accounts. The native profile
+applies the organization's email visibility policy. New accounts join the default
+channels and receive the welcome direct message and their account details by email.
+The organization policy must use the Gravatar
 avatar source, with custom welcome text, signup announcements, and
 optional welcome emails disabled.
 

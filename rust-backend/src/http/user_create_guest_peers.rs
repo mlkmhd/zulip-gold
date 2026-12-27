@@ -2,7 +2,7 @@ use serde_json::Value;
 use tokio_postgres::{Error, Transaction, error::SqlState};
 
 use super::{
-    own_profile_presentation::DefaultAvatarPolicy,
+    own_profile_presentation::{DefaultAvatarPolicy, version_default_url},
     peer_profile_card::may_show_delivery_email,
     user_create_profile::{AccountRole, person_add_event},
 };
@@ -14,6 +14,7 @@ pub(super) async fn prepare_guest_peers(
     recipients: &[i32],
     avatars: &DefaultAvatarPolicy<'_>,
     bot_emails: &std::collections::HashSet<String>,
+    native_profile: bool,
 ) -> Result<Option<Vec<Value>>, Error> {
     let rows = match tx
         .query(
@@ -70,8 +71,15 @@ pub(super) async fn prepare_guest_peers(
             return Ok(None);
         }
         let version: i16 = row.try_get(5)?;
-        let Some(avatar) = avatars.resolve(realm, version, delivery, str::to_lowercase, |_| None)
-        else {
+        let show_delivery = may_show_delivery_email(false, AccountRole::Guest.id(), visibility);
+        let avatar = if native_profile && !show_delivery {
+            avatars
+                .default_avatar_uri
+                .and_then(|uri| version_default_url(uri, version))
+        } else {
+            avatars.resolve(realm, version, delivery, str::to_lowercase, |_| None)
+        };
+        let Some(avatar) = avatar else {
             return Ok(None);
         };
         let mut event = person_add_event(
@@ -89,7 +97,7 @@ pub(super) async fn prepare_guest_peers(
         if row.try_get::<_, bool>(12)? {
             person["is_deleted"] = true.into();
         }
-        if !may_show_delivery_email(false, AccountRole::Guest.id(), visibility) {
+        if !show_delivery {
             person["delivery_email"] = Value::Null;
         }
         prepared.push((id & mask, event));
