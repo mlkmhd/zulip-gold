@@ -4446,6 +4446,8 @@ Organization administrators can update another member's status. Request
 Organization administrators can configure allowed email domains, linkifiers,
 and code playgrounds. Clients can request their current values and updates at
 registration. Linkifiers require `linkifier_url_template` in `client_capabilities`.
+Clients can change supported personal notification and display preferences.
+Changes to general preferences are delivered to the account's event queues.
 
 ### Enable native API message events
 

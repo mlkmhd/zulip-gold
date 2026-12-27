@@ -150,6 +150,7 @@ bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" 
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" status \
     "$(jq -er '.peer' <<<"$mute_fixture")"
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" realm_metadata
+bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" preferences
 
 activity_query=$(cat <<'SQL'
 SELECT count(*) FROM zulip.zerver_useractivityinterval i

@@ -193,6 +193,38 @@ if [ "$presence_mode" = realm_metadata ]; then
     exit 0
 fi
 
+if [ "$presence_mode" = preferences ]; then
+    expect_status "$(request initial_preferences /api/v1/register "${auth[@]}" \
+        --data-urlencode 'event_types=["user_settings"]')" 200
+    preferences_queue=$(jq -er '.queue_id | strings' "$scratch/initial_preferences.json")
+    previous=$(jq -c '.user_settings.enable_sounds | booleans' "$scratch/initial_preferences.json")
+    updated=$(jq -c 'not' <<<"$previous")
+    expect_status "$(request change_preferences /api/v1/settings "${auth[@]}" --request PATCH \
+        --data-urlencode "enable_sounds=$updated")" 200
+    expect_status "$(request preferences_event /api/v1/events "${auth[@]}" --get \
+        --data-urlencode "queue_id=$preferences_queue" --data-urlencode last_event_id=-1)" 200
+    jq -e --argjson updated "$updated" '.events == [{
+        id: 0, type: "user_settings", op: "update", property: "enable_sounds", value: $updated
+    }]' "$scratch/preferences_event.json" >/dev/null
+    expect_status "$(request preferences_snapshot /api/v1/register "${auth[@]}" \
+        --data-urlencode 'event_types=["user_settings"]')" 200
+    preferences_snapshot_queue=$(jq -er --argjson updated "$updated" '
+        select(.user_settings.enable_sounds == $updated) | .queue_id | strings
+    ' "$scratch/preferences_snapshot.json")
+    expect_status "$(request restore_preferences /api/v1/settings "${auth[@]}" --request PATCH \
+        --data-urlencode "enable_sounds=$previous")" 200
+    expect_status "$(request display_preferences /api/v1/settings/web_display_preferences "${auth[@]}" \
+        --request PATCH --data-urlencode web_calendar=persian)" 200
+    expect_status "$(request restore_display_preferences /api/v1/settings/web_display_preferences "${auth[@]}" \
+        --request PATCH --data-urlencode web_calendar=auto)" 200
+    for queue_to_delete in "$preferences_queue" "$preferences_snapshot_queue"; do
+        expect_status "$(request preferences_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+            --data-urlencode "queue_id=$queue_to_delete")" 200
+    done
+    echo 'Native personal preferences persisted and synchronized over HTTPS.'
+    exit 0
+fi
+
 if [ "$presence_mode" = disabled ]; then
     disabled_queue=$(register_presence presence_disabled \
         --data-urlencode 'client_capabilities={"simplified_presence_events":true}')

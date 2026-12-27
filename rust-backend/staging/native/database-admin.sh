@@ -114,6 +114,25 @@ GRANT SELECT (user_profile_id, client_id, timestamp, status_text, emoji_name, em
     UPDATE (client_id, timestamp, status_text, emoji_name, emoji_code, reaction_type)
     ON zulip.zerver_userstatus TO zulip_listener;
 GRANT USAGE ON SEQUENCE zulip.zerver_userstatus_id_seq TO zulip_listener;
+GRANT UPDATE (
+    automatically_follow_topics_where_mentioned, color_scheme, display_emoji_reaction_users,
+    enable_desktop_notifications, enable_followed_topic_audible_notifications,
+    enable_followed_topic_desktop_notifications, enable_followed_topic_email_notifications,
+    enable_followed_topic_push_notifications, enable_followed_topic_wildcard_mentions_notify,
+    enable_login_emails, enable_marketing_emails, enable_offline_email_notifications,
+    enable_offline_push_notifications, enable_online_push_notifications, enable_sounds,
+    enable_stream_audible_notifications, enable_stream_desktop_notifications,
+    enable_stream_email_notifications, enable_stream_push_notifications, enter_sends,
+    fluid_layout_width, hide_ai_features, high_contrast_mode, left_side_userlist,
+    message_content_in_email_notifications, pm_content_in_desktop_notifications,
+    receives_typing_notifications, send_private_typing_notifications, send_read_receipts,
+    send_stream_typing_notifications, starred_message_counts, translate_emoticons,
+    twenty_four_hour_time, web_calendar, web_escape_navigates_to_home_view, web_font,
+    web_inbox_show_channel_folders, web_left_sidebar_show_avatars,
+    web_left_sidebar_show_channel_folders, web_left_sidebar_unreads_count_summary,
+    web_navigate_to_sent_message, web_suggest_update_timezone, web_ui_version,
+    wildcard_mentions_notify
+) ON zulip.zerver_userprofile TO zulip_listener;
 -- Realm metadata writes lock the organization row before checking permissions.
 GRANT UPDATE (name) ON zulip.zerver_realm TO zulip_listener;
 GRANT INSERT (modified_channel_folder_id) ON zulip.zerver_realmauditlog TO zulip_listener;
