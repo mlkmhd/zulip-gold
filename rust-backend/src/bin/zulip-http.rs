@@ -1427,7 +1427,13 @@ async fn user_read_router(
                 .map(|path| _zulip_backend::http::bot_create::Policy::from_file(Path::new(&path)))
                 .transpose()?,
             user_create_policy: env::var_os("ZULIP_RUST_USER_CREATE_CONFIG")
-                .map(|path| _zulip_backend::http::user_create::Policy::from_file(Path::new(&path)))
+                .map(|path| {
+                    let policy =
+                        _zulip_backend::http::user_create::Policy::from_file(Path::new(&path))?;
+                    Ok::<_, Box<dyn Error>>(
+                        policy.with_native_mail(enabled("ZULIP_RUST_NATIVE_ACCOUNT_EMAIL")?),
+                    )
+                })
                 .transpose()?,
             dev_api_key_policy: env::var_os("ZULIP_RUST_DEV_API_KEY_CONFIG")
                 .map(|path| _zulip_backend::http::dev_api_key::Policy::from_file(Path::new(&path)))

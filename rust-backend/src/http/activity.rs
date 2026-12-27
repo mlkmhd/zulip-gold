@@ -278,7 +278,18 @@ impl ActivityPublisher {
         &self,
         job: super::channel_read_cleanup::Job,
     ) -> Result<(), ActivityError> {
-        let queue = super::channel_read_cleanup::QUEUE;
+        self.publish_durable(
+            super::channel_read_cleanup::QUEUE,
+            serde_json::to_value(job)?,
+        )
+        .await
+    }
+
+    pub(super) async fn publish_durable(
+        &self,
+        queue: &str,
+        event: serde_json::Value,
+    ) -> Result<(), ActivityError> {
         let connection = self.connection().await?;
         timeout(
             BROKER_TIMEOUT,
@@ -289,7 +300,7 @@ impl ActivityPublisher {
             ),
         )
         .await??;
-        self.publish(queue, serde_json::to_value(job)?).await
+        self.publish(queue, event).await
     }
 
     pub(super) async fn publish(

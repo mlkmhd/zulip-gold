@@ -146,6 +146,15 @@ GRANT USAGE ON SEQUENCE zulip.zerver_imageattachment_id_seq TO zulip_listener;
 GRANT SELECT (value, end_time, realm_id, property, subgroup) ON zulip.analytics_realmcount TO zulip_listener;
 SQL
         ;;
+    configure-account-creation)
+        exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
+GRANT INSERT ON zulip.zerver_userprofile TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.zerver_userprofile_id_seq TO zulip_listener;
+GRANT SELECT ON zulip.zerver_realmuserdefault TO zulip_listener;
+GRANT SELECT (email) ON zulip.zerver_preregistrationuser TO zulip_listener;
+GRANT SELECT (type, address) ON zulip.zerver_scheduledemail TO zulip_listener;
+SQL
+        ;;
     configure-search-worker)
         export SEARCH_DATABASE_PASSWORD
         SEARCH_DATABASE_PASSWORD=$(cat /run/secrets/search_database_password)

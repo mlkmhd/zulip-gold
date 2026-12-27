@@ -11,11 +11,11 @@ use serde::Deserialize;
 use tokio::time::{sleep, timeout};
 
 use crate::{
+    native_mail_job::{QUEUE, TextEmail},
     queue_worker,
     smtp_delivery::{DeliveryError, SmtpSettings, send},
 };
 
-const QUEUE: &str = "native_transactional_email";
 const RETRY_DELAY: Duration = Duration::from_secs(10);
 
 #[derive(Deserialize)]
@@ -23,14 +23,6 @@ const RETRY_DELAY: Duration = Duration::from_secs(10);
 struct Config {
     smtp: SmtpSettings,
     from_address: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Job {
-    recipient: String,
-    subject: String,
-    body: String,
 }
 
 pub async fn run(configuration: &Path, broker: &str) -> Result<(), Box<dyn Error>> {
@@ -58,7 +50,7 @@ pub async fn run(configuration: &Path, broker: &str) -> Result<(), Box<dyn Error
     loop {
         let result = queue_worker::consume(broker, QUEUE, 1, &mut shutdown, async |batch| {
             for delivery in batch {
-                let Ok(job) = serde_json::from_slice::<Job>(&delivery.data) else {
+                let Ok(job) = serde_json::from_slice::<TextEmail>(&delivery.data) else {
                     eprintln!("Ignoring an invalid native email job");
                     continue;
                 };
@@ -82,7 +74,7 @@ async fn deliver(
     settings: &SmtpSettings,
     deadline: Duration,
     sender: &Address,
-    job: Job,
+    job: TextEmail,
 ) -> Result<(), Box<dyn Error>> {
     let Some(recipient) = job
         .recipient

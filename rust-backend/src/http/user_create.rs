@@ -31,7 +31,10 @@ use super::{
     user_reactivate,
     user_settings_write::UserCache,
 };
-use crate::draft_recipients::is_cross_realm_bot;
+use crate::{
+    draft_recipients::is_cross_realm_bot,
+    native_mail_job::{self, TextEmail},
+};
 
 pub(super) const FIELDS: &[&str] = &["client", "email", "full_name", "password"];
 pub(super) const QUEUE: &str = "deferred_email_senders";
@@ -62,6 +65,7 @@ struct Settings {
 
 pub struct Policy {
     settings: Settings,
+    use_native_mail: bool,
     slots: Arc<Semaphore>,
 }
 
@@ -90,8 +94,14 @@ impl Policy {
         }
         Ok(Self {
             settings,
+            use_native_mail: false,
             slots: Arc::new(Semaphore::new(2)),
         })
+    }
+
+    pub fn with_native_mail(mut self, enabled: bool) -> Self {
+        self.use_native_mail = enabled;
+        self
     }
 
     fn enabled(&self) -> bool {
@@ -283,7 +293,7 @@ async fn prepare_locked<'a>(
     let restrict_guests = row.try_get::<_, &str>(6)? == "role:members";
     let email_visibility = row.try_get(7)?;
     let history = if row.try_get(9)? {
-        if actor.is_some() {
+        if actor.is_some() && !policy.use_native_mail {
             return Ok(None);
         }
         let Some(history) = OnboardingHistory::load(&transaction, realm).await? else {
@@ -294,7 +304,7 @@ async fn prepare_locked<'a>(
         OnboardingHistory::default()
     };
     let default_channels = if !skip_default_channels && row.try_get(8)? {
-        if actor.is_some() {
+        if actor.is_some() && !policy.use_native_mail {
             return Ok(None);
         }
         let Some(channels) = DefaultChannels::load(&transaction, realm, role).await? else {
@@ -378,6 +388,27 @@ impl Prepared<'_> {
         Ok(json!({"11":counts,"12":bots}))
     }
 
+    fn native_email(&self) -> TextEmail {
+        let mut body = format!(
+            "Welcome to Zulip!\n\nYou've joined {}.\n\nOrganization URL: {}\nYour account email: {}\n\nGetting started: {}/help/getting-started-with-zulip\n",
+            self.realm_name, self.origin, self.email, self.origin,
+        );
+        if self.role.is_admin() {
+            use std::fmt::Write as _;
+            writeln!(
+                body,
+                "Moving your organization to Zulip: {}/help/moving-to-zulip",
+                self.origin
+            )
+            .expect("writing to String succeeds");
+        }
+        TextEmail {
+            recipient: self.email.clone(),
+            subject: format!("{} on Zulip: Your new account details", self.realm_name),
+            body,
+        }
+    }
+
     fn email(&self, policy: &Policy, target: i32) -> Value {
         let settings = &policy.settings;
         json!({
@@ -408,7 +439,8 @@ impl Prepared<'_> {
 pub(super) struct CreatedEffects {
     pub target: i32,
     pub notifications: Vec<(Vec<i32>, Vec<Value>)>,
-    pub email: Value,
+    email_queue: &'static str,
+    email: Value,
     pub cache: UserCache,
     pub cache_manifest: PathBuf,
 }
@@ -437,7 +469,13 @@ impl CreatedEffects {
                 activity.notify_queues(queues.clone(), event).await?;
             }
         }
-        activity.publish(QUEUE, self.email).await?;
+        if self.email_queue == native_mail_job::QUEUE {
+            activity
+                .publish_durable(self.email_queue, self.email)
+                .await?;
+        } else {
+            activity.publish(QUEUE, self.email).await?;
+        }
         Ok(())
     }
 }
@@ -673,7 +711,16 @@ impl<'a> Prepared<'a> {
         let effects = CreatedEffects {
             target,
             notifications,
-            email: self.email(policy, target),
+            email_queue: if policy.use_native_mail {
+                native_mail_job::QUEUE
+            } else {
+                QUEUE
+            },
+            email: if policy.use_native_mail {
+                serde_json::to_value(self.native_email()).expect("native mail job is serializable")
+            } else {
+                self.email(policy, target)
+            },
             cache,
             cache_manifest: settings.profile_cache_manifest.clone(),
         };
@@ -704,9 +751,10 @@ impl<'a> Prepared<'a> {
              <p>You can always come back to the <a {href}>Welcome to Zulip video</a> for a quick app overview.</p>"
         );
         let mut body = Body::without_uploads(content.clone(), html);
-        if !scheduled_previews::prepare(tx, realm, &mut body, config)
-            .await?
-            .is_some_and(|thumbnails| thumbnails.is_empty())
+        if (!policy.use_native_mail || config.video_preview_proxy.is_some())
+            && !scheduled_previews::prepare(tx, realm, &mut body, config)
+                .await?
+                .is_some_and(|thumbnails| thumbnails.is_empty())
         {
             return Err("unsupported new-account video preview".into());
         }

@@ -44,6 +44,9 @@ pub mod django_queue_worker;
 #[cfg(feature = "email-worker")]
 pub mod email_worker;
 
+#[cfg(any(feature = "http", feature = "native-email-worker"))]
+mod native_mail_job;
+
 #[cfg(feature = "native-email-worker")]
 pub mod native_mail_worker;
 

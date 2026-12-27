@@ -226,6 +226,16 @@ if [ -n "${ZULIP_NATIVE_MAIL_CONFIG:-}" ]; then
     compose+=(-f "$directory/compose.mail-worker.yaml")
     workers+=(mail-worker)
 fi
+if [ -n "${ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG:-}" ]; then
+    if [ -z "${ZULIP_NATIVE_MAIL_CONFIG:-}" ]; then
+        echo "Configure the native mail worker before enabling account creation" >&2
+        exit 1
+    fi
+    test -r "$ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG"
+    export ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG
+    ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG=$(realpath -- "$ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG")
+    compose+=(-f "$directory/compose.account-creation.yaml")
+fi
 avatar_upgrade=()
 avatar_bucket=${ZULIP_NATIVE_S3_AVATAR_BUCKET:-}
 if [ "$1" = upgrade ]; then
@@ -382,6 +392,15 @@ case "$1" in
 esac
 
 admin configure-runtime
+if [ "${ZULIP_NATIVE_ENABLE_ATTACHMENTS:-0}" = 1 ]; then
+    admin configure-attachment-storage
+fi
+if [ -x "$scheduled_worker" ]; then
+    admin configure-scheduled-messaging
+fi
+if [ -n "${ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG:-}" ]; then
+    admin configure-account-creation
+fi
 if [ "${ZULIP_NATIVE_ENABLE_ATTACHMENTS:-0}" = 1 ]; then
     admin configure-attachment-storage
 fi
