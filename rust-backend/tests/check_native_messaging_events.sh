@@ -745,6 +745,33 @@ if [ "$check_mode" = preferences ]; then
     exit 0
 fi
 
+if [ "$check_mode" = read_receipts ]; then
+    reader=${6:?Pass the disposable recipient ID}
+    reader_auth=(--config "${7:?Pass the disposable recipient credentials}")
+    expect_status "$(request sharing_enabled /api/v1/settings "${reader_auth[@]}" --request PATCH \
+        --data-urlencode send_read_receipts=true)" 200
+    expect_status "$(request receipt_sent /api/v1/messages "${auth[@]}" \
+        --data-urlencode type=private --data-urlencode "to=[$reader]" \
+        --data-urlencode 'content=Read receipts for a new direct message')" 200
+    receipt_message=$(jq -er '.id | numbers' "$scratch/receipt_sent.json")
+    receipts="/api/v1/messages/$receipt_message/read_receipts"
+    expect_status "$(request receipts_unauthenticated "$receipts")" 401
+    expect_status "$(request receipts_unread "$receipts" "${auth[@]}")" 200
+    jq -e '.user_ids == []' "$scratch/receipts_unread.json" >/dev/null
+    expect_status "$(request receipts_mark_read /api/v1/messages/flags "${reader_auth[@]}" \
+        --data-urlencode "messages=[$receipt_message]" --data-urlencode op=add --data-urlencode flag=read)" 200
+    expect_status "$(request receipts_shared "$receipts" "${auth[@]}")" 200
+    jq -e --argjson reader "$reader" '.user_ids == [$reader]' "$scratch/receipts_shared.json" >/dev/null
+    expect_status "$(request sharing_disabled /api/v1/settings "${reader_auth[@]}" --request PATCH \
+        --data-urlencode send_read_receipts=false)" 200
+    expect_status "$(request receipts_hidden "$receipts" "${auth[@]}")" 200
+    jq -e '.user_ids == []' "$scratch/receipts_hidden.json" >/dev/null
+    expect_status "$(request sharing_restored /api/v1/settings "${reader_auth[@]}" --request PATCH \
+        --data-urlencode send_read_receipts=true)" 200
+    echo 'Native read receipts reflected the reader and their sharing preference over HTTPS.'
+    exit 0
+fi
+
 if [ "$check_mode" = directory ]; then
     peer=${6:?Pass the disposable directory peer}
     expect_status "$(request initial_directory /api/v1/register "${auth[@]}" \

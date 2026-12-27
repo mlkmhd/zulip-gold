@@ -207,6 +207,8 @@ UPDATE zulip.zerver_realm r SET can_access_all_users_group_id = :access_group
 FROM zulip.zerver_userprofile u WHERE u.id = :peer AND u.realm_id = r.id;
 UPDATE zulip.zerver_userprofile SET role = 400 WHERE id = :peer;
 SQL
+bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" read_receipts \
+    "$peer_id" "$directory_guest_auth"
 
 query <<'SQL' >/dev/null
 WITH realm AS (

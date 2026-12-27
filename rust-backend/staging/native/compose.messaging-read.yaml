@@ -14,6 +14,7 @@ services:
       ZULIP_RUST_CHANNEL_TOPICS_LOWERCASE_FILE: /run/zulip-message-profile/lowercase.json
       ZULIP_RUST_MESSAGE_FETCH_READ: "1"
       ZULIP_RUST_MESSAGE_READ_ONE: "1"
+      ZULIP_RUST_READ_RECEIPTS_READ_PILOT: "1"
     volumes:
       - ${ZULIP_NATIVE_FILES}/message-profile:/run/secrets/messaging-read:ro
       - ${ZULIP_NATIVE_FILES}/message-profile/static:/run/zulip-public-static:ro
