@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::error::Error;
+#[cfg(target_os = "linux")]
+use std::fs::OpenOptions;
 use std::fs::{self, File, Permissions};
 use std::io::{self, Read, Seek, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -24,7 +26,70 @@ const MAX_MANIFEST_SIZE: u64 = 8192;
 const USAGE: &str = "Usage:
   zulip-http-bundle build REPO OUTPUT
   zulip-http-bundle verify ARCHIVE COMMIT SHA256
-  zulip-http-bundle install ARCHIVE COMMIT SHA256 BINARY_PATH";
+  zulip-http-bundle install ARCHIVE COMMIT SHA256 BINARY_PATH
+  zulip-http-bundle build-runtime REPO OUTPUT
+  zulip-http-bundle verify-runtime ARCHIVE COMMIT SHA256
+  zulip-http-bundle install-runtime ARCHIVE COMMIT SHA256 BIN_DIRECTORY";
+
+const RUNTIME_PURPOSE: &str = "native Compose runtime executables";
+const RUNTIME_BUILD_GROUPS: [(&str, &[&str]); 2] = [
+    (
+        "database-admin,search-worker",
+        &["zulip-db", "zulip-search-worker"],
+    ),
+    (
+        "http,event-notice-worker,native-email-worker",
+        &[
+            "zulip-http",
+            "zulip-activity-worker",
+            "zulip-event-notice-worker",
+            "zulip-scheduled-worker",
+            "zulip-native-email-worker",
+        ],
+    ),
+];
+
+#[derive(Clone, Copy)]
+enum BundleKind {
+    Listener,
+    Runtime,
+}
+
+impl BundleKind {
+    fn files(self) -> Vec<String> {
+        match self {
+            Self::Listener => member_paths().collect(),
+            Self::Runtime => RUNTIME_BUILD_GROUPS
+                .iter()
+                .flat_map(|(_, binaries)| binaries.iter().map(|name| format!("bin/{name}")))
+                .collect(),
+        }
+    }
+
+    fn features(self) -> Vec<String> {
+        match self {
+            Self::Listener => vec!["http".to_owned()],
+            Self::Runtime => RUNTIME_BUILD_GROUPS
+                .iter()
+                .flat_map(|(features, _)| features.split(',').map(str::to_owned))
+                .collect(),
+        }
+    }
+
+    fn platform(self) -> String {
+        match self {
+            Self::Listener => PLATFORM.to_owned(),
+            Self::Runtime => format!("debian-13-{}", env::consts::ARCH),
+        }
+    }
+
+    fn purpose(self) -> &'static str {
+        match self {
+            Self::Listener => PURPOSE,
+            Self::Runtime => RUNTIME_PURPOSE,
+        }
+    }
+}
 
 #[derive(Deserialize, Serialize)]
 struct Manifest {
@@ -73,12 +138,22 @@ fn member_paths() -> impl Iterator<Item = String> {
 }
 
 fn mode(path: &str) -> u32 {
-    if path == BINARY { 0o755 } else { 0o644 }
+    if path.starts_with("bin/") {
+        0o755
+    } else {
+        0o644
+    }
 }
 
 fn temporary_output(output: &Path) -> io::Result<NamedTempFile> {
-    let parent = output.parent().filter(|path| !path.as_os_str().is_empty());
-    NamedTempFile::new_in(parent.unwrap_or_else(|| Path::new(".")))
+    NamedTempFile::new_in(output_parent(output))
+}
+
+fn output_parent(output: &Path) -> &Path {
+    output
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
 }
 
 fn git(repo: &Path, args: &[&str]) -> Result<String> {
@@ -110,9 +185,15 @@ fn exact_checkout(repo: &Path) -> Result<String> {
     git(repo, &["rev-parse", "HEAD"])
 }
 
-fn build_binary(repo: &Path) -> Result<PathBuf> {
+fn build_binaries(
+    kind: BundleKind,
+    repo: &Path,
+    features: &str,
+    names: &[&str],
+) -> Result<BTreeMap<String, PathBuf>> {
     let manifest = repo.join("rust-backend/Cargo.toml");
-    let output = Command::new("cargo")
+    let mut command = Command::new("cargo");
+    command
         .current_dir(repo)
         .env("RUSTUP_AUTO_INSTALL", "0")
         .args([
@@ -124,16 +205,23 @@ fn build_binary(repo: &Path) -> Result<PathBuf> {
         ])
         .args([
             "--features",
-            "http",
-            "--bin",
-            "zulip-http",
+            features,
             "--message-format=json-render-diagnostics",
         ])
         .arg("--manifest-path")
         .arg(&manifest)
-        .stderr(Stdio::inherit())
-        .output()?;
-    let mut binaries = Vec::new();
+        .stderr(Stdio::inherit());
+    if matches!(kind, BundleKind::Runtime) {
+        command.args([
+            "--target",
+            &format!("{}-unknown-linux-gnu", env::consts::ARCH),
+        ]);
+    }
+    for name in names {
+        command.args(["--bin", name]);
+    }
+    let output = command.output()?;
+    let mut binaries = BTreeMap::new();
     for line in output
         .stdout
         .split(|byte| *byte == b'\n')
@@ -146,36 +234,50 @@ fn build_binary(repo: &Path) -> Result<PathBuf> {
             io::stderr().write_all(message.as_bytes())?;
         }
         if event["reason"] == "compiler-artifact"
-            && event["target"]["name"] == "zulip-http"
+            && let Some(name) = event["target"]["name"]
+                .as_str()
+                .filter(|name| names.contains(name))
             && event["manifest_path"].as_str().map(Path::new) == Some(manifest.as_path())
             && let Some(executable) = event["executable"].as_str()
+            && binaries
+                .insert(name.to_owned(), PathBuf::from(executable))
+                .is_some()
         {
-            binaries.push(PathBuf::from(executable));
+            return Err(format!("Cargo produced multiple executable files for {name}").into());
         }
     }
     if !output.status.success() {
         return Err(format!("Cargo build failed with {}", output.status).into());
     }
-    match binaries.as_slice() {
-        [binary] if binary.is_file() => Ok(binary.clone()),
-        _ => Err("Cargo did not produce the expected zulip-http executable".into()),
+    if binaries.len() != names.len() || !binaries.values().all(|binary| binary.is_file()) {
+        return Err("Cargo did not produce all expected executables".into());
     }
+    Ok(binaries)
 }
 
-fn write_bundle(repo: &Path, commit: String, binary: &Path, output: &Path) -> Result<String> {
+fn write_bundle(
+    kind: BundleKind,
+    repo: &Path,
+    commit: String,
+    binaries: &BTreeMap<String, PathBuf>,
+    output: &Path,
+) -> Result<String> {
     let mut temporary = temporary_output(output)?;
     let encoder = GzEncoder::new(temporary.as_file_mut(), Compression::default());
     let mut archive = Builder::new(encoder);
     let mut manifest = Manifest {
         build_id: commit,
-        platform: PLATFORM.to_owned(),
-        cargo_features: vec!["http".to_owned()],
-        purpose: PURPOSE.to_owned(),
+        platform: kind.platform(),
+        cargo_features: kind.features(),
+        purpose: kind.purpose().to_owned(),
         files: BTreeMap::new(),
     };
-    for name in member_paths() {
-        let path = if name == BINARY {
-            binary.to_path_buf()
+    for name in kind.files() {
+        let path = if let Some(binary) = name.strip_prefix("bin/") {
+            binaries
+                .get(binary)
+                .ok_or_else(|| format!("Missing built executable {binary}"))?
+                .clone()
         } else {
             repo.join("rust-backend").join(&name)
         };
@@ -216,10 +318,11 @@ fn check_hex(value: &str, len: usize, label: &str) -> Result<()> {
 }
 
 fn verify(
+    kind: BundleKind,
     archive: &Path,
     commit: &str,
     expected_digest: &str,
-    mut binary: Option<&mut File>,
+    mut extract: impl FnMut(&str, &mut dyn Read) -> Result<()>,
 ) -> Result<()> {
     check_hex(commit, 40, "Git commit ID")?;
     check_hex(expected_digest, 64, "SHA-256 digest")?;
@@ -231,7 +334,9 @@ fn verify(
     }
     archive_file.rewind()?;
 
-    let mut expected = member_paths()
+    let mut expected = kind
+        .files()
+        .into_iter()
         .chain([MANIFEST.to_owned()])
         .collect::<BTreeSet<_>>();
     let mut files = BTreeMap::new();
@@ -256,10 +361,8 @@ fn verify(
             manifest = Some(serde_json::from_reader::<_, Manifest>(entry)?);
         } else {
             let mut reader = DigestReader::new(entry);
-            match binary.as_deref_mut().filter(|_| name == BINARY) {
-                Some(out) => io::copy(&mut reader, out)?,
-                None => io::copy(&mut reader, &mut io::sink())?,
-            };
+            extract(&name, &mut reader)?;
+            io::copy(&mut reader, &mut io::sink())?;
             files.insert(name, reader.finish());
         }
     }
@@ -275,9 +378,9 @@ fn verify(
     if manifest.build_id != commit {
         return Err("Bundle commit mismatch".into());
     }
-    if manifest.platform != PLATFORM
-        || manifest.cargo_features != ["http"]
-        || manifest.purpose != PURPOSE
+    if manifest.platform != kind.platform()
+        || manifest.cargo_features != kind.features()
+        || manifest.purpose != kind.purpose()
     {
         return Err("Unexpected bundle platform, Cargo features, or purpose".into());
     }
@@ -287,35 +390,66 @@ fn verify(
     Ok(())
 }
 
-fn build(repo: &Path, output: &Path) -> Result<()> {
+fn build(kind: BundleKind, repo: &Path, output: &Path) -> Result<()> {
     let distro = fs::read_to_string("/etc/os-release")?;
-    if env::consts::ARCH != "x86_64"
-        || !distro
-            .lines()
-            .any(|line| line == "ID=ubuntu" || line == "ID=\"ubuntu\"")
-        || !distro
-            .lines()
-            .any(|line| line == "VERSION_ID=\"24.04\"" || line == "VERSION_ID=24.04")
-    {
-        return Err("Build the bundle on Ubuntu 24.04 x86-64".into());
-    }
+    let matches = |key, value| {
+        distro.lines().any(|line| {
+            line.strip_prefix(key)
+                .and_then(|rest| rest.strip_prefix('='))
+                .is_some_and(|rest| rest.trim_matches('"') == value)
+        })
+    };
+    let groups: &[(&str, &[&str])] = match kind {
+        BundleKind::Listener
+            if env::consts::ARCH == "x86_64"
+                && matches("ID", "ubuntu")
+                && matches("VERSION_ID", "24.04") =>
+        {
+            &[("http", &["zulip-http"])]
+        }
+        BundleKind::Runtime
+            if matches!(env::consts::ARCH, "x86_64" | "aarch64")
+                && matches("ID", "debian")
+                && matches("VERSION_ID", "13") =>
+        {
+            &RUNTIME_BUILD_GROUPS
+        }
+        BundleKind::Listener => return Err("Build the bundle on Ubuntu 24.04 x86-64".into()),
+        BundleKind::Runtime => {
+            return Err("Build the native runtime bundle on Debian 13 for x86-64 or ARM64".into());
+        }
+    };
     if output.symlink_metadata().is_ok() {
         return Err(format!("Output already exists: {}", output.display()).into());
     }
     let repo = repo.canonicalize()?;
     let commit = exact_checkout(&repo)?;
-    let binary = build_binary(&repo)?;
+    let mut binaries = BTreeMap::new();
+    for (features, names) in groups {
+        binaries.extend(build_binaries(kind, &repo, features, names)?);
+    }
     if exact_checkout(&repo)? != commit {
         return Err("The source checkout changed during the build".into());
     }
-    let digest = write_bundle(&repo, commit.clone(), &binary, output)?;
+    let digest = write_bundle(kind, &repo, commit.clone(), &binaries, output)?;
     println!("Built {} from {commit}: {digest}", output.display());
     Ok(())
 }
 
 fn install(archive: &Path, commit: &str, digest: &str, output: &Path) -> Result<()> {
     let mut temporary = temporary_output(output)?;
-    verify(archive, commit, digest, Some(temporary.as_file_mut()))?;
+    verify(
+        BundleKind::Listener,
+        archive,
+        commit,
+        digest,
+        |name, reader| {
+            if name == BINARY {
+                io::copy(reader, temporary.as_file_mut())?;
+            }
+            Ok(())
+        },
+    )?;
     temporary
         .as_file()
         .set_permissions(Permissions::from_mode(0o755))?;
@@ -324,16 +458,71 @@ fn install(archive: &Path, commit: &str, digest: &str, output: &Path) -> Result<
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+fn install_runtime(archive: &Path, commit: &str, digest: &str, output: &Path) -> Result<()> {
+    let temporary = tempfile::Builder::new()
+        .prefix(".zulip-runtime.")
+        .tempdir_in(output_parent(output))?;
+    verify(
+        BundleKind::Runtime,
+        archive,
+        commit,
+        digest,
+        |name, reader| {
+            let binary = name
+                .strip_prefix("bin/")
+                .expect("verified runtime archive path");
+            let mut file = OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(temporary.path().join(binary))?;
+            io::copy(reader, &mut file)?;
+            file.set_permissions(Permissions::from_mode(0o755))?;
+            file.sync_all()?;
+            Ok(())
+        },
+    )?;
+    fs::set_permissions(temporary.path(), Permissions::from_mode(0o755))?;
+    File::open(temporary.path())?.sync_all()?;
+    rustix::fs::renameat_with(
+        rustix::fs::CWD,
+        temporary.path(),
+        rustix::fs::CWD,
+        output,
+        rustix::fs::RenameFlags::NOREPLACE,
+    )?;
+    File::open(output_parent(output))?.sync_all()?;
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn install_runtime(_: &Path, _: &str, _: &str, _: &Path) -> Result<()> {
+    Err("Install the native runtime bundle on Linux".into())
+}
+
 fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
-        [action, repo, output] if action == "build" => build(Path::new(repo), Path::new(output)),
-        [action, archive, commit, digest] if action == "verify" => {
+        [action, repo, output] if action == "build" || action == "build-runtime" => {
+            let kind = if action == "build" {
+                BundleKind::Listener
+            } else {
+                BundleKind::Runtime
+            };
+            build(kind, Path::new(repo), Path::new(output))
+        }
+        [action, archive, commit, digest] if action == "verify" || action == "verify-runtime" => {
+            let kind = if action == "verify" {
+                BundleKind::Listener
+            } else {
+                BundleKind::Runtime
+            };
             verify(
+                kind,
                 Path::new(archive),
                 commit.to_str().ok_or("Invalid commit")?,
                 digest.to_str().ok_or("Invalid digest")?,
-                None,
+                |_, _| Ok(()),
             )?;
             println!("Verified {}", Path::new(archive).display());
             Ok(())
@@ -344,6 +533,14 @@ fn main() -> Result<()> {
             digest.to_str().ok_or("Invalid digest")?,
             Path::new(output),
         ),
+        [action, archive, commit, digest, output] if action == "install-runtime" => {
+            install_runtime(
+                Path::new(archive),
+                commit.to_str().ok_or("Invalid commit")?,
+                digest.to_str().ok_or("Invalid digest")?,
+                Path::new(output),
+            )
+        }
         [action] if action == "--help" || action == "-h" => {
             println!("{USAGE}");
             Ok(())
@@ -370,9 +567,27 @@ mod tests {
         let source = root.join("source");
         fs::write(&source, "listener bytes")?;
         let archive = root.join("bundle.tar.gz");
-        let digest = write_bundle(root, COMMIT.to_owned(), &source, &archive)?;
-        assert!(write_bundle(root, COMMIT.to_owned(), &source, &archive).is_err());
-        verify(&archive, COMMIT, &digest, None)?;
+        let programs = BTreeMap::from([("zulip-http".to_owned(), source)]);
+        let digest = write_bundle(
+            BundleKind::Listener,
+            root,
+            COMMIT.to_owned(),
+            &programs,
+            &archive,
+        )?;
+        assert!(
+            write_bundle(
+                BundleKind::Listener,
+                root,
+                COMMIT.to_owned(),
+                &programs,
+                &archive
+            )
+            .is_err()
+        );
+        verify(BundleKind::Listener, &archive, COMMIT, &digest, |_, _| {
+            Ok(())
+        })?;
 
         let output = root.join("zulip-http");
         let error = install(&archive, COMMIT, &"0".repeat(64), &output).unwrap_err();
@@ -388,6 +603,57 @@ mod tests {
         fs::write(&output, "existing binary")?;
         assert!(install(&archive, COMMIT, &digest, &output).is_err());
         assert_eq!(fs::read(output)?, b"existing binary");
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn installs_the_native_runtime_as_an_atomic_directory() -> Result<()> {
+        let scratch = tempfile::tempdir()?;
+        let root = scratch.path();
+        let mut programs = BTreeMap::new();
+        for name in BundleKind::Runtime.files() {
+            let binary = name.strip_prefix("bin/").unwrap();
+            let source = root.join(binary);
+            fs::write(&source, format!("runtime executable {binary}"))?;
+            programs.insert(binary.to_owned(), source);
+        }
+        let archive = root.join("runtime.tar.gz");
+        let digest = write_bundle(
+            BundleKind::Runtime,
+            root,
+            COMMIT.to_owned(),
+            &programs,
+            &archive,
+        )?;
+        assert!(
+            verify(BundleKind::Listener, &archive, COMMIT, &digest, |_, _| Ok(
+                ()
+            ))
+            .is_err()
+        );
+
+        let installed = root.join("installed");
+        assert!(install_runtime(&archive, COMMIT, &"0".repeat(64), &installed).is_err());
+        assert!(!installed.exists());
+        assert!(install_runtime(&archive, &"b".repeat(40), &digest, &installed).is_err());
+        assert!(!installed.exists());
+        fs::create_dir(&installed)?;
+        assert!(install_runtime(&archive, COMMIT, &digest, &installed).is_err());
+        assert_eq!(fs::read_dir(&installed)?.count(), 0);
+        fs::remove_dir(&installed)?;
+
+        install_runtime(&archive, COMMIT, &digest, &installed)?;
+        assert_eq!(fs::read_dir(&installed)?.count(), programs.len());
+        assert_eq!(
+            fs::metadata(&installed)?.permissions().mode() & 0o777,
+            0o755
+        );
+        for (binary, source) in programs {
+            let output = installed.join(binary);
+            assert_eq!(fs::read(&output)?, fs::read(source)?);
+            assert_eq!(fs::metadata(output)?.permissions().mode() & 0o777, 0o755);
+        }
         Ok(())
     }
 }

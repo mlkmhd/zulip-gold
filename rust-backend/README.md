@@ -4143,11 +4143,32 @@ scripts/setup/install --native prepare \
     rust-backend/target/release /usr/share/hunspell /path/to/fullchain.pem /path/to/privkey.pem
 ```
 
-You can also supply prebuilt executables compatible with the deployment's
-container architecture and libraries. `prepare` copies the input files,
-generates separate service credentials, and creates the backup and locale
-directories. Add compiled catalogs to `locale/` if needed. The command
-requires a new destination and preserves existing runtime files on a retry.
+You can also supply executables from a verified runtime bundle. Build the
+archive from a clean checkout on Debian 13 (x86-64 or ARM64) with the locked
+Cargo dependencies available locally. Build for the deployment's container
+architecture.
+
+```sh
+cargo build --locked --manifest-path rust-backend/Cargo.toml \
+    --no-default-features --features standalone-bundle --bin zulip-http-bundle
+rust-backend/target/debug/zulip-http-bundle build-runtime . /path/to/zulip-runtime.tar.gz
+```
+
+On the deployment host, verify the archive with the full Git commit and
+SHA-256 obtained through a trusted channel. The bundle tool can run on a
+Linux host of the same architecture. It publishes the verified executables
+as a new directory. Pass that directory to `prepare` together with the
+Hunspell dictionary, certificate and key.
+
+```sh
+zulip-http-bundle install-runtime /path/to/zulip-runtime.tar.gz \
+    "$EXPECTED_COMMIT" "$EXPECTED_BUNDLE_SHA256" /path/to/native-bin
+```
+
+`prepare` copies the input files, generates separate service credentials and
+creates the backup and locale directories. Add compiled catalogs to
+`locale/` if needed. The command requires a new destination and preserves
+existing runtime files on a retry.
 
 When supplied, `prepare` also installs `zulip-scheduled-worker`. The combined
 profile exposes the authenticated scheduled-message API to create, list,
