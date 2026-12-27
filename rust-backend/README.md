@@ -4460,6 +4460,11 @@ Browser sessions can register with `fetch_event_types` alone. Registration
 includes custom emoji, the bots the account can manage, and its onboarding
 steps. Users can mark a step as seen and receive the revised list through
 their event queue.
+Organization administrators can configure default channels, create and
+edit default channel groups, and manage their memberships over HTTPS.
+The associated event subscriptions receive the updated defaults.
+They can also create, rename, reorder, and archive channel folders.
+Channel folder changes are delivered to subscribed clients.
 
 ### Install the production web assets
 

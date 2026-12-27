@@ -142,6 +142,10 @@ GRANT UPDATE (
 -- Realm metadata writes lock the organization row before checking permissions.
 GRANT UPDATE (name) ON zulip.zerver_realm TO zulip_listener;
 GRANT INSERT (modified_channel_folder_id) ON zulip.zerver_realmauditlog TO zulip_listener;
+GRANT INSERT (realm_id, name, description, rendered_description, creator_id, date_created, "order", is_archived),
+    UPDATE (name, description, rendered_description, "order", is_archived)
+    ON zulip.zerver_channelfolder TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.zerver_channelfolder_id_seq TO zulip_listener;
 GRANT SELECT, INSERT (realm_id, domain, allow_subdomains), UPDATE (allow_subdomains), DELETE
     ON zulip.zerver_realmdomain TO zulip_listener;
 GRANT SELECT, INSERT (realm_id, name, pygments_language, url_template), DELETE
@@ -151,6 +155,13 @@ GRANT INSERT (realm_id, pattern, url_template, "order", alternative_url_template
 GRANT USAGE ON SEQUENCE zulip.zerver_realmdomain_id_seq, zulip.zerver_realmplayground_id_seq,
     zulip.zerver_realmfilter_id_seq TO zulip_listener;
 GRANT SELECT ON zulip.zerver_defaultstreamgroup, zulip.zerver_defaultstreamgroup_streams TO zulip_listener;
+GRANT INSERT (realm_id, stream_id), DELETE ON zulip.zerver_defaultstream TO zulip_listener;
+GRANT INSERT (realm_id, name, description), UPDATE (name, description), DELETE
+    ON zulip.zerver_defaultstreamgroup TO zulip_listener;
+GRANT INSERT (defaultstreamgroup_id, stream_id), DELETE
+    ON zulip.zerver_defaultstreamgroup_streams TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.zerver_defaultstream_id_seq, zulip.zerver_defaultstreamgroup_id_seq,
+    zulip.zerver_defaultstreamgroup_streams_id_seq TO zulip_listener;
 GRANT INSERT (realm_id, name, hint, field_type, field_data, "order", required, editable_by_user,
     display_in_profile_summary, use_for_user_matching),
     UPDATE (name, hint, "order", required, editable_by_user, display_in_profile_summary, use_for_user_matching),

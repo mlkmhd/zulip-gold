@@ -51,6 +51,136 @@ register_presence() {
     jq -er 'select(.last_event_id == -1) | .queue_id | strings' "$scratch/$name.json"
 }
 
+if [ "$check_mode" = channel_folders ]; then
+    expect_status "$(request initial_folders /api/v1/register "${auth[@]}" \
+        --data-urlencode 'event_types=["channel_folder"]' \
+        --data-urlencode 'fetch_event_types=["channel_folders"]')" 200
+    queue=$(jq -er 'select(.channel_folders | type == "array") | .queue_id | strings' "$scratch/initial_folders.json")
+    expect_status "$(request folder_created /api/v1/channel_folders/create "${auth[@]}" \
+        --data-urlencode 'name=Native folder lifecycle' --data-urlencode 'description=Initial description')" 200
+    folder_id=$(jq -er '.channel_folder_id | numbers' "$scratch/folder_created.json")
+    events=(/api/v1/events "${auth[@]}" --get --data-urlencode "queue_id=$queue")
+    expect_status "$(request folder_added "${events[@]}" --data-urlencode last_event_id=-1)" 200
+    jq -e --argjson folder "$folder_id" '
+        .events[0] | .id == 0 and .type == "channel_folder" and .op == "add"
+        and .channel_folder.id == $folder and .channel_folder.rendered_description == "<p>Initial description</p>"
+    ' "$scratch/folder_added.json" >/dev/null
+    expect_status "$(request folder_changed "/api/v1/channel_folders/$folder_id" "${auth[@]}" --request PATCH \
+        --data-urlencode 'name=Native folder renamed')" 200
+    expect_status "$(request folder_renamed "${events[@]}" --data-urlencode last_event_id=0)" 200
+    jq -e --argjson folder "$folder_id" '
+        .events[0] | .id == 1 and .op == "update" and .channel_folder_id == $folder
+        and .data.name == "Native folder renamed"
+    ' "$scratch/folder_renamed.json" >/dev/null
+    expect_status "$(request folder_reordered /api/v1/channel_folders "${auth[@]}" --request PATCH \
+        --data-urlencode "order=[$folder_id]")" 200
+    expect_status "$(request folder_reorder_event "${events[@]}" --data-urlencode last_event_id=1)" 200
+    jq -e --argjson folder "$folder_id" '
+        .events[0] | .id == 2 and .op == "reorder" and .order == [$folder]
+    ' "$scratch/folder_reorder_event.json" >/dev/null
+    for archived in true false; do
+        last=2
+        if [ "$archived" = false ]; then last=3; fi
+        expect_status "$(request folder_archive_state "/api/v1/channel_folders/$folder_id" "${auth[@]}" \
+            --request PATCH --data-urlencode "is_archived=$archived")" 200
+        expect_status "$(request folder_archive_event "${events[@]}" --data-urlencode "last_event_id=$last")" 200
+        jq -e --argjson folder "$folder_id" --argjson archived "$archived" '
+            .events[0] | .op == "update" and .channel_folder_id == $folder and .data.is_archived == $archived
+        ' "$scratch/folder_archive_event.json" >/dev/null
+        expect_status "$(request active_folders /api/v1/channel_folders "${auth[@]}")" 200
+        jq -e --argjson folder "$folder_id" --argjson archived "$archived" '
+            any(.channel_folders[]; .id == $folder) != $archived
+        ' "$scratch/active_folders.json" >/dev/null
+        expect_status "$(request all_folders '/api/v1/channel_folders?include_archived=true' "${auth[@]}")" 200
+        jq -e --argjson folder "$folder_id" --argjson archived "$archived" '
+            any(.channel_folders[]; .id == $folder and .is_archived == $archived)
+        ' "$scratch/all_folders.json" >/dev/null
+    done
+    expect_status "$(request folder_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+        --data-urlencode "queue_id=$queue")" 200
+    echo 'Native channel folder creation, rename, reorder, archiving and restoration synchronized over HTTPS.'
+    exit 0
+fi
+
+if [ "$check_mode" = default_channels ]; then
+    default_channel=${6:?Pass a disposable public channel ID}
+    expect_status "$(request initial /api/v1/register "${auth[@]}" \
+        --data-urlencode 'event_types=["default_streams","default_stream_groups"]')" 200
+    queue=$(jq -er '.queue_id | strings' "$scratch/initial.json")
+    expect_status "$(request removed /api/v1/default_streams "${auth[@]}" --request DELETE \
+        --data-urlencode "stream_id=$default_channel")" 200
+    expect_status "$(request removal /api/v1/events "${auth[@]}" --get \
+        --data-urlencode "queue_id=$queue" --data-urlencode last_event_id=-1)" 200
+    jq -e --argjson channel "$default_channel" '.events[0] | .type == "default_streams" and all(.default_streams[]; . != $channel)' "$scratch/removal.json" >/dev/null
+    expect_status "$(request added /api/v1/default_streams "${auth[@]}" --data-urlencode "stream_id=$default_channel")" 200
+    expect_status "$(request addition /api/v1/events "${auth[@]}" --get \
+        --data-urlencode "queue_id=$queue" --data-urlencode last_event_id=0)" 200
+    jq -e --argjson channel "$default_channel" '.events[0] | .type == "default_streams" and any(.default_streams[]; . == $channel)' "$scratch/addition.json" >/dev/null
+    expect_status "$(request removed_again /api/v1/default_streams "${auth[@]}" --request DELETE \
+        --data-urlencode "stream_id=$default_channel")" 200
+    expect_status "$(request removed_before_group /api/v1/events "${auth[@]}" --get \
+        --data-urlencode "queue_id=$queue" --data-urlencode last_event_id=1)" 200
+    jq -e '.events[0] | .id == 2 and .type == "default_streams"' "$scratch/removed_before_group.json" >/dev/null
+    expect_status "$(request group_created /api/v1/default_stream_groups/create "${auth[@]}" \
+        --data-urlencode 'group_name=Native entry channels' --data-urlencode 'description=New account channels' \
+        --data-urlencode 'stream_names=["general"]')" 200
+    expect_status "$(request group_added /api/v1/events "${auth[@]}" --get \
+        --data-urlencode "queue_id=$queue" --data-urlencode last_event_id=2)" 200
+    group=$(jq -er --argjson channel "$default_channel" '
+        .events[] | select(.type == "default_stream_groups") | .default_stream_groups[]
+        | select(.name == "Native entry channels" and any(.streams[]; . == $channel)) | .id | numbers
+    ' "$scratch/group_added.json")
+    expect_status "$(request member_removed "/api/v1/default_stream_groups/$group/streams" \
+        "${auth[@]}" --request PATCH --data-urlencode op=remove \
+        --data-urlencode 'stream_names=["general"]')" 200
+    expect_status "$(request member_removed_event /api/v1/events "${auth[@]}" --get \
+        --data-urlencode "queue_id=$queue" --data-urlencode last_event_id=3)" 200
+    jq -e --argjson group "$group" '
+        .events[0] | .id == 4 and .type == "default_stream_groups"
+        and any(.default_stream_groups[]; .id == $group and .streams == [])
+    ' "$scratch/member_removed_event.json" >/dev/null
+    expect_status "$(request member_added "/api/v1/default_stream_groups/$group/streams" \
+        "${auth[@]}" --request PATCH --data-urlencode op=add \
+        --data-urlencode 'stream_names=["general"]')" 200
+    expect_status "$(request member_added_event /api/v1/events "${auth[@]}" --get \
+        --data-urlencode "queue_id=$queue" --data-urlencode last_event_id=4)" 200
+    jq -e --argjson group "$group" --argjson channel "$default_channel" '
+        .events[0] | .id == 5 and .type == "default_stream_groups"
+        and any(.default_stream_groups[]; .id == $group and .streams == [$channel])
+    ' "$scratch/member_added_event.json" >/dev/null
+    expect_status "$(request group_rename "/api/v1/default_stream_groups/$group" "${auth[@]}" --request PATCH \
+        --data-urlencode 'new_group_name=Native orientation')" 200
+    expect_status "$(request group_snapshot /api/v1/register "${auth[@]}" \
+        --data-urlencode 'event_types=["default_stream_groups"]')" 200
+    extra_queue=$(jq -er --argjson group "$group" --argjson channel "$default_channel" '
+        select(any(.realm_default_stream_groups[]; .id == $group and .name == "Native orientation"
+            and any(.streams[]; . == $channel))) | .queue_id | strings
+    ' "$scratch/group_snapshot.json")
+    expect_status "$(request group_renamed_event /api/v1/events "${auth[@]}" --get \
+        --data-urlencode "queue_id=$queue" --data-urlencode last_event_id=5)" 200
+    jq -e --argjson group "$group" '
+        .events[0] | .id == 6 and .type == "default_stream_groups"
+        and any(.default_stream_groups[]; .id == $group and .name == "Native orientation")
+    ' "$scratch/group_renamed_event.json" >/dev/null
+    expect_status "$(request group_deleted "/api/v1/default_stream_groups/$group" "${auth[@]}" --request DELETE)" 200
+    expect_status "$(request group_removed /api/v1/events "${auth[@]}" --get \
+        --data-urlencode "queue_id=$queue" --data-urlencode last_event_id=6)" 200
+    jq -e --argjson group "$group" '
+        any(.events[]; .type == "default_stream_groups" and all(.default_stream_groups[]; .id != $group))
+    ' "$scratch/group_removed.json" >/dev/null
+    for id in "$queue" "$extra_queue"; do
+        expect_status "$(request event_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+            --data-urlencode "queue_id=$id")" 200
+    done
+    if jq -e --argjson channel "$default_channel" 'any(.realm_default_streams[]; . == $channel)' \
+        "$scratch/initial.json" >/dev/null; then
+        expect_status "$(request restored_default /api/v1/default_streams "${auth[@]}" \
+            --data-urlencode "stream_id=$default_channel")" 200
+    fi
+    echo 'Native default channels and groups persisted and synchronized over HTTPS.'
+    exit 0
+fi
+
 if [ "$check_mode" = mute ]; then
     peer=${6:?Pass the disposable mute target}
     unread=${7:?Pass the unread message from the disposable mute target}
