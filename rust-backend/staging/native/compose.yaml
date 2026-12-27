@@ -58,6 +58,7 @@ services:
       PGUSER: postgres
       PGDATABASE: zulip
       ZULIP_SYSTEM_BOT_REALM: ${ZULIP_SYSTEM_BOT_REALM:-zulipinternal}
+      ZULIP_NATIVE_REALM_CREATION_LINK_VALIDITY_DAYS: ${ZULIP_NATIVE_REALM_CREATION_LINK_VALIDITY_DAYS:-7}
     secrets:
       - database_password
       - listener_password

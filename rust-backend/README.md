@@ -3767,7 +3767,7 @@ files stable while exporting. The arrays in `message-metadata.json` have the
 same format as the client, reaction and submessage tables in Zulip's
 `realm.json`. The client list only includes clients used by the exported
 messages. For an S3 upload bucket, use `export-public-content-s3` with the
-[S3 connection settings](#upgrade-a-database-from-zerver-migration-0747):
+[S3 connection settings](#upgrade-a-database-from-zerver-migration-0743):
 
 ```sh
 PGDATABASE=zulip zulip-db export-public-content-s3 example-org uploads-bucket /path/to/new-content-directory
@@ -3997,21 +3997,26 @@ from an organization archive. It records a password-change audit event.
 Email password sign-in requires the organization's Email authentication
 method and a configured listener for the destination host.
 
-## Upgrade a database from zerver migration 0747
+## Upgrade a database from zerver migration 0743
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0747_realmcreationstatus` or a later migration in the supported chain applied.
-Databases before zerver 0750 must already have confirmation migration
-`0017_delete_realmcreationkey`. Then run:
+`0743_realm_require_e2ee_push_notifications` or a later supported migration
+applied. Databases before zerver 0750 need confirmation migration
+`0015_alter_confirmation_object_id` or a later confirmation migration.
+If the legacy Django installation customized `CAN_CREATE_REALM_LINK_VALIDITY_DAYS`,
+set `ZULIP_NATIVE_REALM_CREATION_LINK_VALIDITY_DAYS` to that value before
+running either upgrade command. It defaults to seven days.
 
 ```sh
 PGDATABASE=zulip zulip-db upgrade
 ```
 
-The command applies pending zerver migrations from 0748 through 0822 and records them
-in the existing migration ledger. It initializes channel folder order by name,
+The command applies pending zerver migrations from 0744 through 0822 and records them
+in the existing migration ledger. It preserves legacy organization creation
+links and their expiration dates while migrating them to confirmations.
+It initializes channel folder order by name,
 copies reused anonymous channel permissions into their own groups, and migrates
 legacy Google emoji preferences. Migration
 0758 requires an empty legacy push device table. The upgrade also sets channel folder preferences,

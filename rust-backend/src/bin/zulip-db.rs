@@ -106,10 +106,12 @@ Set libpq connection parameters via PGHOST, PGPORT, PGUSER and other PG variable
 Initialize installs the staged PostgreSQL baseline in an empty database.
 Initialize-server also creates the internal organization and system bots.
 Restore into a separately provisioned database using a trusted PostgreSQL archive.
-Upgrade applies zerver migrations 0748 through 0822 to an existing database.";
+Upgrade applies zerver migrations 0744 through 0822 to an existing database.";
 
 const EARLY_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0803_to_0812.sql");
 const DATA_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0800_to_0803.sql");
+const REALM_CREATION_UPGRADE_SQL: &[u8] =
+    include_bytes!("../../sql/upgrade_zerver_0743_to_0747.sql");
 const SCHEDULING_AND_FOLDER_UPGRADE_SQL: &[u8] =
     include_bytes!("../../sql/upgrade_zerver_0747_to_0750.sql");
 const CHANNEL_GROUP_UPGRADE_SQL: &[u8] =
@@ -273,10 +275,19 @@ fn write_copy_line(writer: &mut impl Write, name: &str, data: &str) -> Result<()
 
 fn upgrade_database(location: upgrade_emoji::Location<'_>) -> Result<()> {
     let database = database_name()?;
+    let link_validity_days: u32 = match env::var("ZULIP_NATIVE_REALM_CREATION_LINK_VALIDITY_DAYS") {
+        Ok(days) => days.parse()?,
+        Err(env::VarError::NotPresent) => 7,
+        Err(error) => return Err(error.into()),
+    };
+    let legacy_settings =
+        format!("SET LOCAL zulip.realm_creation_link_validity_days = '{link_validity_days}';\n");
     let emoji = upgrade_emoji::prepare(&database, location)?;
     run_sql(
         &database,
         &[
+            legacy_settings.as_bytes(),
+            REALM_CREATION_UPGRADE_SQL,
             SCHEDULING_AND_FOLDER_UPGRADE_SQL,
             CHANNEL_GROUP_UPGRADE_SQL,
             EARLIEST_UPGRADE_SQL,

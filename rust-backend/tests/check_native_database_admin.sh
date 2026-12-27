@@ -1262,6 +1262,9 @@ SQL
     createdb --template=upgrade_0750 upgrade_0747
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0747 \
         -f "$(dirname "$0")/seed_native_upgrade_0747.sql"
+    createdb --template=upgrade_0747 upgrade_0743
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0743 \
+        -f "$(dirname "$0")/seed_native_upgrade_0743.sql"
     createdb --template=upgrade_0770 conflict_0770
     psql -X -v ON_ERROR_STOP=1 -d conflict_0770 \
         -c 'ALTER TABLE zulip.zerver_userprofile ADD COLUMN web_left_sidebar_show_avatars boolean'
@@ -1713,6 +1716,30 @@ SELECT EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'zuli
 SQL
     PGDATABASE=upgrade_0747 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0747-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0747-status.json"
+
+    ZULIP_NATIVE_REALM_CREATION_LINK_VALIDITY_DAYS=2 PGDATABASE=upgrade_0743 "$zulip_db" upgrade "$avatars"
+    PGDATABASE=upgrade_0743 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0743 <<'SQL' | diff -u <(printf '%s\n' t t t t t) -
+SELECT count(*) > 0 AND bool_and(web_left_sidebar_show_channel_folders) FROM zulip.zerver_userprofile;
+SELECT count(*) > 0 AND bool_and(web_left_sidebar_show_channel_folders) FROM zulip.zerver_realmuserdefault;
+SELECT to_regclass('zulip.confirmation_realmcreationkey') IS NULL
+    AND to_regclass('zulip.unique_realm_folder_name_when_not_archived') IS NOT NULL
+    AND (SELECT character_maximum_length = 60 FROM information_schema.columns
+        WHERE table_schema = 'zulip' AND table_name = 'zerver_channelfolder' AND column_name = 'name');
+SELECT count(*) = 2 AND bool_and(c.type = 11 AND s.status = 0 AND c.date_sent = s.date_created
+    AND c.expiry_date - c.date_sent = interval '48 hours'
+    AND s.presume_email_valid = (c.confirmation_key = 'phase6-0743-link'))
+FROM zulip.confirmation_confirmation c
+JOIN zulip.django_content_type ct ON ct.id = c.content_type_id
+JOIN zulip.zerver_realmcreationstatus s ON s.id = c.object_id
+WHERE c.confirmation_key IN ('phase6-0743-link', 'phase6-0743-unverified')
+    AND ct.app_label = 'zerver' AND ct.model = 'realmcreationstatus';
+SELECT count(*) = 4 FROM zulip.auth_permission p
+JOIN zulip.django_content_type ct ON ct.id = p.content_type_id
+WHERE ct.app_label = 'zerver' AND ct.model = 'realmcreationstatus';
+SQL
+    PGDATABASE=upgrade_0743 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0743-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0743-status.json"
 
     createdb occupied
     psql -X -v ON_ERROR_STOP=1 -d occupied <<'SQL'
