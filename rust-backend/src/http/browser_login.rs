@@ -48,6 +48,7 @@ pub struct NativeMessaging {
 }
 
 pub struct NativeAssets<'a> {
+    pub realm_subdomain: &'a str,
     pub web_package: Option<&'a Path>,
     pub attachment_directory: Option<&'a Path>,
     pub recovery_activity: Option<ActivityConfig<'a>>,
@@ -193,9 +194,23 @@ pub async fn native_router(
             "Native browser login requires the standalone email and password policy".into(),
         );
     }
+    let realm = assets.realm_subdomain;
+    let (canonical_origin, host) = if realm.is_empty() {
+        (canonical_origin.to_owned(), host.to_owned())
+    } else {
+        if !valid_realm_dns_label(realm) || assets.public_signup {
+            return Err("Select a valid native browser organization without root signup".into());
+        }
+        let host = format!("{realm}.{host}");
+        let candidate = format!("https://{host}");
+        if origin(&candidate).as_deref() != Some(&candidate) {
+            return Err("Invalid HTTPS origin for the native browser organization".into());
+        }
+        (candidate, host)
+    };
     let native_password_recovery = if let Some(activity) = assets.recovery_activity {
         Some(native_password_recovery::Recovery {
-            origin: canonical_origin.to_owned(),
+            origin: canonical_origin,
             mail: ActivityPublisher::connect(
                 activity,
                 false,
@@ -222,11 +237,11 @@ pub async fn native_router(
         .client()
         .await?
         .query_opt(
-            "SELECT id FROM zulip.zerver_realm WHERE string_id = '' AND NOT deactivated",
-            &[],
+            "SELECT id FROM zulip.zerver_realm WHERE string_id = $1 AND NOT deactivated",
+            &[&realm],
         )
         .await?
-        .ok_or("Native browser login requires the active root organization")?
+        .ok_or("Native browser login requires the selected organization to be active")?
         .try_get("id")?;
     let router = Router::new()
         .route("/", get(native_home))
@@ -261,7 +276,7 @@ pub async fn native_router(
         session_cache: None,
         host: host.parse()?,
         realm_id,
-        realm_subdomain: String::new(),
+        realm_subdomain: realm.to_owned(),
         session_age: DEFAULT_SESSION_AGE,
         languages: HashSet::new(),
         native_messaging,
@@ -273,6 +288,16 @@ pub async fn native_router(
         signup_welcome_delivery: assets.signup_welcome_delivery,
         native_uploads,
     })))
+}
+
+fn valid_realm_dns_label(realm: &str) -> bool {
+    !realm.is_empty()
+        && realm.len() <= 63
+        && !realm.starts_with('-')
+        && !realm.ends_with('-')
+        && realm
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
 async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
@@ -446,7 +471,7 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
                 "SELECT u.email, u.delivery_email, u.api_key, u.enable_login_emails
          FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id = u.realm_id
          WHERE u.id = $1 AND r.id = $2 AND r.string_id = $3 AND u.password = $4
-           AND NOT r.deactivated AND r.default_language = 'en'
+           AND NOT r.deactivated AND ($6 OR r.default_language = 'en')
            AND u.is_active AND NOT u.is_bot AND NOT u.is_mirror_dummy
            AND upper(u.delivery_email::text) = upper($5)
            AND EXISTS (
@@ -461,6 +486,7 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
                 &state.realm_subdomain,
                 &account.password_hash,
                 &username,
+                &standalone,
             ],
         )
         .await;

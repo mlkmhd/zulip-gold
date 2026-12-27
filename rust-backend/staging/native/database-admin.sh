@@ -89,10 +89,11 @@ END;
 SQL
         ;;
     root-browser-enabled)
-        exec psql -X -w -A -t --set=ON_ERROR_STOP=1 --command="
-            SELECT EXISTS (
-                SELECT FROM zulip.zerver_realm WHERE string_id = '' AND NOT deactivated
-            )::integer"
+        exec psql -X -w -A -t --set=ON_ERROR_STOP=1 --set=realm="${2:-}" --file=- <<'SQL'
+SELECT EXISTS (
+    SELECT FROM zulip.zerver_realm WHERE string_id = :'realm' AND NOT deactivated
+)::integer;
+SQL
         ;;
     messaging-realm-urls)
         exec psql -X -w -A -t --set=ON_ERROR_STOP=1 --set=origin="$2" \

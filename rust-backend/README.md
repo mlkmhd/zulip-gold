@@ -4274,9 +4274,11 @@ For a database before 0792 with organization emoji in local storage, set
 running `zulip-native upgrade`. This mounts the directory in the
 maintenance container with libvips for the legacy emoji migration.
 
-The browser sign-in page is enabled when the database has an active root
-organization. Installations with only subdomain organizations still serve
-their API routes over HTTPS.
+The browser sign-in page serves the active root organization by default.
+For an existing subdomain organization, set `ZULIP_NATIVE_BROWSER_REALM`
+to its subdomain before `zulip-native start`. Keep the base HTTPS origin
+in `ZULIP_NATIVE_BROWSER_ORIGIN` and supply a certificate valid for the
+selected subdomain. Browsers sign in at the selected organization's hostname.
 
 After sign-in to the combined profile, the root organization opens a native
 messaging page. It lists subscribed channels, loads recent and older

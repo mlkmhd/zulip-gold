@@ -22,6 +22,7 @@ Set ZULIP_NATIVE_FILES to a new directory for prepare. For the other commands,
 also set ZULIP_NATIVE_HOST and ZULIP_NATIVE_BROWSER_ORIGIN.
 Use - as PASSWORD_FILE to read the password from standard input.
 Use an empty SUBDOMAIN for the root organization.
+Set ZULIP_NATIVE_BROWSER_REALM to select an existing subdomain organization for browser sign-in.
 For a site backup, enable local attachments and supply the name of a settings
 subdirectory in the prepared backups directory.
 Set ZULIP_NATIVE_LOCAL_AVATARS_DIR for a legacy upgrade that needs local emoji files.
@@ -238,6 +239,19 @@ fi
 if [[ ! "$ZULIP_NATIVE_BROWSER_ORIGIN" =~ ^https://[-a-zA-Z0-9.]+(:[0-9]+)?$ ]]; then
     echo "Expected the canonical HTTPS origin for the native listener" >&2
     exit 1
+fi
+
+browser_realm=${ZULIP_NATIVE_BROWSER_REALM:-}
+if [ -n "$browser_realm" ]; then
+    if [[ ! "$browser_realm" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] ||
+            [ "$browser_realm" = "${ZULIP_SYSTEM_BOT_REALM:-zulipinternal}" ]; then
+        echo "Expected an organization subdomain for native browser sign-in" >&2
+        exit 1
+    fi
+    if [ "$1" = install ] || [ "${ZULIP_NATIVE_ENABLE_SIGNUP:-0}" = 1 ]; then
+        echo "Select a browser subdomain after installation and use the root organization for signup" >&2
+        exit 1
+    fi
 fi
 
 export ZULIP_NATIVE_FILES
@@ -568,7 +582,11 @@ fi
 if [ -n "${ZULIP_NATIVE_INVITATION_CONFIG:-}" ]; then
     admin configure-invitations
 fi
-ZULIP_NATIVE_ROOT_BROWSER_AUTH=$(admin root-browser-enabled)
+ZULIP_NATIVE_ROOT_BROWSER_AUTH=$(admin root-browser-enabled "$browser_realm")
+if [ -n "$browser_realm" ] && [ "$ZULIP_NATIVE_ROOT_BROWSER_AUTH" != 1 ]; then
+    echo "The selected native browser organization must exist and be active" >&2
+    exit 1
+fi
 export ZULIP_NATIVE_ROOT_BROWSER_AUTH
 if [ -z "$configured_urls" ]; then
     ZULIP_NATIVE_MESSAGE_REALM_URLS=$(admin messaging-realm-urls "$ZULIP_NATIVE_BROWSER_ORIGIN")

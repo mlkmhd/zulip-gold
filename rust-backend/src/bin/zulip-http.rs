@@ -879,6 +879,7 @@ async fn native_browser_login_router(
     } else {
         None
     };
+    let realm_subdomain = optional_env("ZULIP_RUST_NATIVE_BROWSER_REALM")?.unwrap_or_default();
     _zulip_backend::http::browser_login::native_router(
         database,
         SessionConfig {
@@ -898,6 +899,7 @@ async fn native_browser_login_router(
         &policy,
         messaging,
         _zulip_backend::http::browser_login::NativeAssets {
+            realm_subdomain: &realm_subdomain,
             public_signup: enabled("ZULIP_RUST_NATIVE_SIGNUP")?,
             signup_disposable_domains: env::var_os("ZULIP_RUST_NATIVE_SIGNUP_DISPOSABLE_DOMAINS")
                 .is_some(),
