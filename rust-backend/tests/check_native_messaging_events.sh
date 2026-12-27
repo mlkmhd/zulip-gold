@@ -1,6 +1,9 @@
 #!/bin/bash
 # Use the root organization's disposable owner on the native HTTPS event profile.
 set -Eeuo pipefail
+umask 077
+
+source "$(dirname -- "${BASH_SOURCE[0]}")/native_http_requests.sh"
 
 origin=${1:?Pass the HTTPS organization origin}
 certificate=${2:?Pass the trusted server certificate or CA bundle}
@@ -20,10 +23,9 @@ trap 'printf "Native event check failed at line %s\n" "$LINENO" >&2' ERR
 request() {
     local output=$1 path=$2
     shift 2
-    curl --silent --show-error --max-time 35 --noproxy '*' \
-        --cacert "$certificate" --resolve "$host:$port:127.0.0.1" \
-        --output "$scratch/$output.json" --write-out '%{http_code}' \
-        "$@" "$origin$path"
+    native_test_request "$scratch/headers" "$scratch/$output.json" \
+        --silent --show-error --max-time 35 --noproxy '*' \
+        --cacert "$certificate" --resolve "$host:$port:127.0.0.1" "$@" "$origin$path"
 }
 
 expect_status() {
@@ -33,9 +35,9 @@ expect_status() {
     fi
 }
 
-expect_status "$(printf '%s' "$(cat "$password_file")" \
-    | request credentials /api/v1/fetch_api_key --data-urlencode "username=$owner" \
-        --data-urlencode 'password@-' --data-urlencode client=NativeEventCheck)" 200
+printf '%s' "$(cat "$password_file")" > "$scratch/login-password"
+expect_status "$(request credentials /api/v1/fetch_api_key --data-urlencode "username=$owner" \
+    --data-urlencode "password@$scratch/login-password" --data-urlencode client=NativeEventCheck)" 200
 jq -er --arg owner "$owner" '
     select(.email == $owner and (.api_key | test("^[A-Za-z0-9]{32}$")))
     | "user = \"" + .email + ":" + .api_key + "\""

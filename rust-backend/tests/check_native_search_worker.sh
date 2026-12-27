@@ -1,6 +1,9 @@
 #!/bin/bash
 # Use only with a disposable native Compose installation.
 set -Eeuo pipefail
+umask 077
+
+source "$(dirname -- "${BASH_SOURCE[0]}")/native_http_requests.sh"
 
 origin=${1:?Pass the HTTPS organization origin}
 certificate=${2:?Pass the trusted server certificate or CA bundle}
@@ -24,11 +27,15 @@ trap cleanup EXIT
 trap 'printf "Native search worker check failed at line %s\n" "$LINENO" >&2' ERR
 
 request() {
-    local path=$1
+    local path=$1 status
     shift
-    curl --silent --show-error --fail --max-time 12 --noproxy '*' \
-        --cacert "$certificate" --resolve "$host:$port:127.0.0.1" \
-        --output "$scratch/body.json" "$@" "$origin$path"
+    status=$(native_test_request "$scratch/headers" "$scratch/body.json" \
+        --silent --show-error --max-time 35 --noproxy '*' \
+        --cacert "$certificate" --resolve "$host:$port:127.0.0.1" "$@" "$origin$path") || return
+    if [[ $status != 2* ]]; then
+        printf 'HTTP %s from %s\n' "$status" "$path" >&2
+        return 1
+    fi
 }
 
 send() {
@@ -64,9 +71,9 @@ SQL
     return 1
 }
 
-printf '%s' "$(cat "$password_file")" \
-    | request /api/v1/fetch_api_key --data-urlencode "username=$owner" \
-        --data-urlencode 'password@-' --data-urlencode client=NativeSearchCheck
+printf '%s' "$(cat "$password_file")" > "$scratch/login-password"
+request /api/v1/fetch_api_key --data-urlencode "username=$owner" \
+    --data-urlencode "password@$scratch/login-password" --data-urlencode client=NativeSearchCheck
 jq -er --arg owner "$owner" '
     select(.email == $owner and (.api_key | test("^[A-Za-z0-9]{32}$")))
     | "user = \"" + .email + ":" + .api_key + "\""

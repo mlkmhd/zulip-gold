@@ -7,6 +7,7 @@ repository=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 binaries=$(realpath "${1:?Pass the directory of native binaries}")
 dictionaries=$(realpath "${2:?Pass the Hunspell directory}")
 cd "$repository"
+source rust-backend/tests/native_http_requests.sh
 scratch=$(mktemp -d)
 export ZULIP_NATIVE_FILES="$scratch/runtime"
 id=${scratch##*.}
@@ -282,15 +283,18 @@ SQL
 bash rust-backend/tests/check_native_search_worker.sh "${test_arguments[@]}"
 
 schedule_request() {
-    local path=$1
+    local path=$1 status
     shift
-    curl --silent --show-error --fail-with-body --max-time 10 --noproxy '*' \
+    status=$(native_test_request "$scratch/schedule-headers" "$scratch/schedule-response" \
+        --silent --show-error --max-time 35 --noproxy '*' \
         --cacert "$certificate" --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \
-        "$@" "$ZULIP_NATIVE_BROWSER_ORIGIN/api/v1/$path"
+        "$@" "$ZULIP_NATIVE_BROWSER_ORIGIN/api/v1/$path") || return
+    cat "$scratch/schedule-response"
+    [[ $status == 2* ]]
 }
 
-printf '%s' "$(cat "$password")" \
-    | schedule_request fetch_api_key --data-urlencode "username=$owner" --data-urlencode 'password@-' \
+printf '%s' "$(cat "$password")" > "$scratch/login-password"
+schedule_request fetch_api_key --data-urlencode "username=$owner" --data-urlencode "password@$scratch/login-password" \
     | jq -er --arg owner "$owner" '
         select(.email == $owner and (.api_key | test("^[A-Za-z0-9]{32}$")))
         | "user = \"" + .email + ":" + .api_key + "\""
@@ -467,8 +471,8 @@ test "$(tar -xOf "$ZULIP_NATIVE_FILES/backups/fixture-site.tar.gz" zulip-backup/
 
 openssl rand -hex 16 >"$scratch/replacement-password"
 native set-user-password '' "$owner" - <"$scratch/replacement-password"
-printf '%s' "$(cat "$scratch/replacement-password")" \
-    | schedule_request fetch_api_key --data-urlencode "username=$owner" --data-urlencode 'password@-' \
+printf '%s' "$(cat "$scratch/replacement-password")" > "$scratch/new-login-password"
+schedule_request fetch_api_key --data-urlencode "username=$owner" --data-urlencode "password@$scratch/new-login-password" \
     | jq -e --arg owner "$owner" '.result == "success" and .email == $owner' >/dev/null
 
 docker compose down -v
@@ -488,8 +492,7 @@ test "$(query -c "SELECT count(*) FROM zulip.zerver_message WHERE content = 'On-
 test "$(query -c "SELECT count(*) FROM zulip.zerver_message m
     JOIN zulip.zerver_userprofile bot ON bot.id = m.sender_id
     WHERE m.content LIKE '%Native reminder fixture%' AND bot.email = 'notification-bot@zulip.com'")" = 1
-printf '%s' "$(cat "$password")" \
-    | schedule_request fetch_api_key --data-urlencode "username=$owner" --data-urlencode 'password@-' \
+schedule_request fetch_api_key --data-urlencode "username=$owner" --data-urlencode "password@$scratch/login-password" \
     | jq -e --arg owner "$owner" '.result == "success" and .email == $owner' >/dev/null
 restored_avatar=$(schedule_request users/me "${schedule_auth[@]}" | jq -er '.avatar_url | strings')
 test "$avatar_path" = "$restored_avatar"
