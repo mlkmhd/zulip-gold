@@ -166,6 +166,7 @@ pub(super) struct Prepared<'a> {
     restrict_guests: bool,
     email_visibility: i16,
     default_channels: Option<DefaultChannels>,
+    signup_referrer: Option<i32>,
     guest_peer_profiles: Vec<Value>,
     history: OnboardingHistory,
     workplace_is_members: bool,
@@ -178,6 +179,7 @@ pub(super) struct AccountOptions<'a> {
     pub restricted_profile: Option<&'a RestrictedProfile>,
     pub skip_default_channels: bool,
     pub signup_id: Option<i64>,
+    pub signup_referrer: Option<i32>,
 }
 
 pub(super) async fn prepare<'a>(
@@ -201,6 +203,7 @@ pub(super) async fn prepare<'a>(
             restricted_profile: None,
             skip_default_channels: false,
             signup_id: None,
+            signup_referrer: None,
         },
         config,
         policy,
@@ -216,7 +219,7 @@ pub(super) async fn prepare<'a>(
 pub(super) async fn prepare_signup<'a>(
     transaction: Transaction<'a>,
     realm: i32,
-    signup_id: i64,
+    account: AccountOptions<'_>,
     identity: &Identity,
     config: &ScheduledWriteConfig,
     policy: &Policy,
@@ -226,12 +229,7 @@ pub(super) async fn prepare_signup<'a>(
         (None, realm),
         (&identity.email, &identity.full_name),
         (false, false),
-        AccountOptions {
-            role: AccountRole::Member,
-            restricted_profile: None,
-            skip_default_channels: false,
-            signup_id: Some(signup_id),
-        },
+        account,
         config,
         policy,
     )
@@ -274,6 +272,7 @@ async fn prepare_locked<'a>(
         restricted_profile,
         skip_default_channels,
         signup_id,
+        signup_referrer,
     }: AccountOptions<'_>,
     config: &ScheduledWriteConfig,
     policy: &Policy,
@@ -319,8 +318,7 @@ async fn prepare_locked<'a>(
            AND NOT EXISTS (SELECT 1 FROM zulip.zerver_userprofile u WHERE u.realm_id=$2 AND
               upper(u.delivery_email::text)=upper($3::text))
            AND NOT EXISTS (SELECT 1 FROM zulip.zerver_preregistrationuser i
-                WHERE upper(i.email::text)=upper($3::text)
-                  AND ($9::bigint IS NULL OR (i.id<>$9 AND i.status=0 AND i.realm_id=r.id)))
+                WHERE upper(i.email::text)=upper($3::text) AND $9::bigint IS NULL)
            AND NOT EXISTS (SELECT 1 FROM zulip.zerver_scheduledemail e
                 WHERE e.type=3 AND upper(e.address::text)=upper($3::text))",
         &[&actor, &realm, &email, &policy.settings.welcome_bot_email,
@@ -346,7 +344,20 @@ async fn prepare_locked<'a>(
     } else {
         OnboardingHistory::default()
     };
-    let default_channels = if !skip_default_channels && row.try_get(8)? {
+    let default_channels = if let Some(signup) = signup_id {
+        let Some(channels) = DefaultChannels::load_for_signup(
+            &transaction,
+            realm,
+            role,
+            signup,
+            !skip_default_channels,
+        )
+        .await?
+        else {
+            return Ok(None);
+        };
+        (!channels.is_empty()).then_some(channels)
+    } else if !skip_default_channels && row.try_get(8)? {
         if actor.is_some() && !policy.use_native_mail {
             return Ok(None);
         }
@@ -391,6 +402,7 @@ async fn prepare_locked<'a>(
         restrict_guests,
         email_visibility,
         default_channels,
+        signup_referrer,
         guest_peer_profiles,
         history,
         workplace_is_members: row.try_get::<_, &str>(3)? == "role:members",
@@ -746,6 +758,7 @@ impl<'a> Prepared<'a> {
                         tx,
                         realm,
                         target,
+                        self.signup_referrer,
                         subscribed_guest_profile,
                         std::mem::take(&mut self.guest_peer_profiles),
                     )

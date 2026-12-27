@@ -30,7 +30,7 @@ use super::{
     rate_limit::RateLimiter,
     session::{EMAIL_BACKEND, SessionCache, SessionLookup, Sessions},
     user_directory::{DirectRecipient, search_direct_recipients},
-    user_reads::NEVER_CACHE,
+    user_reads::{NEVER_CACHE, native_signup::public_signup_available},
     user_settings_write::UserCache,
     video_call_create::origin,
 };
@@ -266,10 +266,13 @@ pub async fn native_router(
 async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
     let standalone = state.cache.is_none();
+    let signup = state.public_signup
+        && native_host(&state, &parts.headers)
+        && public_signup_available(&state.database, state.realm_id).await;
     let reject = |status| {
         if standalone {
             if native_host(&state, &parts.headers) {
-                native_login_form(&state, &parts.headers, status)
+                native_login_form(&state, &parts.headers, status, signup)
             } else {
                 StatusCode::BAD_REQUEST.into_response()
             }
@@ -578,7 +581,9 @@ async fn native_login_page(State(state): State<Arc<Login>>, headers: HeaderMap) 
     match native_session(&state, &headers).await {
         Ok(Some(_)) => native_redirect("/"),
         Ok(None) => {
-            let mut response = native_login_form(&state, &headers, StatusCode::OK);
+            let signup = state.public_signup
+                && public_signup_available(&state.database, state.realm_id).await;
+            let mut response = native_login_form(&state, &headers, StatusCode::OK, signup);
             if state.sessions.has_session_cookie(&headers) {
                 response
                     .headers_mut()
@@ -764,7 +769,12 @@ pub(super) fn csrf_for_page(
     )
 }
 
-fn native_login_form(state: &Login, headers: &HeaderMap, status: StatusCode) -> Response {
+fn native_login_form(
+    state: &Login,
+    headers: &HeaderMap,
+    status: StatusCode,
+    public_signup: bool,
+) -> Response {
     let (token, cookie) = csrf_for_page(&state.sessions, headers);
     let message = match status {
         StatusCode::OK => "",
@@ -786,7 +796,7 @@ fn native_login_form(state: &Login, headers: &HeaderMap, status: StatusCode) -> 
     } else {
         String::new()
     };
-    let signup = if state.public_signup {
+    let signup = if public_signup {
         r#"<p><a href="/register/">Create an account</a></p>"#
     } else {
         ""

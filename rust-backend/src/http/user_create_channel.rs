@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value, json};
-use tokio_postgres::{Error, Transaction, error::SqlState};
+use tokio_postgres::{Error, Row, Transaction, error::SqlState};
 
 use super::{
     scheduled_recipients::{copied_set_order, set_order, stable_copied_set_order},
@@ -44,7 +44,6 @@ impl DefaultChannels {
         realm: i32,
         role: AccountRole,
     ) -> Result<Option<Self>, Error> {
-        let enrolling_guest = role == AccountRole::Guest;
         let rows = match tx
             .query(
                 "SELECT s.id::integer, r.id, s.is_web_public, s.default_push_notifications,
@@ -65,8 +64,51 @@ impl DefaultChannels {
             Err(error) if error.code() == Some(&SqlState::LOCK_NOT_AVAILABLE) => return Ok(None),
             Err(error) => return Err(error),
         };
-        let Some(first) = rows.first() else {
+        if rows.is_empty() {
             return Ok(None);
+        }
+        Self::from_rows(&rows, role)
+    }
+
+    pub(super) async fn load_for_signup(
+        tx: &Transaction<'_>,
+        realm: i32,
+        role: AccountRole,
+        signup: i64,
+        include_defaults: bool,
+    ) -> Result<Option<Self>, Error> {
+        let rows = match tx.query(
+            "WITH chosen AS MATERIALIZED (
+                SELECT stream_id FROM zulip.zerver_defaultstream WHERE realm_id=$1 AND $3
+                UNION SELECT stream_id FROM zulip.zerver_preregistrationuser_streams
+                    WHERE preregistrationuser_id=$2
+             )
+             SELECT s.id::integer, r.id, s.is_web_public, s.default_push_notifications,
+                    NOT s.invite_only AND NOT s.deactivated AND r.id IS NOT NULL,
+                    (SELECT count(*) FROM chosen), s.is_web_public OR s.history_public_to_subscribers
+             FROM chosen c JOIN zulip.zerver_stream s ON s.id=c.stream_id AND s.realm_id=$1
+             LEFT JOIN zulip.zerver_recipient r ON r.id=s.recipient_id AND r.type=2 AND r.type_id=s.id
+             ORDER BY s.id FOR NO KEY UPDATE OF s NOWAIT",
+            &[&realm, &signup, &include_defaults],
+        ).await {
+            Ok(rows) => rows,
+            Err(error) if error.code() == Some(&SqlState::LOCK_NOT_AVAILABLE) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        Self::from_rows(&rows, role)
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.channels.is_empty()
+    }
+
+    fn from_rows(rows: &[Row], role: AccountRole) -> Result<Option<Self>, Error> {
+        let enrolling_guest = role == AccountRole::Guest;
+        let Some(first) = rows.first() else {
+            return Ok(Some(Self {
+                channels: Vec::new(),
+                enrolling_guest,
+            }));
         };
         if first.try_get::<_, i64>(5)? != rows.len() as i64 {
             return Ok(None);
@@ -116,6 +158,7 @@ impl DefaultChannels {
         tx: &Transaction<'_>,
         realm: i32,
         user: i32,
+        referrer: Option<i32>,
         subscribed_guest_profile: Option<Value>,
         guest_peer_profiles: Vec<Value>,
     ) -> Result<ChannelNotifications, Error> {
@@ -159,12 +202,12 @@ impl DefaultChannels {
                        COALESCE((SELECT max(id) FROM zulip.zerver_message), -1) AS last_message
              )
              INSERT INTO zulip.zerver_realmauditlog
-                (realm_id, event_type, event_time, event_last_message_id, extra_data, backfilled, modified_user_id, modified_stream_id)
-             SELECT $1, 301, event_time, last_message, '{}'::jsonb, false, $2, stream
+                (realm_id, event_type, event_time, event_last_message_id, extra_data, backfilled, modified_user_id, modified_stream_id, acting_user_id)
+             SELECT $1, 301, event_time, last_message, '{}'::jsonb, false, $2, stream, $4
              FROM unnest($3::integer[]) WITH ORDINALITY AS channels(stream, position)
              CROSS JOIN audit
              ORDER BY position",
-            &[&realm, &user, &streams],
+            &[&realm, &user, &streams, &referrer],
         )
         .await?;
 

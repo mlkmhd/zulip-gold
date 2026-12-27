@@ -165,7 +165,8 @@ SQL
 GRANT SELECT (id, app_label, model) ON zulip.django_content_type TO zulip_listener;
 GRANT SELECT (id, email, realm_id, status, created_user_id, referred_by_id, multiuse_invite_id,
               realm_creation, password_required, invited_as, include_realm_default_subscriptions,
-              external_auth_id),
+              external_auth_id, is_realm_importer, notify_referrer_on_join, full_name_validated,
+              welcome_message_custom_text),
     INSERT (email, full_name, full_name_validated, notify_referrer_on_join, invited_at,
             realm_creation, password_required, status, invited_as, include_realm_default_subscriptions,
             realm_id, is_realm_importer),
@@ -175,6 +176,11 @@ GRANT SELECT (id, realm_id, type, content_type_id, object_id, expiry_date, confi
     UPDATE (confirmation_key, date_sent, expiry_date) ON zulip.confirmation_confirmation TO zulip_listener;
 GRANT USAGE ON SEQUENCE zulip.zerver_preregistrationuser_id_seq, zulip.confirmation_confirmation_id_seq
     TO zulip_listener;
+GRANT SELECT (preregistrationuser_id, stream_id) ON
+    zulip.zerver_preregistrationuser_streams TO zulip_listener;
+GRANT SELECT (preregistrationuser_id) ON zulip.zerver_preregistrationuser_groups TO zulip_listener;
+GRANT SELECT (id), UPDATE (scheduled_timestamp), DELETE ON zulip.zerver_scheduledemail TO zulip_listener;
+GRANT SELECT (scheduledemail_id), DELETE ON zulip.zerver_scheduledemail_users TO zulip_listener;
 SQL
         ;;
     configure-search-worker)

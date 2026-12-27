@@ -8541,6 +8541,12 @@ duplicate full names. New users confirm their email address with a link valid
 for one day, choose a name and password, and receive a signed-in session. New
 accounts join the default channels and receive the built-in welcome message.
 
+The same signup profile accepts existing direct email invitations in an
+invitation-only root organization. It preserves the assigned organization
+role and public channel selections, uses the standard welcome message,
+and sends the acceptance notice when requested by the inviter. Each link
+is checked for expiry and revocation when the recipient finishes signup.
+
 ## Send message summary requests through Rust
 
 Build the Python extension with the `summary-provider` feature and set
