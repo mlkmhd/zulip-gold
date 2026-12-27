@@ -60,6 +60,7 @@ pub(super) async fn read(
     message: Option<i64>,
     allow_empty: bool,
     client_name: &str,
+    native_diff: bool,
 ) -> Result<Outcome, Error> {
     static SQL: LazyLock<String> = LazyLock::new(|| format!("{VISIBLE_MESSAGE}{HISTORY}"));
     let row = database
@@ -83,7 +84,7 @@ pub(super) async fn read(
     {
         return Ok(Outcome::Delegate);
     }
-    let outcome = format_history(&row, policy == 2, allow_empty, client_name)?
+    let outcome = format_history(&row, policy == 2, allow_empty, client_name, native_diff)?
         .map_or(Outcome::Delegate, Outcome::History);
     Ok(outcome)
 }
@@ -93,6 +94,7 @@ fn format_history(
     moves_only: bool,
     allow_empty: bool,
     client_name: &str,
+    native_diff: bool,
 ) -> Result<Option<Vec<Value>>, Error> {
     let channel: bool = row.try_get("is_channel_message")?;
     let mut topic = if channel {
@@ -114,18 +116,18 @@ fn format_history(
     {
         return Ok(None);
     }
-    let content = row.try_get::<_, &str>("content")?;
-    let rendered = row.try_get::<_, Option<&str>>("rendered_content")?;
-    let mut previous_rendered = rendered;
-    let plain = markdown_reply_links::is_mobile_client(client_name.as_bytes());
-    let rendered = rendered.map(|html| {
-        if plain {
+    let mut content = row.try_get::<_, &str>("content")?;
+    let render = |html: &str| {
+        if markdown_reply_links::is_mobile_client(client_name.as_bytes()) {
             String::from_utf8_lossy(&markdown_reply_links::render(html.as_bytes())).into_owned()
         } else {
             html.to_owned()
         }
-    });
-    let fields = |topic, timestamp, user| {
+    };
+    let mut rendered = row
+        .try_get::<_, Option<&str>>("rendered_content")?
+        .map(render);
+    let fields = |topic, timestamp, user, content: &str, rendered: Option<&str>| {
         let mut entry = json!({"timestamp": timestamp, "user_id": user, "topic": topic});
         if !moves_only {
             entry["content"] = json!(content);
@@ -141,7 +143,7 @@ fn format_history(
         let Some(user) = edit.get("user_id").filter(|id| id.is_null() || id.is_i64()) else {
             return Ok(None);
         };
-        let mut entry = fields(topic, timestamp, user.clone());
+        let mut entry = fields(topic, timestamp, user.clone(), content, rendered.as_deref());
         if let Some(previous) = edit.get("prev_topic") {
             let Some(name) = previous.as_str() else {
                 return Ok(None);
@@ -164,16 +166,31 @@ fn format_history(
             entry["stream"] = json!(new);
         }
         if let Some(previous_content) = edit.get("prev_content") {
-            if !moves_only || !previous_content.is_string() || previous_rendered.is_none() {
+            if !moves_only && !native_diff {
                 return Ok(None);
             }
-            previous_rendered = edit.get("prev_rendered_content").and_then(Value::as_str);
-            if previous_rendered.is_none() {
+            let Some((previous_content, previous_rendered)) = previous_content
+                .as_str()
+                .zip(edit.get("prev_rendered_content").and_then(Value::as_str))
+            else {
                 return Ok(None);
-            }
-            if edit.get("prev_topic").is_none() && edit.get("prev_stream").is_none() {
+            };
+            let Some(current_rendered) = rendered.as_deref() else {
+                return Ok(None);
+            };
+            let previous_rendered = render(previous_rendered);
+            if !moves_only {
+                entry["prev_content"] = json!(previous_content);
+                entry["content_html_diff"] =
+                    json!(native_edit_diff(&previous_rendered, current_rendered));
+                entry["prev_rendered_content"] = json!(previous_rendered);
+            } else if edit.get("prev_topic").is_none() && edit.get("prev_stream").is_none() {
+                content = previous_content;
+                rendered = Some(previous_rendered);
                 continue;
             }
+            content = previous_content;
+            rendered = Some(previous_rendered);
         }
         entries.push(entry);
     }
@@ -181,7 +198,90 @@ fn format_history(
         topic,
         row.try_get("published")?,
         json!(row.try_get::<_, i32>("sender_id")?),
+        content,
+        rendered.as_deref(),
     ));
     entries.reverse();
     Ok(Some(entries))
+}
+
+fn native_edit_diff(previous: &str, current: &str) -> String {
+    if previous == current {
+        return "<div></div>".to_owned();
+    }
+    fn plain_paragraph(html: &str) -> Option<&str> {
+        html.strip_prefix("<p>")
+            .and_then(|body| body.strip_suffix("</p>"))
+            .filter(|body| !body.contains('<'))
+    }
+    if let Some((previous, current)) = plain_paragraph(previous).zip(plain_paragraph(current)) {
+        let previous: Vec<_> = previous.split_whitespace().collect();
+        let current: Vec<_> = current.split_whitespace().collect();
+        let prefix = previous
+            .iter()
+            .zip(&current)
+            .take_while(|(old, new)| old == new)
+            .count();
+        let suffix = previous[prefix..]
+            .iter()
+            .rev()
+            .zip(current[prefix..].iter().rev())
+            .take_while(|(old, new)| old == new)
+            .count();
+        let inserted = current[prefix..current.len() - suffix].join(" ");
+        let deleted = previous[prefix..previous.len() - suffix].join(" ");
+        let mut fragments = Vec::with_capacity(4);
+        if prefix != 0 {
+            fragments.push(current[..prefix].join(" "));
+        }
+        if !inserted.is_empty() {
+            fragments.push(format!(
+                r#"<span class="highlight_text_inserted">{inserted}</span>"#
+            ));
+        }
+        if !deleted.is_empty() {
+            fragments.push(format!(
+                r#"<span class="highlight_text_deleted">{deleted}</span>"#
+            ));
+        }
+        if suffix != 0 {
+            fragments.push(current[current.len() - suffix..].join(" "));
+        }
+        if !fragments.is_empty() {
+            return format!("<div><p>{}</p></div>", fragments.join(" "));
+        }
+    }
+
+    // Keep block elements intact in rich content such as lists or quotes.
+    format!(
+        r#"<div><div class="highlight_text_inserted">{current}</div><div class="highlight_text_deleted">{previous}</div></div>"#
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::native_edit_diff;
+
+    #[test]
+    fn native_edit_diff_marks_the_changed_words() {
+        assert_eq!(
+            native_edit_diff("<p>Hello old world</p>", "<p>Hello new world</p>"),
+            r#"<div><p>Hello <span class="highlight_text_inserted">new</span> <span class="highlight_text_deleted">old</span> world</p></div>"#,
+        );
+        assert_eq!(
+            native_edit_diff("<p>Same</p>", "<p>Same</p>"),
+            "<div></div>"
+        );
+    }
+
+    #[test]
+    fn native_edit_diff_keeps_rich_content_block_markup() {
+        let diff = native_edit_diff("<p><em>Before</em></p>", "<p><strong>After</strong></p>");
+        assert!(diff.contains(
+            r#"<div class="highlight_text_inserted"><p><strong>After</strong></p></div>"#
+        ));
+        assert!(
+            diff.contains(r#"<div class="highlight_text_deleted"><p><em>Before</em></p></div>"#)
+        );
+    }
 }

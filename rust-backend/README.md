@@ -2540,7 +2540,10 @@ Set `ZULIP_RUST_MESSAGE_HISTORY=1` for `GET` and `HEAD` on
 listener checks current access to the message and the organization's
 history policy. It supports the original message, topic and channel
 moves, and the moves-only view of messages whose content was edited.
-History that needs an HTML diff goes to Django before accounting.
+The standalone native profile also returns all content revisions. It
+highlights changed words in plain paragraphs and preserves rich markup by
+highlighting whole versions of the rendered content. The hybrid listener
+delegates histories needing HTML diffs to Django before accounting.
 
 Use the staging `message-history-map.conf` and
 `message-history-routes.conf` for the verified host. Run

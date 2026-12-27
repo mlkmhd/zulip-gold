@@ -834,6 +834,18 @@ if [ "$check_mode" = directory ]; then
     expect_status "$(request narrow_hidden /api/v1/messages/matches_narrow \
         --config "$guest_auth" "${narrow_filter[@]}")" 200
     jq -e '.messages == {}' "$scratch/narrow_hidden.json" >/dev/null
+    expect_status "$(request edited_message "/api/v1/messages/$narrow_message" "${auth[@]}" \
+        --request PATCH --data-urlencode 'content=Native private edited fixture')" 200
+    history="/api/v1/messages/$narrow_message/history"
+    expect_status "$(request history_visible "$history" "${auth[@]}")" 200
+    jq -e '.message_history | length == 2 and
+        .[0].content == "Native private narrow fixture" and
+        .[1].content == "Native private edited fixture" and
+        .[1].prev_content == .[0].content and
+        (.[1].content_html_diff | contains("highlight_text_inserted") and contains("highlight_text_deleted"))' \
+        "$scratch/history_visible.json" >/dev/null
+    expect_status "$(request history_hidden "$history" --config "$guest_auth")" 400
+    expect_status "$(request history_unauthenticated "$history")" 401
     expect_status "$(request directory_presence_ping /api/v1/users/me/presence "${auth[@]}" \
         --data-urlencode status=active --data-urlencode last_update_id=-1)" 200
     expect_status "$(request directory_presence "/api/v1/users/$owner_id/presence" "${auth[@]}")" 200

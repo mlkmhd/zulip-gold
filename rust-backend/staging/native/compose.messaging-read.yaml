@@ -23,6 +23,7 @@ services:
       ZULIP_RUST_MESSAGE_FETCH_READ: "1"
       ZULIP_RUST_MESSAGE_NARROW_MATCHES: "1"
       ZULIP_RUST_MESSAGE_READ_ONE: "1"
+      ZULIP_RUST_MESSAGE_HISTORY: "1"
       ZULIP_RUST_READ_RECEIPTS_READ_PILOT: "1"
     volumes:
       - ${ZULIP_NATIVE_FILES}/message-profile:/run/secrets/messaging-read:ro

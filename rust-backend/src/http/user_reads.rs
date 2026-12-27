@@ -7503,7 +7503,7 @@ async fn respond_with_target(
                 message = Some(result);
             }
             if let Endpoint::MessageHistory(id, allow_empty) = endpoint {
-                let result = message_history::read(&database, user.id, user.realm_id, id, allow_empty, &request_client).await?;
+                let result = message_history::read(&database, user.id, user.realm_id, id, allow_empty, &request_client, state.native_events.is_some()).await?;
                 if matches!(result, message_history::Outcome::Delegate) {
                     delegate = true;
                     return Ok(String::new());
@@ -8096,7 +8096,7 @@ async fn respond_with_target(
                 message = Some(result);
             }
             if let Endpoint::MessageHistory(id, allow_empty) = endpoint {
-                let result = message_history::read(&database, user.id, user.realm_id, id, allow_empty, &request_client).await?;
+                let result = message_history::read(&database, user.id, user.realm_id, id, allow_empty, &request_client, state.native_events.is_some()).await?;
                 if matches!(result, message_history::Outcome::Delegate) {
                     delegate = true;
                     return Ok(String::new());
