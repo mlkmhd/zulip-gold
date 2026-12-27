@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use lettre::address::Envelope;
 use lettre::transport::smtp::Error;
+use lettre::transport::smtp::authentication::{Credentials, Mechanism};
 use lettre::transport::smtp::client::{AsyncSmtpConnection, TlsParameters, TlsVersion};
 use lettre::transport::smtp::extension::{ClientId, Extension};
 use tokio::time::{self, error::Elapsed};
@@ -23,6 +24,7 @@ pub(crate) struct SmtpSettings {
 pub(crate) enum DeliveryError {
     Smtp(Error),
     Timeout,
+    Authentication,
 }
 
 impl From<Error> for DeliveryError {
@@ -42,7 +44,11 @@ pub(crate) async fn send(
     timeout: Duration,
     envelope: Envelope,
     message: &[u8],
+    credentials: Option<&Credentials>,
 ) -> Result<Option<AsyncSmtpConnection>, DeliveryError> {
+    if credentials.is_some() && !settings.starttls && !settings.implicit_tls {
+        return Err(DeliveryError::Authentication);
+    }
     let hello_name = ClientId::Domain(settings.hello_name);
     let tls = if settings.starttls || settings.implicit_tls {
         Some(
@@ -77,6 +83,16 @@ pub(crate) async fn send(
     };
     if let Some(tls) = starttls {
         time::timeout(timeout, connection.starttls(tls, &hello_name)).await??;
+    }
+    if let Some(credentials) = credentials {
+        let response = time::timeout(
+            timeout,
+            connection.auth(&[Mechanism::Plain, Mechanism::Login], credentials),
+        )
+        .await?;
+        if !response.is_ok_and(|response| response.has_code(235)) {
+            return Err(DeliveryError::Authentication);
+        }
     }
     if !message.is_ascii()
         && !connection

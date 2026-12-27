@@ -6,7 +6,7 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use lettre::{Address, address::Envelope};
+use lettre::{Address, address::Envelope, transport::smtp::authentication::Credentials};
 use serde::Deserialize;
 use tokio::time::{sleep, timeout};
 
@@ -23,6 +23,14 @@ const RETRY_DELAY: Duration = Duration::from_secs(10);
 struct Config {
     smtp: SmtpSettings,
     from_address: String,
+    authentication: Option<Authentication>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Authentication {
+    username: String,
+    password: String,
 }
 
 pub async fn run(configuration: &Path, broker: &str) -> Result<(), Box<dyn Error>> {
@@ -45,6 +53,25 @@ pub async fn run(configuration: &Path, broker: &str) -> Result<(), Box<dyn Error
     if deadline.is_zero() {
         return Err("The native email timeout must be positive".into());
     }
+    let credentials = if let Some(authentication) = config.authentication {
+        if !(config.smtp.starttls || config.smtp.implicit_tls)
+            || authentication.username.is_empty()
+            || authentication.password.is_empty()
+            || authentication.username.contains('\0')
+            || authentication.password.contains('\0')
+        {
+            return Err(
+                "Native SMTP authentication requires TLS and a non-empty username and password"
+                    .into(),
+            );
+        }
+        Some(Credentials::new(
+            authentication.username,
+            authentication.password,
+        ))
+    } else {
+        None
+    };
     let shutdown = queue_worker::shutdown_signal()?;
     tokio::pin!(shutdown);
     loop {
@@ -54,7 +81,7 @@ pub async fn run(configuration: &Path, broker: &str) -> Result<(), Box<dyn Error
                     eprintln!("Ignoring an invalid native email job");
                     continue;
                 };
-                deliver(&config.smtp, deadline, &sender, job).await?;
+                deliver(&config.smtp, deadline, &sender, credentials.as_ref(), job).await?;
             }
             Ok(())
         })
@@ -74,6 +101,7 @@ async fn deliver(
     settings: &SmtpSettings,
     deadline: Duration,
     sender: &Address,
+    credentials: Option<&Credentials>,
     job: TextEmail,
 ) -> Result<(), Box<dyn Error>> {
     let Some(recipient) = job
@@ -97,7 +125,7 @@ async fn deliver(
         message.extend_from_slice(b"\r\n");
     }
     let envelope = Envelope::new(Some(sender.clone()), vec![recipient])?;
-    match send(settings.clone(), deadline, envelope, &message).await {
+    match send(settings.clone(), deadline, envelope, &message, credentials).await {
         Ok(Some(mut connection)) => {
             // An acknowledged message stays delivered when the server closes QUIT.
             let _ = timeout(deadline.min(Duration::from_secs(1)), connection.quit()).await;
@@ -105,6 +133,9 @@ async fn deliver(
         }
         Ok(None) => Err("The SMTP server does not support native delivery".into()),
         Err(DeliveryError::Timeout) => Err("The SMTP server timed out".into()),
+        Err(DeliveryError::Authentication) => {
+            Err("The SMTP server did not authenticate the native email worker".into())
+        }
         Err(DeliveryError::Smtp(error)) if error.is_permanent() => {
             eprintln!(
                 "The SMTP server permanently rejected a native email with status {:?}",

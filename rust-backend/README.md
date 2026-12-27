@@ -8504,10 +8504,16 @@ worker in the native profile.
 }
 ```
 
-Configure a trusted unauthenticated relay. The worker accepts single-recipient
+Configure a trusted SMTP relay. The worker accepts single-recipient
 plain-text messages from the durable `native_transactional_email` queue.
 The JSON job contains `recipient`, `subject` and `body` strings. It sends Unicode
 text through the configured relay and retries temporary delivery failures.
+
+For a relay that requires authentication, add `authentication` with
+`username` and `password` strings to the private mail configuration file.
+Set `starttls` or `implicit_tls` to require an encrypted connection before
+the worker authenticates. The worker keeps queued messages for retry when
+the relay rejects authentication.
 
 Set `ZULIP_NATIVE_ENABLE_PASSWORD_RECOVERY=1` with
 `ZULIP_NATIVE_MAIL_CONFIG` when running `zulip-native start` or `install`

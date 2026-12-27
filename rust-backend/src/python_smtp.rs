@@ -12,8 +12,10 @@ use crate::smtp_delivery::{DeliveryError, SmtpSettings, send};
 
 impl DeliveryError {
     fn into_python(self, py: Python<'_>) -> PyErr {
-        let Self::Smtp(error) = self else {
-            return PyTimeoutError::new_err("SMTP operation timed out");
+        let error = match self {
+            Self::Smtp(error) => error,
+            Self::Timeout => return PyTimeoutError::new_err("SMTP operation timed out"),
+            Self::Authentication => return PyOSError::new_err("SMTP authentication failed"),
         };
         if error.is_timeout() {
             return PyTimeoutError::new_err("SMTP operation timed out");
@@ -82,7 +84,7 @@ pub(super) fn deliver_smtp(
     let message = message.as_bytes(py);
     py.detach(|| {
         runtime.block_on(async {
-            let delivery = send(settings, timeout, envelope, message);
+            let delivery = send(settings, timeout, envelope, message, None);
             tokio::pin!(delivery);
             let mut signals = time::interval(Duration::from_millis(100));
             let result = loop {
