@@ -1,0 +1,5 @@
+services:
+  gateway:
+    volumes:
+      - ./nginx-web-assets.conf:/etc/nginx/zulip-native/tls/web-assets.conf:ro
+      - ${ZULIP_NATIVE_FILES}/web-assets:/opt/zulip/native-web:ro

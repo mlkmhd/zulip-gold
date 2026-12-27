@@ -12,6 +12,7 @@ Usage:
   zulip-native backup FILE_NAME
   zulip-native restore FILE_NAME
   zulip-native set-user-password SUBDOMAIN EMAIL PASSWORD_FILE
+  zulip-native install-web-assets PACKAGE_DIR
 
 Set ZULIP_NATIVE_FILES to a new directory for prepare. For the other commands,
 also set ZULIP_NATIVE_HOST and ZULIP_NATIVE_BROWSER_ORIGIN.
@@ -107,6 +108,12 @@ case "${1:-}" in
             exit 2
         fi
         ;;
+    install-web-assets)
+        if [ "$#" -ne 2 ]; then
+            usage >&2
+            exit 2
+        fi
+        ;;
     backup | restore)
         if [ "$#" -ne 2 ] || [[ "$2" = */* || "$2" = . || "$2" = .. || -z "$2" ]]; then
             echo "Pass an archive name within the prepared backups directory" >&2
@@ -141,6 +148,10 @@ if ! flock -n 9; then
     exit 1
 fi
 
+if [ "$1" = install-web-assets ]; then
+    exec "$directory/install-web-assets.sh" "$2" "$ZULIP_NATIVE_FILES/web-assets"
+fi
+
 # Compose interpolates all overlays before it can bring up an individual service.
 # The placeholder is replaced with the database's organization URLs before start.
 configured_urls=${ZULIP_NATIVE_MESSAGE_REALM_URLS:-}
@@ -153,6 +164,9 @@ compose=(docker compose
     -f "$directory/compose.messaging-write.yaml"
     -f "$directory/compose.messaging-events.yaml"
     -f "$directory/compose.search-worker.yaml")
+if [ -r "$ZULIP_NATIVE_FILES/web-assets/current/templates/app.html" ]; then
+    compose+=(-f "$directory/compose.web-assets.yaml")
+fi
 workers=(listener activity-worker activity-interval-worker event-notice-worker search-worker)
 scheduled_worker="$ZULIP_NATIVE_FILES/bin/zulip-scheduled-worker"
 if [ -x "$scheduled_worker" ]; then

@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Package the built Zulip web app for the native server."""
+
+import argparse
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from markupsafe import Markup
+
+ROOT = Path(__file__).resolve().parents[1]
+ASSET_NAME = re.compile(r"(?:files/)?[a-zA-Z0-9_][a-zA-Z0-9_.-]*")
+ENTRYPOINTS = {"app": False, "app-classic": True}
+STATIC_ASSETS = (
+    "images/favicon.svg",
+    "images/favicon.png",
+    "images/logo/apple-touch-icon-precomposed.png",
+    "generated/emoji/emoji_api.json",
+)
+
+
+def copy_asset(source: Path, destination: Path) -> None:
+    if not source.is_file():
+        raise ValueError(f"Missing asset {source.relative_to(ROOT)}")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, destination)
+    destination.chmod(0o644)
+
+
+def export(destination: Path) -> None:
+    manifest = json.loads((ROOT / "webpack-stats-production.json").read_bytes())
+    if manifest["status"] != "done":
+        raise ValueError("Build the production webpack bundles before exporting them")
+    chunks = {key: manifest["chunks"][key] for key in ENTRYPOINTS}
+    if any(
+        not names or any(name not in manifest["assets"] for name in names)
+        for names in chunks.values()
+    ):
+        raise ValueError("Incomplete webpack entrypoint")
+
+    environment = Environment(
+        loader=FileSystemLoader(ROOT / "templates"),
+        autoescape=True,
+        undefined=StrictUndefined,
+        extensions=["jinja2.ext.i18n"],
+    )
+    environment.install_null_translations(newstyle=True)
+    environment.globals.update(
+        static=lambda name: f"/static/{name}",
+        webpack_entry=lambda name: [f"/static/webpack-bundles/{path}" for path in chunks[name]],
+    )
+    template = environment.get_template("zerver/app/index.html")
+
+    with TemporaryDirectory(prefix=".zulip-web-assets-", dir=destination.parent) as temp:
+        stage = Path(temp) / "export"
+        static = stage / "static"
+        site = stage / "templates"
+        site.mkdir(parents=True)
+        for name in sorted({key.split("?", 1)[0] for key in manifest["assets"]}):
+            if not ASSET_NAME.fullmatch(name):
+                raise ValueError(f"Unexpected webpack asset name {name!r}")
+            source = ROOT / "static/webpack-bundles" / name
+            if source.is_symlink():
+                raise ValueError(f"Unexpected linked webpack asset {name}")
+            copy_asset(source, static / "webpack-bundles" / name)
+        for name in STATIC_ASSETS:
+            copy_asset(ROOT / "static" / name, static / name)
+
+        for name, classic in ENTRYPOINTS.items():
+            html = template.render(
+                LANGUAGE_CODE="ZULIP_NATIVE_LOCALE",
+                color_scheme=1,
+                user_profile=SimpleNamespace(realm=SimpleNamespace(name="ZULIP_NATIVE_REALM_NAME")),
+                realm_name="ZULIP_NATIVE_REALM_NAME",
+                default_page_params={"native": "ZULIP_NATIVE_PAGE_PARAMS"},
+                use_classic_ui=classic,
+                csp_nonce="ZULIP_NATIVE_CSP_NONCE",
+                embedded=False,
+                is_firefox_android=False,
+                has_web_public_streams=False,
+                enable_gravatar=False,
+                s3_avatar_public_url_prefix="",
+                csrf_input=Markup(
+                    '<input type="hidden" name="csrfmiddlewaretoken" value="ZULIP_NATIVE_CSRF_TOKEN">'
+                ),
+            )
+            (site / f"{name}.html").write_text(html, encoding="utf-8")
+        subprocess.run(["mv", "-T", "-n", "--", stage, destination], check=True)
+        if stage.exists():
+            raise FileExistsError(destination)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("destination", type=Path, help="A new directory for the web asset package")
+    arguments = parser.parse_args()
+    export(arguments.destination.absolute())
+
+
+if __name__ == "__main__":
+    main()

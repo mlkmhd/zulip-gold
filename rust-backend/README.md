@@ -4455,6 +4455,16 @@ channel groups, search stop words, and connected video-call provider flags.
 Organization administrators can configure supported custom profile fields,
 and clients can subscribe to their changes.
 
+### Install the production web assets
+
+After building the production frontend, run `tools/export-native-web-assets`
+with a new destination directory. The package contains the modern and classic
+app templates and their static assets.
+
+Use `zulip-native install-web-assets PACKAGE_DIR` to publish an exported
+package in an existing native runtime directory. The next `start`, `install`,
+or `upgrade` serves the package's static files over HTTPS.
+
 ### Enable native API message events
 
 The messaging-events overlay runs the existing Rust RabbitMQ consumer in

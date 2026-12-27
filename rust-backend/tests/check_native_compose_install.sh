@@ -83,7 +83,19 @@ openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj '/CN=example.test' \
     -addext 'subjectAltName=DNS:example.test' -keyout "$scratch/tls-key" -out "$certificate" >/dev/null 2>&1
 openssl rand -hex 16 >"$password"
 native prepare "$binaries" "$dictionaries" "$certificate" "$scratch/tls-key"
+web_package="$scratch/web-package"
+mkdir -p "$web_package/templates" "$web_package/static/webpack-bundles"
+printf '<!doctype html>native app fixture\n' > "$web_package/templates/app.html"
+printf '<!doctype html>native classic app fixture\n' > "$web_package/templates/app-classic.html"
+printf 'console.log("Native browser assets");\n' > "$web_package/static/webpack-bundles/native-fixture.js"
+native install-web-assets "$web_package"
+COMPOSE_FILE+=:rust-backend/staging/native/compose.web-assets.yaml
 native install 'Native Compose fixture' "$owner" 'Fixture Owner' - <"$password"
+curl --fail --silent --show-error --max-time 10 --noproxy '*' \
+    --cacert "$certificate" --resolve "example.test:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \
+    "$ZULIP_NATIVE_BROWSER_ORIGIN/static/webpack-bundles/native-fixture.js" \
+    | cmp - "$web_package/static/webpack-bundles/native-fixture.js"
+
 export ZULIP_NATIVE_MESSAGE_REALM_URLS='{}'
 owner_query="SELECT u.id || ':' || r.uuid FROM zulip.zerver_userprofile u
     JOIN zulip.zerver_realm r ON r.id = u.realm_id WHERE r.string_id = '' AND u.role = 100"
@@ -407,6 +419,7 @@ docker compose down -v
 source_runtime="$ZULIP_NATIVE_FILES"
 ZULIP_NATIVE_FILES="$scratch/recovery"
 native prepare "$binaries" "$dictionaries" "$certificate" "$scratch/tls-key"
+native install-web-assets "$web_package"
 if cmp -s "$source_runtime/secrets/listener_password" "$ZULIP_NATIVE_FILES/secrets/listener_password"; then
     echo 'Recovery must exercise new service credentials.' >&2
     exit 1
