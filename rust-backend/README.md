@@ -4235,6 +4235,16 @@ empty volumes. Then run `zulip-native start` with the destination's settings
 and credentials. Use the `unpack-site` utility to retrieve copies of the
 archived settings.
 
+`restore-site` also accepts a production `manage.py backup` archive with a
+compatible PostgreSQL database and local uploads. It imports the original
+attachments and avatars, using the avatar salt from the archived
+`zulip-secrets.conf`. Use the destination configuration for credentials,
+TLS, and mail. Restart any resumable uploads that were in progress when the
+archive was taken. Run `zulip-native upgrade` after restoring an older
+supported schema. For legacy emoji migrations that need the avatar files,
+prepare the local avatar directory from the archive and set
+`ZULIP_NATIVE_LOCAL_AVATARS_DIR` before running the upgrade.
+
 Use `zulip-native set-user-password SUBDOMAIN EMAIL PASSWORD_FILE` to reset
 an active human account's password. Pass an empty subdomain for the root
 organization, and use `-` as the password file to read from standard input.

@@ -70,6 +70,7 @@ const USAGE: &str = "Usage:
   PGDATABASE=NAME zulip-db restore-empty ARCHIVE_OR_DIRECTORY
   PGDATABASE=NAME zulip-db backup-site ARCHIVE SETTINGS_DIR UPLOADS_DIR
   zulip-db unpack-site ARCHIVE NEW_DIRECTORY
+  zulip-db unpack-local-site ARCHIVE NEW_DIRECTORY
   zulip-db pack-realm EXPORT_DIRECTORY ARCHIVE
   zulip-db unpack-realm ARCHIVE NEW_DIRECTORY
   PGDATABASE=NAME zulip-db export-public-realm REALM_SUBDOMAIN LOCAL_FILES_DIR LOCAL_AVATARS_DIR AVATAR_SALT_FILE NEW_ARCHIVE
@@ -385,8 +386,14 @@ fn main() -> Result<()> {
             Path::new(settings),
             Path::new(uploads),
         ),
-        [action, archive, directory] if action == "unpack-site" => {
-            site::unpack(Path::new(archive), Path::new(directory))
+        [action, archive, directory]
+            if action == "unpack-site" || action == "unpack-local-site" =>
+        {
+            site::unpack(
+                Path::new(archive),
+                Path::new(directory),
+                action == "unpack-local-site",
+            )
         }
         [action, directory, archive] if action == "pack-realm" => {
             realm::pack(Path::new(directory), Path::new(archive))

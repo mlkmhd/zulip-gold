@@ -29,7 +29,7 @@ restore_attachment_site() (
     install -d -m 700 -- "$staging"
     temporary=$(mktemp -d /backups/.site-restore.XXXXXX)
     trap 'rm -rf -- "$temporary"' EXIT
-    /opt/zulip/zulip-db unpack-site "$archive" "$temporary/site"
+    /opt/zulip/zulip-db unpack-local-site "$archive" "$temporary/site"
     test -f "$temporary/site/database/toc.dat"
     test -d "$temporary/site/uploads"
     if [ -n "$(find "$temporary/site/uploads" -mindepth 1 -maxdepth 1 \

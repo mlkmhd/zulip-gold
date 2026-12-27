@@ -396,6 +396,41 @@ createdb legacy_restored
 PGDATABASE=legacy_restored "$zulip_db" restore "$scratch/legacy-unpacked/database"
 test "$(psql -XAt -d legacy_restored -c 'SELECT id FROM zulip.zerver_realm')" = 1
 
+legacy="$scratch/legacy/zulip-backup"
+mkdir -p "$legacy/uploads/avatars/1" "$legacy/uploads/files/1/a1/fixture"
+printf '170009\n' > "$legacy/postgres-version"
+printf 'Fixture release\n' > "$legacy/zulip-version"
+printf 'legacy avatar\n' > "$legacy/uploads/avatars/1/legacy.png"
+printf 'completed legacy attachment\n' > "$legacy/uploads/files/1/a1/fixture/upload.txt"
+printf 'user-provided information\n' > "$legacy/uploads/files/1/a1/fixture/user.info"
+printf '%s\n' '{"ID":"1/a1/fixture/upload.txt","Storage":{"Type":"filestore","Path":"/home/zulip/uploads/files/1/a1/fixture/upload.txt"}}' \
+    > "$legacy/uploads/files/1/a1/fixture/upload.txt.info"
+cat > "$legacy/settings/zulip-secrets.conf" <<'EOF'
+[unrelated]
+avatar_salt = different-section
+[secrets]
+secret_key = unused-fixture-value
+avatar_salt = fixture-avatar_salt
+EOF
+tar -czf "$scratch/legacy-local.tar.gz" -C "$scratch/legacy" zulip-backup
+"$zulip_db" unpack-local-site "$scratch/legacy-local.tar.gz" "$scratch/legacy-local"
+local_uploads="$scratch/legacy-local/uploads"
+cmp "$legacy/uploads/avatars/1/legacy.png" "$local_uploads/user_avatars/1/legacy.png"
+cmp "$legacy/uploads/files/1/a1/fixture/upload.txt" "$local_uploads/files/1/a1/fixture/upload.txt"
+cmp "$legacy/uploads/files/1/a1/fixture/user.info" "$local_uploads/files/1/a1/fixture/user.info"
+test "$(cat "$local_uploads/.avatar-salt")" = 'fixture-avatar_salt'
+test "$(stat -c %a "$local_uploads/.avatar-salt")" = 600
+test ! -e "$local_uploads/avatars"
+test ! -e "$local_uploads/files/1/a1/fixture/upload.txt.info"
+test -f "$scratch/legacy-local/database/toc.dat"
+printf '%s\n' 'avatar_salt = duplicate-fixture' >> "$legacy/settings/zulip-secrets.conf"
+tar -czf "$scratch/legacy-ambiguous.tar.gz" -C "$scratch/legacy" zulip-backup
+if "$zulip_db" unpack-local-site "$scratch/legacy-ambiguous.tar.gz" "$scratch/legacy-ambiguous"; then
+    echo "Local recovery unexpectedly accepted multiple legacy avatar salts" >&2
+    exit 1
+fi
+test ! -e "$scratch/legacy-ambiguous"
+
 ln -s ../settings/zulip.conf "$scratch/site/uploads/linked-settings"
 if PGDATABASE=source "$zulip_db" backup-site "$scratch/linked.tar.gz" "$scratch/site/settings" "$scratch/site/uploads"; then
     echo "Backup unexpectedly accepted a symbolic link" >&2
