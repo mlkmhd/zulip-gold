@@ -1,4 +1,7 @@
-use std::{io, sync::Arc};
+use std::{
+    io::{self, Read},
+    sync::Arc,
+};
 
 use axum::{
     body::Bytes,
@@ -166,6 +169,7 @@ impl Rendered {
                 ("small", self.small.into()),
                 ("medium", self.medium.into()),
             ],
+            false,
         )
         .await
     }
@@ -175,12 +179,26 @@ pub(super) async fn save_images<const N: usize>(
     storage: Arc<LocalStorage>,
     relative: String,
     images: [(&'static str, Bytes); N],
+    reuse_identical: bool,
 ) -> io::Result<()> {
     tokio::task::spawn_blocking(move || {
         let mut created: Vec<String> = Vec::new();
         for (kind, data) in images {
             let path = image_path(&relative, kind);
             if let Err(error) = storage.create_file(&path, &data) {
+                if reuse_identical && error.kind() == io::ErrorKind::AlreadyExists {
+                    let mut existing = Vec::new();
+                    if storage
+                        .open_file(&path)
+                        .and_then(|file| {
+                            file.take(data.len() as u64 + 1).read_to_end(&mut existing)
+                        })
+                        .is_ok()
+                        && existing.as_slice() == data.as_ref()
+                    {
+                        continue;
+                    }
+                }
                 for written in created {
                     if let Err(error) = storage
                         .plan_delete(&written)

@@ -12,6 +12,7 @@ services:
       ZULIP_RUST_ATTACHMENT_URLS: "1"
       ZULIP_RUST_AVATAR_UPLOAD_CONFIG: /run/zulip-avatar-storage.json
       ZULIP_RUST_AVATAR_UPLOAD_CACHE_MANIFEST: /run/zulip-realm-settings-cache.json
+      ZULIP_RUST_AVATAR_RESET_CACHE_MANIFEST: /run/zulip-realm-settings-cache.json
     volumes:
       - ./avatar-storage.json:/run/secrets/avatar-storage:ro
       - attachments:/opt/zulip/native-uploads

@@ -8577,8 +8577,10 @@ applies the organization's email visibility policy. New accounts join the defaul
 channels and receive the welcome direct message and their account details by email.
 The organization can use Gravatar or generated default avatars. With local
 attachments enabled, the native listener generates and stores both PNG sizes
-using the organization's UUID and the account ID. The profile supports the standard
-welcome direct message in organizations with signup announcements disabled.
+using the organization's UUID and the account ID. In an organization that
+uses generated avatars, removing an uploaded avatar restores the account's
+identicon. The profile supports the standard welcome direct message in
+organizations with signup announcements disabled.
 
 Set `ZULIP_NATIVE_ENABLE_WELCOME_EMAILS=1` alongside native accounts and SMTP to
 support organizations that schedule welcome emails. The listener schedules the

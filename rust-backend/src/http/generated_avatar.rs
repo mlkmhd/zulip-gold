@@ -64,7 +64,7 @@ impl GeneratedAvatars {
         })
         .await??;
         let relative = crate::avatar_storage::base_path(user, version, realm, &self.salt);
-        avatar_upload::save_images(Arc::clone(&self.root), relative, images).await?;
+        avatar_upload::save_images(Arc::clone(&self.root), relative, images, true).await?;
         Ok(self.url(user, realm, version))
     }
 }

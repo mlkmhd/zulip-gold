@@ -1253,6 +1253,7 @@ pub(super) struct UserReads {
     channel_icon_upload: Option<Arc<local_images::Config>>,
     avatar_upload_cache: Option<Arc<api_key_write::CacheManifest>>,
     avatar_reset_cache: Option<Arc<api_key_write::CacheManifest>>,
+    generated_avatars: Option<Arc<super::generated_avatar::GeneratedAvatars>>,
     avatar_changes_disabled: bool,
     presence_rehearsal: Option<Arc<super::single_presence::PresenceRehearsal>>,
     realm_presence_rehearsal: Option<Arc<super::realm_presence::Rehearsal>>,
@@ -1678,7 +1679,8 @@ impl UserReads {
             .zip(settings.own_profile_rehearsal.as_ref())
             .and_then(|(upload, profiles)| {
                 super::generated_avatar::GeneratedAvatars::for_local_storage(upload, profiles)
-            });
+            })
+            .map(Arc::new);
         Ok(Self {
             database: Arc::new(database),
             external_host: Arc::from(settings.external_host.to_ascii_lowercase()),
@@ -1739,6 +1741,7 @@ impl UserReads {
                 .transpose()?
                 .map(Arc::new),
             avatar_changes_disabled: settings.avatar_changes_disabled,
+            generated_avatars: generated_avatars.clone(),
             user_deactivation_cache: settings
                 .user_deactivation_cache_manifest
                 .map(api_key_write::CacheManifest::load)
@@ -7289,7 +7292,7 @@ async fn respond_with_target(
             } else if let Some(WriteOperation::ResetAvatar) = write {
                 let policy = state.own_profile_rehearsal.as_deref().expect("avatar presentation is configured");
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
-                prepared_avatar_reset = avatar_reset::prepare(writer.transaction().await?, user.id, user.realm_id, policy, state.avatar_changes_disabled).await?;
+                prepared_avatar_reset = avatar_reset::prepare(writer.transaction().await?, user.id, user.realm_id, policy, state.avatar_changes_disabled, state.generated_avatars.as_deref()).await.map_err(ApiError::database_unavailable)?;
                 if prepared_avatar_reset.is_none() {
                     delegate = true;
                     return Ok(String::new());
@@ -7882,7 +7885,7 @@ async fn respond_with_target(
             } else if let Some(WriteOperation::ResetAvatar) = write {
                 let policy = state.own_profile_rehearsal.as_deref().expect("avatar presentation is configured");
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
-                prepared_avatar_reset = avatar_reset::prepare(writer.transaction().await?, user.id, user.realm_id, policy, state.avatar_changes_disabled).await?;
+                prepared_avatar_reset = avatar_reset::prepare(writer.transaction().await?, user.id, user.realm_id, policy, state.avatar_changes_disabled, state.generated_avatars.as_deref()).await.map_err(ApiError::database_unavailable)?;
                 if prepared_avatar_reset.is_none() {
                     delegate = true;
                     return Ok(String::new());

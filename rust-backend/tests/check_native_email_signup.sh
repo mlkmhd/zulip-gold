@@ -111,7 +111,8 @@ if [ "$profile" = generated-avatar ]; then
     request 200 "$origin$avatar"
     cp "$scratch/body" "$scratch/avatar.png"
     request 200 "$origin${avatar%.png}-medium.png"
-    python3 - "$scratch/avatar.png" "$scratch/body" <<'PYTHON'
+    cp "$scratch/body" "$scratch/avatar-medium.png"
+    python3 - "$scratch/avatar.png" "$scratch/avatar-medium.png" <<'PYTHON'
 import sys
 from pathlib import Path
 
@@ -120,6 +121,23 @@ for size, filename in zip((100, 500), sys.argv[1:]):
     assert png[:8] == b"\x89PNG\r\n\x1a\n" and png[12:16] == b"IHDR"
     assert (int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")) == (size, size)
 PYTHON
+    request 200 --data-urlencode "username=$email" --data-urlencode "password@$scratch/password" \
+        "$origin/api/v1/fetch_api_key"
+    jq -er '"user = \"" + .email + ":" + .api_key + "\""' "$scratch/body" > "$scratch/avatar-auth"
+    avatar_auth=(--config "$scratch/avatar-auth")
+    default_image=$(dirname -- "${BASH_SOURCE[0]}")/../../static/images/default-avatar.png
+    request 200 "${avatar_auth[@]}" --form "file=@$default_image;type=image/png" "$origin/api/v1/users/me/avatar"
+    request 200 "${avatar_auth[@]}" --request DELETE "$origin/api/v1/users/me/avatar"
+    request 200 "${avatar_auth[@]}" "$origin/api/v1/users/me"
+    reset=$(jq -er '.avatar_url | strings' "$scratch/body")
+    test "$avatar" != "$reset"
+    request 200 "$origin$reset"
+    cmp "$scratch/body" "$scratch/avatar.png"
+    request 200 "$origin${reset%.png}-medium.png"
+    cmp "$scratch/body" "$scratch/avatar-medium.png"
+    request 200 "${avatar_auth[@]}" --request DELETE "$origin/api/v1/users/me/avatar"
+    request 200 "${avatar_auth[@]}" "$origin/api/v1/users/me"
+    jq -e --arg avatar "$reset" '.avatar_url == $avatar' "$scratch/body" >/dev/null
 fi
 request 400 --config "$scratch/signup.link"
 

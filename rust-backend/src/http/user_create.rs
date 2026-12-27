@@ -71,7 +71,7 @@ pub struct Policy {
     settings: Settings,
     use_native_mail: bool,
     disposable_domains: Option<DisposableDomains>,
-    generated_avatars: Option<GeneratedAvatars>,
+    generated_avatars: Option<Arc<GeneratedAvatars>>,
     welcome_delivery: bool,
     slots: Arc<Semaphore>,
 }
@@ -130,7 +130,7 @@ impl Policy {
         Ok(self)
     }
 
-    pub(super) fn with_generated_avatars(mut self, avatars: Option<GeneratedAvatars>) -> Self {
+    pub(super) fn with_generated_avatars(mut self, avatars: Option<Arc<GeneratedAvatars>>) -> Self {
         if self.use_native_mail {
             self.generated_avatars = avatars;
         }
@@ -482,7 +482,7 @@ async fn prepare_locked<'a>(
                 &channels.recipient_ids(),
                 &policy.avatars(),
                 bot_emails,
-                (policy.use_native_mail, policy.generated_avatars.as_ref()),
+                (policy.use_native_mail, policy.generated_avatars.as_deref()),
             )
             .await?
             else {
