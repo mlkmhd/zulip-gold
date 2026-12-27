@@ -207,6 +207,9 @@ if [ "${ZULIP_NATIVE_ENABLE_ATTACHMENTS:-0}" = 1 ]; then
     compose+=(-f "$directory/compose.attachments.yaml")
 fi
 workers=(listener activity-worker activity-interval-worker event-notice-worker search-worker)
+if [ "${ZULIP_NATIVE_ENABLE_ATTACHMENTS:-0}" = 1 ]; then
+    workers+=(tusd)
+fi
 scheduled_worker="$ZULIP_NATIVE_FILES/bin/zulip-scheduled-worker"
 if [ -x "$scheduled_worker" ]; then
     compose+=(-f "$directory/compose.scheduled-worker.yaml")

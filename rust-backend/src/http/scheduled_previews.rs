@@ -234,6 +234,23 @@ static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
     .expect("valid scheduled upload token")
 });
 
+pub(super) fn use_native_attachment_links(body: &mut Body) {
+    if body.html.contains("<zulip-media ") {
+        body.html = TOKEN
+            .replace_all(&body.html, |token: &regex::Captures<'_>| {
+                if token
+                    .get(1)
+                    .is_some_and(|kind| kind.as_str() == "zulip-media")
+                {
+                    format!(r#"<a href="{}">{}</a>"#, &token[2], &token[3])
+                } else {
+                    token[0].to_owned()
+                }
+            })
+            .into_owned();
+    }
+}
+
 struct Link<'a> {
     depth: usize,
     slot: usize,

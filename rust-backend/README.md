@@ -4175,6 +4175,11 @@ their URLs stable after site recovery. Keep the same
 setting for later `zulip-native` commands. Include the volume when backing
 up the deployment. The site archive utility accepts `/opt/zulip/native-uploads`
 as the upload directory with `compose.attachments.yaml` enabled.
+The same profile runs the pinned `tusd` service for resumable browser
+uploads, with Rust handling upload authorization and attachment records.
+Message sends in channels that require sign-in and in direct messages can
+claim local files owned by the sender. Uploaded media is available from the
+attachment link in the message.
 
 With the database running, use `zulip-native backup site.dump` to create a
 logical dump in `$ZULIP_NATIVE_FILES/backups`. Use a new file name for each

@@ -101,14 +101,14 @@ impl ProfileNotice {
             return Ok(None);
         };
         let sender = bot.try_get(0)?;
-        let Some((body, None)) = message_send::prepare_send_body(
+        let Some((body, _)) = message_send::prepare_send_body(
             tx,
             messages,
             policy.realm_id,
             sender,
             &content,
             &policy.origin,
-            false,
+            message_send::AttachmentUse::Disabled,
         )
         .await?
         else {

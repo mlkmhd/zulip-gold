@@ -92,9 +92,16 @@ pub(super) enum Target {
     Channel(channel_send::Target),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AttachmentUse {
+    Disabled,
+    ScheduledDocument,
+    Native,
+}
+
 pub(super) struct Input {
     pub(super) content: String,
-    pub(super) scheduled: bool,
+    pub(super) attachment_use: AttachmentUse,
     target: Target,
     read: Option<bool>,
     local_id: Option<String>,
@@ -108,7 +115,7 @@ fn user_message_content(content: &str, limit: usize) -> Option<String> {
 }
 
 impl Input {
-    pub fn from_form(form: &Form, limit: usize) -> Option<Self> {
+    pub fn from_form(form: &Form, limit: usize, native_attachments: bool) -> Option<Self> {
         if ["method", "sender", "forged", "time", "widget_content"]
             .iter()
             .any(|field| form.value(field).is_some())
@@ -129,7 +136,11 @@ impl Input {
         let content = user_message_content(form.value("content")?, limit)?;
         Some(Self {
             content,
-            scheduled: false,
+            attachment_use: if native_attachments {
+                AttachmentUse::Native
+            } else {
+                AttachmentUse::Disabled
+            },
             target,
             read,
             local_id: form.value("local_id").map(str::to_owned),
@@ -140,7 +151,7 @@ impl Input {
     pub(super) fn internal_direct(content: String, recipient: i32) -> Self {
         Self {
             content,
-            scheduled: false,
+            attachment_use: AttachmentUse::Disabled,
             target: Target::Direct(vec![recipient]),
             read: Some(false),
             local_id: None,
@@ -161,7 +172,7 @@ impl Input {
         }
         Some(Self {
             content: content.into_owned(),
-            scheduled: true,
+            attachment_use: AttachmentUse::ScheduledDocument,
             target,
             read: Some(read),
             local_id: None,
@@ -322,24 +333,26 @@ impl Input {
                 _ => return Ok(None),
             }
         }
-        let (body, attachment, effects) = match mode {
-            DirectMode::BotMessage(body) | DirectMode::ProfileNotice(body) => (body, None, None),
-            DirectMode::Onboarding(body, effects) => (body, None, Some(effects)),
+        let (body, attachments, effects) = match mode {
+            DirectMode::BotMessage(body) | DirectMode::ProfileNotice(body) => {
+                (body, Vec::new(), None)
+            }
+            DirectMode::Onboarding(body, effects) => (body, Vec::new(), Some(effects)),
             _ => {
-                let Some((body, attachment)) = prepare_send_body(
+                let Some((body, attachments)) = prepare_send_body(
                     &transaction,
                     config,
                     realm,
                     sender,
                     &self.content,
                     origin,
-                    self.scheduled,
+                    self.attachment_use,
                 )
                 .await?
                 else {
                     return Ok(None);
                 };
-                (body, attachment, None)
+                (body, attachments, None)
             }
         };
         let Some(alerts) =
@@ -356,7 +369,7 @@ impl Input {
             transaction,
             origin: origin.clone(),
             body,
-            attachment,
+            attachments,
             sender_index: members.binary_search(&sender).expect("sender in DM"),
             members,
             profiles,
@@ -443,14 +456,15 @@ pub(super) async fn prepare_send_body(
     sender: i32,
     content: &str,
     origin: &str,
-    allow_document: bool,
-) -> Result<Option<(Body, Option<i64>)>, Error> {
+    attachment_use: AttachmentUse,
+) -> Result<Option<(Body, Vec<i64>)>, Error> {
     let Some(mut body) = render_body(tx, config, realm, sender, content, origin).await? else {
         return Ok(None);
     };
-    let attachment = match body.uploads.len() {
-        0 if !content.contains("/user_uploads/") => None,
-        1 if allow_document => {
+    let paths = body.uploads.iter().map(String::as_str).collect::<Vec<_>>();
+    let attachment_ids = match (attachment_use, paths.len()) {
+        (_, 0) if !content.contains("/user_uploads/") => Vec::new(),
+        (AttachmentUse::ScheduledDocument, 1) => {
             let Some(thumbnails) =
                 scheduled_previews::prepare(tx, realm, &mut body, config).await?
             else {
@@ -459,16 +473,24 @@ pub(super) async fn prepare_send_body(
             if !thumbnails.is_empty() {
                 return Ok(None);
             }
-            let path = body.uploads.first().expect("single document");
-            let Some(id) = attachments::lock_owned_document(tx, path, sender, realm).await? else {
+            let paths = body.uploads.iter().map(String::as_str).collect::<Vec<_>>();
+            let Some(ids) = attachments::lock_owned_files(tx, &paths, sender, realm, false).await?
+            else {
                 return Ok(None);
             };
-            Some(id)
+            ids
+        }
+        (AttachmentUse::Native, 1..) => {
+            let Some(ids) = attachments::lock_owned_files(tx, &paths, sender, realm, true).await?
+            else {
+                return Ok(None);
+            };
+            scheduled_previews::use_native_attachment_links(&mut body);
+            ids
         }
         _ => return Ok(None),
     };
-    let document = body.uploads.first().map(String::as_str);
-    let Some(has_web_links) = plain_links(&body.html, document) else {
+    let Some(has_web_links) = plain_links(&body.html, &body.uploads, attachment_use) else {
         return Ok(None);
     };
     if has_web_links
@@ -482,34 +504,40 @@ pub(super) async fn prepare_send_body(
     {
         return Ok(None);
     }
-    Ok(Some((body, attachment)))
+    Ok(Some((body, attachment_ids)))
 }
 
-fn plain_links(html: &str, document: Option<&str>) -> Option<bool> {
+fn plain_links(
+    html: &str,
+    expected: &std::collections::BTreeSet<String>,
+    attachment_use: AttachmentUse,
+) -> Option<bool> {
     if html.contains("<img ") || html.contains("<zulip-media ") {
         return None;
     }
     let mut has_web_links = false;
-    let mut has_document_link = false;
+    let mut linked_files = std::collections::BTreeSet::new();
     for anchor in html.split("<a ").skip(1) {
         let (tag, _) = anchor.split_once('>')?;
         let (_, href) = tag.split_once("href=\"")?;
         let (href, _) = href.split_once('"')?;
-        if video_path(href) || external_image_link(href) {
-            return None;
-        }
-        if href.starts_with("https://") || href.starts_with("http://") {
-            has_web_links = true;
-        } else if let Some(path) = href.strip_prefix("/user_uploads/") {
-            if Some(path.split(['?', '#']).next()?) != document {
+        if let Some(path) = href.strip_prefix("/user_uploads/") {
+            let path = path.split(['?', '#']).next()?;
+            if !expected.contains(path)
+                || (attachment_use != AttachmentUse::Native && video_path(href))
+            {
                 return None;
             }
-            has_document_link = true;
+            linked_files.insert(path);
+        } else if video_path(href) || external_image_link(href) {
+            return None;
+        } else if href.starts_with("https://") || href.starts_with("http://") {
+            has_web_links = true;
         } else if !href.starts_with('#') && !href.starts_with("mailto:") {
             return None;
         }
     }
-    (has_document_link == document.is_some()).then_some(has_web_links)
+    (linked_files.len() == expected.len()).then_some(has_web_links)
 }
 
 #[derive(Serialize)]
@@ -534,7 +562,7 @@ impl Prepared<'_> {
         has_attachment: bool,
     ) -> Option<Self> {
         match self {
-            Self::Direct(prepared) if !has_attachment || prepared.attachment.is_some() => {
+            Self::Direct(prepared) if !has_attachment || !prepared.attachments.is_empty() => {
                 Some(Self::Direct(prepared.for_scheduled_job(job)))
             }
             Self::Direct(_) => None,
@@ -575,7 +603,7 @@ pub(super) struct PreparedDirect<'a> {
     transaction: Transaction<'a>,
     origin: String,
     body: Body,
-    attachment: Option<i64>,
+    attachments: Vec<i64>,
     members: Vec<i32>,
     profiles: Vec<Row>,
     sender_index: usize,
@@ -585,7 +613,7 @@ pub(super) struct PreparedDirect<'a> {
 struct WrittenDirect {
     id: i32,
     bytes: Vec<u8>,
-    attachment_event: Option<Value>,
+    attachment_events: Vec<Value>,
     event: Value,
     muted: Vec<i32>,
 }
@@ -697,7 +725,7 @@ impl<'a> PreparedDirect<'a> {
         }
         cache.warm(id, stored.bytes).await;
         self.transaction.commit().await?;
-        if let Some(event) = stored.attachment_event {
+        for event in stored.attachment_events {
             activity
                 .notify_event(realm, &[self.members[self.sender_index]], event)
                 .await?;
@@ -719,7 +747,7 @@ impl<'a> PreparedDirect<'a> {
         client: i32,
         cache: &MessageSendCache,
     ) -> Result<(Transaction<'a>, AccountNotices), Box<dyn std::error::Error + Send + Sync>> {
-        if !self.internal || self.scheduled_job.is_some() || self.attachment.is_some() {
+        if !self.internal || self.scheduled_job.is_some() || !self.attachments.is_empty() {
             return Err("expected an internal welcome message".into());
         }
         if self.effects.is_none() {
@@ -751,7 +779,7 @@ impl<'a> PreparedDirect<'a> {
         if !self.internal
             || self.effects.is_some()
             || self.scheduled_job.is_some()
-            || self.attachment.is_some()
+            || !self.attachments.is_empty()
         {
             return Err("expected an internal direct notice without other message effects".into());
         }
@@ -796,21 +824,19 @@ impl<'a> PreparedDirect<'a> {
             realm,
             recipient,
             body: &self.body,
-            has_attachment: self.attachment.is_some(),
+            has_attachment: !self.attachments.is_empty(),
             client: client.0,
             client_name: client.1,
         }
         .direct(&self.transaction)
         .await?;
         let id = cached.id;
-        let attachment_event = if let Some(attachment) = self.attachment {
-            Some(
-                attachments::claim_document(&self.transaction, attachment, id, realm, false)
-                    .await?,
-            )
-        } else {
-            None
-        };
+        let mut attachment_events = Vec::with_capacity(self.attachments.len());
+        for attachment in self.attachments.iter().copied() {
+            attachment_events.push(
+                attachments::claim_file(&self.transaction, attachment, id, realm, false).await?,
+            );
+        }
         let mut muted: Vec<i32> = profile.try_get("muted")?;
         if input.read_by_sender(client.1) {
             muted.push(user);
@@ -870,7 +896,7 @@ impl<'a> PreparedDirect<'a> {
         Ok(WrittenDirect {
             id,
             bytes,
-            attachment_event,
+            attachment_events,
             event,
             muted,
         })

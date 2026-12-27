@@ -63,10 +63,15 @@ impl Transfer {
     }
 }
 
+pub(super) struct Metadata {
+    pub name: String,
+    pub content_type: Option<String>,
+}
+
 pub(super) async fn serve(
     storage: Arc<LocalStorage>,
     path: &str,
-    content_type: Option<&str>,
+    metadata: Metadata,
     request_headers: &HeaderMap,
     head: bool,
     download: bool,
@@ -86,7 +91,7 @@ pub(super) async fn serve(
         )
             .into_response());
     };
-    let (mime, disposition) = match content_type {
+    let (mime, disposition) = match metadata.content_type.as_deref() {
         Some(
             mime @ ("image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif"
             | "audio/mpeg" | "audio/ogg" | "audio/wav" | "video/mp4" | "video/webm"),
@@ -94,6 +99,14 @@ pub(super) async fn serve(
         _ => ("application/octet-stream", "attachment"),
     };
     let filename = path.rsplit_once('/').expect("validated attachment path").1;
+    let mut disposition = format!("{disposition}; filename=\"{filename}\"");
+    if metadata.name != filename {
+        let encoded = form_urlencoded::byte_serialize(metadata.name.as_bytes())
+            .collect::<String>()
+            .replace('+', "%20");
+        use std::fmt::Write as _;
+        write!(disposition, "; filename*=UTF-8''{encoded}").expect("writing to String succeeds");
+    }
     let mut response = Response::builder()
         .status(if transfer.partial {
             StatusCode::PARTIAL_CONTENT
@@ -101,10 +114,7 @@ pub(super) async fn serve(
             StatusCode::OK
         })
         .header(header::CONTENT_TYPE, mime)
-        .header(
-            header::CONTENT_DISPOSITION,
-            format!("{disposition}; filename=\"{filename}\""),
-        )
+        .header(header::CONTENT_DISPOSITION, disposition)
         .header(header::CONTENT_LENGTH, transfer.length)
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CACHE_CONTROL, "private, no-store")

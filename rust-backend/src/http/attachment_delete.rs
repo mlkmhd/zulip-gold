@@ -121,7 +121,7 @@ pub(super) async fn prepare<'tx>(
              OR EXISTS(SELECT 1 FROM zulip.zerver_attachment_scheduled_messages WHERE attachment_id=$1)",
         &[&id],
     ).await?.try_get(0)?;
-    if claimed || !supported_path(&path, realm) {
+    if claimed || !supported_path(&path, realm, actor) {
         return Ok(None);
     }
     // The thumbnail worker takes this same row lock before it opens the
@@ -200,7 +200,7 @@ pub(super) async fn realm_upload_usage(tx: &Transaction<'_>, realm: i32) -> Resu
     .try_get(0)
 }
 
-fn supported_path(path: &str, realm: i32) -> bool {
+fn supported_path(path: &str, realm: i32, actor: i32) -> bool {
     let mut parts = path.split('/');
     let (Some(realm_id), Some(bucket), Some(token), Some(filename), None) = (
         parts.next(),
@@ -212,9 +212,10 @@ fn supported_path(path: &str, realm: i32) -> bool {
         return false;
     };
     realm_id == realm.to_string()
-        && !bucket.is_empty()
-        && bucket.len() <= 2
-        && bucket.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && (bucket == actor.to_string()
+            || (!bucket.is_empty()
+                && bucket.len() <= 2
+                && bucket.bytes().all(|byte| byte.is_ascii_hexdigit())))
         && token.len() == 24
         && token
             .bytes()
@@ -233,4 +234,22 @@ pub(super) fn django_fallback(browser: bool) -> Response {
         "@zulip_django_attachment_delete_api"
     };
     (StatusCode::NOT_IMPLEMENTED, [("x-accel-redirect", target)]).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::supported_path;
+
+    #[test]
+    fn accepts_the_authenticated_users_resumable_attachment_path() {
+        let path = "2/123/abcdefghijklmnopqrstuvwx/attachment.txt";
+        assert!(supported_path(path, 2, 123));
+        assert!(!supported_path(path, 2, 124));
+        assert!(!supported_path(path, 3, 123));
+        assert!(supported_path(
+            "2/ab/abcdefghijklmnopqrstuvwx/attachment.txt",
+            2,
+            123
+        ));
+    }
 }

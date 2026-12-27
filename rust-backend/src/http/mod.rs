@@ -1657,6 +1657,15 @@ pub async fn router_with_user_reads(
             .route(realm_exports::SESSION_PATH, get(user_reads::get));
     }
     if let Some(limit) = attachment_upload_limit {
+        routes = routes
+            .route(
+                user_reads::native_tus::PATH,
+                post(user_reads::native_tus::handle).layer(DefaultBodyLimit::max(64 * 1024)),
+            )
+            .route(
+                user_reads::native_tus::AUTH_PATH,
+                get(user_reads::native_tus::authorize),
+            );
         let write = post(user_reads::upload_attachment).layer(DefaultBodyLimit::max(limit));
         routes = routes.route(attachment_upload::PATH, write.clone());
         if browser_enabled && web_writes_enabled {

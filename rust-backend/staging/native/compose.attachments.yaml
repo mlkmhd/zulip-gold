@@ -16,6 +16,28 @@ services:
       - ./avatar-storage.json:/run/secrets/avatar-storage:ro
       - attachments:/opt/zulip/native-uploads
 
+  tusd:
+    image: tusproject/tusd:v2.9.1@sha256:2f3e2a43ded51afff51beb8c07665ea1002be4f706b4624fac3ab587c08ad4f9
+    network_mode: service:gateway
+    user: "65534:65534"
+    command:
+      - -host=127.0.0.1
+      - -port=9900
+      - -base-path=/api/v1/tus/
+      - -behind-proxy
+      - -disable-concatenation
+      - -disable-cors
+      - -disable-download
+      - -max-size=104857600
+      - -upload-dir=/opt/zulip/native-uploads/files
+      - -hooks-http=http://127.0.0.1:9997/_zulip_rust/tus-hook
+      - -hooks-enabled-events=pre-create,pre-finish,pre-terminate
+    depends_on:
+      listener:
+        condition: service_healthy
+    volumes:
+      - attachments:/opt/zulip/native-uploads
+
   database-admin:
     volumes:
       - attachments:/opt/zulip/native-uploads:ro

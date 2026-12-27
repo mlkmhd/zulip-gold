@@ -30,27 +30,34 @@ impl Attachment {
     }
 }
 
-pub(super) async fn lock_owned_document(
+pub(super) async fn lock_owned_files(
     tx: &Transaction<'_>,
-    path: &str,
+    paths: &[&str],
     sender: i32,
     realm: i32,
-) -> Result<Option<i64>, Error> {
-    tx.query_opt(
-        "SELECT id FROM zulip.zerver_attachment a
-         WHERE a.path_id=$1 AND a.owner_id=$2 AND a.realm_id=$3
-           AND NOT EXISTS (
+    allow_images: bool,
+) -> Result<Option<Vec<i64>>, Error> {
+    let rows = tx
+        .query(
+            "SELECT id FROM zulip.zerver_attachment a
+         WHERE a.path_id=ANY($1) AND a.owner_id=$2 AND a.realm_id=$3
+           AND ($4 OR NOT EXISTS (
                SELECT FROM zulip.zerver_imageattachment i WHERE i.path_id=a.path_id
-           )
-         FOR NO KEY UPDATE",
-        &[&path, &sender, &realm],
-    )
-    .await?
-    .map(|row| row.try_get(0))
-    .transpose()
+           ))
+         ORDER BY id FOR NO KEY UPDATE",
+            &[&paths, &sender, &realm, &allow_images],
+        )
+        .await?;
+    if rows.len() != paths.len() {
+        return Ok(None);
+    }
+    rows.iter()
+        .map(|row| row.try_get(0))
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
 }
 
-pub(super) async fn claim_document(
+pub(super) async fn claim_file(
     tx: &Transaction<'_>,
     id: i64,
     message: i32,

@@ -12,6 +12,7 @@ use tokio_postgres::{Error, Transaction, error::SqlState};
 
 use super::{
     attachment_delete::{Storage, realm_upload_usage},
+    attachment_url::Selection,
     local_images::{self, AttachmentImage},
     realm_write::RealmWrite,
     scheduled_previews::Thumbnail,
@@ -82,12 +83,7 @@ impl Input {
         let mut multipart = Multipart::from_request(request, &()).await.ok()?;
         let field = multipart.next_field().await.ok()??;
         let filename = field.file_name()?.to_owned();
-        if filename.len() > 255
-            || filename.contains("--")
-            || !filename.bytes().next()?.is_ascii_alphanumeric()
-            || !filename
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+        if !valid_file_basename(&filename)
             || field.headers().contains_key("content-transfer-encoding")
         {
             return None;
@@ -102,6 +98,30 @@ impl Input {
         if data.len() > max_bytes || multipart.next_field().await.ok()?.is_some() {
             return None;
         }
+        Self::from_buffer(filename, mime, data, false)
+    }
+
+    pub(super) fn from_tus(filename: String, mime: &str, data: Bytes) -> Option<Self> {
+        if filename.is_empty()
+            || filename.chars().count() > 255
+            || filename.contains(['\0', '\r', '\n'])
+        {
+            return None;
+        }
+        let mime = UPLOAD_TYPES
+            .iter()
+            .copied()
+            .find(|&known| known == mime)
+            .unwrap_or("application/octet-stream");
+        Self::from_buffer(filename, mime, data, true)
+    }
+
+    fn from_buffer(
+        filename: String,
+        mime: &'static str,
+        data: Bytes,
+        allow_utf8: bool,
+    ) -> Option<Self> {
         let content_type = match mime {
             "text/plain" if data.is_empty() => mime,
             "text/plain" if data.starts_with(b"\xef\xbb\xbf") => {
@@ -124,6 +144,9 @@ impl Input {
                         .all(|byte| byte.is_ascii_graphic() || byte.is_ascii_whitespace()) =>
             {
                 "text/plain; charset=\"ascii\""
+            }
+            "text/plain" if allow_utf8 && std::str::from_utf8(&data).is_ok() => {
+                "text/plain; charset=\"utf-8\""
             }
             "text/plain" => return None,
             _ => mime,
@@ -148,20 +171,35 @@ impl Input {
         actor: i32,
         realm: i32,
     ) -> Result<Option<Prepared<'tx>>, Error> {
+        self.prepare_with_path(transaction, actor, realm, None)
+            .await
+    }
+
+    pub(super) async fn prepare_existing_upload<'tx>(
+        &self,
+        transaction: Transaction<'tx>,
+        actor: i32,
+        realm: i32,
+        path: &Selection,
+    ) -> Result<Option<Prepared<'tx>>, Error> {
+        self.prepare_with_path(transaction, actor, realm, Some(path))
+            .await
+    }
+
+    async fn prepare_with_path<'tx>(
+        &self,
+        transaction: Transaction<'tx>,
+        actor: i32,
+        realm: i32,
+        path: Option<&Selection>,
+    ) -> Result<Option<Prepared<'tx>>, Error> {
         let write = RealmWrite::lock(transaction, actor, realm).await?;
         if !write.has_actor() {
             return Ok(None);
         }
         let tx = &write.transaction;
-        let Some(row) = tx.query_opt(
-            "SELECT custom_upload_quota_gb::bigint FROM zulip.zerver_realm WHERE id=$1 AND plan_type=1",
-            &[&realm],
-        ).await? else { return Ok(None); };
         let size = i32::try_from(self.data.len()).expect("maximum upload size fits i32");
-        let usage = realm_upload_usage(tx, realm).await?;
-        if let Some(quota) = row.try_get::<_, Option<i64>>(0)?
-            && i128::from(usage) + i128::from(size) > (i128::from(quota) << 30)
-        {
+        if !within_quota(tx, realm, self.data.len() as u64).await? {
             return Ok(None);
         }
         let dimensions = if let Some(kind) = self.image {
@@ -177,14 +215,10 @@ impl Input {
         } else {
             None
         };
-        let bucket: u8 = rand::random();
-        let token = Alphanumeric.sample_string(&mut rand::rng(), 24);
-        let suffix = if self.filename.to_ascii_lowercase().ends_with(".info") {
-            "-file"
-        } else {
-            ""
-        };
-        let path_id = format!("{realm}/{bucket:x}/{token}/{}{suffix}", self.filename);
+        let path_id = path.map_or_else(
+            || new_path(realm, &self.filename),
+            |path| path.path_id().to_owned(),
+        );
         let row = match tx.query_one(
             "INSERT INTO zulip.zerver_attachment
                 (file_name,path_id,owner_id,realm_id,create_time,size,content_type,is_realm_public,is_web_public)
@@ -229,6 +263,47 @@ impl Input {
     pub fn filename(&self) -> &str {
         &self.filename
     }
+}
+
+pub(super) async fn within_quota(
+    tx: &Transaction<'_>,
+    realm: i32,
+    size: u64,
+) -> Result<bool, Error> {
+    let Some(row) = tx.query_opt(
+        "SELECT custom_upload_quota_gb::bigint FROM zulip.zerver_realm WHERE id=$1 AND plan_type=1",
+        &[&realm],
+    ).await? else {
+        return Ok(false);
+    };
+    let Some(quota) = row.try_get::<_, Option<i64>>(0)? else {
+        return Ok(true);
+    };
+    let usage = realm_upload_usage(tx, realm).await?;
+    Ok(i128::from(usage) + i128::from(size) <= (i128::from(quota) << 30))
+}
+
+fn valid_file_basename(filename: &str) -> bool {
+    filename.len() <= 255
+        && !filename.contains("--")
+        && filename
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && filename
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
+fn new_path(realm: i32, filename: &str) -> String {
+    let bucket: u8 = rand::random();
+    let token = Alphanumeric.sample_string(&mut rand::rng(), 24);
+    let suffix = if filename.to_ascii_lowercase().ends_with(".info") {
+        "-file"
+    } else {
+        ""
+    };
+    format!("{realm}/{bucket:x}/{token}/{filename}{suffix}")
 }
 
 pub(super) fn django_fallback(browser: bool) -> Response {

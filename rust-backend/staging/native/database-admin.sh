@@ -133,6 +133,8 @@ SQL
         exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
 GRANT UPDATE (avatar_source, avatar_version) ON zulip.zerver_userprofile TO zulip_listener;
 GRANT SELECT (attachment_id) ON zulip.zerver_attachment_scheduled_messages TO zulip_listener;
+GRANT INSERT (attachment_id, message_id) ON zulip.zerver_attachment_messages TO zulip_listener;
+GRANT SELECT (path_id) ON zulip.zerver_archivedattachment TO zulip_listener;
 GRANT SELECT (id, path_id, owner_id, realm_id, is_realm_public, is_web_public, file_name, size, create_time, content_type),
     INSERT (file_name, path_id, owner_id, realm_id, create_time, size, content_type, is_realm_public, is_web_public),
     UPDATE (is_realm_public, is_web_public), DELETE ON zulip.zerver_attachment TO zulip_listener;

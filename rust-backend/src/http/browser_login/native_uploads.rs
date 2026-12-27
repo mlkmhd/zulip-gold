@@ -10,11 +10,18 @@ use axum::{
 use tokio_postgres::Transaction;
 
 use super::{Login, native_host, native_session};
-use crate::http::{attachment_native_file_response, attachment_url::Selection};
+use crate::http::{
+    attachment_native_file_response::{self, Metadata},
+    attachment_url::Selection,
+};
 
 pub(super) fn routes(router: Router<Arc<Login>>) -> Router<Arc<Login>> {
     router
         .route("/user_uploads/{realm_id}/{*filename}", get(download))
+        .route(
+            "/user_uploads/download/{realm_id}/{*filename}",
+            get(download),
+        )
         .route("/user_uploads/temporary/{token}/{filename}", get(temporary))
 }
 
@@ -26,7 +33,8 @@ async fn download(
 ) -> Result<Response, StatusCode> {
     let path = uri
         .path()
-        .strip_prefix("/user_uploads/")
+        .strip_prefix("/user_uploads/download/")
+        .or_else(|| uri.path().strip_prefix("/user_uploads/"))
         .ok_or(StatusCode::NOT_FOUND)?;
     let selection = Selection::from_path_id(path).ok_or(StatusCode::NOT_FOUND)?;
     let Some(user) = native_session(&state, &headers).await? else {
@@ -71,21 +79,22 @@ async fn respond(
         .transaction()
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    let content_type = attachment(&tx, &selection, user, state.realm_id).await?;
+    let metadata = attachment(&tx, &selection, user, state.realm_id).await?;
     tx.commit()
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
 
     drop(database);
 
-    let download = uri.query().is_some_and(|query| {
-        form_urlencoded::parse(query.as_bytes())
-            .any(|(key, value)| key == "download" && value != "0")
-    });
+    let download = uri.path().starts_with("/user_uploads/download/")
+        || uri.query().is_some_and(|query| {
+            form_urlencoded::parse(query.as_bytes())
+                .any(|(key, value)| key == "download" && value != "0")
+        });
     let response = attachment_native_file_response::serve(
         Arc::clone(storage),
         selection.path_id(),
-        content_type.as_deref(),
+        metadata,
         headers,
         method == Method::HEAD,
         download,
@@ -103,7 +112,7 @@ async fn attachment(
     selection: &Selection,
     user: Option<i32>,
     realm: i32,
-) -> Result<Option<String>, StatusCode> {
+) -> Result<Metadata, StatusCode> {
     if let Some(user) = user
         && !selection
             .check_access(tx, user, realm)
@@ -114,11 +123,18 @@ async fn attachment(
     }
     let row = tx
         .query_opt(
-            "SELECT content_type FROM zulip.zerver_attachment WHERE path_id=$1",
+            "SELECT file_name,content_type FROM zulip.zerver_attachment WHERE path_id=$1",
             &[&selection.path_id()],
         )
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
         .ok_or(StatusCode::NOT_FOUND)?;
-    row.try_get(0).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
+    Ok(Metadata {
+        name: row
+            .try_get(0)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?,
+        content_type: row
+            .try_get(1)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?,
+    })
 }

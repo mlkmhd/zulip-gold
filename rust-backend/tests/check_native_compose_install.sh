@@ -224,6 +224,7 @@ bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" 
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" realm_bootstrap
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" organization_settings
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" attachments
+bash rust-backend/tests/check_native_tus_requests.sh "${test_arguments[@]}"
 for attachment_name in native-attachment.txt native-attachment.png; do
     attachment_id=$(query -c "SELECT id FROM zulip.zerver_attachment WHERE file_name = '$attachment_name'")
     test -n "$attachment_id"
@@ -356,7 +357,7 @@ reminder_queue=$(schedule_request register "${schedule_auth[@]}" \
         select(.last_event_id == -1 and any(.reminders[]; .reminder_id == $job)) | .queue_id | strings
     ')
 
-for service in database listener gateway auth-redis auth-broker activity-worker activity-interval-worker message-cache event-notice-worker search-worker scheduled-worker; do
+for service in database listener gateway auth-redis auth-broker activity-worker activity-interval-worker message-cache event-notice-worker search-worker scheduled-worker tusd; do
     docker compose exec -T "$service" sh -ec '
         for executable in python python2 python3 pypy; do if command -v "$executable"; then exit 1; fi; done
         for directory in /usr/lib /usr/local/lib /opt; do

@@ -7,7 +7,7 @@ use super::{
     attachments, channel_metadata,
     form::Form,
     message_alert_words,
-    message_send::{Input, MessageSendCache, Sent, prepare_send_body},
+    message_send::{AttachmentUse, Input, MessageSendCache, Sent, prepare_send_body},
     persisted_send::{MessageWrite, write_receipts},
     read_message::topic_links,
     scheduled_body::Body,
@@ -274,8 +274,8 @@ impl Target {
         let web_public = channel.try_get::<_, bool>("is_web_public")?;
         let shared_history =
             public || web_public || channel.try_get::<_, bool>("history_public_to_subscribers")?;
-        let (body, attachment, automatic_visibility) = match content {
-            Content::Report(body) => (body, None, None),
+        let (body, attachments, automatic_visibility) = match content {
+            Content::Report(body) => (body, Vec::new(), None),
             Content::Message(input) => {
                 let visibility = automatic_topic_visibility(
                     &tx,
@@ -286,20 +286,24 @@ impl Target {
                     shared_history,
                 )
                 .await?;
-                let Some((body, attachment)) = prepare_send_body(
+                let Some((body, attachments)) = prepare_send_body(
                     &tx,
                     config,
                     realm,
                     sender,
                     &input.content,
                     origin,
-                    input.scheduled && !web_public,
+                    if web_public {
+                        AttachmentUse::Disabled
+                    } else {
+                        input.attachment_use
+                    },
                 )
                 .await?
                 else {
                     return Ok(None);
                 };
-                (body, attachment, visibility)
+                (body, attachments, visibility)
             }
         };
         let filters = tx.query(
@@ -321,7 +325,7 @@ impl Target {
             members,
             profiles,
             body,
-            attachment,
+            attachments,
             origin: origin.clone(),
             channel_name: channel.try_get("name")?,
             public,
@@ -390,7 +394,7 @@ pub(super) struct Prepared<'a> {
     members: Vec<i32>,
     profiles: Vec<Row>,
     body: Body,
-    attachment: Option<i64>,
+    attachments: Vec<i64>,
     origin: String,
     channel_name: String,
     public: bool,
@@ -412,7 +416,7 @@ impl Prepared<'_> {
         recipient: i32,
         has_attachment: bool,
     ) -> Option<Self> {
-        if self.recipient != recipient || (has_attachment && self.attachment.is_none()) {
+        if self.recipient != recipient || (has_attachment && self.attachments.is_empty()) {
             return None;
         }
         self.scheduled_job = Some(job);
@@ -454,21 +458,19 @@ impl Prepared<'_> {
             realm: self.realm,
             recipient: self.recipient,
             body: &self.body,
-            has_attachment: self.attachment.is_some(),
+            has_attachment: !self.attachments.is_empty(),
             client: client.0,
             client_name: client.1,
         }
         .channel(&self.tx, &self.topic, self.links)
         .await?;
         let id = cached.id;
-        let attachment_event = if let Some(attachment) = self.attachment {
-            Some(
-                attachments::claim_document(&self.tx, attachment, id, self.realm, self.public)
-                    .await?,
-            )
-        } else {
-            None
-        };
+        let mut attachment_events = Vec::with_capacity(self.attachments.len());
+        for attachment in self.attachments.iter().copied() {
+            attachment_events.push(
+                attachments::claim_file(&self.tx, attachment, id, self.realm, self.public).await?,
+            );
+        }
         let mut muted: Vec<i32> = profile.try_get("muted")?;
         if self.members.contains(&sender) && input.read_by_sender(client.1) {
             muted.push(sender);
@@ -628,7 +630,7 @@ impl Prepared<'_> {
         }
         cache.warm(id, bytes).await;
         self.tx.commit().await?;
-        if let Some(event) = attachment_event {
+        for event in attachment_events {
             activity.notify_event(self.realm, &[sender], event).await?;
         }
         if let Some(events) = topic_events {

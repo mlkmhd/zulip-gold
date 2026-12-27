@@ -1194,6 +1194,7 @@ pub(super) async fn ready(State(state): State<UserReads>) -> Response {
 mod additional_registration_state;
 mod browser_registration_state;
 pub(super) mod native_events;
+pub(super) mod native_tus;
 mod realm_metadata_snapshot;
 mod realm_registration_snapshot;
 mod settings_snapshot;
@@ -6465,7 +6466,8 @@ pub(super) async fn send_message(
         .as_ref()
         .expect("message sends configured")
         .max_message_length;
-    let Some(input) = message_send::Input::from_form(&form, limit) else {
+    let native_attachments = state.native_events.is_some() && state.attachment_upload.is_some();
+    let Some(input) = message_send::Input::from_form(&form, limit, native_attachments) else {
         return message_fetch_read::django_fallback(browser);
     };
     respond(

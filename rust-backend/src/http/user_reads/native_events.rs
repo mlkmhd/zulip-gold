@@ -714,6 +714,18 @@ async fn client_request(state: UserReads, request: Request, action: Action) -> R
     response
 }
 
+pub(super) async fn authenticate_upload(
+    state: &UserReads,
+    headers: &HeaderMap,
+    browser: bool,
+) -> Result<(i32, i32), ApiError> {
+    if browser && state.sessions.is_none() {
+        return Err(ApiError::MissingAuthentication);
+    }
+    let (_, owner, _) = authenticate(state, headers, browser).await?;
+    Ok((owner.user, owner.realm))
+}
+
 async fn authenticate(
     state: &UserReads,
     headers: &HeaderMap,
