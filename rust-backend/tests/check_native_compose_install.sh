@@ -142,6 +142,7 @@ WHERE r.string_id = '' AND u.role = 100;
 SQL
 bash rust-backend/tests/check_native_browser_auth.sh "${test_arguments[@]}" '' events
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}"
+bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" interactions
 
 mute_fixture=$(query <<'SQL'
 WITH owner AS MATERIALIZED (

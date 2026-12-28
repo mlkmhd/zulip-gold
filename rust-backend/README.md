@@ -4570,6 +4570,9 @@ With the required permissions, clients can create channels without initial
 subscribers, change their descriptions, and archive eligible channels.
 Event queues deliver the changes using the client's archive capability.
 API clients can also subscribe to live message edits and deletions.
+Clients can add and remove reactions and write supported submessages over
+the API and browser aliases. Clients registered for `reaction` or
+`submessage` receive live updates through the event overlay.
 Members can join existing public channels through the subscription API.
 The operation updates the subscriber count and sends subscription events.
 Users with the required permissions can create groups, edit their metadata,

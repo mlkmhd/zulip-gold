@@ -1,4 +1,6 @@
-use tokio_postgres::{Error, Transaction};
+use std::sync::LazyLock;
+
+use tokio_postgres::{Client, Error, Transaction};
 
 // SQL follows message.has_message_access for reads. The arguments are the
 // authenticated user ID, realm ID and message ID. A direct message requires
@@ -56,6 +58,20 @@ macro_rules! visible_message_query {
 
 pub(super) const VISIBLE_MESSAGE: &str = visible_message_query!("m.id = $3::bigint");
 pub(super) const VISIBLE_MESSAGES: &str = visible_message_query!("m.id = ANY($3::integer[])");
+
+pub(super) async fn is_visible(
+    database: &Client,
+    user: i32,
+    realm: i32,
+    message: i64,
+) -> Result<bool, Error> {
+    static SQL: LazyLock<String> =
+        LazyLock::new(|| format!("{VISIBLE_MESSAGE}SELECT id FROM visible"));
+    Ok(database
+        .query_opt(SQL.as_str(), &[&user, &realm, &message])
+        .await?
+        .is_some())
+}
 
 pub(super) async fn message_viewers(
     tx: &Transaction<'_>,

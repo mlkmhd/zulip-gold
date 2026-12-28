@@ -65,6 +65,57 @@ if [ "$check_mode" = avatar_fallback ]; then
     exit 0
 fi
 
+if [ "$check_mode" = interactions ]; then
+    owner_id=$(jq -er '.user_id | numbers' "$scratch/credentials.json")
+    expect_status "$(request sent /api/v1/messages "${auth[@]}" \
+        --data-urlencode type=direct --data-urlencode "to=[$owner_id]" \
+        --data-urlencode 'content=Native interaction fixture')" 200
+    message=$(jq -er '.id | numbers' "$scratch/sent.json")
+    path="/api/v1/messages/$message"
+    expect_status "$(request registered /api/v1/register "${auth[@]}" \
+        --data-urlencode 'event_types=["reaction","submessage"]')" 200
+    queue=$(jq -er '.queue_id | strings' "$scratch/registered.json")
+    poll=(/api/v1/events "${auth[@]}" --get --data-urlencode "queue_id=$queue")
+
+    expect_status "$(request unauthenticated "$path/reactions" --data-urlencode emoji_name=smile)" 401
+    expect_status "$(request reaction_added "$path/reactions" "${auth[@]}" \
+        --data-urlencode emoji_name=smile)" 200
+    expect_status "$(request reaction_event "${poll[@]}" --data-urlencode last_event_id=-1)" 200
+    cursor=$(jq -er --argjson message "$message" --argjson user "$owner_id" '
+        .events[] | select(.type == "reaction" and .op == "add" and .message_id == $message
+        and .user_id == $user and .emoji_name == "smile" and .reaction_type == "unicode_emoji") | .id
+    ' "$scratch/reaction_event.json")
+    expect_status "$(request stored_reaction "$path" "${auth[@]}")" 200
+    jq -e --argjson user "$owner_id" '
+        .message.reactions | length == 1 and .[0].emoji_name == "smile" and .[0].user_id == $user
+    ' "$scratch/stored_reaction.json" >/dev/null
+
+    expect_status "$(request reaction_removed "$path/reactions" "${auth[@]}" --request DELETE \
+        --data-urlencode emoji_name=smile)" 200
+    expect_status "$(request removal_event "${poll[@]}" --data-urlencode "last_event_id=$cursor")" 200
+    cursor=$(jq -er --argjson message "$message" '
+        .events[] | select(.type == "reaction" and .op == "remove" and .message_id == $message) | .id
+    ' "$scratch/removal_event.json")
+
+    content='{"value":"Native submessage"}'
+    expect_status "$(request submessage_created /api/v1/submessage "${auth[@]}" \
+        --data-urlencode "message_id=$message" --data-urlencode msg_type=fixture \
+        --data-urlencode "content=$content")" 200
+    expect_status "$(request submessage_event "${poll[@]}" --data-urlencode "last_event_id=$cursor")" 200
+    submessage=$(jq -er --argjson message "$message" --argjson user "$owner_id" --arg content "$content" '
+        .events[] | select(.type == "submessage" and .message_id == $message and .sender_id == $user
+        and .msg_type == "fixture" and .content == $content) | .submessage_id | numbers
+    ' "$scratch/submessage_event.json")
+    expect_status "$(request stored_submessage "$path" "${auth[@]}")" 200
+    jq -e --argjson id "$submessage" --arg content "$content" '
+        .message | .reactions == [] and (.submessages | length == 1 and .[0].id == $id and .[0].content == $content)
+    ' "$scratch/stored_submessage.json" >/dev/null
+    expect_status "$(request queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+        --data-urlencode "queue_id=$queue")" 200
+    echo 'Native HTTPS saved and synchronized reactions and submessages.'
+    exit 0
+fi
+
 if [ "$check_mode" = organization_settings ]; then
     expect_status "$(request realm_original /api/v1/register "${auth[@]}" \
         --data-urlencode 'event_types=["realm"]')" 200

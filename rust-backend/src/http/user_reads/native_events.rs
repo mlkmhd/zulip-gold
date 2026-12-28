@@ -18,7 +18,7 @@ use tokio::{sync::watch, time::timeout};
 
 use super::super::{
     channel_details::{self, OwnRoster},
-    channel_folders, dm_pin, message_unread_details, muted_user_write,
+    channel_folders, dm_pin, message_access, message_unread_details, muted_user_write,
     own_profile::ProfileReadRehearsal,
     realm_presence,
     unicode_lowercase::UnicodeLowercase,
@@ -60,6 +60,8 @@ struct Subscription {
     messages: bool,
     updates: bool,
     deletes: bool,
+    reactions: bool,
+    submessages: bool,
     flags: bool,
     scheduled_messages: bool,
     reminders: bool,
@@ -123,6 +125,8 @@ enum Notice {
     Message(i64, Option<Arc<str>>),
     Update(i64, Arc<Value>),
     Delete(i64, Arc<Value>),
+    Reaction(i64, Arc<Value>),
+    Submessage(i64, Arc<Value>),
     Flags(Arc<Value>),
     Scheduled(JobKind, ScheduledChange, i64),
     SavedSnippets(Arc<Value>),
@@ -387,6 +391,18 @@ impl NativeEvents {
                     .map(|id| Notice::Delete(id, Arc::clone(&details)))
                     .collect()
             }
+            Some("reaction" | "submessage") => event["message_id"]
+                .as_i64()
+                .map(|id| {
+                    let payload = Arc::new(event.clone());
+                    if event["type"] == "reaction" {
+                        Notice::Reaction(id, payload)
+                    } else {
+                        Notice::Submessage(id, payload)
+                    }
+                })
+                .into_iter()
+                .collect(),
             Some("scheduled_messages") => scheduled_changes(JobKind::Message, event),
             Some("update_message_flags") => vec![Notice::Flags(Arc::new(event.clone()))],
             Some("reminders") => scheduled_changes(JobKind::Reminder, event),
@@ -450,6 +466,8 @@ impl NativeEvents {
                     }
                     Notice::Update(..) => queue.subscription.updates,
                     Notice::Delete(..) => queue.subscription.deletes,
+                    Notice::Reaction(..) => queue.subscription.reactions,
+                    Notice::Submessage(..) => queue.subscription.submessages,
                     Notice::Flags(_) => queue.subscription.flags,
                     Notice::Scheduled(JobKind::Message, _, _) => {
                         queue.subscription.scheduled_messages
@@ -822,7 +840,15 @@ async fn register_queue(
             // Web clients use fetch_event_types to limit the snapshot while
             // relying on the available live event types for the whole app.
             types.extend(
-                ["update_message", "delete_message", "typing", "stream"].map(str::to_owned),
+                [
+                    "update_message",
+                    "delete_message",
+                    "reaction",
+                    "submessage",
+                    "typing",
+                    "stream",
+                ]
+                .map(str::to_owned),
             );
             types
         }
@@ -847,6 +873,8 @@ async fn register_queue(
     let messages = types.iter().any(|kind| kind == "message");
     let updates = types.iter().any(|kind| kind == "update_message");
     let deletes = types.iter().any(|kind| kind == "delete_message");
+    let reactions = types.iter().any(|kind| kind == "reaction");
+    let submessages = types.iter().any(|kind| kind == "submessage");
     let stream = types.iter().any(|kind| kind == "stream");
     let flags = types.iter().any(|kind| kind == "update_message_flags");
     let starred = types.iter().any(|kind| kind == "starred_messages");
@@ -881,6 +909,8 @@ async fn register_queue(
     if !(messages
         || updates
         || deletes
+        || reactions
+        || submessages
         || stream
         || flags
         || starred
@@ -935,7 +965,7 @@ async fn register_queue(
             | "muted_topics"
             | "recent_private_conversations"
             | "direct_message_conversation" => false,
-            "update_message" | "delete_message" | "stream" => false,
+            "update_message" | "delete_message" | "reaction" | "submessage" | "stream" => false,
             "user_group" | "realm_user_groups" | "channel_folder" | "channel_folders" => false,
             "user_settings" | "realm_user_settings_defaults" => false,
             "alert_words" => false,
@@ -968,7 +998,7 @@ async fn register_queue(
             | "muted_topics"
             | "recent_private_conversations"
             | "direct_message_conversation" => false,
-            "update_message" | "delete_message" | "stream" => false,
+            "update_message" | "delete_message" | "reaction" | "submessage" | "stream" => false,
             "user_group" | "realm_user_groups" | "channel_folder" | "channel_folders" => false,
             "user_settings" | "realm_user_settings_defaults" => false,
             "subscription" | "default_streams" | "muted_users" | "user_status" => false,
@@ -1034,6 +1064,8 @@ async fn register_queue(
         messages,
         updates,
         deletes,
+        reactions,
+        submessages,
         flags,
         scheduled_messages,
         reminders,
@@ -1509,6 +1541,23 @@ async fn poll_events(
                     output.push(deleted);
                     continue;
                 }
+                Notice::Reaction(id, payload) | Notice::Submessage(id, payload) => {
+                    if message_access::is_visible(database, owner.user, owner.realm, id)
+                        .await
+                        .map_err(|_| {
+                            failure(
+                                StatusCode::SERVICE_UNAVAILABLE,
+                                "SERVICE_UNAVAILABLE",
+                                "Message lookup failed",
+                            )
+                        })?
+                    {
+                        event = payload.as_ref().clone();
+                        event["id"] = item.id.into();
+                    }
+                    output.push(event);
+                    continue;
+                }
                 Notice::Scheduled(kind, change, id) => {
                     if change == ScheduledChange::Remove {
                         event = kind.removed_event(id);
@@ -1658,6 +1707,8 @@ async fn poll_events(
                     | Notice::NavigationView(_)
                     | Notice::Presence(_)
                     | Notice::Flags(_)
+                    | Notice::Reaction(..)
+                    | Notice::Submessage(..)
                     | Notice::TopicPreference(_)
                     | Notice::DirectConversation(_)
                     | Notice::ChannelFolder(_)

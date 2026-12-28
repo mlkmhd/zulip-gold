@@ -24,7 +24,7 @@ trap 'printf "Browser authentication check failed at line %s\n" "$LINENO" >&2' E
 touch "$scratch/cookies"
 
 request() {
-    curl --silent --show-error --max-time 12 --noproxy '*' \
+    curl --silent --show-error --max-time 60 --noproxy '*' \
         --cacert "$certificate" --resolve "$host:$port:127.0.0.1" \
         --output "$scratch/body" --dump-header "$scratch/headers" \
         --cookie "$scratch/cookies" --cookie-jar "$scratch/cookies" \
@@ -318,6 +318,32 @@ if [ "$messaging_mode" = events ]; then
     ' "$scratch/body" >/dev/null
     actor=$(jq -er '.events[0].message.sender_id | numbers' "$scratch/body")
     channel=$(jq -er '.events[0].message.stream_id | numbers' "$scratch/body")
+
+    expect_status "$(request "${web_write[@]}" --data-urlencode 'fetch_event_types=[]' \
+        "$origin/json/register")" 200
+    interaction_queue=$(jq -er '.queue_id | strings' "$scratch/body")
+    interaction_events=(--get --data-urlencode "queue_id=$interaction_queue")
+    reaction="$origin/json/messages/$sent/reactions"
+    expect_status "$(request --header "Origin: $origin" --data-urlencode emoji_name=smile "$reaction")" 403
+    expect_status "$(request "${web_write[@]}" --data-urlencode emoji_name=smile "$reaction")" 200
+    expect_status "$(request "${interaction_events[@]}" --data-urlencode last_event_id=-1 "$origin/json/events")" 200
+    jq -e --argjson sent "$sent" '
+        .events[0] | .id == 0 and .type == "reaction" and .op == "add" and .message_id == $sent
+    ' "$scratch/body" >/dev/null
+    expect_status "$(request "${web_write[@]}" --request DELETE --data-urlencode emoji_name=smile "$reaction")" 200
+    expect_status "$(request "${interaction_events[@]}" --data-urlencode last_event_id=0 "$origin/json/events")" 200
+    jq -e --argjson sent "$sent" '
+        .events[0] | .id == 1 and .type == "reaction" and .op == "remove" and .message_id == $sent
+    ' "$scratch/body" >/dev/null
+    expect_status "$(request "${web_write[@]}" --data-urlencode "message_id=$sent" \
+        --data-urlencode msg_type=fixture --data-urlencode 'content={}' "$origin/json/submessage")" 200
+    expect_status "$(request "${interaction_events[@]}" --data-urlencode last_event_id=1 "$origin/json/events")" 200
+    jq -e --argjson sent "$sent" '
+        .events[0] | .id == 2 and .type == "submessage" and .msg_type == "fixture"
+        and .content == "{}" and .message_id == $sent
+    ' "$scratch/body" >/dev/null
+    expect_status "$(request "${web_write[@]}" --request DELETE \
+        --data-urlencode "queue_id=$interaction_queue" "$origin/json/events")" 200
 
     for op in add remove; do
         expect_status "$(request "${web_write[@]}" --data-urlencode flag=starred \

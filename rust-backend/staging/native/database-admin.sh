@@ -383,6 +383,10 @@ GRANT INSERT (id, msg_type, content, message_id, sender_id), SELECT (id)
     ON zulip.zerver_archivedsubmessage TO zulip_listener;
 GRANT DELETE ON zulip.zerver_message, zulip.zerver_usermessage, zulip.zerver_reaction,
     zulip.zerver_submessage TO zulip_listener;
+GRANT INSERT (user_profile_id, message_id, emoji_name, emoji_code, reaction_type)
+    ON zulip.zerver_reaction TO zulip_listener;
+GRANT INSERT (message_id, sender_id, msg_type, content) ON zulip.zerver_submessage TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.zerver_reaction_id_seq, zulip.zerver_submessage_id_seq TO zulip_listener;
 GRANT USAGE ON SEQUENCE zulip.zerver_archivetransaction_id_seq TO zulip_listener;
 GRANT INSERT (message_id) ON zulip.fts_update_log TO zulip_listener;
 GRANT INSERT (
