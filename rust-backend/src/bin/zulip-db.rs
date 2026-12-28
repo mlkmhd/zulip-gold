@@ -110,10 +110,14 @@ Set libpq connection parameters via PGHOST, PGPORT, PGUSER and other PG variable
 Initialize installs the staged PostgreSQL baseline in an empty database.
 Initialize-server also creates the internal organization and system bots.
 Restore into a separately provisioned database using a trusted PostgreSQL archive.
-Upgrade applies zerver migrations 0680 through 0822 to an existing database.";
+Upgrade applies zerver migrations 0664 through 0822 to an existing database.";
 
 const EARLY_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0803_to_0812.sql");
 const DATA_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0800_to_0803.sql");
+const WILDCARD_MENTION_UPGRADE_SQL: &[u8] =
+    include_bytes!("../../sql/upgrade_zerver_0663_to_0671.sql");
+const ATTACHMENT_REALM_UPGRADE_SQL: &[u8] =
+    include_bytes!("../../sql/upgrade_zerver_0671_to_0679.sql");
 const LEGACY_BILLING_UPGRADE_SQL: &[u8] =
     include_bytes!("../../sql/upgrade_zerver_0679_to_0684.sql");
 const TOPIC_RESOLUTION_UPGRADE_SQL: &[u8] =
@@ -324,6 +328,8 @@ fn upgrade_database(location: upgrade_emoji::Location<'_>) -> Result<()> {
         &database,
         &[
             legacy_settings.as_bytes(),
+            WILDCARD_MENTION_UPGRADE_SQL,
+            ATTACHMENT_REALM_UPGRADE_SQL,
             LEGACY_BILLING_UPGRADE_SQL,
             TOPIC_RESOLUTION_UPGRADE_SQL,
             MESSAGE_KIND_UPGRADE_SQL,

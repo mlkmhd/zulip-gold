@@ -1336,6 +1336,12 @@ SQL
     createdb --template=upgrade_0684 upgrade_0679
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0679 \
         -f "$(dirname "$0")/seed_native_upgrade_0679.sql"
+    createdb --template=upgrade_0679 upgrade_0671
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0671 \
+        -f "$(dirname "$0")/seed_native_upgrade_0671.sql"
+    createdb --template=upgrade_0671 upgrade_0663
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0663 \
+        -f "$(dirname "$0")/seed_native_upgrade_0663.sql"
     createdb --template=upgrade_0716 upgrade_0714
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0714 <<'SQL'
 BEGIN;
@@ -2133,6 +2139,47 @@ SELECT count(*) = 5 FROM zulip.django_migrations WHERE app = 'zerver'
 SQL
     PGDATABASE=upgrade_0679 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0679-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0679-status.json"
+
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        PGDATABASE=upgrade_0671 "$zulip_db" upgrade "$legacy_avatars"
+    PGDATABASE=upgrade_0671 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0671 <<'SQL' | diff -u <(printf '%s\n' t t t t t t) -
+SELECT count(*) = 2 AND bool_and(realm.string_id = '') FROM zulip.zerver_attachment AS attachment
+JOIN zulip.zerver_realm AS realm ON realm.id = attachment.realm_id
+WHERE attachment.file_name IN ('0672-linked-live.txt', '0672-unlinked-path.txt');
+SELECT count(*) = 1 AND bool_and(realm.string_id = '') FROM zulip.zerver_archivedattachment AS attachment
+JOIN zulip.zerver_realm AS realm ON realm.id = attachment.realm_id WHERE attachment.file_name = '0672-linked-archive.txt';
+SELECT count(*) = 1 AND bool_and(realm.string_id = 'system-test') FROM zulip.zerver_attachment AS attachment
+JOIN zulip.zerver_realm AS realm ON realm.id = attachment.realm_id WHERE attachment.file_name = '0672-unknown-path.txt';
+SELECT count(*) > 0 AND bool_and(named.is_system_group AND named.name = 'role:nobody' AND named.realm_id = stream.realm_id)
+FROM zulip.zerver_stream AS stream JOIN zulip.zerver_namedusergroup AS named ON named.usergroup_ptr_id = stream.can_subscribe_group_id;
+SELECT count(*) FILTER (WHERE string_id = '') = 1 AND count(*) FILTER (WHERE string_id <> '') > 0
+    AND bool_and(message_edit_history_visibility_policy = CASE WHEN string_id = '' THEN 3 ELSE 1 END)
+FROM zulip.zerver_realm;
+SELECT count(*) = 8 FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0672' AND '0679';
+SQL
+    PGDATABASE=upgrade_0671 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0671-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0671-status.json"
+
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        PGDATABASE=upgrade_0663 "$zulip_db" upgrade "$legacy_avatars"
+    PGDATABASE=upgrade_0663 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0663 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+SELECT count(*) > 0 AND bool_and((named.realm_id = realm.id AND named.name = 'role:everyone' AND named.is_system_group) IS TRUE)
+FROM zulip.zerver_realm AS realm LEFT JOIN zulip.zerver_namedusergroup AS named
+    ON named.usergroup_ptr_id = realm.can_summarize_topics_group_id;
+SELECT count(*) > 0 AND bool_and((named.realm_id = realm.id AND named.is_system_group AND named.name = CASE realm.string_id
+       WHEN '' THEN 'role:administrators' WHEN 'upgrade-0792-peer' THEN 'role:members' ELSE 'role:everyone' END) IS TRUE)
+FROM zulip.zerver_realm AS realm LEFT JOIN zulip.zerver_namedusergroup AS named
+    ON named.usergroup_ptr_id = realm.can_mention_many_users_group_id;
+SELECT (SELECT count(*) > 0 AND bool_and(NOT hide_ai_features) FROM zulip.zerver_userprofile)
+    AND (SELECT count(*) > 0 AND bool_and(NOT hide_ai_features) FROM zulip.zerver_realmuserdefault);
+SELECT count(*) = 8 FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0664' AND '0671';
+SQL
+    PGDATABASE=upgrade_0663 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0663-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0663-status.json"
 
     ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false PGDATABASE=upgrade_0714 "$zulip_db" upgrade "$avatars"
     psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0714 <<'SQL' | diff -u <(printf '%s\n' t) -

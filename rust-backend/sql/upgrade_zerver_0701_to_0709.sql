@@ -62,6 +62,9 @@ BEGIN
             GROUP BY recipient.type_id
         ) AS subscribers
         WHERE stream.id = subscribers.stream_id;
+        -- The folder migration alters streams again in this transaction.
+        SET CONSTRAINTS ALL IMMEDIATE;
+        SET CONSTRAINTS ALL DEFERRED;
         INSERT INTO zulip.django_migrations (app, name, applied)
         VALUES ('zerver', '0705_stream_subscriber_count_data_migration', clock_timestamp());
     END IF;

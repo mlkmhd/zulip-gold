@@ -4049,12 +4049,12 @@ from an organization archive. It records a password-change audit event.
 Email password sign-in requires the organization's Email authentication
 method and a configured listener for the destination host.
 
-## Upgrade a database from zerver migration 0679
+## Upgrade a database from zerver migration 0663
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0679_zerver_message_edit_history_id` or a later supported migration applied. Databases before zerver 0750 need confirmation migration
+`0663_realm_enable_guest_user_dm_warning` or a later supported migration applied. Databases before zerver 0750 need confirmation migration
 `0015_alter_confirmation_object_id` or a later confirmation migration.
 If the legacy Django installation customized `CAN_CREATE_REALM_LINK_VALIDITY_DAYS`,
 set `ZULIP_NATIVE_REALM_CREATION_LINK_VALIDITY_DAYS` to that value before
@@ -4067,8 +4067,12 @@ For a database before zerver 0743, set
 PGDATABASE=zulip zulip-db upgrade
 ```
 
-The command applies pending zerver migrations from 0680 through 0822 and records
-them in the existing migration ledger. It moves legacy `general chat` topics
+The command applies pending zerver migrations from 0664 through 0822 and records
+them in the existing migration ledger. It initializes topic summarization permissions
+and translates the organization's wildcard mention policy to the equivalent system
+user group. It repairs the organization associated with
+legacy cross-organization bot uploads, initializes channel subscription permissions,
+and carries forward the existing edit history policy. It moves legacy `general chat` topics
 and their preferences to empty topics and carries existing billing administrator
 permissions into the organization’s billing group. It initializes topic resolution permissions
 from the organization’s existing topic movement permissions and records the
