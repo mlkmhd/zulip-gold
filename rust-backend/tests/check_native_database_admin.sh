@@ -1439,6 +1439,9 @@ SQL
     createdb --template=upgrade_0598 upgrade_0594
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0594 \
         -f "$(dirname "$0")/seed_native_upgrade_0594.sql"
+    createdb --template=upgrade_0594 upgrade_0587
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0587 \
+        -f "$(dirname "$0")/seed_native_upgrade_0587.sql"
     createdb --template=upgrade_0716 upgrade_0714
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0714 <<'SQL'
 BEGIN;
@@ -2530,6 +2533,30 @@ SELECT count(*) = 4 FROM zulip.django_migrations WHERE app = 'zerver'
 SQL
     PGDATABASE=upgrade_0594 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0594-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0594-status.json"
+
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test \
+        PGDATABASE=upgrade_0587 "$zulip_db" upgrade "$legacy_avatars"
+    PGDATABASE=upgrade_0587 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0587 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+SELECT count(*) >= 3 AND bool_and((allowed.realm_id = realm.id AND allowed.is_system_group AND allowed.name =
+    CASE realm.string_id WHEN '' THEN 'role:fullmembers' WHEN 'system-test' THEN 'role:moderators'
+        WHEN 'upgrade-0792-peer' THEN 'role:administrators' ELSE 'role:members' END) IS TRUE)
+FROM zulip.zerver_realm AS realm LEFT JOIN zulip.zerver_namedusergroup AS allowed
+    ON allowed.usergroup_ptr_id = realm.can_create_groups_id;
+SELECT count(*) >= 3 AND bool_and((allowed.realm_id = target.realm_id AND allowed.is_system_group
+    AND allowed.name = CASE realm.string_id WHEN 'upgrade-0792-peer' THEN 'role:administrators'
+        ELSE 'role:moderators' END) IS TRUE)
+FROM zulip.zerver_namedusergroup AS target JOIN zulip.zerver_realm AS realm ON realm.id = target.realm_id
+LEFT JOIN zulip.zerver_namedusergroup AS allowed ON allowed.usergroup_ptr_id = target.can_add_members_group_id
+WHERE realm.string_id IN ('', 'system-test', 'upgrade-0792-peer');
+SELECT NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'zulip'
+    AND table_name = 'zerver_realm' AND column_name = 'user_group_edit_policy');
+SELECT count(*) = 7 FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0588' AND '0594';
+SQL
+    PGDATABASE=upgrade_0587 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0587-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0587-status.json"
 
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         legacy_files="$scratch/upgrade-0622-files"
