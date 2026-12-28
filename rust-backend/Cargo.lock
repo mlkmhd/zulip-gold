@@ -4605,6 +4605,7 @@ dependencies = [
  "mime",
  "minijinja",
  "minijinja-contrib",
+ "oauth2",
  "openidconnect",
  "polib",
  "pyo3",

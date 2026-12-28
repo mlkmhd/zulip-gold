@@ -137,6 +137,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let browser_jwt_policy = env::var_os("ZULIP_RUST_BROWSER_JWT_POLICY");
     let browser_handoff_policy = env::var_os("ZULIP_RUST_BROWSER_HANDOFF_POLICY");
     let browser_oidc_policy = env::var_os("ZULIP_RUST_BROWSER_OIDC_POLICY");
+    let browser_github_policy = env::var_os("ZULIP_RUST_BROWSER_GITHUB_POLICY");
     let app = match env::var("ZULIP_RUST_DATABASE_URL") {
         Ok(database) => {
             let app = user_read_router(
@@ -205,8 +206,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         origin,
                         browser_jwt_policy.is_some()
                             || browser_handoff_policy.is_some()
-                            || browser_oidc_policy.is_some(),
+                            || browser_oidc_policy.is_some()
+                            || browser_github_policy.is_some(),
                         browser_oidc_policy.as_deref().map(Path::new),
+                        browser_github_policy.is_some(),
                     )
                     .await?,
                 )
@@ -245,6 +248,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         &database,
                         Path::new(&path),
                         BrowserExternalAuth::Oidc,
+                        native_browser_origin.as_deref(),
+                    )
+                    .await?,
+                )
+            } else {
+                app
+            };
+            let app = if let Some(path) = browser_github_policy {
+                app.merge(
+                    browser_external_auth_router(
+                        &database,
+                        Path::new(&path),
+                        BrowserExternalAuth::Github,
                         native_browser_origin.as_deref(),
                     )
                     .await?,
@@ -426,6 +442,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 || browser_jwt_policy.is_some()
                 || browser_handoff_policy.is_some()
                 || browser_oidc_policy.is_some()
+                || browser_github_policy.is_some()
             {
                 return Err("Browser sign-in requires ZULIP_RUST_DATABASE_URL".into());
             }
@@ -988,6 +1005,7 @@ async fn native_browser_login_router(
     origin: &str,
     external_sign_in: bool,
     oidc_policy: Option<&Path>,
+    github_login: bool,
 ) -> Result<Router, Box<dyn Error>> {
     let secret = PathBuf::from(
         env::var_os("ZULIP_RUST_DJANGO_SECRET_KEY_FILE")
@@ -1083,6 +1101,7 @@ async fn native_browser_login_router(
             oidc_login: oidc_policy
                 .map(_zulip_backend::http::browser_external_auth::native_oidc_login_path)
                 .transpose()?,
+            github_login,
             recovery_activity: recovery_broker.as_deref().map(|url| ActivityConfig {
                 url,
                 shards: 1,
@@ -1100,6 +1119,7 @@ enum BrowserExternalAuth {
     Jwt,
     Handoff,
     Oidc,
+    Github,
 }
 
 fn message_summary_policy()
@@ -1179,6 +1199,20 @@ async fn browser_external_auth_router(
         BrowserExternalAuth::Handoff => {
             let redis = env::var("ZULIP_RUST_REDIS_URL")?;
             browser_external_auth::handoff_router(
+                database,
+                session,
+                activity,
+                &redis,
+                policy,
+                native_browser,
+            )
+            .await
+        }
+        BrowserExternalAuth::Github => {
+            let native_browser =
+                native_browser.ok_or("GitHub sign-in requires a native HTTPS origin")?;
+            let redis = env::var("ZULIP_RUST_REDIS_URL")?;
+            browser_external_auth::native_github_router(
                 database,
                 session,
                 activity,

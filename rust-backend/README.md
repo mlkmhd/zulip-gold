@@ -12480,6 +12480,27 @@ organization. This profile covers existing browser accounts with the
 email-based identity policy. Account provisioning and profile
 synchronization are available through the native SCIM overlays.
 
+### Enable GitHub browser sign-in in native Compose
+
+Register `https://your-zulip-host/complete/github/` as the callback for
+your GitHub OAuth app. Include the deployment's public HTTPS port in the
+callback when it differs from 443. Enable GitHub authentication for the
+organization selected for native browser sign-in.
+
+Set `ZULIP_NATIVE_BROWSER_GITHUB_POLICY` to an owner-only JSON file and run
+`zulip-native start`. Use the OpenID Connect policy's `session` settings.
+In `provider`, set `client_id`, `client_secret`, `authorization_url`,
+`token_url` and `api_origin`. For GitHub.com use
+`https://github.com/login/oauth/authorize`,
+`https://github.com/login/oauth/access_token` and `https://api.github.com`.
+The optional `organization` or `team_id` requires active membership in
+that GitHub organization or team. Configure `provider_ca_pem` when the
+provider uses a private HTTPS certificate authority.
+
+The listener verifies the browser's authorization state and checks the
+email addresses returned by GitHub. Users with multiple matching active
+Zulip accounts select the account to sign in to.
+
 ### Enable one-time browser sign-in handoff in native Compose
 
 Provide a private policy JSON file in `ZULIP_NATIVE_BROWSER_HANDOFF_POLICY`.

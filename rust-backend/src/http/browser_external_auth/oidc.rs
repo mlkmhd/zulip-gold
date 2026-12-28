@@ -5,28 +5,34 @@ use axum::{
     extract::{Request, State},
     http::{HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
+use ctutils::CtEq;
 use rand::distr::{Alphanumeric, SampleString};
 use redis::aio::{ConnectionManager, ConnectionManagerConfig};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
 
-use super::oidc_provider::Provider;
 use super::{
     ActivityConfig, Credential, ExternalSignIn, Form, Policy, SessionConfig, complete, configure,
     handoff_location, native_sign_in_error,
 };
+use super::{github_provider, oidc_provider};
 
 const CALLBACK: &str = "/complete/oidc/";
 const COOKIE: &str = "__Host-zulip-oidc";
+pub const GITHUB_LOGIN: &str = "/accounts/login/social/github";
+const GITHUB_SELECT: &str = "/complete/github/select/";
+const GITHUB_SELECTION_COOKIE: &str = "__Host-zulip-github-select";
+const GITHUB_CALLBACK: &str = "/complete/github/";
+const GITHUB_COOKIE: &str = "__Host-zulip-github";
 const STATE_AGE: u32 = 300;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Settings {
     idp: String,
-    provider: Provider,
+    provider: oidc_provider::Provider,
     session: Policy,
 }
 
@@ -39,9 +45,7 @@ impl Settings {
                 .idp
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
-            || config.session.jwt_key.is_some()
-            || config.session.handoff
-            || config.session.send_login_emails
+            || !provider_session(&config.session)
         {
             return Err("Invalid native OpenID Connect policy".into());
         }
@@ -57,6 +61,80 @@ impl Settings {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GithubSettings {
+    provider: github_provider::Provider,
+    session: Policy,
+}
+
+fn provider_session(session: &Policy) -> bool {
+    session.jwt_key.is_none() && !session.handoff && !session.send_login_emails
+}
+
+enum Provider {
+    Oidc(oidc_provider::Provider),
+    Github(github_provider::Provider),
+}
+
+impl Provider {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Oidc(_) => "OpenID Connect",
+            Self::Github(_) => "GitHub",
+        }
+    }
+
+    fn callback(&self) -> &'static str {
+        match self {
+            Self::Oidc(_) => CALLBACK,
+            Self::Github(_) => GITHUB_CALLBACK,
+        }
+    }
+
+    fn cookie_name(&self) -> &'static str {
+        match self {
+            Self::Oidc(_) => COOKIE,
+            Self::Github(_) => GITHUB_COOKIE,
+        }
+    }
+
+    fn pending_key(&self, state: &str, browser: &str) -> String {
+        let prefix = match self {
+            Self::Oidc(_) => "native_oidc",
+            Self::Github(_) => "native_github",
+        };
+        format!("{prefix}:{state}:{browser}")
+    }
+
+    fn authorization_issuer(&self) -> Option<&str> {
+        match self {
+            Self::Oidc(provider) => Some(provider.issuer()),
+            Self::Github(_) => None,
+        }
+    }
+
+    fn invalid(&self) -> Response {
+        native_sign_in_error(
+            StatusCode::BAD_REQUEST,
+            match self {
+                Self::Oidc(_) => "Invalid OpenID Connect sign-in",
+                Self::Github(_) => "Invalid GitHub sign-in",
+            },
+        )
+    }
+
+    fn unavailable(&self) -> Response {
+        native_sign_in_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            match self {
+                Self::Oidc(_) => "OpenID Connect sign-in is unavailable",
+                Self::Github(_) => "GitHub sign-in is unavailable",
+            },
+        )
+    }
+}
+
 struct Login {
     sign_in: ExternalSignIn,
     provider: Provider,
@@ -67,7 +145,7 @@ struct Login {
 
 #[derive(Deserialize, Serialize)]
 struct Pending {
-    nonce: String,
+    nonce: Option<String>,
     verifier: String,
     redirect: String,
 }
@@ -94,10 +172,61 @@ pub async fn router(
         Some(native_browser),
     )
     .await?;
-    let callback = format!("{}{CALLBACK}", sign_in.origin);
+    provider_router(
+        sign_in,
+        &login_path,
+        Provider::Oidc(settings.provider),
+        redis_url,
+    )
+    .await
+}
+
+pub async fn github_router(
+    database: &str,
+    session: SessionConfig<'_>,
+    activity: ActivityConfig<'_>,
+    redis_url: &str,
+    policy: &Path,
+    native_browser: (&str, &str),
+) -> Result<Router, Box<dyn Error>> {
+    let settings: GithubSettings = serde_json::from_slice(&fs::read(policy)?)?;
+    if !provider_session(&settings.session) {
+        return Err("Invalid native GitHub session policy".into());
+    }
+    settings
+        .provider
+        .validate()
+        .map_err(|error| error as Box<dyn Error>)?;
+    let sign_in = configure(
+        database,
+        session,
+        activity,
+        settings.session,
+        Some(native_browser),
+    )
+    .await?;
+    provider_router(
+        sign_in,
+        GITHUB_LOGIN,
+        Provider::Github(settings.provider),
+        redis_url,
+    )
+    .await
+}
+
+async fn provider_router(
+    sign_in: ExternalSignIn,
+    login_path: &str,
+    provider: Provider,
+    redis_url: &str,
+) -> Result<Router, Box<dyn Error>> {
     let pending = redis::Client::open(redis_url)?;
     if pending.get_connection_info().redis_settings().db() != 0 {
-        return Err("Native OpenID Connect uses the private authentication Redis database".into());
+        return Err(format!(
+            "Native {} uses the private authentication Redis database",
+            provider.name()
+        )
+        .into());
     }
     let pending = ConnectionManager::new_with_config(
         pending,
@@ -107,49 +236,82 @@ pub async fn router(
             .set_response_timeout(Some(Duration::from_secs(5))),
     )
     .await?;
-    Ok(Router::new()
-        .route(&login_path, get(start))
-        .route(CALLBACK, get(callback_login))
-        .with_state(Arc::new(Login {
-            sign_in,
-            provider: settings.provider,
-            pending,
-            callback,
-            slots: Arc::new(Semaphore::new(8)),
-        })))
+    let mut routes = Router::new()
+        .route(login_path, get(start))
+        .route(provider.callback(), get(callback_login));
+    if matches!(&provider, Provider::Github(_)) {
+        routes = routes.route(GITHUB_SELECT, post(select_github_account));
+    }
+    Ok(routes.with_state(Arc::new(Login {
+        callback: format!("{}{}", sign_in.origin, provider.callback()),
+        sign_in,
+        provider,
+        pending,
+        slots: Arc::new(Semaphore::new(8)),
+    })))
 }
 
 async fn start(State(state): State<Arc<Login>>, request: Request) -> Response {
     if !valid_request(&state, &request) {
-        return invalid();
+        return state.provider.invalid();
+    }
+    if matches!(&state.provider, Provider::Github(_)) {
+        match github_sign_in_enabled(&state.sign_in).await {
+            Ok(true) => {}
+            Ok(false) => {
+                return native_sign_in_error(
+                    StatusCode::FORBIDDEN,
+                    "GitHub sign-in is disabled for this organization.",
+                );
+            }
+            Err(_) => return state.provider.unavailable(),
+        }
     }
     let Ok(form) = Form::from_query(request.uri().query()) else {
-        return invalid();
+        return state.provider.invalid();
     };
     let Some(redirect) = handoff_location(&state.sign_in.origin, form.value("next").unwrap_or("/"))
     else {
-        return invalid();
+        return state.provider.invalid();
     };
     let Ok(slot) = Arc::clone(&state.slots).try_acquire_owned() else {
-        return unavailable();
+        return state.provider.unavailable();
     };
     let login = Arc::clone(&state);
-    let Ok(Ok(authorization)) = tokio::task::spawn_blocking(move || {
+    let Ok(Ok((location, authorization_state, pending))) = tokio::task::spawn_blocking(move || {
         let _slot = slot;
-        login.provider.authorize(&login.callback)
+        match &login.provider {
+            Provider::Oidc(provider) => provider.authorize(&login.callback).map(|auth| {
+                (
+                    auth.location,
+                    auth.state,
+                    Pending {
+                        nonce: Some(auth.nonce),
+                        verifier: auth.verifier,
+                        redirect,
+                    },
+                )
+            }),
+            Provider::Github(provider) => provider.authorize(&login.callback).map(|auth| {
+                (
+                    auth.location,
+                    auth.state,
+                    Pending {
+                        nonce: None,
+                        verifier: auth.verifier,
+                        redirect,
+                    },
+                )
+            }),
+        }
     })
     .await
     else {
-        return unavailable();
+        return state.provider.unavailable();
     };
     let browser = Alphanumeric.sample_string(&mut rand::rng(), 32);
-    let key = pending_key(&authorization.state, &browser);
-    let pending = serde_json::to_vec(&Pending {
-        nonce: authorization.nonce,
-        verifier: authorization.verifier,
-        redirect,
-    })
-    .expect("OpenID Connect state serializes");
+    let key = state.provider.pending_key(&authorization_state, &browser);
+    let pending = serde_json::to_vec(&pending).expect("External sign-in state serializes");
     if redis::cmd("SETEX")
         .arg(&key)
         .arg(STATE_AGE)
@@ -158,13 +320,16 @@ async fn start(State(state): State<Arc<Login>>, request: Request) -> Response {
         .await
         .is_err()
     {
-        return unavailable();
+        return state.provider.unavailable();
     }
     (
         StatusCode::FOUND,
         [
-            (header::LOCATION, authorization.location),
-            (header::SET_COOKIE, cookie(&browser, STATE_AGE)),
+            (header::LOCATION, location),
+            (
+                header::SET_COOKIE,
+                cookie(state.provider.cookie_name(), &browser, STATE_AGE),
+            ),
             (header::CACHE_CONTROL, "no-store".to_owned()),
             (header::REFERRER_POLICY, "no-referrer".to_owned()),
         ],
@@ -174,39 +339,26 @@ async fn start(State(state): State<Arc<Login>>, request: Request) -> Response {
 
 async fn callback_login(State(state): State<Arc<Login>>, request: Request) -> Response {
     if !valid_request(&state, &request) {
-        return invalid();
+        return state.provider.invalid();
     }
     let Some((code, authorization_state)) =
-        parse_callback(request.uri().query(), state.provider.issuer())
+        parse_callback(request.uri().query(), state.provider.authorization_issuer())
     else {
-        return invalid();
+        return state.provider.invalid();
     };
-    let mut browser = request
-        .headers()
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(';'))
-        .filter_map(|item| item.trim().split_once('='))
-        .filter_map(|(name, value)| (name == COOKIE).then_some(value));
-    let Some(token) = browser.next().filter(|token| {
-        token.len() == 32 && token.bytes().all(|byte| byte.is_ascii_alphanumeric())
-    }) else {
-        return invalid();
+    let Some(token) = browser_cookie(request.headers(), state.provider.cookie_name()) else {
+        return state.provider.invalid();
     };
-    if browser.next().is_some() {
-        return invalid();
-    }
     let Ok(slot) = Arc::clone(&state.slots).try_acquire_owned() else {
-        return unavailable();
+        return state.provider.unavailable();
     };
     let pending: Option<Vec<u8>> = match redis::cmd("GETDEL")
-        .arg(pending_key(&authorization_state, token))
+        .arg(state.provider.pending_key(&authorization_state, token))
         .query_async(&mut state.pending.clone())
         .await
     {
         Ok(pending) => pending,
-        Err(_) => return unavailable(),
+        Err(_) => return state.provider.unavailable(),
     };
     let Some(Pending {
         nonce,
@@ -216,18 +368,28 @@ async fn callback_login(State(state): State<Arc<Login>>, request: Request) -> Re
         .as_deref()
         .and_then(|value| serde_json::from_slice(value).ok())
     else {
-        return invalid();
+        return state.provider.invalid();
     };
     let login = Arc::clone(&state);
     let mut response = match tokio::task::spawn_blocking(move || {
         let _slot = slot;
-        login
-            .provider
-            .authenticate(&login.callback, code, nonce, verifier)
+        match &login.provider {
+            Provider::Oidc(provider) => provider
+                .authenticate(
+                    &login.callback,
+                    code,
+                    nonce.ok_or("Missing OpenID Connect nonce")?,
+                    verifier,
+                )
+                .map(Identity::Oidc),
+            Provider::Github(provider) => provider
+                .authenticate(&login.callback, code, verifier)
+                .map(Identity::Github),
+        }
     })
     .await
     {
-        Ok(Ok(email)) => {
+        Ok(Ok(Identity::Oidc(email))) => {
             complete(
                 &state.sign_in,
                 request.headers(),
@@ -236,7 +398,10 @@ async fn callback_login(State(state): State<Arc<Login>>, request: Request) -> Re
             )
             .await
         }
-        _ => invalid(),
+        Ok(Ok(Identity::Github(emails))) => {
+            github_complete(&state, request.headers(), &redirect, emails).await
+        }
+        _ => state.provider.invalid(),
     };
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -246,7 +411,9 @@ async fn callback_login(State(state): State<Arc<Login>>, request: Request) -> Re
     );
     headers.append(
         header::SET_COOKIE,
-        cookie("", 0).parse().expect("static OpenID Connect cookie"),
+        cookie(state.provider.cookie_name(), "", 0)
+            .parse()
+            .expect("static external sign-in cookie"),
     );
     response
 }
@@ -268,7 +435,7 @@ fn valid_request(state: &Login, request: &Request) -> bool {
             .is_none_or(|value| value == "0")
 }
 
-fn parse_callback(query: Option<&str>, issuer: &str) -> Option<(String, String)> {
+fn parse_callback(query: Option<&str>, issuer: Option<&str>) -> Option<(String, String)> {
     let mut code = None;
     let mut state = None;
     let mut source = None;
@@ -284,7 +451,9 @@ fn parse_callback(query: Option<&str>, issuer: &str) -> Option<(String, String)>
             {
                 state = Some(value.into_owned());
             }
-            "iss" if source.is_none() && value == issuer => source = Some(value.into_owned()),
+            "iss" if source.is_none() && Some(value.as_ref()) == issuer => {
+                source = Some(value.into_owned())
+            }
             "code" | "state" | "iss" | "error" => return None,
             _ => {}
         }
@@ -292,21 +461,208 @@ fn parse_callback(query: Option<&str>, issuer: &str) -> Option<(String, String)>
     Some((code?, state?))
 }
 
-fn pending_key(state: &str, browser: &str) -> String {
-    format!("native_oidc:{state}:{browser}")
+fn cookie(name: &str, token: &str, age: u32) -> String {
+    format!("{name}={token}; Max-Age={age}; Path=/; Secure; HttpOnly; SameSite=Lax")
 }
 
-fn cookie(token: &str, age: u32) -> String {
-    format!("{COOKIE}={token}; Max-Age={age}; Path=/; Secure; HttpOnly; SameSite=Lax")
+enum Identity {
+    Oidc(String),
+    Github(Vec<String>),
 }
 
-fn invalid() -> Response {
-    native_sign_in_error(StatusCode::BAD_REQUEST, "Invalid OpenID Connect sign-in")
+async fn github_complete(
+    state: &Login,
+    headers: &axum::http::HeaderMap,
+    redirect: &str,
+    emails: Vec<String>,
+) -> Response {
+    let Ok(database) = state.sign_in.database.client().await else {
+        return state.provider.unavailable();
+    };
+    let matching = database.query(
+        "SELECT u.delivery_email FROM zulip.zerver_userprofile AS u
+         JOIN zulip.zerver_realm AS r ON r.id = u.realm_id
+         WHERE r.id = $1 AND r.string_id = $2 AND NOT r.deactivated
+           AND u.is_active AND NOT u.is_bot AND NOT u.is_mirror_dummy
+           AND EXISTS (
+               SELECT 1 FROM zulip.zerver_realmauthenticationmethod AS method
+               WHERE method.realm_id = r.id AND method.name = 'GitHub'
+           )
+           AND upper(u.delivery_email::text) = ANY(SELECT upper(email) FROM unnest($3::text[]) AS email)
+         ORDER BY u.id",
+        &[&state.sign_in.realm_id, &state.sign_in.realm_subdomain, &emails],
+    ).await;
+    let Ok(rows) = matching else {
+        return state.provider.unavailable();
+    };
+    let Ok(emails) = rows
+        .iter()
+        .map(|row| row.try_get::<_, String>(0))
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        return state.provider.unavailable();
+    };
+    match emails.as_slice() {
+        [] => native_sign_in_error(
+            StatusCode::FORBIDDEN,
+            "An active account is required for GitHub sign-in.",
+        ),
+        [email] => complete(&state.sign_in, headers, redirect, Credential::Github(email)).await,
+        _ => github_account_choice(state, redirect, emails).await,
+    }
 }
 
-fn unavailable() -> Response {
-    native_sign_in_error(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "OpenID Connect sign-in is unavailable",
+async fn github_sign_in_enabled(
+    state: &ExternalSignIn,
+) -> Result<bool, Box<dyn Error + Send + Sync>> {
+    let database = state.database.client().await?;
+    Ok(database
+        .query_one(
+            "SELECT EXISTS (
+             SELECT FROM zulip.zerver_realm AS r
+             JOIN zulip.zerver_realmauthenticationmethod AS method ON method.realm_id = r.id
+             WHERE r.id = $1 AND r.string_id = $2 AND NOT r.deactivated AND method.name = 'GitHub'
+         )",
+            &[&state.realm_id, &state.realm_subdomain],
+        )
+        .await?
+        .try_get(0)?)
+}
+
+#[derive(Deserialize, Serialize)]
+struct GithubSelection {
+    csrf: String,
+    emails: Vec<String>,
+    redirect: String,
+}
+
+fn browser_cookie<'a>(headers: &'a axum::http::HeaderMap, cookie_name: &str) -> Option<&'a str> {
+    let mut cookies = headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .filter_map(|item| item.trim().split_once('='))
+        .filter_map(|(name, value)| (name == cookie_name).then_some(value));
+    let token = cookies.next()?;
+    (token.len() == 32
+        && token.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        && cookies.next().is_none())
+    .then_some(token)
+}
+
+async fn github_account_choice(state: &Login, redirect: &str, emails: Vec<String>) -> Response {
+    let (browser, csrf) = {
+        let mut rng = rand::rng();
+        (
+            Alphanumeric.sample_string(&mut rng, 32),
+            Alphanumeric.sample_string(&mut rng, 32),
+        )
+    };
+    let selection = GithubSelection {
+        csrf,
+        emails,
+        redirect: redirect.to_owned(),
+    };
+    let json = serde_json::to_vec(&selection).expect("GitHub account choice serializes");
+    if redis::cmd("SETEX")
+        .arg(format!("native_github_choice:{browser}"))
+        .arg(STATE_AGE)
+        .arg(json)
+        .query_async::<()>(&mut state.pending.clone())
+        .await
+        .is_err()
+    {
+        return state.provider.unavailable();
+    }
+    let mut content = format!(
+        r#"<h1>Choose an account</h1><form action="{GITHUB_SELECT}" method="post"><input type="hidden" name="csrf" value="{}">"#,
+        selection.csrf,
+    );
+    for (index, email) in selection.emails.iter().enumerate() {
+        let address = email
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        use std::fmt::Write as _;
+        let _ = write!(
+            content,
+            r#"<p><button name="account" value="{index}">{address}</button></p>"#
+        );
+    }
+    content.push_str("</form>");
+    super::super::browser_login::native_page(
+        StatusCode::OK,
+        "Choose an account",
+        &content,
+        cookie(GITHUB_SELECTION_COOKIE, &browser, STATE_AGE)
+            .parse()
+            .ok(),
     )
+}
+
+async fn select_github_account(State(state): State<Arc<Login>>, request: Request) -> Response {
+    let headers = request.headers().clone();
+    let mut hosts = headers.get_all(header::HOST).iter();
+    let mut origins = headers.get_all(header::ORIGIN).iter();
+    if hosts.next() != Some(&state.sign_in.host)
+        || hosts.next().is_some()
+        || origins.next().and_then(|origin| origin.to_str().ok())
+            != Some(state.sign_in.origin.as_str())
+        || origins.next().is_some()
+        || headers.contains_key(header::AUTHORIZATION)
+        || headers.contains_key(header::TRANSFER_ENCODING)
+    {
+        return state.provider.invalid();
+    }
+    let Some(browser) = browser_cookie(&headers, GITHUB_SELECTION_COOKIE) else {
+        return state.provider.invalid();
+    };
+    let Ok(form) = Form::parse(request).await else {
+        return state.provider.invalid();
+    };
+    let Some(csrf) = form.post_value("csrf").filter(|value| value.len() == 32) else {
+        return state.provider.invalid();
+    };
+    let Some(index) = form
+        .post_value("account")
+        .and_then(|value| value.parse::<usize>().ok())
+    else {
+        return state.provider.invalid();
+    };
+    let key = format!("native_github_choice:{browser}");
+    let fetched: Option<Vec<u8>> = match redis::cmd("GETDEL")
+        .arg(key)
+        .query_async(&mut state.pending.clone())
+        .await
+    {
+        Ok(data) => data,
+        Err(_) => return state.provider.unavailable(),
+    };
+    let Some(selection): Option<GithubSelection> = fetched
+        .as_deref()
+        .and_then(|data| serde_json::from_slice(data).ok())
+    else {
+        return state.provider.invalid();
+    };
+    if !bool::from(csrf.as_bytes().ct_eq(selection.csrf.as_bytes())) {
+        return state.provider.invalid();
+    }
+    let Some(email) = selection.emails.get(index) else {
+        return state.provider.invalid();
+    };
+    let mut response = complete(
+        &state.sign_in,
+        &headers,
+        &selection.redirect,
+        Credential::Github(email),
+    )
+    .await;
+    response.headers_mut().append(
+        header::SET_COOKIE,
+        cookie(GITHUB_SELECTION_COOKIE, "", 0)
+            .parse()
+            .expect("static GitHub selection cookie"),
+    );
+    response
 }

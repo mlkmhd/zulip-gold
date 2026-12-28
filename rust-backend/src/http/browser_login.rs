@@ -61,6 +61,7 @@ pub struct NativeAssets<'a> {
     pub signup_generated_avatars: bool,
     pub signup_welcome_delivery: bool,
     pub oidc_login: Option<String>,
+    pub github_login: bool,
 }
 
 const LOGIN: &str = "/accounts/login/";
@@ -107,6 +108,7 @@ struct Login {
     signup_generated_avatars: bool,
     signup_welcome_delivery: bool,
     oidc_login: Option<String>,
+    github_login: bool,
     native_uploads: Option<Arc<LocalStorage>>,
     thumbnail_renderer: Option<super::thumbnail_worker::OnDemand>,
 }
@@ -169,6 +171,7 @@ pub async fn router(
         signup_generated_avatars: false,
         signup_welcome_delivery: false,
         oidc_login: None,
+        github_login: false,
         native_uploads: None,
         thumbnail_renderer: None,
     });
@@ -337,6 +340,7 @@ pub async fn native_router(
         signup_generated_avatars: assets.signup_generated_avatars,
         signup_welcome_delivery: assets.signup_welcome_delivery,
         oidc_login: assets.oidc_login,
+        github_login: assets.github_login,
         native_uploads,
         thumbnail_renderer: assets.thumbnail_renderer,
     })))
@@ -942,6 +946,12 @@ fn native_login_form(
         .map_or_else(String::new, |path| {
             format!(r#"<p><a href="{path}">Sign in with OpenID Connect</a></p>"#)
         });
+    let github = if state.github_login {
+        let path = super::browser_external_auth::GITHUB_LOGIN;
+        format!(r#"<p><a href="{path}">Sign in with GitHub</a></p>"#)
+    } else {
+        String::new()
+    };
     native_page(
         status,
         "Sign in",
@@ -950,7 +960,7 @@ fn native_login_form(
         <input type="hidden" name="csrfmiddlewaretoken" value="{token}">
         <label>Email <input type="email" name="username" autocomplete="username" required></label>
         <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
-        <button type="submit">Sign in</button></form>{oidc}{reset}{signup}"#
+        <button type="submit">Sign in</button></form>{oidc}{github}{reset}{signup}"#
         ),
         cookie,
     )

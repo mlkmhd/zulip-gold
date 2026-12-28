@@ -24,6 +24,7 @@ docker_socket=${ZULIP_NATIVE_TEST_DOCKER_SOCKET:-/var/run/docker.sock}
 relay=
 video_provider=
 oidc_provider=
+github_provider=
 summary_provider=
 push_test_provider=
 
@@ -34,6 +35,9 @@ cleanup() {
     fi
     if [ -n "$video_provider" ]; then
         docker rm -f "$video_provider" >/dev/null || true
+    fi
+    if [ -n "$github_provider" ]; then
+        docker rm -f "$github_provider" >/dev/null || true
     fi
     if [ -n "$oidc_provider" ]; then
         docker rm -f "$oidc_provider" >/dev/null || true
@@ -103,6 +107,7 @@ native() {
         --env ZULIP_NATIVE_INVITATION_CONFIG --env ZULIP_NATIVE_INVITATION_BRANDING_CONFIG \
         --env ZULIP_NATIVE_BROWSER_JWT_POLICY --env ZULIP_NATIVE_ENABLE_API_JWT \
         --env ZULIP_NATIVE_BROWSER_HANDOFF_POLICY --env ZULIP_NATIVE_BROWSER_OIDC_POLICY \
+        --env ZULIP_NATIVE_BROWSER_GITHUB_POLICY \
         --env ZULIP_NATIVE_VIDEO_CALL_CONFIG --env ZULIP_NATIVE_SUMMARY_POLICY \
         --env ZULIP_NATIVE_PUSH_TEST_POLICY \
         --env ZULIP_NATIVE_PORT --env ZULIP_NATIVE_HTTPS_PORT --env ZULIP_NATIVE_BROWSER_ORIGIN \
@@ -1543,4 +1548,21 @@ SELECT NOT EXISTS (SELECT FROM zulip.zerver_pushdevicetoken WHERE token = 'rotat
     );
 SQL
 )" = t
+
+query <rust-backend/tests/seed_native_github_accounts.sql | grep -Eq '^[0-9]+$'
+export ZULIP_NATIVE_BROWSER_GITHUB_POLICY="$scratch/browser-github-policy.json"
+github_fixture="$scratch/github-provider"
+bash rust-backend/tests/prepare_native_github_provider.sh "$github_fixture" "$ZULIP_NATIVE_BROWSER_GITHUB_POLICY" \
+    "$ZULIP_NATIVE_BROWSER_ORIGIN" "$jwt_realm_id"
+github_candidate="$COMPOSE_PROJECT_NAME-github"
+docker run --detach --name "$github_candidate" --network "${COMPOSE_PROJECT_NAME}_default" \
+    --network-alias github-provider \
+    --mount "type=bind,src=$repository/rust-backend/tests/fixtures/native_github_provider.conf,dst=/etc/nginx/conf.d/default.conf,readonly" \
+    --mount "type=bind,src=$github_fixture,dst=/fixtures,readonly" \
+    nginx:1.28-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236 >/dev/null
+github_provider=$github_candidate
+COMPOSE_FILE+=:rust-backend/staging/native/compose.browser-github.yaml
+native start
+bash rust-backend/tests/check_native_browser_github.sh "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate"
+test "$(query -c "SELECT last_login IS NOT NULL FROM zulip.zerver_userprofile WHERE email = 'github-alternate@example.test'")" = t
 echo 'Native installation, upgrade, restart, browser authentication, messaging, scheduled delivery, reminders, search, site backup and recovery, and password reset passed without Python.'

@@ -32,10 +32,15 @@ use super::{
     video_call_create::origin,
 };
 
+mod github_provider;
+mod oauth_https;
 mod oidc;
 mod oidc_provider;
 
-pub use oidc::{login_path as native_oidc_login_path, router as native_oidc_router};
+pub use oidc::{
+    GITHUB_LOGIN, github_router as native_github_router, login_path as native_oidc_login_path,
+    router as native_oidc_router,
+};
 
 const JWT_PATH: &str = "/accounts/login/jwt/";
 const HANDOFF_PATH: &str = "/accounts/login/subdomain/{token}";
@@ -90,6 +95,7 @@ enum Credential<'a> {
     Jwt(&'a str),
     Handoff(HandoffClaim),
     Oidc(&'a str),
+    Github(&'a str),
 }
 
 pub async fn jwt_router(
@@ -346,7 +352,9 @@ async fn complete(
 ) -> Response {
     let (email, query, fallback_location) = match &credential {
         Credential::Jwt(email) => (*email, "remote_user_jwt", JWT_FALLBACK),
-        Credential::Oidc(email) => (*email, "log_into_subdomain", HANDOFF_FALLBACK),
+        Credential::Oidc(email) | Credential::Github(email) => {
+            (*email, "log_into_subdomain", HANDOFF_FALLBACK)
+        }
         Credential::Handoff(claim) => {
             (claim.email.as_str(), "log_into_subdomain", HANDOFF_FALLBACK)
         }
@@ -364,8 +372,17 @@ async fn complete(
          WHERE r.id = $1 AND r.string_id = $2 AND NOT r.deactivated AND r.default_language = 'en'
            AND u.is_active AND NOT u.is_bot AND NOT u.is_mirror_dummy
            AND upper(u.delivery_email::text) = upper($3)
+           AND (NOT $4 OR EXISTS (
+               SELECT 1 FROM zulip.zerver_realmauthenticationmethod AS method
+               WHERE method.realm_id = r.id AND method.name = 'GitHub'
+           ))
          FOR NO KEY UPDATE OF u FOR SHARE OF r",
-            &[&state.realm_id, &state.realm_subdomain, &email],
+            &[
+                &state.realm_id,
+                &state.realm_subdomain,
+                &email,
+                &matches!(credential, Credential::Github(_)),
+            ],
         )
         .await;
     let account = match account {
@@ -375,6 +392,7 @@ async fn complete(
                 Credential::Jwt(_) => "An active account is required for JWT sign-in.",
                 Credential::Handoff(_) => "An active account is required for browser sign-in.",
                 Credential::Oidc(_) => "An active account is required for OpenID Connect sign-in.",
+                Credential::Github(_) => "An active account is required for GitHub sign-in.",
             };
             return native_sign_in_error(StatusCode::FORBIDDEN, message);
         }

@@ -40,6 +40,7 @@ Set ZULIP_NATIVE_BROWSER_JWT_POLICY to enable JWT sign-in with a private policy 
 Set ZULIP_NATIVE_ENABLE_API_JWT=1 to enable JWT API-key exchange with the same policy.
 Set ZULIP_NATIVE_BROWSER_HANDOFF_POLICY to enable one-time browser sign-in handoffs.
 Set ZULIP_NATIVE_BROWSER_OIDC_POLICY to enable OpenID Connect browser sign-in.
+Set ZULIP_NATIVE_BROWSER_GITHUB_POLICY to enable GitHub browser sign-in.
 Set ZULIP_NATIVE_VIDEO_CALL_CONFIG to a private configuration for Nextcloud Talk or Constructor Groups.
 Set ZULIP_NATIVE_SUMMARY_POLICY to enable a configured message summary provider.
 Set ZULIP_NATIVE_PUSH_TEST_POLICY to enable test notifications through a remote push bouncer.
@@ -373,7 +374,7 @@ compose=(docker compose
     -f "$directory/compose.messaging-write.yaml"
     -f "$directory/compose.messaging-events.yaml"
     -f "$directory/compose.search-worker.yaml")
-for sign_in in jwt handoff oidc; do
+for sign_in in jwt handoff oidc github; do
     policy_var="ZULIP_NATIVE_BROWSER_${sign_in^^}_POLICY"
     if [ -z "${!policy_var:-}" ]; then
         continue

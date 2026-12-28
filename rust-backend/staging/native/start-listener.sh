@@ -35,7 +35,7 @@ fi
 for manifest in native-onboarding realm-settings-cache avatar-storage user-create native-presence-read \
     invitation-email invitation-branding signup-disposable-domains realm-asset-policy realm-asset-upload \
     channel-icon-read channel-icon-upload thumbnail-readiness scim-reads browser-jwt-policy browser-handoff-policy \
-    browser-oidc-policy video-call-config message-summary push-test-policy; do
+    browser-oidc-policy browser-github-policy video-call-config message-summary push-test-policy; do
     if [ -f "/run/secrets/$manifest" ]; then
         install -m 400 -o nobody -g nogroup "/run/secrets/$manifest" "/run/zulip-$manifest.json"
     fi
