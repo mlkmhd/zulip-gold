@@ -151,6 +151,20 @@ test -n "$installed_owner"
 native install 'Native Compose fixture' "$owner" 'Fixture Owner' -
 test "$(query -c "$owner_query")" = "$installed_owner"
 
+query <<'SQL' >/dev/null
+UPDATE zulip.zerver_stream SET subscriber_count = 99999
+WHERE name = 'general' AND realm_id = (SELECT id FROM zulip.zerver_realm WHERE string_id='');
+SQL
+native update-subscriber-counts --realm ''
+test "$(query <<'SQL'
+SELECT channel.subscriber_count = (
+    SELECT count(*) FROM zulip.zerver_subscription AS subscription
+    WHERE subscription.recipient_id = channel.recipient_id AND subscription.active AND subscription.is_user_active
+) FROM zulip.zerver_stream AS channel JOIN zulip.zerver_realm AS realm ON realm.id = channel.realm_id
+WHERE channel.name = 'general' AND realm.string_id = '';
+SQL
+)" = t
+
 test_arguments=("$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$password")
 video_candidate="$COMPOSE_PROJECT_NAME-video"
 docker run --detach --name "$video_candidate" --network "${COMPOSE_PROJECT_NAME}_default" \

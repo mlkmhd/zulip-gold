@@ -16,6 +16,7 @@ Usage:
   zulip-native backup-site FILE_NAME SETTINGS_DIRECTORY
   zulip-native restore-site FILE_NAME
   zulip-native set-user-password SUBDOMAIN EMAIL PASSWORD_FILE
+  zulip-native update-subscriber-counts [--since HOURS] [--realm SUBDOMAIN_OR_ID]
   zulip-native export-scim-reads-policy SUBDOMAIN CLIENT_NAME NAME_FORMATTED TOKEN_FILE [--user-creation] [--user-lifecycle] [--group-writes] [--user-name-notifications] [--user-role-changes] [--user-email-changes] [--custom-profile-fields=JSON]
   zulip-native install-web-assets PACKAGE_DIR
   zulip-native install-tls TLS_CERTIFICATE TLS_KEY
@@ -252,6 +253,7 @@ case "${1:-}" in
         done
         secret_file=$5
         ;;
+    update-subscriber-counts) ;;
     start | stop | upgrade)
         if [ "$#" -ne 1 ]; then
             usage >&2
@@ -674,6 +676,10 @@ if [[ "$1" = backup || "$1" = backup-site ]]; then
 fi
 if [ "$1" = set-user-password ]; then
     admin_with_secret "$password_file" set-user-password "$2" "$3"
+    exit 0
+fi
+if [ "$1" = update-subscriber-counts ]; then
+    admin "$@"
     exit 0
 fi
 if [ "$1" = export-scim-reads-policy ]; then

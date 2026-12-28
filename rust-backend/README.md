@@ -4045,6 +4045,15 @@ regenerates service tokens.
 Use `import-private-realm-s3` with the destination buckets and avatar salt
 when private archives will be restored to S3.
 
+### Update channel subscriber counts
+
+Run `zulip-native update-subscriber-counts` in a running Compose deployment, or
+`PGDATABASE=zulip zulip-db update-subscriber-counts` with libpq, to reconcile
+cached channel subscriber counts with active subscriptions. Use `--realm` with an
+organization subdomain or ID to restrict the operation. Use `--since HOURS`
+to visit channels whose subscribers or subscription states changed within that
+period. The command locks each channel while it counts active subscriptions.
+
 ### Set a local account password
 
 Use the account's delivery email and the organization subdomain. Pass an

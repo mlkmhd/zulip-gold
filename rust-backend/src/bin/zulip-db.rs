@@ -54,6 +54,8 @@ mod s3;
 mod scim;
 #[path = "zulip-db/site.rs"]
 mod site;
+#[path = "zulip-db/subscriber_counts.rs"]
+mod subscriber_counts;
 #[path = "zulip-db/table_export.rs"]
 mod table_export;
 #[path = "zulip-db/upgrade_attachment_images.rs"]
@@ -105,6 +107,7 @@ const USAGE: &str = "Usage:
   PGDATABASE=NAME zulip-db import-public-realm-s3 DESTINATION_SUBDOMAIN EXPORT_DIRECTORY UPLOADS_BUCKET AVATARS_BUCKET AVATAR_SALT_FILE
   PGDATABASE=NAME zulip-db import-private-realm-s3 DESTINATION_SUBDOMAIN EXPORT_DIRECTORY UPLOADS_BUCKET AVATARS_BUCKET AVATAR_SALT_FILE
   PGDATABASE=NAME zulip-db clear-expired-sessions
+  PGDATABASE=NAME zulip-db update-subscriber-counts [--since HOURS] [--realm SUBDOMAIN_OR_ID]
   PGDATABASE=NAME zulip-db process-search-batch
   PGDATABASE=NAME zulip-db upgrade [LOCAL_AVATARS_DIR]
   PGDATABASE=NAME zulip-db upgrade-s3 AVATAR_BUCKET
@@ -270,17 +273,22 @@ fn restore(database: &str, archive: &Path, reset_permissions: bool) -> Result<()
     check_status(command.get_program(), status)
 }
 
-fn sql_command(database: &str) -> Command {
+fn psql_command(database: &str) -> Command {
     let mut command = Command::new("psql");
     command
         .args([
             "--no-password",
             "--no-psqlrc",
-            "--single-transaction",
             "--set=ON_ERROR_STOP=1",
             "--file=-",
         ])
         .arg(format!("--dbname={database}"));
+    command
+}
+
+fn sql_command(database: &str) -> Command {
+    let mut command = psql_command(database);
+    command.arg("--single-transaction");
     command
 }
 
@@ -412,6 +420,9 @@ fn main() -> Result<()> {
             &[CHECK_EMPTY_DATABASE_SQL, BOOTSTRAP_SQL],
         ),
         [action] if action == "initialize-server" => initialize::server(&database_name()?),
+        [action, options @ ..] if action == "update-subscriber-counts" => {
+            subscriber_counts::reconcile(&database_name()?, options)
+        }
         [action] if action == "clear-expired-sessions" => {
             run_sql(&database_name()?, &[CLEAR_EXPIRED_SESSIONS_SQL])
         }

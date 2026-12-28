@@ -19,9 +19,47 @@ trap cleanup EXIT
 initdb -D "$scratch/data" -U postgres -A trust >/dev/null
 pg_ctl -D "$scratch/data" -o "-c listen_addresses= -k $scratch" -w start >/dev/null
 export PGHOST=$scratch PGUSER=postgres PGPORT=5432
-for database in source restored conflict export_fixture; do
+for database in source restored conflict export_fixture subscriber_counts; do
     createdb "$database"
 done
+
+psql -X -v ON_ERROR_STOP=1 -d subscriber_counts <<'SQL'
+CREATE SCHEMA zulip;
+CREATE TABLE zulip.zerver_realm (id integer PRIMARY KEY, string_id text UNIQUE);
+CREATE TABLE zulip.zerver_stream (id integer PRIMARY KEY, realm_id integer, subscriber_count integer);
+CREATE TABLE zulip.zerver_recipient (id integer PRIMARY KEY, type integer, type_id integer);
+CREATE TABLE zulip.zerver_subscription (recipient_id integer, user_profile_id integer, active boolean, is_user_active boolean);
+CREATE TABLE zulip.zerver_realmauditlog (
+    realm_id integer, event_type integer, event_time timestamptz, modified_user_id integer, modified_stream_id integer
+);
+INSERT INTO zulip.zerver_realm VALUES (1, ''), (2, 'other'), (3, '2');
+INSERT INTO zulip.zerver_stream VALUES (10, 1, 90), (11, 1, 91), (12, 1, 92), (13, 2, 93);
+INSERT INTO zulip.zerver_recipient VALUES (20, 2, 10), (21, 2, 11), (22, 2, 12), (23, 2, 13), (24, 1, 10);
+INSERT INTO zulip.zerver_subscription VALUES
+    (20, 7, true, true), (20, 8, true, false), (20, 9, false, true), (21, 10, true, true),
+    (23, 11, true, true), (23, 12, true, true), (24, 13, true, true);
+INSERT INTO zulip.zerver_realmauditlog VALUES
+    (1, 301, now() - interval '1 hour', NULL, 10), (1, 102, now() - interval '1 hour', 10, NULL),
+    (1, 303, now() - interval '10 hours', NULL, 12), (2, 302, now() - interval '1 hour', NULL, 13);
+SQL
+PGDATABASE=subscriber_counts "$zulip_db" update-subscriber-counts --since=3 --realm=
+psql -XAt -v ON_ERROR_STOP=1 -d subscriber_counts -c \
+    'SELECT subscriber_count FROM zulip.zerver_stream ORDER BY id' | diff -u <(printf '%s\n' 1 1 92 93) -
+PGDATABASE=subscriber_counts "$zulip_db" update-subscriber-counts --realm other
+psql -XAt -v ON_ERROR_STOP=1 -d subscriber_counts -c \
+    'SELECT subscriber_count FROM zulip.zerver_stream ORDER BY id' | diff -u <(printf '%s\n' 1 1 92 2) -
+psql -X -v ON_ERROR_STOP=1 -d subscriber_counts -c 'UPDATE zulip.zerver_stream SET subscriber_count = 93 WHERE id = 13'
+PGDATABASE=subscriber_counts "$zulip_db" update-subscriber-counts -r 2
+psql -XAt -v ON_ERROR_STOP=1 -d subscriber_counts -c \
+    'SELECT subscriber_count FROM zulip.zerver_stream ORDER BY id' | diff -u <(printf '%s\n' 1 1 92 2) -
+PGDATABASE=subscriber_counts "$zulip_db" update-subscriber-counts
+PGDATABASE=subscriber_counts "$zulip_db" update-subscriber-counts --realm 1
+psql -XAt -v ON_ERROR_STOP=1 -d subscriber_counts -c \
+    'SELECT subscriber_count FROM zulip.zerver_stream ORDER BY id' | diff -u <(printf '%s\n' 1 1 0 2) -
+if PGDATABASE=subscriber_counts "$zulip_db" update-subscriber-counts --realm missing; then
+    echo 'Expected an unknown organization to be rejected' >&2
+    exit 1
+fi
 
 psql -X -v ON_ERROR_STOP=1 -d export_fixture <<'SQL'
 CREATE SCHEMA zulip;
