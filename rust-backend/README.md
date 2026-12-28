@@ -4695,6 +4695,9 @@ With SMTP configured, set `ZULIP_NATIVE_ENABLE_DIGEST_DELIVERY=1` to
 send already queued English digests that hide message content. The mail
 worker checks the current digest preferences and includes the one-click
 unsubscribe headers. Digests that include message content stay queued.
+Set `ZULIP_NATIVE_ENABLE_DIGEST_ENQUEUE=1` to also queue content-hidden
+digests on each organization's configured weekday. The scheduler checks
+recent activity, account preferences, and the digest audit log.
 
 The overlay also exposes saved snippets over `/api/v1/saved_snippets` and
 `/json/saved_snippets`. Authenticated clients can list and create snippets

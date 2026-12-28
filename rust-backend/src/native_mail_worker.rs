@@ -62,6 +62,7 @@ pub async fn run_with_database(
             digests: false,
         },
         None,
+        None,
     )
     .await
 }
@@ -72,6 +73,7 @@ pub async fn run_selected(
     database: Option<&str>,
     mail: ScheduledMail,
     missed_origins: Option<&HashMap<i32, String>>,
+    digest_origins: Option<&HashMap<i32, String>>,
 ) -> Result<(), Box<dyn Error>> {
     let config: Config = serde_json::from_reader(File::open(configuration)?)?;
     if !config.from_address.is_ascii()
@@ -121,17 +123,23 @@ pub async fn run_selected(
     let scheduled = async {
         match database.filter(|_| mail.welcome || mail.invitations || mail.digests) {
             Some(dsn) => {
-                native_scheduled_email::watch(dsn, support, mail, async |job, unsubscribe| {
-                    deliver(
-                        &config.smtp,
-                        deadline,
-                        &sender,
-                        credentials.as_ref(),
-                        job,
-                        unsubscribe.as_deref(),
-                    )
-                    .await
-                })
+                native_scheduled_email::watch(
+                    dsn,
+                    support,
+                    mail,
+                    digest_origins,
+                    async |job, unsubscribe| {
+                        deliver(
+                            &config.smtp,
+                            deadline,
+                            &sender,
+                            credentials.as_ref(),
+                            job,
+                            unsubscribe.as_deref(),
+                        )
+                        .await
+                    },
+                )
                 .await
             }
             None => pending().await,

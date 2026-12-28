@@ -118,7 +118,7 @@ SQL
             case "$capability" in
                 scim-lifecycle | scim-profile-names | scim-profile-roles | scim-profile-emails | \
                     missed-mail | attachment-storage | scheduled-messaging | \
-                    account-creation | welcome-delivery | public-signup | invitations | message-summary | push-test | bot-creation | digest-delivery) ;;
+                    account-creation | welcome-delivery | public-signup | invitations | message-summary | push-test | bot-creation | digest-delivery | digest-enqueue) ;;
                 *)
                     printf 'Unknown runtime capability: %s\n' "$capability" >&2
                     exit 2
@@ -206,6 +206,18 @@ GRANT USAGE ON SEQUENCE zulip.zerver_realmemoji_id_seq TO zulip_listener;
 GRANT UPDATE (icon_source, icon_version, logo_source, logo_version, night_logo_source, night_logo_version)
     ON zulip.zerver_realm TO zulip_listener;
 GRANT UPDATE (icon_key) ON zulip.zerver_stream TO zulip_listener;
+SQL
+        ;;
+    configure-digest-enqueue)
+        exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
+GRANT SELECT (user_profile_id, "end") ON zulip.zerver_useractivityinterval TO zulip_listener;
+GRANT INSERT (realm_id, type, data, scheduled_timestamp) ON zulip.zerver_scheduledemail TO zulip_listener;
+GRANT INSERT (scheduledemail_id, userprofile_id) ON zulip.zerver_scheduledemail_users TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.zerver_scheduledemail_id_seq, zulip.zerver_scheduledemail_users_id_seq TO zulip_listener;
+GRANT SELECT (id, app_label, model) ON zulip.django_content_type TO zulip_listener;
+GRANT INSERT (object_id, date_sent, confirmation_key, content_type_id, type, realm_id),
+    SELECT (object_id, confirmation_key) ON zulip.confirmation_confirmation TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.confirmation_confirmation_id_seq TO zulip_listener;
 SQL
         ;;
     configure-digest-delivery)

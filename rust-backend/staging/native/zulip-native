@@ -555,6 +555,13 @@ if [ -n "${ZULIP_NATIVE_MAIL_CONFIG:-}" ]; then
     compose+=(-f "$directory/compose.mail-worker.yaml")
     workers+=(mail-worker)
 fi
+if [ "${ZULIP_NATIVE_ENABLE_DIGEST_ENQUEUE:-0}" = 1 ]; then
+    if [ "${ZULIP_NATIVE_ENABLE_DIGEST_DELIVERY:-0}" != 1 ]; then
+        echo "Enable native digest delivery before scheduling digest emails" >&2
+        exit 1
+    fi
+    compose+=(-f "$directory/compose.digest-enqueue.yaml")
+fi
 if [ "${ZULIP_NATIVE_ENABLE_DIGEST_DELIVERY:-0}" = 1 ]; then
     if [ -z "${ZULIP_NATIVE_MAIL_CONFIG:-}" ]; then
         echo "Configure the native mail worker before enabling digest delivery" >&2
@@ -846,6 +853,9 @@ case "$1" in
 esac
 
 runtime_capabilities=()
+if [ "${ZULIP_NATIVE_ENABLE_DIGEST_ENQUEUE:-0}" = 1 ]; then
+    runtime_capabilities+=(digest-enqueue)
+fi
 if [ "${ZULIP_NATIVE_ENABLE_DIGEST_DELIVERY:-0}" = 1 ]; then
     runtime_capabilities+=(digest-delivery)
 fi

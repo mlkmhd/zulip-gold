@@ -1,12 +1,15 @@
 //! Deliver supported scheduled notifications and invitation reminders.
 
-use std::{error::Error, time::Duration};
+use std::{collections::HashMap, error::Error, time::Duration};
 
 use serde::Deserialize;
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 use tokio_postgres::{Client, Transaction};
 
-use crate::{native_mail_job::TextEmail, native_mail_worker::ScheduledMail, postgres_connection};
+use crate::{
+    native_digest_enqueue, native_mail_job::TextEmail, native_mail_worker::ScheduledMail,
+    postgres_connection,
+};
 
 #[derive(Deserialize)]
 struct Scheduled {
@@ -197,11 +200,14 @@ pub(super) async fn watch(
     dsn: &str,
     support: &str,
     mail: ScheduledMail,
+    digest_origins: Option<&HashMap<i32, String>>,
     deliver: impl AsyncFn(TextEmail, Option<String>) -> Result<(), Box<dyn Error>>,
 ) -> Result<(), Box<dyn Error>> {
     let configuration = postgres_connection::local_config(dsn, "native scheduled mail")?;
     loop {
-        if let Err(error) = watch_connection(&configuration, support, mail, &deliver).await {
+        if let Err(error) =
+            watch_connection(&configuration, support, mail, digest_origins, &deliver).await
+        {
             eprintln!("Native scheduled mail delivery will retry: {error}");
         }
         sleep(Duration::from_secs(10)).await;
@@ -212,10 +218,18 @@ async fn watch_connection(
     configuration: &tokio_postgres::Config,
     support: &str,
     mail: ScheduledMail,
+    digest_origins: Option<&HashMap<i32, String>>,
     deliver: &impl AsyncFn(TextEmail, Option<String>) -> Result<(), Box<dyn Error>>,
 ) -> Result<(), Box<dyn Error>> {
     let mut connection = postgres_connection::open(configuration, false).await?;
+    let mut next_digest_check = Instant::now();
     loop {
+        if let Some(origins) = digest_origins
+            && Instant::now() >= next_digest_check
+        {
+            native_digest_enqueue::enqueue(&mut connection, origins).await?;
+            next_digest_check = Instant::now() + Duration::from_secs(15 * 60);
+        }
         let mut after_id = 0;
         while let Some(id) = deliver_one(&mut connection, after_id, support, mail, deliver).await? {
             after_id = id;

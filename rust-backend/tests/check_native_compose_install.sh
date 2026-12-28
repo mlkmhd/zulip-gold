@@ -108,6 +108,7 @@ native() {
         --env ZULIP_NATIVE_ENABLE_PASSWORD_RECOVERY --env ZULIP_NATIVE_ENABLE_SIGNUP \
         --env ZULIP_NATIVE_ENABLE_WELCOME_EMAILS --env ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG \
         --env ZULIP_NATIVE_ENABLE_MISSED_EMAIL --env ZULIP_NATIVE_ENABLE_DIGEST_DELIVERY \
+        --env ZULIP_NATIVE_ENABLE_DIGEST_ENQUEUE \
         --env ZULIP_NATIVE_INVITATION_CONFIG --env ZULIP_NATIVE_INVITATION_BRANDING_CONFIG \
         --env ZULIP_NATIVE_BROWSER_JWT_POLICY --env ZULIP_NATIVE_ENABLE_API_JWT \
         --env ZULIP_NATIVE_BROWSER_HANDOFF_POLICY --env ZULIP_NATIVE_BROWSER_OIDC_POLICY \
@@ -1317,6 +1318,7 @@ SQL
     schedule_request "invites/$invite" "${schedule_auth[@]}" --request DELETE \
         | jq -e '.result == "success"' >/dev/null
     test "$(query -c "SELECT count(*) FROM zulip.zerver_scheduledemail WHERE type=3 AND address='invite-reminder@example.test';")" = 0
+    source rust-backend/tests/check_native_digest_enqueue.sh
 fi
 
 jwt_key="$scratch/browser-jwt-key"

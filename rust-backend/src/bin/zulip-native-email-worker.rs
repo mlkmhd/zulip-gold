@@ -17,8 +17,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let welcome = env::var("ZULIP_RUST_NATIVE_WELCOME_DELIVERY").ok();
     let invitations = env::var("ZULIP_RUST_NATIVE_INVITATION_REMINDERS").ok();
     let digests = env::var("ZULIP_RUST_NATIVE_DIGEST_DELIVERY").ok();
+    let digest_enqueue = env::var("ZULIP_RUST_NATIVE_DIGEST_ENQUEUE").as_deref() == Ok("1");
     let missed = env::var("ZULIP_RUST_NATIVE_MISSED_EMAIL").ok();
-    let origins: Option<HashMap<i32, String>> = if missed.as_deref() == Some("1") {
+    let origins: Option<HashMap<i32, String>> = if missed.as_deref() == Some("1") || digest_enqueue
+    {
         let origins: HashMap<i32, String> =
             serde_json::from_str(&env::var("ZULIP_RUST_NATIVE_EMAIL_REALM_URLS")?)?;
         if origins.is_empty()
@@ -29,15 +31,24 @@ async fn main() -> Result<(), Box<dyn Error>> {
             })
         {
             return Err(
-                "Native missed-message email requires canonical HTTPS organization URLs".into(),
+                "Native digest and missed-message email require canonical HTTPS organization URLs"
+                    .into(),
             );
         }
         Some(origins)
     } else {
         None
     };
-    if welcome.is_none() && invitations.is_none() && missed.is_none() && digests.is_none() {
+    if welcome.is_none()
+        && invitations.is_none()
+        && missed.is_none()
+        && digests.is_none()
+        && !digest_enqueue
+    {
         return native_mail_worker::run_with_database(&config, &broker, database.as_deref()).await;
+    }
+    if digest_enqueue && digests.as_deref() != Some("1") {
+        return Err("Enabling native digest scheduling requires native digest delivery".into());
     }
     let mail = ScheduledMail {
         welcome: welcome.as_deref() == Some("1"),
@@ -53,7 +64,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         &broker,
         database.as_deref(),
         mail,
-        origins.as_ref(),
+        origins.as_ref().filter(|_| missed.as_deref() == Some("1")),
+        origins.as_ref().filter(|_| digest_enqueue),
     )
     .await
 }

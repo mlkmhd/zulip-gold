@@ -1,0 +1,70 @@
+# Sourced after the existing scheduled mail fixtures have finished.
+(
+    set -Eeuo pipefail
+    previous=$(query -c "SELECT jsonb_build_array(digest_emails_enabled, digest_weekday,
+        message_content_allowed_in_email_notifications) FROM zulip.zerver_realm WHERE string_id=''")
+    query --set=owner="$owner" <<'SQL'
+UPDATE zulip.zerver_realm SET digest_emails_enabled = true, message_content_allowed_in_email_notifications = true,
+    digest_weekday = extract(isodow FROM statement_timestamp() AT TIME ZONE 'UTC') - 1 WHERE string_id='';
+WITH inserted AS (
+    INSERT INTO zulip.zerver_userprofile
+    SELECT account.* FROM zulip.zerver_userprofile AS owner
+    CROSS JOIN (VALUES ('eligible', false, true), ('active', false, true), ('rich', true, true), ('disabled', false, false))
+        AS fixture(email, show_content, enabled)
+    CROSS JOIN LATERAL jsonb_populate_record(NULL::zulip.zerver_userprofile, to_jsonb(owner) || jsonb_build_object(
+        'id', nextval('zulip.zerver_userprofile_id_seq'), 'uuid', gen_random_uuid(), 'recipient_id', NULL,
+        'email', 'weekly-digest-' || fixture.email || '@example.test',
+        'delivery_email', 'weekly-digest-' || fixture.email || '@example.test',
+        'api_key', replace(gen_random_uuid()::text, '-', ''), 'role', 400, 'is_superuser', false,
+        'message_content_in_email_notifications', fixture.show_content, 'enable_digest_emails', fixture.enabled)) AS account
+    WHERE owner.delivery_email = :'owner' RETURNING id, delivery_email
+)
+INSERT INTO zulip.zerver_useractivityinterval (user_profile_id, start, "end")
+SELECT id, now() - interval '1 minute', now() FROM inserted WHERE delivery_email = 'weekly-digest-active@example.test';
+SQL
+    export ZULIP_NATIVE_ENABLE_DIGEST_ENQUEUE=1
+    COMPOSE_FILE+=:rust-backend/staging/native/compose.digest-enqueue.yaml
+    native start
+    for _ in {1..30}; do
+        docker logs "$relay" | tr -d '\r' > "$scratch/native-weekly-digest-mail"
+        if grep -Fq 'To: <weekly-digest-eligible@example.test>' "$scratch/native-weekly-digest-mail"; then break; fi
+        sleep 1
+    done
+    test "$(grep -Ec '^To: <weekly-digest-[a-z]+@example\.test>$' "$scratch/native-weekly-digest-mail")" = 1
+    grep -Fxq 'To: <weekly-digest-eligible@example.test>' "$scratch/native-weekly-digest-mail"
+    test "$(query <<'SQL'
+SELECT count(*) = 1 AND bool_and(u.delivery_email = 'weekly-digest-eligible@example.test')
+FROM zulip.zerver_realmauditlog audit JOIN zulip.zerver_userprofile u ON u.id = audit.modified_user_id
+WHERE audit.event_type = 133 AND u.delivery_email LIKE 'weekly-digest-%@example.test';
+SQL
+    )" = t
+    test "$(query <<'SQL'
+SELECT count(*) = 1 AND bool_and(u.delivery_email = 'weekly-digest-eligible@example.test'
+    AND length(confirmation.confirmation_key) = 40 AND confirmation.expiry_date IS NULL)
+FROM zulip.confirmation_confirmation confirmation JOIN zulip.zerver_userprofile u ON u.id = confirmation.object_id
+WHERE confirmation.type = 4 AND u.delivery_email LIKE 'weekly-digest-%@example.test';
+SQL
+    )" = t
+    docker compose restart mail-worker >/dev/null
+    for _ in {1..20}; do
+        if [ "$(docker compose logs --no-color mail-worker | grep -Fc 'Consuming native_transactional_email')" -ge 2 ]; then break; fi
+        sleep 1
+    done
+    docker logs "$relay" | tr -d '\r' > "$scratch/native-weekly-digest-mail"
+    test "$(grep -Ec '^To: <weekly-digest-[a-z]+@example\.test>$' "$scratch/native-weekly-digest-mail")" = 1
+    query --set=previous="$previous" <<'SQL'
+UPDATE zulip.zerver_realm SET
+    digest_emails_enabled = (:'previous'::jsonb->>0)::boolean,
+    digest_weekday = (:'previous'::jsonb->>1)::integer,
+    message_content_allowed_in_email_notifications = (:'previous'::jsonb->>2)::boolean
+WHERE string_id='';
+DELETE FROM zulip.zerver_realmauditlog WHERE modified_user_id IN
+    (SELECT id FROM zulip.zerver_userprofile WHERE delivery_email LIKE 'weekly-digest-%@example.test');
+DELETE FROM zulip.confirmation_confirmation WHERE type = 4 AND object_id IN
+    (SELECT id FROM zulip.zerver_userprofile WHERE delivery_email LIKE 'weekly-digest-%@example.test');
+DELETE FROM zulip.zerver_useractivityinterval WHERE user_profile_id IN
+    (SELECT id FROM zulip.zerver_userprofile WHERE delivery_email LIKE 'weekly-digest-%@example.test');
+DELETE FROM zulip.zerver_userprofile WHERE delivery_email LIKE 'weekly-digest-%@example.test';
+SQL
+    printf 'Native weekly digests selected the eligible fixture account and skipped other recipients.\n'
+)
