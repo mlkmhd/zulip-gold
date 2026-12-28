@@ -295,6 +295,26 @@ UPDATE zulip.zerver_message SET rendered_content = format(
 SQL
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" thumbnail_message \
     "$message_thumbnail_path" "$thumbnail_message"
+bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" thumbnail_jpeg \
+    "$repository/zerver/tests/images/orientation.jpg" native-message-preview.jpg
+send_thumbnail_path=$(query -c "SELECT path_id FROM zulip.zerver_attachment WHERE file_name = 'native-message-preview.jpg'")
+test -n "$send_thumbnail_path"
+query --single-transaction --set=path_id="$send_thumbnail_path" --file=- <<'SQL' >/dev/null
+UPDATE zulip.zerver_imageattachment SET thumbnail_metadata = '[]'::jsonb WHERE path_id = :'path_id';
+UPDATE zulip.zerver_realm SET inline_image_preview = true
+WHERE id = (SELECT realm_id FROM zulip.zerver_imageattachment WHERE path_id = :'path_id');
+SQL
+send_thumbnail_message=$(bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" \
+    thumbnail_message_native "$send_thumbnail_path" "$thumbnail_channel")
+test "$(query --set=path_id="$send_thumbnail_path" --set=message="$send_thumbnail_message" --file=- <<'SQL'
+SELECT m.has_image AND m.has_attachment
+FROM zulip.zerver_message m
+JOIN zulip.zerver_attachment_messages link ON link.message_id=m.id
+JOIN zulip.zerver_attachment a ON a.id=link.attachment_id
+WHERE m.id=:'message'::integer AND a.path_id=:'path_id';
+SQL
+)" = t
+printf 'Native message sending rendered inline and linked attachments and published the completed previews.\n'
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" channel_icon \
     "$repository/static/images/default-avatar.png" "$directory_guest_auth" \
     "$repository/zerver/tests/images/orientation.jpg"

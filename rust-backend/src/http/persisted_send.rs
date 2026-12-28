@@ -71,7 +71,7 @@ impl<'a> MessageWrite<'a> {
              (sender_id, recipient_id, realm_id, type, subject, content, rendered_content,
               rendered_content_version, date_sent, sending_client_id,
               has_attachment, has_image, has_link, is_channel_message)
-             VALUES ($1,$2,$3,1,$8,$4,$5,1,clock_timestamp(),$6,$10,false,$7,$9)
+             VALUES ($1,$2,$3,1,$8,$4,$5,1,clock_timestamp(),$6,$10,$11,$7,$9)
              RETURNING id, floor(extract(epoch from date_sent))::bigint,
                        (SELECT type_id FROM zulip.zerver_recipient WHERE id = $2)",
                 &[
@@ -85,6 +85,7 @@ impl<'a> MessageWrite<'a> {
                     &topic,
                     &channel,
                     &self.has_attachment,
+                    &self.body.html.contains("<img "),
                 ],
             )
             .await?;

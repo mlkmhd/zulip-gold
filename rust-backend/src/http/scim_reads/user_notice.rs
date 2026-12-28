@@ -101,7 +101,7 @@ impl ProfileNotice {
             return Ok(None);
         };
         let sender = bot.try_get(0)?;
-        let Some((body, _)) = message_send::prepare_send_body(
+        let Some(rendered) = message_send::prepare_send_body(
             tx,
             messages,
             policy.realm_id,
@@ -116,7 +116,7 @@ impl ProfileNotice {
         };
         Ok(Some(Self {
             input: Input::internal_direct(content, target),
-            body,
+            body: rendered.body,
             sender,
             client: bot.try_get(1)?,
             target,

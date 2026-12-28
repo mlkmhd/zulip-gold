@@ -783,7 +783,7 @@ async fn stage_inviter_notice<'tx>(
     let original = "{user} accepted your invitation to join Zulip!";
     let template = locales.translated(language, original).unwrap_or(original);
     let content = template.replace("{user}", &format!("@_**{name}|{account}**"));
-    let (body, _) = prepare_send_body(
+    let rendered = prepare_send_body(
         &tx,
         config,
         realm,
@@ -802,7 +802,7 @@ async fn stage_inviter_notice<'tx>(
             bot,
             realm,
             &[referrer],
-            DirectMode::ProfileNotice(body),
+            DirectMode::ProfileNotice(rendered.body),
         )
         .await?
         .ok_or("could not stage invitation notice")?;

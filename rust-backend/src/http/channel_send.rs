@@ -7,11 +7,12 @@ use super::{
     attachments, channel_metadata,
     form::Form,
     message_alert_words,
-    message_send::{AttachmentUse, Input, MessageSendCache, Sent, prepare_send_body},
+    message_send::{AttachmentUse, Input, MessageSendCache, PreparedBody, Sent, prepare_send_body},
     persisted_send::{MessageWrite, write_receipts},
     read_message::topic_links,
     scheduled_body::Body,
     scheduled_permissions::{self, Decision},
+    scheduled_previews::Thumbnail,
     scheduled_recipients::set_order,
     user_topics::{self, TopicUpdate},
 };
@@ -273,8 +274,8 @@ impl Target {
         let web_public = channel.try_get::<_, bool>("is_web_public")?;
         let shared_history =
             public || web_public || channel.try_get::<_, bool>("history_public_to_subscribers")?;
-        let (body, attachments, automatic_visibility) = match content {
-            Content::Report(body) => (body, Vec::new(), None),
+        let (rendered, automatic_visibility) = match content {
+            Content::Report(body) => (PreparedBody::without_attachments(body), None),
             Content::Message(input) => {
                 let visibility = automatic_topic_visibility(
                     &tx,
@@ -285,7 +286,7 @@ impl Target {
                     shared_history,
                 )
                 .await?;
-                let Some((body, attachments)) = prepare_send_body(
+                let Some(rendered) = prepare_send_body(
                     &tx,
                     config,
                     realm,
@@ -302,7 +303,7 @@ impl Target {
                 else {
                     return Ok(None);
                 };
-                (body, attachments, visibility)
+                (rendered, visibility)
             }
         };
         let filters = tx.query(
@@ -313,7 +314,7 @@ impl Target {
             return Ok(None);
         };
         let Some(alerts) =
-            message_alert_words::matching_recipients(&tx, &members, &body.content).await?
+            message_alert_words::matching_recipients(&tx, &members, &rendered.body.content).await?
         else {
             return Ok(None);
         };
@@ -323,8 +324,9 @@ impl Target {
             sender_index,
             members,
             profiles,
-            body,
-            attachments,
+            body: rendered.body,
+            attachments: rendered.attachments,
+            thumbnails: rendered.thumbnails,
             origin: origin.clone(),
             channel_name: channel.try_get("name")?,
             public,
@@ -394,6 +396,7 @@ pub(super) struct Prepared<'a> {
     profiles: Vec<Row>,
     body: Body,
     attachments: Vec<i64>,
+    thumbnails: Vec<Thumbnail>,
     origin: String,
     channel_name: String,
     public: bool,
@@ -659,6 +662,7 @@ impl Prepared<'_> {
                 .await?;
         }
         super::message_send::publish(activity, queues, event, &muted, &self.alerts).await?;
+        activity.enqueue_thumbnails(&self.thumbnails).await?;
         if let Some(removal) = scheduled_removal {
             removal.publish(activity).await?;
         }

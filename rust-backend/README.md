@@ -2182,6 +2182,9 @@ It uses libvips to fit a WebP thumbnail inside 840 by 560 pixels, writes
 it to the attachment volume and records the dimensions and size in
 PostgreSQL. The browser and API readiness endpoints can report the variant
 as ready once the file and its metadata are present.
+Native message sends render supported uploaded images as inline images and
+previews of links. Pending images display a loading placeholder and queue
+thumbnail work after the message is saved.
 The worker replaces loading placeholders in linked messages and delivers
 a rendering-only update to recipients. It also refreshes stored previews in
 archived messages.

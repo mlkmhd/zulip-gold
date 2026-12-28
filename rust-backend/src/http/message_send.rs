@@ -15,7 +15,7 @@ use super::{
     persisted_send::{MessageWrite, write_receipts},
     scheduled_body::{Body, external_image_link, video_path},
     scheduled_permissions::{self, Decision, DirectPolicy},
-    scheduled_previews,
+    scheduled_previews::{self, Thumbnail},
     scheduled_recipients::set_order,
 };
 use crate::{
@@ -333,13 +333,15 @@ impl Input {
                 _ => return Ok(None),
             }
         }
-        let (body, attachments, effects) = match mode {
+        let (rendered, effects) = match mode {
             DirectMode::BotMessage(body) | DirectMode::ProfileNotice(body) => {
-                (body, Vec::new(), None)
+                (PreparedBody::without_attachments(body), None)
             }
-            DirectMode::Onboarding(body, effects) => (body, Vec::new(), Some(effects)),
+            DirectMode::Onboarding(body, effects) => {
+                (PreparedBody::without_attachments(body), Some(effects))
+            }
             _ => {
-                let Some((body, attachments)) = prepare_send_body(
+                let Some(rendered) = prepare_send_body(
                     &transaction,
                     config,
                     realm,
@@ -352,7 +354,7 @@ impl Input {
                 else {
                     return Ok(None);
                 };
-                (body, attachments, None)
+                (rendered, None)
             }
         };
         let Some(alerts) =
@@ -368,8 +370,9 @@ impl Input {
             effects,
             transaction,
             origin: origin.clone(),
-            body,
-            attachments,
+            body: rendered.body,
+            attachments: rendered.attachments,
+            thumbnails: rendered.thumbnails,
             sender_index: members.binary_search(&sender).expect("sender in DM"),
             members,
             profiles,
@@ -449,6 +452,22 @@ pub(super) async fn render_body(
     Ok(snapshot.render(content.to_owned(), Some(origin), &rules))
 }
 
+pub(super) struct PreparedBody {
+    pub body: Body,
+    pub attachments: Vec<i64>,
+    pub thumbnails: Vec<Thumbnail>,
+}
+
+impl PreparedBody {
+    pub(super) fn without_attachments(body: Body) -> Self {
+        Self {
+            body,
+            attachments: Vec::new(),
+            thumbnails: Vec::new(),
+        }
+    }
+}
+
 pub(super) async fn prepare_send_body(
     tx: &Transaction<'_>,
     config: &ScheduledWriteConfig,
@@ -457,11 +476,15 @@ pub(super) async fn prepare_send_body(
     content: &str,
     origin: &str,
     attachment_use: AttachmentUse,
-) -> Result<Option<(Body, Vec<i64>)>, Error> {
+) -> Result<Option<PreparedBody>, Error> {
     let Some(mut body) = render_body(tx, config, realm, sender, content, origin).await? else {
         return Ok(None);
     };
     let paths = body.uploads.iter().map(String::as_str).collect::<Vec<_>>();
+    let preview_source = (attachment_use == AttachmentUse::Native
+        && config.inline_image_preview.is_some()
+        && !paths.is_empty())
+    .then(|| body.html.clone());
     let attachment_ids = match (attachment_use, paths.len()) {
         (_, 0) if !content.contains("/user_uploads/") => Vec::new(),
         (AttachmentUse::ScheduledDocument, 1) => {
@@ -504,7 +527,23 @@ pub(super) async fn prepare_send_body(
     {
         return Ok(None);
     }
-    Ok(Some((body, attachment_ids)))
+    let thumbnails = if let Some(preview_source) = preview_source {
+        let linked = std::mem::replace(&mut body.html, preview_source);
+        match scheduled_previews::prepare(tx, realm, &mut body, config).await? {
+            Some(thumbnails) => thumbnails,
+            None => {
+                body.html = linked;
+                Vec::new()
+            }
+        }
+    } else {
+        Vec::new()
+    };
+    Ok(Some(PreparedBody {
+        body,
+        attachments: attachment_ids,
+        thumbnails,
+    }))
 }
 
 fn plain_links(
@@ -604,6 +643,7 @@ pub(super) struct PreparedDirect<'a> {
     origin: String,
     body: Body,
     attachments: Vec<i64>,
+    thumbnails: Vec<Thumbnail>,
     members: Vec<i32>,
     profiles: Vec<Row>,
     sender_index: usize,
@@ -734,6 +774,7 @@ impl<'a> PreparedDirect<'a> {
             effects.publish(activity, account_queues).await?;
         }
         publish(activity, queues, stored.event, &stored.muted, &self.alerts).await?;
+        activity.enqueue_thumbnails(&self.thumbnails).await?;
         if let Some(removal) = scheduled_removal {
             removal.publish(activity).await?;
         }

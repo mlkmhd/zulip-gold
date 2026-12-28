@@ -454,8 +454,9 @@ fi
 
 if [ "$check_mode" = thumbnail_jpeg ]; then
     jpeg=${6:?Pass a JPEG image fixture}
+    filename=${7:-${jpeg##*/}}
     expect_status "$(request jpeg_uploaded /api/v1/user_uploads "${auth[@]}" \
-        --form "file=@$jpeg;type=image/jpeg")" 200
+        --form "file=@$jpeg;filename=$filename;type=image/jpeg")" 200
     path=$(jq -er '.url | select(startswith("/user_uploads/"))' "$scratch/jpeg_uploaded.json")
     for _ in {1..30}; do
         expect_status "$(request jpeg_thumbnail "/api/v1/thumbnail/status/${path#/user_uploads/}" \
@@ -514,6 +515,44 @@ if [ "$check_mode" = thumbnail_message ]; then
         .message.content | contains($variant) and (contains("image-loading-placeholder") | not)
     ' "$scratch/thumbnail_message_fetch.json" >/dev/null
     echo 'Native worker replaced message placeholders and delivered a rendering-only event.'
+    exit 0
+fi
+
+if [ "$check_mode" = thumbnail_message_native ]; then
+    path=${6:?Pass a disposable pending thumbnail path}
+    channel=${7:?Pass a channel ID}
+    content=$(printf '![Inline](/user_uploads/%s)\n\n[Linked](/user_uploads/%s)' "$path" "$path")
+    expect_status "$(request native_preview_registration /api/v1/register "${auth[@]}" \
+        --data-urlencode 'event_types=["update_message"]' --data-urlencode 'fetch_event_types=[]')" 200
+    queue=$(jq -er '.queue_id | strings' "$scratch/native_preview_registration.json")
+    expect_status "$(request native_preview_sent /api/v1/messages "${auth[@]}" \
+        --data-urlencode type=channel --data-urlencode "to=$channel" \
+        --data-urlencode 'topic=Native image attachment' --data-urlencode "content=$content")" 200
+    message=$(jq -er '.id | numbers' "$scratch/native_preview_sent.json")
+    variant="/user_uploads/thumbnail/$path/840x560.webp"
+    event_received=
+    for _ in {1..30}; do
+        expect_status "$(request native_preview_event /api/v1/events "${auth[@]}" --get \
+            --data-urlencode "queue_id=$queue" --data-urlencode last_event_id=-1 \
+            --data-urlencode dont_block=true)" 200
+        if jq -e --argjson message "$message" --arg content "$content" --arg variant "$variant" '
+            any(.events[]; .type == "update_message" and .message_id == $message and .user_id == null
+                and .rendering_only == true and .content == $content
+                and (.rendered_content | split($variant) | length == 3))
+        ' "$scratch/native_preview_event.json" >/dev/null; then
+            event_received=1
+            break
+        fi
+        sleep 1
+    done
+    test "$event_received" = 1
+    expect_status "$(request native_preview_fetch "/api/v1/messages/$message" "${auth[@]}")" 200
+    jq -e --arg variant "$variant" '
+        .message.content | (split($variant) | length == 3) and (contains("image-loading-placeholder") | not)
+    ' "$scratch/native_preview_fetch.json" >/dev/null
+    expect_status "$(request native_preview_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+        --data-urlencode "queue_id=$queue")" 200
+    printf '%s\n' "$message"
     exit 0
 fi
 
