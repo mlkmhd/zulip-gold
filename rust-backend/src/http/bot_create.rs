@@ -2,6 +2,7 @@ use std::{
     collections::BTreeMap,
     io,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use rand::distr::{Alphanumeric, SampleString};
@@ -12,6 +13,7 @@ use tokio_postgres::{Error, Row, Transaction};
 use super::{
     activity::ActivityPublisher,
     form::Form,
+    generated_avatar::GeneratedAvatars,
     own_profile_presentation::DefaultAvatarPolicy,
     realm_write::RealmWrite,
     user_create_profile::{self, BotProfile, NewProfile},
@@ -44,6 +46,8 @@ pub struct Policy {
     default_properties: Map<String, Value>,
     profile_cache_manifest: PathBuf,
     billing_enabled: bool,
+    #[serde(skip)]
+    generated_avatars: Option<Arc<GeneratedAvatars>>,
 }
 
 impl Policy {
@@ -62,6 +66,11 @@ impl Policy {
             ));
         }
         Ok(settings)
+    }
+
+    pub(super) fn with_generated_avatars(mut self, avatars: Option<Arc<GeneratedAvatars>>) -> Self {
+        self.generated_avatars = avatars;
+        self
     }
 
     pub(super) fn input(&self, form: &Form) -> Option<Input> {
@@ -128,14 +137,20 @@ pub(super) struct Prepared<'a> {
     input: Input,
 }
 
+pub(super) enum Preparation<'a> {
+    Ready(Box<Prepared<'a>>),
+    Reject(&'static str),
+    Delegate,
+}
+
 pub(super) async fn prepare<'a>(
     transaction: Transaction<'a>,
     (actor, realm): (i32, i32),
     input: &Input,
     policy: &Policy,
-) -> Result<Option<Prepared<'a>>, Error> {
+) -> Result<Preparation<'a>, Error> {
     let Some(domain) = policy.bot_domains.get(&realm) else {
-        return Ok(None);
+        return Ok(Preparation::Delegate);
     };
     let email = format!("{}-bot@{domain}", input.short_name);
     if email.len() > 254
@@ -144,11 +159,11 @@ pub(super) async fn prepare<'a>(
             .iter()
             .any(|name| email.eq_ignore_ascii_case(name))
     {
-        return Ok(None);
+        return Ok(Preparation::Delegate);
     }
     let write = RealmWrite::lock(transaction, actor, realm).await?;
     if !write.has_actor() {
-        return Ok(None);
+        return Ok(Preparation::Delegate);
     }
     let Some(settings) = write.transaction.query_opt(
         "WITH RECURSIVE memberships(id) AS (
@@ -159,10 +174,16 @@ pub(super) async fn prepare<'a>(
          )
          SELECT member_group.usergroup_ptr_id AS member_group,
               full_member_group.usergroup_ptr_id AS full_member_group,
-              r.workplace_users_group_id, workplace.name AS workplace_role
+              r.workplace_users_group_id, workplace.name AS workplace_role,
+              CASE WHEN r.default_avatar_source='J' THEN r.uuid::text END AS identicon_realm_uuid,
+              u.is_bot, u.role=600 AS is_guest,
+              EXISTS(SELECT 1 FROM memberships WHERE id=r.can_create_bots_group_id) AS can_create,
+              EXISTS(SELECT 1 FROM zulip.zerver_userprofile x WHERE x.realm_id=r.id
+                  AND upper(x.delivery_email::text)=upper($3::text)) AS email_used,
+              EXISTS(SELECT 1 FROM zulip.zerver_userprofile x WHERE x.realm_id=r.id
+                  AND x.is_active AND x.full_name=$4) AS name_used
          FROM zulip.zerver_realm r
          JOIN zulip.zerver_userprofile u ON u.id=$1 AND u.realm_id=r.id AND u.is_active
-              AND NOT u.is_bot AND u.role<>600
          JOIN zulip.zerver_realmuserdefault d ON d.realm_id=r.id
          JOIN zulip.zerver_namedusergroup member_group ON member_group.realm_id=r.id
               AND member_group.name='role:members' AND member_group.is_system_group
@@ -170,22 +191,33 @@ pub(super) async fn prepare<'a>(
               AND full_member_group.name='role:fullmembers' AND full_member_group.is_system_group
          LEFT JOIN zulip.zerver_namedusergroup workplace ON workplace.usergroup_ptr_id=r.workplace_users_group_id
               AND workplace.realm_id=r.id AND workplace.is_system_group
-         WHERE r.id=$2 AND r.default_language='en' AND r.default_avatar_source='G'
+         WHERE r.id=$2 AND r.default_language='en'
+              AND (r.default_avatar_source='G' OR ($5 AND r.default_avatar_source='J'))
               AND NOT r.require_unique_names AND r.waiting_period_threshold=0
-              AND r.demo_organization_scheduled_deletion_date IS NULL
-              AND EXISTS(SELECT 1 FROM memberships WHERE id=r.can_create_bots_group_id)
-              AND NOT EXISTS (SELECT 1 FROM zulip.zerver_userprofile x WHERE x.realm_id=r.id AND
-                   (upper(x.delivery_email::text)=upper($3::text) OR (x.is_active AND x.full_name=$4)))",
-        &[&actor, &realm, &email, &input.full_name],
+              AND r.demo_organization_scheduled_deletion_date IS NULL",
+        &[&actor, &realm, &email, &input.full_name, &policy.generated_avatars.is_some()],
     ).await? else {
-        return Ok(None);
+        return Ok(Preparation::Delegate);
     };
-    Ok(Some(Prepared {
+    for (column, message) in [
+        ("is_guest", "Not allowed for guest users"),
+        ("is_bot", "This endpoint does not accept bot requests."),
+        ("email_used", "Email is already in use."),
+        ("name_used", "Name is already in use."),
+    ] {
+        if settings.try_get::<_, bool>(column)? {
+            return Ok(Preparation::Reject(message));
+        }
+    }
+    if !settings.try_get::<_, bool>("can_create")? {
+        return Ok(Preparation::Reject("Insufficient permission"));
+    }
+    Ok(Preparation::Ready(Box::new(Prepared {
         write,
         settings,
         email,
         input: input.clone(),
-    }))
+    })))
 }
 
 impl Prepared<'_> {
@@ -199,6 +231,8 @@ impl Prepared<'_> {
         let tx = &self.write.transaction;
         let api_key = Alphanumeric.sample_string(&mut rand::rng(), 32);
         let password = user_create_profile::unusable_password();
+        let identicon_uuid: Option<&str> = self.settings.try_get("identicon_realm_uuid")?;
+        let avatar_source = if identicon_uuid.is_some() { "J" } else { "G" };
         let profile = user_create_profile::insert(
             tx,
             NewProfile {
@@ -209,7 +243,7 @@ impl Prepared<'_> {
                 full_name: &self.input.full_name,
                 password_hash: &password,
                 api_key: &api_key,
-                avatar_source: "G",
+                avatar_source,
                 role: user_create_profile::AccountRole::Member,
                 bot: Some(BotProfile {
                     model_defaults: &policy.default_properties,
@@ -230,18 +264,27 @@ impl Prepared<'_> {
         user_create_profile::insert_audit(tx, (realm, owner, target), registered, &counts, &groups)
             .await?;
 
-        let avatar = DefaultAvatarPolicy {
-            gravatar_enabled: policy.gravatar_enabled,
-            gravatar_realm_overrides: &policy.gravatar_realm_overrides,
-            default_avatar_uri: Some(&policy.default_avatar_uri),
-        }
-        .resolve(realm, 1, &self.email, str::to_lowercase, |_| None)
-        .ok_or("invalid default avatar URL")?;
+        let avatar = if let Some(uuid) = identicon_uuid {
+            policy
+                .generated_avatars
+                .as_ref()
+                .expect("generated avatar storage was checked under the realm lock")
+                .save(target, realm, uuid, 1)
+                .await?
+        } else {
+            DefaultAvatarPolicy {
+                gravatar_enabled: policy.gravatar_enabled,
+                gravatar_realm_overrides: &policy.gravatar_realm_overrides,
+                default_avatar_uri: Some(&policy.default_avatar_uri),
+            }
+            .resolve(realm, 1, &self.email, str::to_lowercase, |_| None)
+            .ok_or("invalid default avatar URL")?
+        };
         let person = user_create_profile::person_add_event(
             target,
             (&self.email, &self.email),
             &self.input.full_name,
-            ("G", &avatar),
+            (avatar_source, &avatar),
             profile.try_get("date_joined_api")?,
             user_create_profile::AccountRole::Member,
             Some(owner),

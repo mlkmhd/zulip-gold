@@ -2930,6 +2930,13 @@ map with `bot-reads-map.conf` and reloading nginx restores Django for
 creation. `check_realm_domain_writes.py --bot-create` checks both aliases,
 including the browser's multipart form without an avatar upload.
 
+For native Compose, set `ZULIP_NATIVE_BOT_CREATION_CONFIG` to the same
+owner-only JSON policy and set `profile_cache_manifest` in the policy to
+`/run/zulip-message-cache.json`. Use `zulip-native start` to enable
+generic bot creation through the API and signed browser session. The
+organization's bot creation group controls access. Organizations using
+generated default avatars need the local attachment storage overlay.
+
 ## Send test notifications through the remote push bouncer
 
 Set `ZULIP_RUST_PUSH_TEST_CONFIG` on installations using the remote push

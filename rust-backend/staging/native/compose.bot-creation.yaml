@@ -1,0 +1,10 @@
+services:
+  gateway:
+    volumes:
+      - ./nginx-bot-creation.conf:/etc/nginx/zulip-native/tls/01-bot-creation.conf:ro
+
+  listener:
+    environment:
+      ZULIP_RUST_BOT_CREATE_CONFIG: /run/zulip-bot-creation.json
+    volumes:
+      - ${ZULIP_NATIVE_BOT_CREATION_CONFIG:?Set ZULIP_NATIVE_BOT_CREATION_CONFIG}:/run/secrets/bot-creation:ro

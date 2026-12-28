@@ -114,6 +114,7 @@ native() {
         --env ZULIP_NATIVE_BROWSER_GITHUB_POLICY --env ZULIP_NATIVE_BROWSER_GITLAB_POLICY --env ZULIP_NATIVE_BROWSER_GOOGLE_POLICY \
         --env ZULIP_NATIVE_VIDEO_CALL_CONFIG --env ZULIP_NATIVE_SUMMARY_POLICY \
         --env ZULIP_NATIVE_PUSH_TEST_POLICY --env ZULIP_NATIVE_REALM_SUBDOMAIN_POLICY \
+        --env ZULIP_NATIVE_BOT_CREATION_CONFIG \
         --env ZULIP_NATIVE_PORT --env ZULIP_NATIVE_HTTPS_PORT --env ZULIP_NATIVE_BROWSER_ORIGIN \
         debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 \
         bash -euc '
@@ -1626,6 +1627,7 @@ query <rust-backend/tests/seed_native_bot_key_rotation.sql >"$scratch/bot-rotati
 bash rust-backend/tests/check_native_bot_key_rotation.sh "${test_arguments[@]}" "$scratch/bot-rotation-fixtures"
 
 source rust-backend/tests/check_native_soft_deactivation.sh
+source rust-backend/tests/check_native_generic_bot_creation.sh
 source rust-backend/tests/check_native_full_members.sh
 test "$(query <<'SQL'
 SELECT NOT EXISTS (SELECT FROM zulip.zerver_pushdevicetoken WHERE token = 'rotation-bot')

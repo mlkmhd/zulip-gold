@@ -1794,8 +1794,10 @@ impl UserReads {
             dev_api_key_policy: settings.dev_api_key_policy.map(Arc::new),
             user_create_policy: settings
                 .user_create_policy
+                .map(|policy| Arc::new(policy.with_generated_avatars(generated_avatars.clone()))),
+            bot_create_policy: settings
+                .bot_create_policy
                 .map(|policy| Arc::new(policy.with_generated_avatars(generated_avatars))),
-            bot_create_policy: settings.bot_create_policy.map(Arc::new),
             invitation_policy: settings.invitation_policy.map(Arc::new),
             multiuse_invite_default_minutes: settings.multiuse_invite_default_minutes,
             local_export_origins: settings.local_export_origins.into(),
@@ -7786,10 +7788,15 @@ async fn respond_with_target(
             if let Some(WriteOperation::BotCreate(input)) = write {
                 let policy = state.bot_create_policy.as_ref().expect("bot creation configured");
                 let writer = create_bot_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
-                prepared_bot_create = bot_create::prepare(writer.transaction().await?, (user.id, user.realm_id), input, policy).await?;
-                if prepared_bot_create.is_none() {
-                    delegate = true;
-                    return Ok(String::new());
+                match bot_create::prepare(writer.transaction().await?, (user.id, user.realm_id), input, policy).await? {
+                    bot_create::Preparation::Ready(prepared) => prepared_bot_create = Some(prepared),
+                    bot_create::Preparation::Reject(message) if state.native_events.is_some() => {
+                        return Err(ApiError::BadRequest(message));
+                    }
+                    _ => {
+                        delegate = true;
+                        return Ok(String::new());
+                    }
                 }
             }
             if let Some(WriteOperation::UserCreate(input)) = write {
@@ -8401,10 +8408,15 @@ async fn respond_with_target(
             if let Some(WriteOperation::BotCreate(input)) = write {
                 let policy = state.bot_create_policy.as_ref().expect("bot creation configured");
                 let writer = create_bot_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
-                prepared_bot_create = bot_create::prepare(writer.transaction().await?, (user.id, user.realm_id), input, policy).await?;
-                if prepared_bot_create.is_none() {
-                    delegate = true;
-                    return Ok(String::new());
+                match bot_create::prepare(writer.transaction().await?, (user.id, user.realm_id), input, policy).await? {
+                    bot_create::Preparation::Ready(prepared) => prepared_bot_create = Some(prepared),
+                    bot_create::Preparation::Reject(message) if state.native_events.is_some() => {
+                        return Err(ApiError::BadRequest(message));
+                    }
+                    _ => {
+                        delegate = true;
+                        return Ok(String::new());
+                    }
                 }
             }
             if let Some(WriteOperation::UserCreate(input)) = write {

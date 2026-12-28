@@ -84,6 +84,7 @@ struct Subscription {
     realm_linkifiers: bool,
     realm_playgrounds: bool,
     realm_user: bool,
+    realm_bot: bool,
     realm: bool,
     onboarding: bool,
     custom_profile_fields: bool,
@@ -420,7 +421,11 @@ impl NativeEvents {
             Some("realm_user") => vec![Notice::RealmUser(Arc::new(event.clone()))],
             Some("realm") => vec![Notice::Realm(Arc::new(event.clone()))],
             Some(
-                "custom_profile_fields" | "device" | "default_stream_groups" | "onboarding_steps",
+                "custom_profile_fields"
+                | "device"
+                | "default_stream_groups"
+                | "onboarding_steps"
+                | "realm_bot",
             ) => {
                 vec![Notice::RegistrationState(Arc::new(event.clone()))]
             }
@@ -512,6 +517,7 @@ impl NativeEvents {
                         Some("custom_profile_fields") => queue.subscription.custom_profile_fields,
                         Some("device") => queue.subscription.device,
                         Some("onboarding_steps") => queue.subscription.onboarding,
+                        Some("realm_bot") => queue.subscription.realm_bot,
                         Some("default_stream_groups") => queue.subscription.default_stream_groups,
                         Some(kind) => CallProvider::ALL
                             .into_iter()
@@ -1112,6 +1118,7 @@ async fn register_queue(
         realm_linkifiers,
         realm_playgrounds,
         realm_user,
+        realm_bot: types.iter().any(|kind| kind == "realm_bot"),
         realm,
         onboarding: types.iter().any(|kind| kind == "onboarding_steps"),
         custom_profile_fields: types.iter().any(|kind| kind == "custom_profile_fields"),
