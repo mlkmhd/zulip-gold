@@ -328,11 +328,36 @@ JOIN zulip.zerver_attachment a ON a.id=link.attachment_id
 WHERE m.id=:'message'::integer AND a.path_id=:'path_id';
 SQL
 )" = t
+animated_path=$(bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" \
+    thumbnail_gif "$repository/zerver/tests/images/animated_img.gif")
+test "$(query --set=path_id="$animated_path" --file=- <<'SQL'
+SELECT frames>1 AND jsonb_array_length(thumbnail_metadata)=2
+FROM zulip.zerver_imageattachment WHERE path_id=:'path_id';
+SQL
+)" = t
+docker compose exec -T --user nobody listener sh -euc '
+    directory="/opt/zulip/native-uploads/files/thumbnail/$1"
+    test -s "$directory/840x560.webp"
+    cat -- "$directory/840x560-anim.webp"
+' sh "$animated_path" >"$scratch/animated-thumbnail.webp"
+file --brief --mime-type "$scratch/animated-thumbnail.webp" | grep -Fxq 'image/webp'
+LC_ALL=C grep -aFq ANIM "$scratch/animated-thumbnail.webp"
+printf 'Native uploads generated still and animated WebP variants for a GIF.\n'
+bash rust-backend/tests/check_native_browser_auth.sh "${test_arguments[@]}" '' read \
+    "$scratch/animated-thumbnail.webp" "/user_uploads/thumbnail/$animated_path/840x560-anim.webp"
+animated_message_path=$(bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" \
+    thumbnail_gif "$repository/zerver/tests/images/animated_img.gif" native-animated-message.gif)
+query --set=path_id="$animated_message_path" --file=- <<'SQL' >/dev/null
+UPDATE zulip.zerver_imageattachment SET thumbnail_metadata = '[]'::jsonb WHERE path_id = :'path_id';
+SQL
+bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" \
+    thumbnail_message_native "$animated_message_path" "$thumbnail_channel" -anim >/dev/null
+printf 'Native message previews used the animated WebP after GIF processing.\n'
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" channel_icon \
     "$repository/static/images/default-avatar.png" "$directory_guest_auth" \
     "$repository/zerver/tests/images/orientation.jpg"
 bash rust-backend/tests/check_native_tus_requests.sh "${test_arguments[@]}" "$directory_guest_auth"
-for attachment_name in native-attachment.txt native-attachment.png; do
+for attachment_name in native-attachment.txt native-attachment.png native-animated.gif; do
     attachment_id=$(query -c "SELECT id FROM zulip.zerver_attachment WHERE file_name = '$attachment_name'")
     test -n "$attachment_id"
     bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" delete_attachment "$attachment_id"
@@ -343,7 +368,8 @@ docker compose exec -T listener sh -euc '
     test ! -e "$root/$1"
     test ! -e "$root/$1.info"
     test ! -e "$root/thumbnail/$1"
-' sh "$thumbnail_path"
+    test ! -e "$root/thumbnail/$2"
+' sh "$thumbnail_path" "$animated_path"
 default_fixture_channel=$(query -c "SELECT id FROM zulip.zerver_stream
     WHERE realm_id = (SELECT id FROM zulip.zerver_realm WHERE string_id = '') AND name = 'general'")
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" default_channels \

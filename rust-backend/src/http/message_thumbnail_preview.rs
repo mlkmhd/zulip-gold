@@ -31,7 +31,12 @@ static INLINE: LazyLock<Regex> = LazyLock::new(|| {
     .expect("valid inline image placeholder pattern")
 });
 
-pub(super) fn replace(html: &str, path: &str, thumbnail_url: &str) -> Option<String> {
+fn replace(html: &str, path: &str, thumbnail_url: &str, animated: bool) -> Option<String> {
+    let motion = if animated {
+        r#" data-animated="true""#
+    } else {
+        ""
+    };
     let mut changed = false;
     let linked = LINKED.replace_all(html, |entry: &Captures<'_>| {
         let original = &entry[0];
@@ -40,7 +45,7 @@ pub(super) fn replace(html: &str, path: &str, thumbnail_url: &str) -> Option<Str
         }
         changed = true;
         format!(
-            r#"{}<img{} src="{thumbnail_url}"></a></div>"#,
+            r#"{}<img{motion}{} src="{thumbnail_url}"></a></div>"#,
             &entry[1], &entry[3]
         )
     });
@@ -50,7 +55,7 @@ pub(super) fn replace(html: &str, path: &str, thumbnail_url: &str) -> Option<Str
         }
         changed = true;
         format!(
-            r#"{} class="inline-image"{} src="{thumbnail_url}">"#,
+            r#"{} class="inline-image"{motion}{} src="{thumbnail_url}">"#,
             &entry[1], &entry[2]
         )
     });
@@ -64,6 +69,7 @@ pub(super) async fn refresh(
     realm: i32,
     path: &str,
     thumbnail_url: &str,
+    animated: bool,
 ) -> Result<(), Box<dyn Error>> {
     let mut client = database.writer().await?;
     let tx = client.transaction().await?;
@@ -82,7 +88,12 @@ pub(super) async fn refresh(
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs_f64();
     let mut notices: Vec<(i32, Vec<i32>, Value)> = Vec::new();
     for row in rows {
-        let Some(rendered) = replace(row.try_get("rendered_content")?, path, thumbnail_url) else {
+        let Some(rendered) = replace(
+            row.try_get("rendered_content")?,
+            path,
+            thumbnail_url,
+            animated,
+        ) else {
             continue;
         };
         let id = row.try_get("id")?;
@@ -132,7 +143,12 @@ pub(super) async fn refresh(
         )
         .await?;
     for row in archived {
-        if let Some(rendered) = replace(row.try_get("rendered_content")?, path, thumbnail_url) {
+        if let Some(rendered) = replace(
+            row.try_get("rendered_content")?,
+            path,
+            thumbnail_url,
+            animated,
+        ) {
             let id: i32 = row.try_get("id")?;
             tx.execute(
                 "UPDATE zulip.zerver_archivedmessage SET rendered_content=$2 WHERE id=$1",

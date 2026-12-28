@@ -13,19 +13,47 @@ pub enum EmojiStill {
 pub enum AttachmentImage {
     Png,
     Jpeg,
+    #[cfg(feature = "http")]
+    Gif,
+}
+
+#[cfg(feature = "http")]
+impl AttachmentImage {
+    pub(crate) fn from_mime(mime: &str) -> Option<Self> {
+        match mime {
+            "image/png" => Some(Self::Png),
+            "image/jpeg" => Some(Self::Jpeg),
+            "image/gif" => Some(Self::Gif),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn matches(self, data: &[u8]) -> bool {
+        match self {
+            Self::Png => data.starts_with(b"\x89PNG\r\n\x1a\n"),
+            Self::Jpeg => data.starts_with(b"\xff\xd8\xff"),
+            Self::Gif => data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a"),
+        }
+    }
+}
+
+pub(crate) struct AttachmentMetadata {
+    pub dimensions: [i32; 2],
+    pub frames: i32,
 }
 
 // Render local images with the same libvips operations as Django.
 #[cfg(unix)]
 mod linux {
-    use super::{AttachmentImage, EmojiStill, Shape};
+    use super::{AttachmentImage, AttachmentMetadata, EmojiStill, Shape};
     use std::{
-        ffi::{c_char, c_int, c_void},
+        ffi::{CStr, c_char, c_int, c_void},
         ptr,
         sync::OnceLock,
     };
 
     const MAX_PIXELS: u64 = 90_000_000;
+    const MAX_ANIMATED_PIXELS: u64 = MAX_PIXELS / 3;
     type NewImage = unsafe extern "C" fn(*const c_void, usize, *const c_char, ...) -> *mut c_void;
     type LoadImage = unsafe extern "C" fn(*const c_void, usize, *mut *mut c_void, ...) -> c_int;
     type Thumbnail =
@@ -38,6 +66,8 @@ mod linux {
         new_image: NewImage,
         load_png: LoadImage,
         load_jpeg: LoadImage,
+        #[cfg(feature = "http")]
+        load_gif: LoadImage,
         thumbnail: Thumbnail,
         save_png: SaveBuffer,
         #[cfg(feature = "http")]
@@ -50,6 +80,8 @@ mod linux {
         width: unsafe extern "C" fn(*const c_void) -> c_int,
         height: unsafe extern "C" fn(*const c_void) -> c_int,
         pages: unsafe extern "C" fn(*const c_void) -> c_int,
+        #[cfg(feature = "http")]
+        page_height: unsafe extern "C" fn(*const c_void) -> c_int,
         field_type: unsafe extern "C" fn(*const c_void, *const c_char) -> usize,
         integer_field: unsafe extern "C" fn(*const c_void, *const c_char, *mut c_int) -> c_int,
         unref: unsafe extern "C" fn(*mut c_void),
@@ -84,6 +116,8 @@ mod linux {
                 new_image: symbol!(c"vips_image_new_from_buffer", NewImage),
                 load_png: symbol!(c"vips_pngload_buffer", LoadImage),
                 load_jpeg: symbol!(c"vips_jpegload_buffer", LoadImage),
+                #[cfg(feature = "http")]
+                load_gif: symbol!(c"vips_gifload_buffer", LoadImage),
                 thumbnail: symbol!(c"vips_thumbnail_buffer", Thumbnail),
                 save_png: symbol!(c"vips_pngsave_buffer", SaveBuffer),
                 #[cfg(feature = "http")]
@@ -114,6 +148,11 @@ mod linux {
                     c"vips_image_get_n_pages",
                     unsafe extern "C" fn(*const c_void) -> c_int
                 ),
+                #[cfg(feature = "http")]
+                page_height: symbol!(
+                    c"vips_image_get_page_height",
+                    unsafe extern "C" fn(*const c_void) -> c_int
+                ),
                 field_type: symbol!(
                     c"vips_image_get_typeof",
                     unsafe extern "C" fn(*const c_void, *const c_char) -> usize
@@ -135,7 +174,12 @@ mod linux {
             Some(vips)
         }
 
-        fn thumbnail_for<'a>(&'a self, data: &'a [u8], shape: Shape) -> Option<Image<'a>> {
+        fn thumbnail_for<'a>(
+            &'a self,
+            data: &'a [u8],
+            shape: Shape,
+            options: &CStr,
+        ) -> Option<Image<'a>> {
             let mut result = ptr::null_mut();
             // Variadic arguments are key/value pairs terminated by a null C string.
             let status = match shape {
@@ -149,6 +193,8 @@ mod linux {
                         side,
                         c"crop".as_ptr(),
                         1 as c_int,
+                        c"option_string".as_ptr(),
+                        options.as_ptr(),
                         ptr::null::<c_char>(),
                     )
                 },
@@ -162,6 +208,8 @@ mod linux {
                         height,
                         c"size".as_ptr(),
                         2 as c_int,
+                        c"option_string".as_ptr(),
+                        options.as_ptr(),
                         ptr::null::<c_char>(),
                     )
                 },
@@ -224,12 +272,17 @@ mod linux {
         VIPS.get_or_init(Vips::load).is_some()
     }
 
-    pub(super) fn attachment_dimensions(data: &[u8], kind: AttachmentImage) -> Option<[i32; 2]> {
+    pub(super) fn attachment_metadata(
+        data: &[u8],
+        kind: AttachmentImage,
+    ) -> Option<AttachmentMetadata> {
         let vips = VIPS.get_or_init(Vips::load).as_ref()?;
         let mut value = ptr::null_mut();
         let load = match kind {
             AttachmentImage::Png => vips.load_png,
             AttachmentImage::Jpeg => vips.load_jpeg,
+            #[cfg(feature = "http")]
+            AttachmentImage::Gif => vips.load_gif,
         };
         // Select a specific loader and keep the borrowed buffer alive for the image.
         let result = unsafe {
@@ -252,7 +305,13 @@ mod linux {
                 (vips.field_type)(original.value, c"orientation".as_ptr()),
             )
         };
-        if width <= 0 || height <= 0 || pages != 1 || width as u64 * height as u64 > MAX_PIXELS {
+        if width <= 0 || height <= 0 || pages <= 0 {
+            return None;
+        }
+        let pixels = width as u64 * height as u64;
+        if (pages == 1 && pixels > MAX_PIXELS)
+            || (pages > 1 && pixels > MAX_ANIMATED_PIXELS / pages.min(3) as u64)
+        {
             return None;
         }
         let mut rotation = 0;
@@ -263,10 +322,13 @@ mod linux {
         {
             return None;
         }
-        Some(if (5..=8).contains(&rotation) {
-            [height, width]
-        } else {
-            [width, height]
+        Some(AttachmentMetadata {
+            dimensions: if (5..=8).contains(&rotation) {
+                [height, width]
+            } else {
+                [width, height]
+            },
+            frames: pages,
         })
     }
 
@@ -289,7 +351,7 @@ mod linux {
         }
         let images = shapes
             .into_iter()
-            .map(|shape| vips.png(&vips.thumbnail_for(data, shape)?))
+            .map(|shape| vips.png(&vips.thumbnail_for(data, shape, c"")?))
             .collect::<Option<Vec<_>>>()?;
         images.try_into().ok()
     }
@@ -300,19 +362,28 @@ mod linux {
         kind: AttachmentImage,
         width: i32,
         height: i32,
+        animated: bool,
     ) -> Option<(Vec<u8>, [i32; 2])> {
-        let expected_signature = match kind {
-            AttachmentImage::Png => b"\x89PNG\r\n\x1a\n".as_slice(),
-            AttachmentImage::Jpeg => b"\xff\xd8\xff".as_slice(),
-        };
-        if !data.starts_with(expected_signature) {
+        if !kind.matches(data) {
             return None;
         }
-        // Check the header using only the loader for the declared format.
-        attachment_dimensions(data, kind)?;
+        let metadata = attachment_metadata(data, kind)?;
+        let [original_width, original_height] = metadata.dimensions;
+        let pixels = original_width as u64 * original_height as u64;
+        let cap = MAX_ANIMATED_PIXELS / pixels;
+        let truncated;
+        let options = match (metadata.frames, animated) {
+            (1, _) => c"",
+            (_, false) => c"n=1",
+            (frames, true) if (frames as u64) < cap => c"n=-1",
+            (_, true) => {
+                truncated = std::ffi::CString::new(format!("n={cap}")).ok()?;
+                &truncated
+            }
+        };
         let vips = VIPS.get_or_init(Vips::load).as_ref()?;
-        let image = vips.thumbnail_for(data, Shape::FitDown { width, height })?;
-        let dimensions = unsafe { [(vips.width)(image.value), (vips.height)(image.value)] };
+        let image = vips.thumbnail_for(data, Shape::FitDown { width, height }, options)?;
+        let dimensions = unsafe { [(vips.width)(image.value), (vips.page_height)(image.value)] };
         Some((vips.encode(&image, vips.save_webp)?, dimensions))
     }
 
@@ -417,7 +488,23 @@ mod linux {
 
 pub fn attachment_dimensions(data: &[u8], kind: AttachmentImage) -> Option<[i32; 2]> {
     #[cfg(unix)]
-    return linux::attachment_dimensions(data, kind);
+    return linux::attachment_metadata(data, kind)
+        .filter(|metadata| metadata.frames == 1)
+        .map(|metadata| metadata.dimensions);
+    #[cfg(not(unix))]
+    {
+        let _ = (data, kind);
+        None
+    }
+}
+
+#[cfg(feature = "http")]
+pub(crate) fn attachment_metadata(
+    data: &[u8],
+    kind: AttachmentImage,
+) -> Option<AttachmentMetadata> {
+    #[cfg(unix)]
+    return linux::attachment_metadata(data, kind);
     #[cfg(not(unix))]
     {
         let _ = (data, kind);
@@ -454,12 +541,13 @@ pub(crate) fn attachment_webp(
     kind: AttachmentImage,
     width: i32,
     height: i32,
+    animated: bool,
 ) -> Option<(Vec<u8>, [i32; 2])> {
     #[cfg(unix)]
-    return linux::attachment_webp(data, kind, width, height);
+    return linux::attachment_webp(data, kind, width, height, animated);
     #[cfg(not(unix))]
     {
-        let _ = (data, kind, width, height);
+        let _ = (data, kind, width, height, animated);
         None
     }
 }

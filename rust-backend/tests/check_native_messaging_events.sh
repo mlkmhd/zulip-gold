@@ -452,6 +452,25 @@ if [ "$check_mode" = attachments ]; then
     exit 0
 fi
 
+if [ "$check_mode" = thumbnail_gif ]; then
+    gif=${6:?Pass an animated GIF fixture}
+    filename=${7:-native-animated.gif}
+    expect_status "$(request gif_uploaded /api/v1/user_uploads "${auth[@]}" \
+        --form "file=@$gif;filename=$filename;type=image/gif")" 200
+    path=$(jq -er '.url | select(startswith("/user_uploads/"))' "$scratch/gif_uploaded.json")
+    for _ in {1..30}; do
+        expect_status "$(request gif_thumbnail "/api/v1/thumbnail/status/${path#/user_uploads/}" \
+            "${auth[@]}")" 200
+        if jq -e '.has_thumbnail == true' "$scratch/gif_thumbnail.json" >/dev/null; then
+            printf '%s\n' "${path#/user_uploads/}"
+            exit 0
+        fi
+        sleep 1
+    done
+    echo 'Animated GIF thumbnails did not become ready.' >&2
+    exit 1
+fi
+
 if [ "$check_mode" = thumbnail_jpeg ]; then
     jpeg=${6:?Pass a JPEG image fixture}
     filename=${7:-${jpeg##*/}}
@@ -529,7 +548,8 @@ if [ "$check_mode" = thumbnail_message_native ]; then
         --data-urlencode type=channel --data-urlencode "to=$channel" \
         --data-urlencode 'topic=Native image attachment' --data-urlencode "content=$content")" 200
     message=$(jq -er '.id | numbers' "$scratch/native_preview_sent.json")
-    variant="/user_uploads/thumbnail/$path/840x560.webp"
+    suffix=${8:-}
+    variant="/user_uploads/thumbnail/$path/840x560$suffix.webp"
     event_received=
     for _ in {1..30}; do
         expect_status "$(request native_preview_event /api/v1/events "${auth[@]}" --get \
@@ -547,8 +567,10 @@ if [ "$check_mode" = thumbnail_message_native ]; then
     done
     test "$event_received" = 1
     expect_status "$(request native_preview_fetch "/api/v1/messages/$message" "${auth[@]}")" 200
-    jq -e --arg variant "$variant" '
-        .message.content | (split($variant) | length == 3) and (contains("image-loading-placeholder") | not)
+    jq -e --arg variant "$variant" --arg suffix "$suffix" '
+        .message.content | (split($variant) | length == 3)
+        and (contains("image-loading-placeholder") | not)
+        and ($suffix != "-anim" or (split("data-animated=\"true\"") | length == 3))
     ' "$scratch/native_preview_fetch.json" >/dev/null
     expect_status "$(request native_preview_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
         --data-urlencode "queue_id=$queue")" 200

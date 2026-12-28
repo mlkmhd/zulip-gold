@@ -10,10 +10,11 @@ use rand::distr::{Alphanumeric, SampleString};
 use serde_json::{Value, json};
 use tokio_postgres::{Error, Transaction, error::SqlState};
 
+use crate::local_image_resize::{AttachmentImage, AttachmentMetadata, attachment_metadata};
+
 use super::{
     attachment_delete::{Storage, realm_upload_usage},
     attachment_url::Selection,
-    local_images::{self, AttachmentImage},
     realm_write::RealmWrite,
     scheduled_previews::Thumbnail,
 };
@@ -32,6 +33,7 @@ const UPLOAD_TYPES: &[&str] = &[
     "audio/wav",
     "audio/webm",
     "audio/x-wav",
+    "image/gif",
     "image/jpeg",
     "image/png",
     "text/plain",
@@ -151,12 +153,10 @@ impl Input {
             "text/plain" => return None,
             _ => mime,
         };
-        let image = match mime {
-            "image/png" if data.starts_with(b"\x89PNG\r\n\x1a\n") => Some(AttachmentImage::Png),
-            "image/jpeg" if data.starts_with(b"\xff\xd8\xff") => Some(AttachmentImage::Jpeg),
-            "image/png" | "image/jpeg" => return None,
-            _ => None,
-        };
+        let image = AttachmentImage::from_mime(mime);
+        if image.is_some_and(|kind| !kind.matches(&data)) {
+            return None;
+        }
         Some(Self {
             filename,
             content_type,
@@ -202,16 +202,14 @@ impl Input {
         if !within_quota(tx, realm, self.data.len() as u64).await? {
             return Ok(None);
         }
-        let dimensions = if let Some(kind) = self.image {
+        let image_metadata = if let Some(kind) = self.image {
             let source = self.data.clone();
-            let Ok(Some(dimensions)) = tokio::task::spawn_blocking(move || {
-                local_images::attachment_dimensions(&source, kind)
-            })
-            .await
+            let Ok(Some(metadata)) =
+                tokio::task::spawn_blocking(move || attachment_metadata(&source, kind)).await
             else {
                 return Ok(None);
             };
-            Some(dimensions)
+            Some(metadata)
         } else {
             None
         };
@@ -232,12 +230,16 @@ impl Input {
         };
         let id: i64 = row.try_get(0)?;
         let create_time: i64 = row.try_get(1)?;
-        let thumbnail = if let Some([width, height]) = dimensions {
+        let thumbnail = if let Some(AttachmentMetadata {
+            dimensions: [width, height],
+            frames,
+        }) = image_metadata
+        {
             let image = tx.query_one(
                 "INSERT INTO zulip.zerver_imageattachment
                  (path_id, realm_id, content_type, original_width_px, original_height_px, frames, thumbnail_metadata)
-                 VALUES ($1,$2,$3,$4,$5,1,'[]'::jsonb) RETURNING id",
-                &[&path_id, &realm, &self.content_type, &width, &height],
+                 VALUES ($1,$2,$3,$4,$5,$6,'[]'::jsonb) RETURNING id",
+                &[&path_id, &realm, &self.content_type, &width, &height, &frames],
             ).await?;
             Some(Thumbnail::new(image.try_get(0)?, path_id.clone()))
         } else {

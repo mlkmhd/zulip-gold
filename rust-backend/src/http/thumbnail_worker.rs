@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use crate::{
     local_image_resize::{self, AttachmentImage},
     queue_worker,
+    thumbnail_status::FormatKey,
 };
 
 use super::{
@@ -26,6 +27,28 @@ const MAX_HEIGHT: i32 = 560;
 #[derive(Deserialize)]
 struct Job {
     id: i64,
+}
+
+struct ReadyImage {
+    realm: i32,
+    path: Selection,
+    animated: bool,
+}
+
+fn variant(animated: bool) -> FormatKey {
+    FormatKey {
+        extension: "webp".into(),
+        width: i64::from(MAX_WIDTH),
+        height: i64::from(MAX_HEIGHT),
+        animated,
+    }
+}
+
+fn metadata_key(animated: bool) -> String {
+    json!([{
+        "extension": "webp", "max_width": MAX_WIDTH, "max_height": MAX_HEIGHT, "animated": animated,
+    }])
+    .to_string()
 }
 
 pub async fn run(
@@ -69,14 +92,22 @@ async fn consume(
                 eprintln!("Ignoring malformed thumbnail job");
                 return Ok(());
             };
-            let Some((realm, path)) = process(&database, Arc::clone(config), job).await? else {
+            let Some(ReadyImage {
+                realm,
+                path,
+                animated,
+            }) = process(&database, Arc::clone(config), job).await?
+            else {
                 return Ok(());
             };
             if let Some(cache) = cache {
                 let path = path.path_id();
-                let url = format!("/user_uploads/thumbnail/{path}/{MAX_WIDTH}x{MAX_HEIGHT}.webp");
-                message_thumbnail_preview::refresh(&database, &publisher, cache, realm, path, &url)
-                    .await?;
+                let filename = variant(animated).filename();
+                let url = format!("/user_uploads/thumbnail/{path}/{filename}");
+                message_thumbnail_preview::refresh(
+                    &database, &publisher, cache, realm, path, &url, animated,
+                )
+                .await?;
             }
             Ok(())
         },
@@ -88,23 +119,20 @@ async fn process(
     database: &Database,
     config: Arc<Config>,
     job: Job,
-) -> Result<Option<(i32, Selection)>, Box<dyn Error>> {
+) -> Result<Option<ReadyImage>, Box<dyn Error>> {
     let mut client = database.writer().await?;
     let tx = client.transaction().await?;
     // The attachment delete and thumbnail worker serialize through this row.
     // Replayed jobs will skip a deleted image or a previously committed variant.
-    let key = json!([{
-        "extension": "webp", "max_width": MAX_WIDTH, "max_height": MAX_HEIGHT, "animated": false,
-    }])
-    .to_string();
     let Some(row) = tx
         .query_opt(
-            "SELECT path_id, realm_id, content_type,
-                    thumbnail_metadata @> $2::text::jsonb AS ready
+            "SELECT path_id, realm_id, content_type, frames,
+                    thumbnail_metadata @> $2::text::jsonb AS still_ready,
+                    thumbnail_metadata @> $3::text::jsonb AS animated_ready
              FROM zulip.zerver_imageattachment
-             WHERE id=$1 AND frames=1 AND content_type IN ('image/png','image/jpeg')
+             WHERE id=$1 AND frames>0 AND content_type IN ('image/png','image/jpeg','image/gif')
              FOR UPDATE",
-            &[&job.id, &key],
+            &[&job.id, &metadata_key(false), &metadata_key(true)],
         )
         .await?
     else {
@@ -113,23 +141,34 @@ async fn process(
     let Some(path) = Selection::from_path_id(row.try_get("path_id")?) else {
         return Ok(None);
     };
-    let realm = row.try_get("realm_id")?;
-    if row.try_get::<_, bool>("ready")? {
-        // A message may have queued this job while an earlier job was generating the image.
-        return Ok(Some((realm, path)));
-    }
-    let kind = match row.try_get("content_type")? {
-        "image/png" => AttachmentImage::Png,
-        "image/jpeg" => AttachmentImage::Jpeg,
-        _ => return Ok(None),
+    let animated = row.try_get::<_, i32>("frames")? > 1;
+    let ready = ReadyImage {
+        realm: row.try_get("realm_id")?,
+        path,
+        animated,
     };
-    let path_id = path.path_id().to_owned();
-    let metadata = tokio::task::spawn_blocking(move || write(&config, &path_id, kind)).await??;
+    let missing: Vec<_> = [
+        (false, !row.try_get::<_, bool>("still_ready")?),
+        (true, animated && !row.try_get::<_, bool>("animated_ready")?),
+    ]
+    .into_iter()
+    .filter_map(|(animated, missing)| missing.then_some(animated))
+    .collect();
+    if missing.is_empty() {
+        // A message may have queued this job while an earlier job was generating the image.
+        return Ok(Some(ready));
+    }
+    let Some(kind) = AttachmentImage::from_mime(row.try_get("content_type")?) else {
+        return Ok(None);
+    };
+    let path_id = ready.path.path_id().to_owned();
+    let metadata =
+        tokio::task::spawn_blocking(move || write(&config, &path_id, kind, missing)).await??;
     if let Some(metadata) = metadata {
         tx.execute(
             "UPDATE zulip.zerver_imageattachment
              SET thumbnail_metadata = thumbnail_metadata || $2::text::jsonb WHERE id=$1",
-            &[&job.id, &metadata.to_string()],
+            &[&job.id, &serde_json::to_string(&metadata)?],
         )
         .await?;
     } else {
@@ -140,10 +179,15 @@ async fn process(
         return Ok(None);
     }
     tx.commit().await?;
-    Ok(Some((realm, path)))
+    Ok(Some(ready))
 }
 
-fn write(config: &Config, path: &str, kind: AttachmentImage) -> io::Result<Option<Value>> {
+fn write(
+    config: &Config,
+    path: &str,
+    kind: AttachmentImage,
+    missing: Vec<bool>,
+) -> io::Result<Option<Vec<Value>>> {
     let storage = config.storage.root();
     let original = match storage.open_file(&format!("files/{path}")) {
         Ok(file) => file,
@@ -157,18 +201,20 @@ fn write(config: &Config, path: &str, kind: AttachmentImage) -> io::Result<Optio
     if bytes.len() > config.max_file_bytes {
         return Ok(None);
     }
-    let Some((thumbnail, [width, height])) =
-        local_image_resize::attachment_webp(&bytes, kind, MAX_WIDTH, MAX_HEIGHT)
-    else {
-        return Ok(None);
-    };
-    storage.replace_file(
-        &format!("files/thumbnail/{path}/{MAX_WIDTH}x{MAX_HEIGHT}.webp"),
-        &thumbnail,
-    )?;
-    Ok(Some(json!([{
-        "extension": "webp", "content_type": "image/webp", "max_width": MAX_WIDTH,
-        "max_height": MAX_HEIGHT, "animated": false, "width": width, "height": height,
-        "byte_size": thumbnail.len(),
-    }])))
+    let mut metadata = Vec::new();
+    for animated in missing {
+        let Some((thumbnail, [width, height])) =
+            local_image_resize::attachment_webp(&bytes, kind, MAX_WIDTH, MAX_HEIGHT, animated)
+        else {
+            return Ok(None);
+        };
+        let filename = variant(animated).filename();
+        storage.replace_file(&format!("files/thumbnail/{path}/{filename}"), &thumbnail)?;
+        metadata.push(json!({
+            "extension": "webp", "content_type": "image/webp", "max_width": MAX_WIDTH,
+            "max_height": MAX_HEIGHT, "animated": animated, "width": width, "height": height,
+            "byte_size": thumbnail.len(),
+        }));
+    }
+    Ok(Some(metadata))
 }

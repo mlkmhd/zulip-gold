@@ -111,6 +111,4 @@ pub(super) async fn read_image(
     ))
 }
 
-pub(super) use crate::local_image_resize::{
-    AttachmentImage, Shape, attachment_dimensions, available, render, render_upload,
-};
+pub(super) use crate::local_image_resize::{Shape, available, render, render_upload};

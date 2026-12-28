@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_postgres::{Error, Transaction, error::SqlState};
 
-use crate::memcached;
+use crate::{local_image_resize::AttachmentImage, memcached};
 
 use super::{
     local_storage::{Deletion, LocalStorage},
@@ -112,7 +112,10 @@ pub(super) async fn prepare<'tx>(
     };
     let path: String = row.try_get(0)?;
     let content_type: Option<String> = row.try_get(1)?;
-    let supported_image = matches!(content_type.as_deref(), Some("image/png" | "image/jpeg"));
+    let supported_image = content_type
+        .as_deref()
+        .and_then(AttachmentImage::from_mime)
+        .is_some();
     if content_type.is_some_and(|mime| mime.to_ascii_lowercase().starts_with("image/"))
         && !supported_image
     {
