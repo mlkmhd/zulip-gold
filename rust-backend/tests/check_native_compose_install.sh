@@ -247,27 +247,37 @@ bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" 
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" attachments
 thumbnail_path=$(query -c "SELECT path_id FROM zulip.zerver_attachment WHERE file_name = 'native-attachment.png'")
 test -n "$thumbnail_path"
-# Readiness also applies to thumbnail metadata recovered from a site archive.
-test "$(query --set=path_id="$thumbnail_path" <<'SQL'
-UPDATE zulip.zerver_imageattachment
-SET thumbnail_metadata = '[{"extension":"webp","max_width":840,"max_height":560,"animated":false,
-    "content_type":"image/webp","width":1,"height":1,"byte_size":38}]'
+# Wait for the worker to commit metadata for the PNG uploaded through the API.
+variant_query=$(cat <<'SQL'
+SELECT v->>'byte_size' FROM zulip.zerver_imageattachment
+CROSS JOIN LATERAL jsonb_array_elements(thumbnail_metadata) AS f(v)
 WHERE path_id = :'path_id'
-RETURNING path_id;
+  AND v @> '{"extension":"webp","max_width":840,"max_height":560,"animated":false,
+             "content_type":"image/webp","width":1,"height":1}';
 SQL
-)" = "$thumbnail_path"
+)
+for _ in {1..30}; do
+    thumbnail_size=$(query --set=path_id="$thumbnail_path" <<<"$variant_query")
+    if [[ "$thumbnail_size" =~ ^[1-9][0-9]*$ ]]; then
+        break
+    fi
+    sleep 1
+done
+[[ "$thumbnail_size" =~ ^[1-9][0-9]*$ ]]
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" thumbnail_ready \
     "$thumbnail_path" "$directory_guest_auth"
 stored_thumbnail_file="$scratch/stored-thumbnail.webp"
-printf '%s' 'UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAdQwIIUuP+BiOh/AAA=' | base64 --decode >"$stored_thumbnail_file"
 docker compose exec -T --user nobody listener sh -euc '
     directory="/opt/zulip/native-uploads/files/thumbnail/$1"
-    mkdir -p -- "$directory"
-    cat > "$directory/840x560.webp"
     cp -- "$directory/840x560.webp" "$directory/1680x1120.webp"
-' sh "$thumbnail_path" <"$stored_thumbnail_file"
+    cat -- "$directory/840x560.webp"
+' sh "$thumbnail_path" >"$stored_thumbnail_file"
+test "$(stat -c '%s' "$stored_thumbnail_file")" = "$thumbnail_size"
+file --brief --mime-type "$stored_thumbnail_file" | grep -Fxq 'image/webp'
 bash rust-backend/tests/check_native_browser_auth.sh "${test_arguments[@]}" '' read \
     "$stored_thumbnail_file" "/user_uploads/thumbnail/$thumbnail_path/840x560.webp"
+bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" thumbnail_jpeg \
+    "$repository/zerver/tests/images/orientation.jpg"
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" channel_icon \
     "$repository/static/images/default-avatar.png" "$directory_guest_auth" \
     "$repository/zerver/tests/images/orientation.jpg"

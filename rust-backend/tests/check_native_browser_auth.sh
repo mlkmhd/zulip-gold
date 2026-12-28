@@ -353,7 +353,7 @@ if [ "$messaging_mode" = events ]; then
             "$origin/json/user_uploads")" 200
         image_path=$(jq -er '.url | select(startswith("/user_uploads/"))' "$scratch/body")
         expect_status "$(request "$origin/json/thumbnail/status/${image_path#/user_uploads/}")" 200
-        jq -e '.has_thumbnail == false' "$scratch/body" >/dev/null
+        jq -e '.has_thumbnail | type == "boolean"' "$scratch/body" >/dev/null
         expect_status "$(request "$origin/json/attachments")" 200
         attachment=$(jq -er --arg path "${image_path#/user_uploads/}" '
             .attachments[] | select(.path_id == $path) | .id | numbers

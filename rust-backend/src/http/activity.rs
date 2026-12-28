@@ -21,6 +21,7 @@ use tokio_postgres::Client;
 
 use super::{
     message_read_write::mobile_queue_name,
+    thumbnail_worker,
     tornado_routing::{DEFAULT_QUEUE, TornadoRouting},
     user_agent,
 };
@@ -106,7 +107,7 @@ impl ActivityPublisher {
             }
         }
         if publishes_thumbnails {
-            queues.insert("thumbnail".to_owned());
+            queues.insert(thumbnail_worker::QUEUE.to_owned());
         }
         if publishes_activity_intervals {
             queues.insert("user_activity_interval".to_owned());
@@ -268,7 +269,7 @@ impl ActivityPublisher {
         jobs: &[super::scheduled_previews::Thumbnail],
     ) -> Result<(), ActivityError> {
         for job in jobs {
-            self.publish("thumbnail", serde_json::to_value(job)?)
+            self.publish(thumbnail_worker::QUEUE, serde_json::to_value(job)?)
                 .await?;
         }
         Ok(())

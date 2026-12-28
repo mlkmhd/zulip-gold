@@ -710,6 +710,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     );
+    tokio::select! {
+        result = async { server.await } => result?,
+        result = native_channel_read_cleanup() => result?,
+        result = native_thumbnail_worker() => result?,
+    }
+    Ok(())
+}
+
+async fn native_channel_read_cleanup() -> Result<(), Box<dyn Error>> {
     if env::var_os("ZULIP_RUST_NATIVE_EVENTS_SECRET_FILE").is_some()
         && env::var_os("ZULIP_RUST_OWN_SUBSCRIPTION_WRITE_LIMIT").is_some()
     {
@@ -721,7 +730,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         let mobile_shards = optional_env("ZULIP_RUST_MESSAGE_READ_MOBILE_SHARDS")?
             .map(|value| value.parse())
             .transpose()?;
-        let worker = _zulip_backend::http::channel_read_cleanup::run(
+        _zulip_backend::http::channel_read_cleanup::run(
             &database,
             ActivityConfig {
                 url: &broker,
@@ -729,15 +738,25 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 tornado_routing_file: routing_file.as_deref(),
             },
             mobile_shards,
-        );
-        tokio::select! {
-            result = async { server.await } => result?,
-            () = worker => unreachable!("channel read cleanup keeps running"),
-        }
-    } else {
-        server.await?;
+        )
+        .await;
     }
-    Ok(())
+    std::future::pending().await
+}
+
+async fn native_thumbnail_worker() -> Result<(), Box<dyn Error>> {
+    if !enabled("ZULIP_RUST_NATIVE_THUMBNAIL_WORKER")? {
+        return std::future::pending().await;
+    }
+    if env::var_os("ZULIP_RUST_NATIVE_EVENTS_SECRET_FILE").is_none() {
+        return Err("The native thumbnail worker requires native event delivery".into());
+    }
+    let database = env::var("ZULIP_RUST_DATABASE_URL")?;
+    let broker = env::var("ZULIP_RUST_AMQP_URL")?;
+    let manifest = env::var_os("ZULIP_RUST_ATTACHMENT_UPLOAD_CONFIG")
+        .ok_or("The native thumbnail worker requires ZULIP_RUST_ATTACHMENT_UPLOAD_CONFIG")?;
+    let config = _zulip_backend::http::attachment_upload::Config::from_file(Path::new(&manifest))?;
+    _zulip_backend::http::thumbnail_worker::run(&database, &broker, config).await
 }
 
 async fn logout_router(

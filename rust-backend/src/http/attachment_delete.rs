@@ -128,14 +128,16 @@ pub(super) async fn prepare<'tx>(
     }
     // The thumbnail worker takes this same row lock before it opens the
     // source file. A queued job will find the image row gone after commit.
-    let image_row = match tx
-        .query_opt(
-            "SELECT id,realm_id,thumbnail_metadata='[]'::jsonb AS pending
-         FROM zulip.zerver_imageattachment WHERE path_id=$1 FOR UPDATE NOWAIT",
-            &[&path],
-        )
-        .await
-    {
+    let image_lock = if delete_thumbnails {
+        "FOR UPDATE"
+    } else {
+        "FOR UPDATE NOWAIT"
+    };
+    let image_query = format!(
+        "SELECT id,realm_id,thumbnail_metadata='[]'::jsonb AS pending
+         FROM zulip.zerver_imageattachment WHERE path_id=$1 {image_lock}"
+    );
+    let image_row = match tx.query_opt(&image_query, &[&path]).await {
         Ok(row) => row,
         Err(error) if error.code() == Some(&SqlState::LOCK_NOT_AVAILABLE) => return Ok(None),
         Err(error) => return Err(error),

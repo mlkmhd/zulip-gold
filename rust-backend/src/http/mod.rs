@@ -43,6 +43,7 @@ mod device_write;
 mod push_registration_write;
 mod push_token_write;
 mod thumbnail_read;
+pub mod thumbnail_worker;
 pub use channel_email::ChannelEmailConfig;
 mod channel_folder_write;
 mod channel_folders;

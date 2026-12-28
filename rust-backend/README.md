@@ -2177,6 +2177,12 @@ The profile serves stored variants at
 `/user_uploads/thumbnail/{path_id}/{format}` after checking the browser
 session and the original attachment's access rules.
 
+The native listener consumes thumbnail jobs for still PNG and JPEG uploads.
+It uses libvips to fit a WebP thumbnail inside 840 by 560 pixels, writes
+it to the attachment volume and records the dimensions and size in
+PostgreSQL. The browser and API readiness endpoints can report the variant
+as ready once the file and its metadata are present.
+
 ## Issue temporary attachment URLs through Rust
 
 Enable `ZULIP_RUST_ATTACHMENT_URLS=1` with the Django signing secret for
@@ -4236,7 +4242,8 @@ matches the certificate before selecting the new files.
 Set `ZULIP_NATIVE_ENABLE_ATTACHMENTS=1` to enable local attachments in the
 native profile. The profile stores original files on the Compose `attachments`
 volume and supports multipart API uploads, temporary download links, signed-in
-browser downloads and deletion of supported unclaimed files. The same volume
+browser downloads, WebP thumbnails for PNG and JPEG uploads, and deletion
+of supported unclaimed files. The same volume
 stores PNG profile avatars, their original uploads and the data used to keep
 their URLs stable after site recovery. The gateway also serves organization
 branding and local custom emoji, including still images of animated emoji.

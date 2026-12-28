@@ -436,9 +436,9 @@ if [ "$check_mode" = attachments ]; then
     expect_status "$(request image_uploaded /api/v1/user_uploads "${auth[@]}" \
         --form "file=@$scratch/native-attachment.png;type=image/png")" 200
     path=$(jq -er '.url | select(startswith("/user_uploads/"))' "$scratch/image_uploaded.json")
-    expect_status "$(request pending_thumbnail "/api/v1/thumbnail/status/${path#/user_uploads/}" \
+    expect_status "$(request image_thumbnail "/api/v1/thumbnail/status/${path#/user_uploads/}" \
         "${auth[@]}")" 200
-    jq -e '.has_thumbnail == false' "$scratch/pending_thumbnail.json" >/dev/null
+    jq -e '.has_thumbnail | type == "boolean"' "$scratch/image_thumbnail.json" >/dev/null
     expect_status "$(request temporary_image_url "/api/v1$path" "${auth[@]}")" 200
     signed=$(jq -er '.url | select(endswith("/native-attachment.png"))' "$scratch/temporary_image_url.json")
     expect_status "$(request downloaded_image "$signed")" 200
@@ -450,6 +450,24 @@ if [ "$check_mode" = attachments ]; then
     ' "$scratch/listed_attachments.json" >/dev/null
     echo 'Native upload, temporary download authorization and partial HTTPS transfer passed.'
     exit 0
+fi
+
+if [ "$check_mode" = thumbnail_jpeg ]; then
+    jpeg=${6:?Pass a JPEG image fixture}
+    expect_status "$(request jpeg_uploaded /api/v1/user_uploads "${auth[@]}" \
+        --form "file=@$jpeg;type=image/jpeg")" 200
+    path=$(jq -er '.url | select(startswith("/user_uploads/"))' "$scratch/jpeg_uploaded.json")
+    for _ in {1..30}; do
+        expect_status "$(request jpeg_thumbnail "/api/v1/thumbnail/status/${path#/user_uploads/}" \
+            "${auth[@]}")" 200
+        if jq -e '.has_thumbnail == true' "$scratch/jpeg_thumbnail.json" >/dev/null; then
+            echo 'Native worker generated a WebP thumbnail for a JPEG upload.'
+            exit 0
+        fi
+        sleep 1
+    done
+    echo 'JPEG thumbnail did not become ready.' >&2
+    exit 1
 fi
 
 if [ "$check_mode" = thumbnail_ready ]; then

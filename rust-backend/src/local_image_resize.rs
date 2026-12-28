@@ -30,7 +30,7 @@ mod linux {
     type LoadImage = unsafe extern "C" fn(*const c_void, usize, *mut *mut c_void, ...) -> c_int;
     type Thumbnail =
         unsafe extern "C" fn(*const c_void, usize, *mut *mut c_void, c_int, ...) -> c_int;
-    type SavePng = unsafe extern "C" fn(*mut c_void, *mut *mut c_void, *mut usize, ...) -> c_int;
+    type SaveBuffer = unsafe extern "C" fn(*mut c_void, *mut *mut c_void, *mut usize, ...) -> c_int;
     type Gravity =
         unsafe extern "C" fn(*mut c_void, *mut *mut c_void, c_int, c_int, c_int, ...) -> c_int;
 
@@ -39,7 +39,9 @@ mod linux {
         load_png: LoadImage,
         load_jpeg: LoadImage,
         thumbnail: Thumbnail,
-        save_png: SavePng,
+        save_png: SaveBuffer,
+        #[cfg(feature = "http")]
+        save_webp: SaveBuffer,
         has_alpha: unsafe extern "C" fn(*const c_void) -> c_int,
         add_alpha: unsafe extern "C" fn(*mut c_void, *mut *mut c_void, ...) -> c_int,
         gravity: Gravity,
@@ -83,7 +85,9 @@ mod linux {
                 load_png: symbol!(c"vips_pngload_buffer", LoadImage),
                 load_jpeg: symbol!(c"vips_jpegload_buffer", LoadImage),
                 thumbnail: symbol!(c"vips_thumbnail_buffer", Thumbnail),
-                save_png: symbol!(c"vips_pngsave_buffer", SavePng),
+                save_png: symbol!(c"vips_pngsave_buffer", SaveBuffer),
+                #[cfg(feature = "http")]
+                save_webp: symbol!(c"vips_webpsave_buffer", SaveBuffer),
                 has_alpha: symbol!(
                     c"vips_image_hasalpha",
                     unsafe extern "C" fn(*const c_void) -> c_int
@@ -131,7 +135,7 @@ mod linux {
             Some(vips)
         }
 
-        fn thumbnail_for(&self, data: &[u8], shape: Shape) -> Option<Vec<u8>> {
+        fn thumbnail_for<'a>(&'a self, data: &'a [u8], shape: Shape) -> Option<Image<'a>> {
             let mut result = ptr::null_mut();
             // Variadic arguments are key/value pairs terminated by a null C string.
             let status = match shape {
@@ -166,16 +170,18 @@ mod linux {
             if status != 0 {
                 return None;
             }
-            self.png(&image)
+            Some(image)
         }
 
         fn png(&self, image: &Image<'_>) -> Option<Vec<u8>> {
+            self.encode(image, self.save_png)
+        }
+
+        fn encode(&self, image: &Image<'_>, save: SaveBuffer) -> Option<Vec<u8>> {
             let mut bytes = ptr::null_mut();
             let mut size = 0;
             // The encoder allocates the returned buffer with glib's allocator.
-            let status = unsafe {
-                (self.save_png)(image.value, &mut bytes, &mut size, ptr::null::<c_char>())
-            };
+            let status = unsafe { save(image.value, &mut bytes, &mut size, ptr::null::<c_char>()) };
             if bytes.is_null() {
                 return None;
             }
@@ -283,9 +289,31 @@ mod linux {
         }
         let images = shapes
             .into_iter()
-            .map(|shape| vips.thumbnail_for(data, shape))
+            .map(|shape| vips.png(&vips.thumbnail_for(data, shape)?))
             .collect::<Option<Vec<_>>>()?;
         images.try_into().ok()
+    }
+
+    #[cfg(feature = "http")]
+    pub(super) fn attachment_webp(
+        data: &[u8],
+        kind: AttachmentImage,
+        width: i32,
+        height: i32,
+    ) -> Option<(Vec<u8>, [i32; 2])> {
+        let expected_signature = match kind {
+            AttachmentImage::Png => b"\x89PNG\r\n\x1a\n".as_slice(),
+            AttachmentImage::Jpeg => b"\xff\xd8\xff".as_slice(),
+        };
+        if !data.starts_with(expected_signature) {
+            return None;
+        }
+        // Check the header using only the loader for the declared format.
+        attachment_dimensions(data, kind)?;
+        let vips = VIPS.get_or_init(Vips::load).as_ref()?;
+        let image = vips.thumbnail_for(data, Shape::FitDown { width, height })?;
+        let dimensions = unsafe { [(vips.width)(image.value), (vips.height)(image.value)] };
+        Some((vips.encode(&image, vips.save_webp)?, dimensions))
     }
 
     fn dimensions(vips: &Vips, data: &[u8]) -> Option<[i32; 3]> {
@@ -418,6 +446,22 @@ pub(crate) fn render_upload<const N: usize>(
         return linux::resize(data, shapes, false);
     }
     render(data, shapes)
+}
+
+#[cfg(feature = "http")]
+pub(crate) fn attachment_webp(
+    data: &[u8],
+    kind: AttachmentImage,
+    width: i32,
+    height: i32,
+) -> Option<(Vec<u8>, [i32; 2])> {
+    #[cfg(unix)]
+    return linux::attachment_webp(data, kind, width, height);
+    #[cfg(not(unix))]
+    {
+        let _ = (data, kind, width, height);
+        None
+    }
 }
 
 pub fn available() -> bool {
