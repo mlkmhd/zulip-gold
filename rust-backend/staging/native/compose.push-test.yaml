@@ -1,0 +1,10 @@
+services:
+  gateway:
+    volumes:
+      - ./nginx-push-test.conf:/etc/nginx/zulip-native/tls/push-test.conf:ro
+
+  listener:
+    environment:
+      ZULIP_RUST_PUSH_TEST_CONFIG: /run/zulip-push-test-policy.json
+    volumes:
+      - ${ZULIP_NATIVE_PUSH_TEST_POLICY:?Set ZULIP_NATIVE_PUSH_TEST_POLICY}:/run/secrets/push-test-policy:ro

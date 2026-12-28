@@ -25,6 +25,7 @@ relay=
 video_provider=
 oidc_provider=
 summary_provider=
+push_test_provider=
 
 cleanup() {
     local status=$?
@@ -39,6 +40,9 @@ cleanup() {
     fi
     if [ -n "$summary_provider" ]; then
         docker rm -f "$summary_provider" >/dev/null || true
+    fi
+    if [ -n "$push_test_provider" ]; then
+        docker rm -f "$push_test_provider" >/dev/null || true
     fi
     if [ -d "$ZULIP_NATIVE_FILES" ]; then
         export ZULIP_NATIVE_MESSAGE_REALM_URLS='{}'
@@ -100,6 +104,7 @@ native() {
         --env ZULIP_NATIVE_BROWSER_JWT_POLICY --env ZULIP_NATIVE_ENABLE_API_JWT \
         --env ZULIP_NATIVE_BROWSER_HANDOFF_POLICY --env ZULIP_NATIVE_BROWSER_OIDC_POLICY \
         --env ZULIP_NATIVE_VIDEO_CALL_CONFIG --env ZULIP_NATIVE_SUMMARY_POLICY \
+        --env ZULIP_NATIVE_PUSH_TEST_POLICY \
         --env ZULIP_NATIVE_PORT --env ZULIP_NATIVE_HTTPS_PORT --env ZULIP_NATIVE_BROWSER_ORIGIN \
         debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 \
         bash -euc '
@@ -1437,6 +1442,45 @@ oidc_provider=$oidc_candidate
 COMPOSE_FILE+=:rust-backend/staging/native/compose.browser-oidc.yaml
 native start
 bash rust-backend/tests/check_native_browser_oidc.sh "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$oidc_fixture"
+
+export ZULIP_NATIVE_PUSH_TEST_POLICY="$scratch/push-test-policy.json"
+jq -cn --arg origin "$ZULIP_NATIVE_BROWSER_ORIGIN" --argjson realm "$jwt_realm_id" '{
+    services_url: "http://127.0.0.1:19095",
+    organization_id: "native-push-fixture",
+    organization_key: "fixture-key",
+    server_version: "native-fixture",
+    external_host: ($origin | sub("^https://"; "")),
+    realm_urls: {($realm | tostring): $origin},
+    proxy: null
+}' >"$ZULIP_NATIVE_PUSH_TEST_POLICY"
+chmod 600 "$ZULIP_NATIVE_PUSH_TEST_POLICY"
+COMPOSE_FILE+=:rust-backend/staging/native/compose.push-test.yaml
+native start
+push_candidate="$COMPOSE_PROJECT_NAME-push-test"
+gateway=$(docker compose ps -q gateway)
+docker run --detach --name "$push_candidate" --network "container:$gateway" \
+    --mount "type=bind,src=$repository/rust-backend/tests/fixtures/native_push_bouncer.conf,dst=/etc/nginx/conf.d/default.conf,readonly" \
+    nginx:1.28-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236 >/dev/null
+push_test_provider=$push_candidate
+docker exec "$push_test_provider" sh -ec '
+    for attempt in $(seq 1 30); do
+        if test -s /var/run/nginx.pid; then exit 0; fi
+        sleep 1
+    done
+    exit 1
+'
+query --set=owner="$owner" <<'SQL' >/dev/null
+WITH targets AS (
+    SELECT id, 'native-push-fixture-owner' AS token FROM zulip.zerver_userprofile WHERE delivery_email = :'owner'
+    UNION ALL SELECT id, 'native-push-fixture-other'
+    FROM (SELECT id FROM zulip.zerver_userprofile WHERE is_bot ORDER BY id LIMIT 1) AS bot
+)
+INSERT INTO zulip.zerver_pushdevicetoken (user_id, token, kind, last_updated)
+SELECT id, token, 1, now() FROM targets;
+SQL
+bash rust-backend/tests/check_native_push_test.sh "${test_arguments[@]}"
+test "$(docker logs "$push_test_provider" 2>&1 | rg -c 'POST /api/v1/remotes/push/test_notification')" = 2
+
 gateway=$(docker compose ps -q gateway)
 summary_guest=$(query <rust-backend/tests/seed_native_summary_guest.sql)
 summary_guest_auth="$scratch/summary-guest-auth"

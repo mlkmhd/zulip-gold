@@ -2940,6 +2940,11 @@ Enable `push-test-map.conf` with `push-test-routes.conf`. The private
 payload, local and remote token errors, and routing rollback against a
 loopback bouncer.
 
+For native Compose, set `ZULIP_NATIVE_PUSH_TEST_POLICY` to an owner-only
+JSON file containing those settings and run `zulip-native start`. The
+gateway exposes the API and signed-session endpoints for testing existing
+device tokens through that remote service.
+
 ## Send encrypted test notifications through Rust
 
 The API and browser aliases of `mobile_push/e2ee/test_notification` use
