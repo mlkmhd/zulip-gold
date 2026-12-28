@@ -54,6 +54,8 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
     let tornado_routing = env::var_os("ZULIP_RUST_TORNADO_ROUTING_FILE").map(PathBuf::from);
     let shards =
         optional_env("ZULIP_RUST_USER_ACTIVITY_SHARDS")?.map_or(Ok(1), |value| value.parse())?;
+    let native_attachments = matches!(&mode, Mode::Native)
+        && optional_env("ZULIP_NATIVE_ENABLE_ATTACHMENTS")?.as_deref() == Some("1");
     let config = ScheduledWriteConfig {
         message_writes: false,
         render_preview: false,
@@ -67,7 +69,7 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
         reminder_note_limit: optional_env("ZULIP_RUST_REMINDER_NOTE_LIMIT")?
             .map(|limit| limit.parse())
             .transpose()?,
-        inline_image_preview: None,
+        inline_image_preview: native_attachments.then_some(true),
         video_preview_proxy: None,
         channels: false,
         cross_realm_bot_emails: cross_realm_bot_emails.map(Into::into),

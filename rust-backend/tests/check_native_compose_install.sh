@@ -550,6 +550,36 @@ schedule_request events "${schedule_auth[@]}" --request DELETE --data-urlencode 
     | jq -e '.result == "success"' >/dev/null
 test "$(query -c "SELECT count(*) FROM zulip.zerver_message WHERE content = 'Expired native scheduled message'")" = 0
 
+# Use a future API job and advance it through PostgreSQL to exercise native image delivery.
+scheduled_image=$(schedule_request scheduled_messages "${schedule_auth[@]}" \
+    --data-urlencode type=channel --data-urlencode "to=$channel" \
+    --data-urlencode 'topic=Scheduled image preview' \
+    --data-urlencode "content=![Scheduled preview](/user_uploads/$send_thumbnail_path)" \
+    --data-urlencode "scheduled_delivery_timestamp=$(($(date +%s) + 3600))" \
+    | jq -er '.scheduled_message_id | numbers')
+query --set=job="$scheduled_image" --file=- <<'SQL' >/dev/null
+UPDATE zulip.zerver_scheduledmessage SET scheduled_timestamp=now()-interval '1 second'
+WHERE id=:'job'::bigint;
+SQL
+for _ in {1..60}; do
+    scheduled_image_delivered=$(query --set=job="$scheduled_image" --set=path_id="$send_thumbnail_path" --file=- <<'SQL'
+SELECT m.has_image AND m.has_attachment AND a.path_id=:'path_id'
+       AND position('/user_uploads/thumbnail/' || a.path_id || '/840x560.webp' IN m.rendered_content)>0
+FROM zulip.zerver_scheduledmessage s
+JOIN zulip.zerver_message m ON m.id=s.delivered_message_id
+JOIN zulip.zerver_attachment_messages link ON link.message_id=m.id
+JOIN zulip.zerver_attachment a ON a.id=link.attachment_id
+WHERE s.id=:'job'::bigint AND s.delivered AND NOT s.failed;
+SQL
+    )
+    if [ "$scheduled_image_delivered" = t ]; then
+        break
+    fi
+    sleep 1
+done
+test "$scheduled_image_delivered" = t
+printf 'Native scheduled delivery preserved the image attachment and its preview.\n'
+
 # Recreate the 0818 schema on this disposable site before exercising the installer upgrade.
 docker compose stop listener activity-worker activity-interval-worker event-notice-worker search-worker scheduled-worker
 query --single-transaction --file=- <<'SQL' >/dev/null

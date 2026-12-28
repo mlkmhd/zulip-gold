@@ -258,10 +258,17 @@ async fn deliver(
     let Some((input, prepared, client)) = prepared else {
         return Ok(Outcome::Delegate(job_id));
     };
-    let activity =
-        ActivityPublisher::connect(broker, true, false, false, None, None, (false, false))
-            .await
-            .map_err(|error| error.to_string())?;
+    let activity = ActivityPublisher::connect(
+        broker,
+        true,
+        config.inline_image_preview.is_some(),
+        false,
+        None,
+        None,
+        (false, false),
+    )
+    .await
+    .map_err(|error| error.to_string())?;
     prepared.send(&input, client, cache, &activity).await?;
     Ok(Outcome::Delivered)
 }
@@ -312,6 +319,7 @@ async fn prepare_message<'tx, 'job>(
         target,
         job.try_get("read_by_sender")?,
         config.max_message_length,
+        has_attachment && config.inline_image_preview.is_some(),
     ) else {
         return Ok(None);
     };

@@ -164,6 +164,7 @@ impl Input {
         target: Target,
         read: bool,
         limit: usize,
+        native_attachments: bool,
     ) -> Option<Self> {
         let content = normalize_body(content, limit).ok()?;
         // Active mentions can change receipts and notification recipients.
@@ -172,7 +173,11 @@ impl Input {
         }
         Some(Self {
             content: content.into_owned(),
-            attachment_use: AttachmentUse::ScheduledDocument,
+            attachment_use: if native_attachments {
+                AttachmentUse::Native
+            } else {
+                AttachmentUse::ScheduledDocument
+            },
             target,
             read: Some(read),
             local_id: None,
