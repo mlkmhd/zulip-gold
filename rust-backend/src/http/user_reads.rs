@@ -3075,6 +3075,20 @@ fn draft_schema_error(parameter: &'static str, error: ParseError) -> ApiError {
     }
 }
 
+fn bot_access_error(outcome: bot_reads::Outcome) -> ApiError {
+    use bot_reads::Outcome;
+    match outcome {
+        Outcome::Guest => ApiError::UserGroupGuest,
+        Outcome::Bot => ApiError::InvitationBot,
+        Outcome::MissingActor => ApiError::MissingAuthentication,
+        Outcome::MissingBot => ApiError::MissingBot,
+        Outcome::Restricted => ApiError::RestrictedTargetUser,
+        Outcome::OwnerRequired => ApiError::RealmOwnerRequired,
+        Outcome::Delegate => unreachable!("delegated before accounting"),
+        Outcome::List(_) | Outcome::Key(_) => ApiError::DatabaseUnavailable,
+    }
+}
+
 impl ApiError {
     fn database_unavailable(error: impl Display) -> Self {
         eprintln!("User read PostgreSQL request failed: {error}");
@@ -5571,9 +5585,10 @@ pub(super) async fn write_bot_api_key(
     if !numeric_group_path(&id) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let Ok(id) = id.parse() else {
+    let id = id.parse().ok();
+    if id.is_none() && state.native_events.is_none() {
         return api_key_write::django_fallback(request.uri().path().starts_with("/json/"));
-    };
+    }
     write_api_key(state, peer, ApiKeyTarget::Bot(id), request).await
 }
 
@@ -7398,8 +7413,8 @@ async fn respond_with_target(
             } else if let Some(WriteOperation::WriteApiKey(target)) = write {
                 let manifest = state.api_key_cache_manifest.as_ref().expect("API key cache configured");
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
-                prepared_api_key = target.prepare(writer.transaction().await?, user.id, user.realm_id, manifest, state.native_events.is_some()).await?;
-                if prepared_api_key.is_none() {
+                prepared_api_key = Some(target.prepare(writer.transaction().await?, user.id, user.realm_id, manifest, state.native_events.is_some()).await?);
+                if matches!(prepared_api_key, Some(api_key_write::Preparation::Delegate)) {
                     if state.native_events.is_some() {
                         return Err(ApiError::RestrictedTargetUser);
                     }
@@ -8003,8 +8018,8 @@ async fn respond_with_target(
             } else if let Some(WriteOperation::WriteApiKey(target)) = write {
                 let manifest = state.api_key_cache_manifest.as_ref().expect("API key cache configured");
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
-                prepared_api_key = target.prepare(writer.transaction().await?, user.id, user.realm_id, manifest, state.native_events.is_some()).await?;
-                if prepared_api_key.is_none() {
+                prepared_api_key = Some(target.prepare(writer.transaction().await?, user.id, user.realm_id, manifest, state.native_events.is_some()).await?);
+                if matches!(prepared_api_key, Some(api_key_write::Preparation::Delegate)) {
                     if state.native_events.is_some() {
                         return Err(ApiError::RestrictedTargetUser);
                     }
@@ -8609,13 +8624,7 @@ async fn respond_with_target(
                     let key = serde_json::to_string(&key).expect("API key serializes");
                     format!("\"api_key\":{key}{extra}")
                 }
-                Outcome::Guest => return Err(ApiError::UserGroupGuest),
-                Outcome::Bot => return Err(ApiError::InvitationBot),
-                Outcome::MissingActor => return Err(ApiError::MissingAuthentication),
-                Outcome::MissingBot => return Err(ApiError::MissingBot),
-                Outcome::Restricted => return Err(ApiError::RestrictedTargetUser),
-                Outcome::OwnerRequired => return Err(ApiError::RealmOwnerRequired),
-                Outcome::Delegate => unreachable!("delegated before accounting"),
+                rejected => return Err(bot_access_error(rejected)),
             };
             return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",{fields}}}\n"));
         }
@@ -9157,6 +9166,11 @@ async fn respond_with_target(
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",{fields}{extra}}}\n"));
             }
             if let Some(prepared) = prepared_api_key {
+                let prepared = match prepared {
+                    api_key_write::Preparation::Ready(prepared) => prepared,
+                    api_key_write::Preparation::Rejected(rejection) => return Err(bot_access_error(rejection)),
+                    api_key_write::Preparation::Delegate => unreachable!("delegated before accounting"),
+                };
                 let manifest = state.api_key_cache_manifest.as_ref().expect("API key cache configured");
                 let cache_error = |error| {
                     eprintln!("Could not invalidate profile cache during API key rotation: {error}");

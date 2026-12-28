@@ -2438,6 +2438,11 @@ Django handles validation failures and configured cross-realm bots. Use
 fixture and run `check_realm_domain_writes.py --api-key-writes` to verify
 authorization, revocation of the previous key, audit entries, cleanup and rollback.
 
+The native messaging write overlay exposes the account and bot rotation
+routes over HTTPS, including the bot route for signed browser sessions.
+It checks ownership and administrator privileges and removes the rotated
+account's legacy push registrations along with its encrypted devices.
+
 The combined native Compose profile also serves own-account rotation
 over HTTPS. The key change, encrypted device removal, local push token
 cleanup, and audit entry commit together.

@@ -8,7 +8,7 @@ use tokio_postgres::{Error, Transaction, error::SqlState};
 
 pub(super) use crate::user_profile_cache::Manifest as CacheManifest;
 
-use super::{realm_write::RealmWrite, user_settings_write::UserCache};
+use super::{bot_reads, realm_write::RealmWrite, user_settings_write::UserCache};
 
 pub(super) const OWN_PATH: &str = "/api/v1/users/me/api_key/regenerate";
 pub(super) const BOT_PATH: &str = "/api/v1/bots/{id}/api_key/regenerate";
@@ -56,7 +56,7 @@ impl CacheManifest {
 #[derive(Clone, Copy)]
 pub(super) enum Target {
     Own,
-    Bot(i32),
+    Bot(Option<i32>),
 }
 
 impl Target {
@@ -67,21 +67,25 @@ impl Target {
         }
     }
 
-    pub async fn prepare<'a>(
+    pub(super) async fn prepare<'a>(
         self,
         transaction: Transaction<'a>,
         actor: i32,
         realm: i32,
         cache_manifest: &CacheManifest,
-        clear_local_tokens: bool,
-    ) -> Result<Option<Prepared<'a>>, Error> {
+        native: bool,
+    ) -> Result<Preparation<'a>, Error> {
         let write = RealmWrite::lock(transaction, actor, realm).await?;
         if !write.has_actor() {
-            return Ok(None);
+            return Ok(if native {
+                Preparation::Rejected(bot_reads::Outcome::MissingActor)
+            } else {
+                Preparation::Delegate
+            });
         }
         let tx = &write.transaction;
         let target = match self {
-            Self::Own => actor,
+            Self::Own => Some(actor),
             Self::Bot(id) => id,
         };
         let Some(row) = tx
@@ -98,18 +102,27 @@ impl Target {
             )
             .await?
         else {
-            return Ok(None);
+            if native && let Self::Bot(id) = self {
+                let outcome = bot_reads::key(tx, actor, realm, id).await?;
+                return Ok(Preparation::Rejected(outcome));
+            }
+            return Ok(Preparation::Delegate);
         };
+        let target = target.expect("locked rotation target has a user ID");
         let email: &str = row.try_get("email")?;
         let delivery: &str = row.try_get("delivery_email")?;
         let is_bot: bool = row.try_get("is_bot")?;
         if is_bot && cache_manifest.is_cross_realm_bot(email) {
-            return Ok(None);
+            return Ok(if native {
+                Preparation::Rejected(bot_reads::Outcome::Restricted)
+            } else {
+                Preparation::Delegate
+            });
         }
         let old_key: &str = row.try_get("api_key")?;
         let api_key = Alphanumeric.sample_string(&mut rand::rng(), 32);
         if api_key == old_key {
-            return Ok(None);
+            return Ok(Preparation::Delegate);
         }
         let cache =
             UserCache::for_key_rotation(target, realm, email, delivery, old_key, &api_key, is_bot);
@@ -121,7 +134,9 @@ impl Target {
             .await
         {
             Ok(_) => {}
-            Err(error) if error.code() == Some(&SqlState::UNIQUE_VIOLATION) => return Ok(None),
+            Err(error) if error.code() == Some(&SqlState::UNIQUE_VIOLATION) => {
+                return Ok(Preparation::Delegate);
+            }
             Err(error) => return Err(error),
         }
         tx.execute(
@@ -129,7 +144,7 @@ impl Target {
             &[&target],
         )
         .await?;
-        if clear_local_tokens {
+        if native {
             tx.execute(
                 "DELETE FROM zulip.zerver_pushdevicetoken WHERE user_id=$1",
                 &[&target],
@@ -142,13 +157,19 @@ impl Target {
              VALUES ($1, $2, 127, clock_timestamp(), '{}'::jsonb, false, $3)",
             &[&realm, &actor, &target],
         ).await?;
-        Ok(Some(Prepared {
+        Ok(Preparation::Ready(Prepared {
             transaction: write.transaction,
             cache,
             api_key,
-            deferred_cleanup_user: (!clear_local_tokens).then_some(target),
+            deferred_cleanup_user: (!native).then_some(target),
         }))
     }
+}
+
+pub(super) enum Preparation<'a> {
+    Ready(Prepared<'a>),
+    Rejected(bot_reads::Outcome),
+    Delegate,
 }
 
 pub(super) struct Prepared<'a> {

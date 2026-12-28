@@ -3,7 +3,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
-use tokio_postgres::{Client, Error, Row};
+use tokio_postgres::{Client, Error, GenericClient, Row};
 
 use super::{
     own_profile::ProfileReadRehearsal,
@@ -118,7 +118,7 @@ pub(super) async fn list(
 }
 
 pub(super) async fn key(
-    database: &Client,
+    database: &(impl GenericClient + Sync),
     actor: i32,
     realm: i32,
     bot: Option<i32>,

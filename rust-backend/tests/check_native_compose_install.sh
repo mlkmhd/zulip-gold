@@ -1503,4 +1503,25 @@ rm "$summary_guest_auth"
 docker rm -f "$summary_provider" >/dev/null
 summary_provider=
 printf 'Native guest summaries redact inaccessible sender names before calling the provider.\n'
+query <rust-backend/tests/seed_native_bot_key_rotation.sql >"$scratch/bot-rotation-fixtures"
+bash rust-backend/tests/check_native_bot_key_rotation.sh "${test_arguments[@]}" "$scratch/bot-rotation-fixtures"
+test "$(query <<'SQL'
+SELECT NOT EXISTS (SELECT FROM zulip.zerver_pushdevicetoken WHERE token = 'rotation-bot')
+    AND EXISTS (SELECT FROM zulip.zerver_pushdevicetoken WHERE token = 'rotation-member')
+    AND NOT EXISTS (
+        SELECT FROM zulip.zerver_device AS device
+        JOIN zulip.zerver_userprofile AS bot ON bot.id = device.user_id
+        WHERE bot.email = 'rotation-bot@example.test' AND device.push_key_id = 727272
+    ) AND EXISTS (
+        SELECT FROM zulip.zerver_device AS device
+        JOIN zulip.zerver_userprofile AS member ON member.id = device.user_id
+        WHERE member.email = 'rotation-member@example.test' AND device.push_key_id = 727272
+    ) AND 2 = (
+        SELECT count(*) FROM zulip.zerver_realmauditlog AS audit
+        JOIN zulip.zerver_userprofile AS bot ON bot.id = audit.modified_user_id
+        WHERE bot.email = 'rotation-bot@example.test' AND audit.acting_user_id = bot.bot_owner_id
+            AND audit.event_type = 127
+    );
+SQL
+)" = t
 echo 'Native installation, upgrade, restart, browser authentication, messaging, scheduled delivery, reminders, search, site backup and recovery, and password reset passed without Python.'
