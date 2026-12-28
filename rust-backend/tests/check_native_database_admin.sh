@@ -1321,6 +1321,15 @@ SQL
     createdb --template=upgrade_0709 upgrade_0701
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0701 \
         -f "$(dirname "$0")/seed_native_upgrade_0701.sql"
+    createdb --template=upgrade_0701 upgrade_0697
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0697 \
+        -f "$(dirname "$0")/seed_native_upgrade_0697.sql"
+    createdb --template=upgrade_0697 upgrade_0695
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0695 \
+        -f "$(dirname "$0")/seed_native_upgrade_0695.sql"
+    createdb --template=upgrade_0695 upgrade_0689
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0689 \
+        -f "$(dirname "$0")/seed_native_upgrade_0689.sql"
     createdb --template=upgrade_0716 upgrade_0714
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0714 <<'SQL'
 BEGIN;
@@ -1969,6 +1978,94 @@ FROM zulip.zerver_realmemoji WHERE id = 769001 AND name = 'recovered-0769';
 SQL
     PGDATABASE=upgrade_0701 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0701-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0701-status.json"
+
+    ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false PGDATABASE=upgrade_0697 "$zulip_db" upgrade "$legacy_avatars"
+    PGDATABASE=upgrade_0697 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0697 <<'SQL' | diff -u <(printf '%s\n' t t t t t) -
+SELECT count(*) = 1 AND bool_and(request_timestamp IS NOT NULL AND reminder_target_message_id IS NULL)
+FROM zulip.zerver_scheduledmessage WHERE content = 'preserve scheduled';
+SELECT count(*) = 1 AND bool_and(column_default IS NULL AND is_nullable = 'NO')
+FROM information_schema.columns WHERE table_schema = 'zulip' AND table_name = 'zerver_scheduledmessage'
+    AND column_name = 'request_timestamp';
+WITH repaired_owner AS (
+    SELECT profile.id, realm.id AS realm_id FROM zulip.zerver_realm AS realm
+    JOIN zulip.zerver_userprofile AS profile ON profile.realm_id = realm.id
+    WHERE realm.string_id = '' AND profile.role = 100 AND profile.is_active AND NOT profile.is_bot
+    ORDER BY profile.id LIMIT 1
+)
+SELECT count(*) = 1 AND bool_and(named.name = 'role:owners')
+FROM repaired_owner AS owner
+JOIN zulip.zerver_usergroupmembership AS membership ON membership.user_profile_id = owner.id
+JOIN zulip.zerver_namedusergroup AS named ON named.usergroup_ptr_id = membership.user_group_id
+WHERE named.realm_id = owner.realm_id AND named.is_system_group
+    AND named.name IN ('role:owners', 'role:members', 'role:fullmembers');
+SELECT count(*) = 1 AND bool_and(audit.extra_data->'10'->'11'->>'100' <> '0')
+FROM zulip.zerver_realmauditlog AS audit
+JOIN zulip.zerver_realm AS realm ON realm.id = audit.realm_id
+WHERE realm.string_id = '' AND audit.event_type = 105 AND audit.backfilled
+    AND audit.extra_data->>'1' = '400' AND audit.extra_data->>'2' = '100';
+SELECT count(*) = 4 FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0698' AND '0701';
+SQL
+    PGDATABASE=upgrade_0697 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0697-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0697-status.json"
+
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        PGDATABASE=upgrade_0695 "$zulip_db" upgrade "$legacy_avatars"
+    PGDATABASE=upgrade_0695 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0695 <<'SQL' | diff -u <(printf '%s\n' t t t t t t) -
+SELECT count(*) = 1 AND bool_and(message.subject = '' AND message.last_edit_time IS NOT NULL
+    AND message.edit_history::jsonb->0->>'prev_topic' = '(no topic)'
+    AND message.edit_history::jsonb->0->>'user_id' = bot.id::text
+    AND (message.edit_history::jsonb->1->>'previous_entry')::boolean)
+FROM zulip.zerver_message AS message CROSS JOIN zulip.zerver_userprofile AS bot
+WHERE message.content = 'Preserve channel topic' AND bot.email = 'notification-bot@zulip.com';
+SELECT count(*) = 1 AND bool_and(subject = '' AND last_edit_time IS NOT NULL
+    AND edit_history::jsonb->0->>'prev_topic' = '(no topic)')
+FROM zulip.zerver_archivedmessage WHERE content = 'Preserve channel topic';
+SELECT count(*) = 1 AND bool_and(subject = '')
+FROM zulip.zerver_scheduledmessage WHERE content = 'Preserve channel topic';
+SELECT count(*) = 2 AND bool_and(subject = CASE WHEN content = 'Distinct empty topic' THEN '' ELSE '(no topic)' END
+    AND edit_history IS NULL)
+FROM zulip.zerver_message WHERE content IN ('Distinct empty topic', 'Preserve distinct legacy topic');
+SELECT count(*) = 1 AND bool_and(preference.topic_name = '' AND preference.visibility_policy = 3)
+FROM zulip.zerver_usertopic AS preference JOIN zulip.zerver_message AS message
+    ON message.sender_id = preference.user_profile_id AND message.recipient_id = preference.recipient_id
+WHERE message.content = 'Preserve channel topic' AND preference.last_updated = '2025-01-01 10:00:00+00';
+SELECT count(*) = 2 FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0696' AND '0697';
+SQL
+    PGDATABASE=upgrade_0695 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0695-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0695-status.json"
+
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        PGDATABASE=upgrade_0689 "$zulip_db" upgrade "$legacy_avatars"
+    PGDATABASE=upgrade_0689 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0689 <<'SQL' | diff -u <(printf '%s\n' t t t t t t t t) -
+SELECT count(*) FILTER (WHERE is_channel_message) > 0 AND count(*) FILTER (WHERE NOT is_channel_message) > 0
+    AND bool_and(is_channel_message = (recipient.type = 2))
+FROM zulip.zerver_message AS message JOIN zulip.zerver_recipient AS recipient ON recipient.id = message.recipient_id;
+SELECT count(*) FILTER (WHERE is_channel_message) > 0 AND count(*) FILTER (WHERE NOT is_channel_message) > 0
+    AND bool_and(is_channel_message = (recipient.type = 2))
+FROM zulip.zerver_archivedmessage AS message JOIN zulip.zerver_recipient AS recipient ON recipient.id = message.recipient_id;
+SELECT count(*) = 3 AND bool_and(indexdef LIKE '%WHERE is_channel_message')
+FROM pg_catalog.pg_indexes WHERE schemaname = 'zulip' AND tablename = 'zerver_message'
+    AND indexname IN ('zerver_message_realm_upper_subject', 'zerver_message_realm_recipient_upper_subject',
+                      'zerver_message_realm_recipient_subject');
+SELECT count(*) = 1 AND bool_and(stxstattarget = 1500)
+FROM pg_catalog.pg_statistic_ext WHERE stxname = 'zerver_message_subject_is_channel_message'
+    AND stxrelid = 'zulip.zerver_message'::regclass;
+SELECT count(*) = 6 FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0690' AND '0695';
+SELECT count(*) = 2 AND bool_and(last_updated = '2025-01-03 00:00:00+00'
+    AND token IN ('LEGACY-APNS-ID', 'LEGACY-APNS-UUID'))
+FROM zulip.zilencer_remotepushdevicetoken WHERE lower(token) IN ('legacy-apns-id', 'legacy-apns-uuid');
+SELECT count(*) = 2 FROM zulip.zilencer_remotepushdevicetoken WHERE lower(token) = 'legacy-fcm';
+SELECT count(*) = 7 FROM zulip.django_migrations WHERE app = 'zilencer'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0065' AND '0071';
+SQL
+    PGDATABASE=upgrade_0689 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0689-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0689-status.json"
 
     ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false PGDATABASE=upgrade_0714 "$zulip_db" upgrade "$avatars"
     psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0714 <<'SQL' | diff -u <(printf '%s\n' t) -

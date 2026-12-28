@@ -4049,13 +4049,12 @@ from an organization archive. It records a password-change audit event.
 Email password sign-in requires the organization's Email authentication
 method and a configured listener for the destination host.
 
-## Upgrade a database from zerver migration 0701
+## Upgrade a database from zerver migration 0689
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0701_merge` or a later supported migration
-applied. Databases before zerver 0750 need confirmation migration
+`0689_mark_navigation_tour_video_as_read` or a later supported migration applied. Databases before zerver 0750 need confirmation migration
 `0015_alter_confirmation_object_id` or a later confirmation migration.
 If the legacy Django installation customized `CAN_CREATE_REALM_LINK_VALIDITY_DAYS`,
 set `ZULIP_NATIVE_REALM_CREATION_LINK_VALIDITY_DAYS` to that value before
@@ -4068,8 +4067,17 @@ For a database before zerver 0743, set
 PGDATABASE=zulip zulip-db upgrade
 ```
 
-The command applies pending zerver migrations from 0702 through 0822 and records
-them in the existing migration ledger. It renames the legacy data import client,
+The command applies pending zerver migrations from 0690 through 0822 and records
+them in the existing migration ledger. It classifies live and archived messages
+by recipient type and builds the channel topic indexes and planner statistics.
+It migrates legacy `(no topic)` messages
+and preferences in channels where there is no distinct empty topic. It records
+live and archived topic changes in message edit history. A deployment with a
+custom notification bot can set `ZULIP_NATIVE_LEGACY_NOTIFICATION_BOT` to the
+legacy bot email. The default is `notification-bot@zulip.com`.
+The upgrade initializes scheduled-message request
+timestamps and reminder targets, and reconciles older role group memberships
+with the stored user roles. It renames the legacy data import client,
 initializes the resolved-topic read preference, counts active channel subscribers,
 and creates channel folders and navigation views. It carries forward the organization's
 mandatory topic policy, initializes channel topic policies, and updates legacy
@@ -4107,7 +4115,8 @@ It restores missing organization emoji from audit records and assigns
 missing emoji authors to organization owners. It deletes
 image preview records that have no current or archived attachment. It updates
 organization and navigation settings, replaces the legacy
-device table, and applies the dependent Zilencer migrations through 0071.
+device table, and applies Zilencer migrations 0065 through 0071. It consolidates
+case variants of legacy APNs tokens using the most recent registration time.
 Zilencer migration 0068 requires the older remote device table to be empty.
 The upgrade backfills workplace group permissions, sets the initial media
 preview size, and adds linkifier metadata. It adds external authentication

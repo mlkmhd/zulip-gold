@@ -110,10 +110,14 @@ Set libpq connection parameters via PGHOST, PGPORT, PGUSER and other PG variable
 Initialize installs the staged PostgreSQL baseline in an empty database.
 Initialize-server also creates the internal organization and system bots.
 Restore into a separately provisioned database using a trusted PostgreSQL archive.
-Upgrade applies zerver migrations 0702 through 0822 to an existing database.";
+Upgrade applies zerver migrations 0690 through 0822 to an existing database.";
 
 const EARLY_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0803_to_0812.sql");
 const DATA_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0800_to_0803.sql");
+const MESSAGE_KIND_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0689_to_0695.sql");
+const EMPTY_TOPIC_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0695_to_0697.sql");
+const SCHEDULE_AND_ROLE_UPGRADE_SQL: &[u8] =
+    include_bytes!("../../sql/upgrade_zerver_0697_to_0701.sql");
 const FOLDERS_AND_NAVIGATION_UPGRADE_SQL: &[u8] =
     include_bytes!("../../sql/upgrade_zerver_0701_to_0709.sql");
 const REALM_TOPICS_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0709_to_0716.sql");
@@ -137,6 +141,8 @@ const CHANNEL_POLICY_UPGRADE_SQL: &[u8] =
 const MEDIA_METADATA_UPGRADE_SQL: &[u8] =
     include_bytes!("../../sql/upgrade_zerver_0770_to_0772.sql");
 const DEVICE_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0772_to_0780.sql");
+const LEGACY_REMOTE_DEVICE_UPGRADE_SQL: &[u8] =
+    include_bytes!("../../sql/upgrade_zilencer_0064_to_0067.sql");
 const REMOTE_DEVICE_UPGRADE_SQL: &[u8] =
     include_bytes!("../../sql/upgrade_zilencer_0067_to_0071.sql");
 const REALM_SETTINGS_UPGRADE_SQL: &[u8] =
@@ -157,6 +163,8 @@ const CONVERT_PERSONAL_RECIPIENTS_SQL: &[u8] =
 const DELETE_UNUSED_GROUPS_SQL: &[u8] =
     include_bytes!("../../sql/delete_unused_anonymous_groups.sql");
 const UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0812_to_0822.sql");
+const RECORD_SQUASHED_MIGRATIONS_SQL: &[u8] =
+    include_bytes!("../../sql/record_applied_squashed_migrations.sql");
 const CHECK_EMPTY_DATABASE_SQL: &[u8] = include_bytes!("../../sql/check_empty_database.sql");
 const BOOTSTRAP_SQL: &[u8] = include_bytes!("../../sql/bootstrap_postgresql.sql");
 const PROCESS_SEARCH_BATCH_SQL: &[u8] = include_bytes!("../../sql/process_search_batch.sql");
@@ -312,6 +320,9 @@ fn upgrade_database(location: upgrade_emoji::Location<'_>) -> Result<()> {
         &database,
         &[
             legacy_settings.as_bytes(),
+            MESSAGE_KIND_UPGRADE_SQL,
+            EMPTY_TOPIC_UPGRADE_SQL,
+            SCHEDULE_AND_ROLE_UPGRADE_SQL,
             FOLDERS_AND_NAVIGATION_UPGRADE_SQL,
             REALM_TOPICS_UPGRADE_SQL,
             TOPICS_UPGRADE_SQL,
@@ -329,6 +340,7 @@ fn upgrade_database(location: upgrade_emoji::Location<'_>) -> Result<()> {
             CONVERT_PERSONAL_RECIPIENTS_SQL,
             DELETE_UNUSED_GROUPS_SQL,
             DEVICE_UPGRADE_SQL,
+            LEGACY_REMOTE_DEVICE_UPGRADE_SQL,
             REMOTE_DEVICE_UPGRADE_SQL,
             REALM_SETTINGS_UPGRADE_SQL,
             DIRECT_MESSAGE_UPGRADE_SQL,
@@ -340,6 +352,7 @@ fn upgrade_database(location: upgrade_emoji::Location<'_>) -> Result<()> {
             DATA_UPGRADE_SQL,
             EARLY_UPGRADE_SQL,
             UPGRADE_SQL,
+            RECORD_SQUASHED_MIGRATIONS_SQL,
         ],
     )
 }

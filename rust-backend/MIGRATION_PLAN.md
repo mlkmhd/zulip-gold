@@ -228,9 +228,9 @@ route families.
   client tools. [Local site archives](README.md#back-up-and-recover-a-local-site)
   include the database, settings, and uploads. The native tool also unpacks
   existing Zulip site archives containing regular files and directories.
-- [The native schema and data upgrade](README.md#upgrade-a-database-from-zerver-migration-0701)
-  applies pending zerver migrations from 0702 through 0822, confirmation
-  migrations 0016 and 0017, and Zilencer migrations from 0068 through 0071.
+- [The native schema and data upgrade](README.md#upgrade-a-database-from-zerver-migration-0689)
+  applies pending zerver migrations from 0690 through 0822, confirmation
+  migrations 0016 and 0017, and Zilencer migrations from 0065 through 0071.
   It records them in the existing migration ledger. Older schemas still need
   their existing migration paths. The emoji image migration can read and
   write a local avatar directory or its S3 counterpart.
