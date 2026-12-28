@@ -7,7 +7,7 @@ use serde_json::json;
 use super::{Result, local_files, s3, table_export, write_copy_line};
 
 const PENDING: &str = "EXISTS (
-    SELECT FROM zulip.django_migrations WHERE app = 'zerver' AND substring(name FROM '^[0-9]{4}') BETWEEN '0610' AND '0616'
+    SELECT FROM zulip.django_migrations WHERE app = 'zerver' AND substring(name FROM '^[0-9]{4}') BETWEEN '0606' AND '0616'
 ) AND EXISTS (
     SELECT FROM zulip.django_migrations WHERE app = 'zerver' AND name = '0576_backfill_imageattachment'
 ) AND NOT EXISTS (
