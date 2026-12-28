@@ -678,6 +678,22 @@ for service in database listener gateway auth-redis auth-broker activity-worker 
 done
 
 query <<'SQL' >/dev/null
+INSERT INTO zulip.django_session (session_key, session_data, expire_date)
+VALUES ('native-worker-expired', 'fixture', now() - interval '1 minute'),
+    ('native-worker-live', 'fixture', now() + interval '1 hour');
+SQL
+docker compose restart scheduled-worker
+for attempt in $(seq 1 30); do
+    sessions=$(query -c "SELECT session_key FROM zulip.django_session
+        WHERE session_key IN ('native-worker-expired', 'native-worker-live') ORDER BY session_key")
+    if [[ "$sessions" == native-worker-live ]]; then
+        break
+    fi
+    sleep 1
+done
+test "$sessions" = native-worker-live
+
+query <<'SQL' >/dev/null
 INSERT INTO zulip.zerver_scheduledmessage
     (sender_id, recipient_id, realm_id, sending_client_id, subject, content, rendered_content,
      scheduled_timestamp, request_timestamp, read_by_sender, delivery_type,

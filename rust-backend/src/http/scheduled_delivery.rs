@@ -137,7 +137,33 @@ pub async fn watch_native(
     notification_bot: Option<&str>,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), DeliveryError> {
-    watch_jobs(dsn, config, broker, notification_bot, None, shutdown).await
+    let cleanup = postgres_connection::local_config(dsn, "zulip-scheduled-worker")
+        .map_err(|error| error.to_string())?;
+    tokio::select! {
+        result = watch_jobs(dsn, config, broker, notification_bot, None, shutdown) => result,
+        () = clear_expired_sessions(&cleanup) => Ok(()),
+    }
+}
+
+async fn clear_expired_sessions(connection: &tokio_postgres::Config) {
+    loop {
+        let result = async {
+            let database = postgres_connection::open(connection, false).await?;
+            database
+                .execute(include_str!("../../sql/clear_expired_sessions.sql"), &[])
+                .await
+                .map_err(std::io::Error::other)
+        }
+        .await;
+        let delay = match result {
+            Ok(_) => Duration::from_secs(24 * 60 * 60),
+            Err(error) => {
+                eprintln!("Expired session cleanup failed: {error}");
+                Duration::from_secs(60)
+            }
+        };
+        tokio::time::sleep(delay).await;
+    }
 }
 
 async fn watch_jobs(
