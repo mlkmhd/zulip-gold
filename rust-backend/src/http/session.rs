@@ -213,11 +213,12 @@ impl Sessions {
             })
     }
 
-    pub(super) async fn revoke_email_session(
+    pub(super) async fn revoke_session(
         &self,
         tx: &Transaction<'_>,
         headers: &HeaderMap,
         realm: &str,
+        revocable_backends: &[&str],
     ) -> Result<Option<String>, tokio_postgres::Error> {
         let Some(key) = cookie(headers, &self.cookie_name).filter(|key| valid_session_key(key))
         else {
@@ -236,8 +237,11 @@ impl Sessions {
         let Some(session) = self.decode(row.try_get("session_data")?) else {
             return Ok(None);
         };
-        if !self.allows_backend(EMAIL_BACKEND)
-            || session.get("_auth_user_backend").and_then(Value::as_str) != Some(EMAIL_BACKEND)
+        let Some(backend) = session.get("_auth_user_backend").and_then(Value::as_str) else {
+            return Ok(None);
+        };
+        if !self.allows_backend(backend)
+            || !revocable_backends.contains(&backend)
             || session.get("social_auth_backend").is_some()
         {
             return Ok(None);

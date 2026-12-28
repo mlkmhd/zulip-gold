@@ -84,6 +84,7 @@ native() {
         --env ZULIP_NATIVE_ENABLE_WELCOME_EMAILS --env ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG \
         --env ZULIP_NATIVE_ENABLE_MISSED_EMAIL \
         --env ZULIP_NATIVE_INVITATION_CONFIG --env ZULIP_NATIVE_INVITATION_BRANDING_CONFIG \
+        --env ZULIP_NATIVE_BROWSER_JWT_POLICY \
         --env ZULIP_NATIVE_PORT --env ZULIP_NATIVE_HTTPS_PORT --env ZULIP_NATIVE_BROWSER_ORIGIN \
         debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 \
         bash -euc '
@@ -1065,6 +1066,18 @@ SQL
     test "$(query -c "SELECT count(*) FROM zulip.zerver_scheduledemail WHERE type=3 AND address='invite-reminder@example.test';")" = 0
 fi
 
+jwt_key="$scratch/browser-jwt-key"
+openssl rand -hex 32 >"$jwt_key"
+export ZULIP_NATIVE_BROWSER_JWT_POLICY="$scratch/browser-jwt-policy.json"
+jwt_realm_id=$(query -c "SELECT id FROM zulip.zerver_realm WHERE string_id='';")
+jq -n --arg origin "$ZULIP_NATIVE_BROWSER_ORIGIN" --argjson realm "$jwt_realm_id" --rawfile key "$jwt_key" '{
+    origin: $origin, realm_id: $realm, realm_subdomain: "", session_age: 3600,
+    session_cookie_name: "__Host-zulip-session", csrf_cookie_name: "__Host-zulip-csrf",
+    cache_manifest: "/run/zulip-realm-settings-cache.json", session_cache: null,
+    jwt_key: ($key | rtrimstr("\n")), send_login_emails: false
+}' >"$ZULIP_NATIVE_BROWSER_JWT_POLICY"
+COMPOSE_FILE+=:rust-backend/staging/native/compose.browser-jwt.yaml
+
 scim_token="$scratch/scim-token"
 openssl rand -hex 32 >"$scim_token"
 scim_options=(--group-writes --user-name-notifications --user-role-changes --user-email-changes)
@@ -1175,4 +1188,5 @@ SQL
     echo 'Native SCIM created a generated avatar and delivered a registration email through SMTP.'
 fi
 
+bash rust-backend/tests/check_native_browser_jwt.sh "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$jwt_key"
 echo 'Native installation, upgrade, restart, browser authentication, messaging, scheduled delivery, reminders, search, site backup and recovery, and password reset passed without Python.'

@@ -15,6 +15,7 @@ use axum::{
     routing::{get, post},
 };
 use serde::Deserialize;
+use serde_json::json;
 
 use crate::api_jwt_token::{self, Claims};
 
@@ -67,6 +68,7 @@ struct ExternalSignIn {
     realm_subdomain: String,
     session_age: u32,
     send_login_emails: bool,
+    native_jwt: bool,
 }
 
 struct JwtSignIn {
@@ -90,6 +92,34 @@ pub async fn jwt_router(
     activity: ActivityConfig<'_>,
     policy: &Path,
 ) -> Result<Router, Box<dyn Error>> {
+    jwt_router_with_browser(database, session, activity, policy, None).await
+}
+
+pub async fn native_jwt_router(
+    database: &str,
+    session: SessionConfig<'_>,
+    activity: ActivityConfig<'_>,
+    policy: &Path,
+    origin: &str,
+    realm_subdomain: &str,
+) -> Result<Router, Box<dyn Error>> {
+    jwt_router_with_browser(
+        database,
+        session,
+        activity,
+        policy,
+        Some((origin, realm_subdomain)),
+    )
+    .await
+}
+
+async fn jwt_router_with_browser(
+    database: &str,
+    session: SessionConfig<'_>,
+    activity: ActivityConfig<'_>,
+    policy: &Path,
+    native_browser: Option<(&str, &str)>,
+) -> Result<Router, Box<dyn Error>> {
     let mut policy: Policy = serde_json::from_slice(&fs::read(policy)?)?;
     let Some(key) = policy.jwt_key.take().filter(|key| !key.is_empty()) else {
         return Err("Browser JWT sign-in requires a realm signing key".into());
@@ -97,7 +127,7 @@ pub async fn jwt_router(
     if policy.handoff {
         return Err("Browser JWT and handoff policies are separate".into());
     }
-    let sign_in = configure(database, session, activity, policy).await?;
+    let sign_in = configure(database, session, activity, policy, native_browser).await?;
     Ok(Router::new()
         .route(JWT_PATH, post(jwt))
         .with_state(Arc::new(JwtSignIn { sign_in, key })))
@@ -114,7 +144,7 @@ pub async fn handoff_router(
     if !policy.handoff || policy.jwt_key.is_some() {
         return Err("Browser handoff requires its own sign-in policy".into());
     }
-    let sign_in = configure(database, session, activity, policy).await?;
+    let sign_in = configure(database, session, activity, policy, None).await?;
     let pending = HandoffStore::connect(redis_url).await?;
     Ok(Router::new()
         .route(HANDOFF_PATH, get(handoff))
@@ -126,13 +156,16 @@ async fn configure(
     session: SessionConfig<'_>,
     activity: ActivityConfig<'_>,
     policy: Policy,
+    native_browser: Option<(&str, &str)>,
 ) -> Result<ExternalSignIn, Box<dyn Error>> {
     let Some(host) = policy.origin.strip_prefix("https://") else {
         return Err("External browser login requires a canonical HTTPS organization origin".into());
     };
     if origin(&policy.origin).as_deref() != Some(&policy.origin)
         || policy.realm_id <= 0
-        || policy.realm_subdomain.is_empty()
+        || native_browser.map_or(policy.realm_subdomain.is_empty(), |(origin, subdomain)| {
+            policy.origin != origin || policy.realm_subdomain != subdomain
+        })
         || policy.session_age == 0
         || policy.session_cookie_name != session.cookie_name
         || policy.csrf_cookie_name != session.csrf_cookie_name
@@ -167,6 +200,7 @@ async fn configure(
         realm_subdomain: policy.realm_subdomain,
         session_age: policy.session_age,
         send_login_emails: policy.send_login_emails,
+        native_jwt: native_browser.is_some(),
     })
 }
 
@@ -188,24 +222,31 @@ async fn jwt(State(state): State<Arc<JwtSignIn>>, request: Request) -> Response 
             .get(header::CONTENT_TYPE)
             .is_none_or(|value| value != "application/x-www-form-urlencoded")
     {
-        return fallback(JWT_FALLBACK);
+        return jwt_error(&state.sign_in, "Bad JSON web token");
     }
     let Ok(body) = to_bytes(body, 8192).await else {
-        return fallback(JWT_FALLBACK);
+        return jwt_error(&state.sign_in, "Bad JSON web token");
     };
     let Ok(form) = Form::from_urlencoded(None, &body) else {
-        return fallback(JWT_FALLBACK);
+        return jwt_error(&state.sign_in, "Bad JSON web token");
     };
     if !form.ignored_parameters(&["token"]).is_empty() {
-        return fallback(JWT_FALLBACK);
+        return jwt_error(&state.sign_in, "Bad JSON web token");
     }
-    let Some(token) = form.post_value("token") else {
-        return fallback(JWT_FALLBACK);
+    let Some(token) = form.post_value("token").filter(|token| !token.is_empty()) else {
+        return jwt_error(&state.sign_in, "No JSON web token passed in request");
     };
-    let Claims::Authenticated(email) =
-        api_jwt_token::authenticate(token, state.key.as_bytes(), SystemTime::now())
-    else {
-        return fallback(JWT_FALLBACK);
+    let email = match api_jwt_token::authenticate(token, state.key.as_bytes(), SystemTime::now()) {
+        Claims::Authenticated(email) => email,
+        Claims::MissingEmail => {
+            return jwt_error(
+                &state.sign_in,
+                "No email specified in JSON web token claims",
+            );
+        }
+        Claims::Invalid | Claims::Delegate => {
+            return jwt_error(&state.sign_in, "Bad JSON web token");
+        }
     };
     complete(
         &state.sign_in,
@@ -302,6 +343,12 @@ async fn complete(
         .await;
     let account = match account {
         Ok(Some(account)) => account,
+        Ok(None) if state.native_jwt => {
+            return native_jwt_error(
+                StatusCode::FORBIDDEN,
+                "An active account is required for JWT sign-in.",
+            );
+        }
         Ok(None) => return fallback(fallback_location),
         Err(_) => return unavailable(),
     };
@@ -394,6 +441,25 @@ fn fallback(location: &str) -> Response {
     (
         StatusCode::NOT_IMPLEMENTED,
         [("x-accel-redirect", location)],
+    )
+        .into_response()
+}
+
+fn jwt_error(state: &ExternalSignIn, message: &'static str) -> Response {
+    if state.native_jwt {
+        return native_jwt_error(StatusCode::BAD_REQUEST, message);
+    }
+    fallback(JWT_FALLBACK)
+}
+
+fn native_jwt_error(status: StatusCode, message: &'static str) -> Response {
+    (
+        status,
+        [
+            (header::CONTENT_TYPE, "application/json"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        json!({"result": "error", "msg": message}).to_string(),
     )
         .into_response()
 }

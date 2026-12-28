@@ -9,8 +9,11 @@ use axum::{
 };
 
 use super::{
-    SessionConfig, WebPostScheme, database::Database, form::Form, locale::Locales,
-    session::Sessions,
+    SessionConfig, WebPostScheme,
+    database::Database,
+    form::Form,
+    locale::Locales,
+    session::{EMAIL_BACKEND, Sessions},
 };
 use crate::user_profile_cache::Manifest;
 
@@ -156,7 +159,7 @@ async fn logout(State(state): State<Arc<Logout>>, request: Request) -> Response 
     };
     let key = match state
         .sessions
-        .revoke_email_session(&tx, &headers, &state.realm)
+        .revoke_session(&tx, &headers, &state.realm, &[EMAIL_BACKEND])
         .await
     {
         Ok(Some(key)) => key,

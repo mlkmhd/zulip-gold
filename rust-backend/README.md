@@ -12275,6 +12275,23 @@ condition to the existing location with its own error-page code, for example
 and load the sign-in upstream locations once. Remove the localized POST
 condition and map to roll back the prefixed routes independently.
 
+### Enable JWT browser sign-in in native Compose
+
+Set `ZULIP_NATIVE_BROWSER_JWT_POLICY` to a private JSON policy file before
+starting. The HTTPS `/accounts/login/jwt/` route accepts an HS256 token in
+the form field `token` for an existing active account in the configured
+organization. It records the sign-in and issues the same session and CSRF
+cookies as native email sign-in.
+
+Set `origin` to the canonical browser HTTPS origin, `realm_id` to the
+organization ID and `realm_subdomain` to its subdomain. Use an empty
+subdomain for the root organization. Set `session_age` in seconds,
+`session_cookie_name` to `__Host-zulip-session`, `csrf_cookie_name` to
+`__Host-zulip-csrf`, and `cache_manifest` to `/run/zulip-realm-settings-cache.json`.
+Set `session_cache` to `null` to store sessions in PostgreSQL,
+`send_login_emails` to `false` for this sign-in mode, and `jwt_key` to
+the organization's shared signing key.
+
 ### Stage browser JWT sign-in
 
 Run `./manage.py export_rust_browser_login PATH REALM CACHE_MANIFEST --jwt`

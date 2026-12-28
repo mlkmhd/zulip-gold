@@ -808,7 +808,12 @@ async fn native_logout(State(state): State<Arc<Login>>, request: Request) -> Res
     };
     match state
         .sessions
-        .revoke_email_session(&tx, headers, &state.realm_subdomain)
+        .revoke_session(
+            &tx,
+            headers,
+            &state.realm_subdomain,
+            &[EMAIL_BACKEND, super::browser_external_auth::BACKEND],
+        )
         .await
     {
         Ok(Some(_)) => {}

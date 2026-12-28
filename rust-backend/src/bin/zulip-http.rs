@@ -197,18 +197,31 @@ async fn main() -> Result<(), Box<dyn Error>> {
             } else {
                 app
             };
-            let app = if let Some(origin) = native_browser_origin {
-                app.merge(native_browser_login_router(&database, &origin).await?)
+            let app = if let Some(origin) = native_browser_origin.as_deref() {
+                app.merge(
+                    native_browser_login_router(&database, origin, browser_jwt_policy.is_some())
+                        .await?,
+                )
             } else {
                 app
             };
             let app = if let Some(path) = browser_jwt_policy {
-                app.merge(browser_external_auth_router(&database, Path::new(&path), false).await?)
+                app.merge(
+                    browser_external_auth_router(
+                        &database,
+                        Path::new(&path),
+                        false,
+                        native_browser_origin.as_deref(),
+                    )
+                    .await?,
+                )
             } else {
                 app
             };
             let app = if let Some(path) = browser_handoff_policy {
-                app.merge(browser_external_auth_router(&database, Path::new(&path), true).await?)
+                app.merge(
+                    browser_external_auth_router(&database, Path::new(&path), true, None).await?,
+                )
             } else {
                 app
             };
@@ -943,6 +956,7 @@ async fn browser_login_router(database: &str, policy: &Path) -> Result<Router, B
 async fn native_browser_login_router(
     database: &str,
     origin: &str,
+    jwt_sign_in: bool,
 ) -> Result<Router, Box<dyn Error>> {
     let secret = PathBuf::from(
         env::var_os("ZULIP_RUST_DJANGO_SECRET_KEY_FILE")
@@ -954,6 +968,11 @@ async fn native_browser_login_router(
     );
     let cookie_name = env::var("ZULIP_RUST_SESSION_COOKIE_NAME")?;
     let csrf_cookie_name = env::var("ZULIP_RUST_CSRF_COOKIE_NAME")?;
+    let backends = if jwt_sign_in {
+        r#"["zproject.backends.EmailAuthBackend","zproject.backends.ZulipDummyBackend"]"#
+    } else {
+        r#"["zproject.backends.EmailAuthBackend"]"#
+    };
     let redis = env::var("ZULIP_RUST_REDIS_URL")?;
     let prefix = optional_env("ZULIP_RUST_REDIS_KEY_PREFIX")?.unwrap_or_default();
     let messaging = enabled("ZULIP_RUST_CHANNEL_LIST_READ_PILOT")?
@@ -990,7 +1009,7 @@ async fn native_browser_login_router(
         database,
         SessionConfig {
             secret_file: &secret,
-            backends: r#"["zproject.backends.EmailAuthBackend"]"#,
+            backends,
             cookie_name: &cookie_name,
             csrf_cookie_name: &csrf_cookie_name,
         },
@@ -1030,6 +1049,7 @@ async fn browser_external_auth_router(
     database: &str,
     policy: &Path,
     handoff: bool,
+    native_origin: Option<&str>,
 ) -> Result<Router, Box<dyn Error>> {
     let secret = PathBuf::from(
         env::var_os("ZULIP_RUST_DJANGO_SECRET_KEY_FILE")
@@ -1055,6 +1075,25 @@ async fn browser_external_auth_router(
     if handoff {
         let redis = env::var("ZULIP_RUST_REDIS_URL")?;
         browser_external_auth::handoff_router(database, session, activity, &redis, policy).await
+    } else if let Some(origin) = native_origin {
+        let realm_subdomain = optional_env("ZULIP_RUST_NATIVE_BROWSER_REALM")?.unwrap_or_default();
+        let origin = if realm_subdomain.is_empty() {
+            origin.to_owned()
+        } else {
+            let host = origin
+                .strip_prefix("https://")
+                .ok_or("Expected a native HTTPS origin")?;
+            format!("https://{realm_subdomain}.{host}")
+        };
+        browser_external_auth::native_jwt_router(
+            database,
+            session,
+            activity,
+            policy,
+            &origin,
+            &realm_subdomain,
+        )
+        .await
     } else {
         browser_external_auth::jwt_router(database, session, activity, policy).await
     }
