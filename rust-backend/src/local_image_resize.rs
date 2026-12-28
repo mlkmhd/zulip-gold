@@ -108,6 +108,7 @@ mod linux {
         unsafe extern "C" fn(*mut c_void, *mut *mut c_void, c_int, c_int, c_int, ...) -> c_int;
 
     struct Vips {
+        find_buffer_loader: unsafe extern "C" fn(*const c_void, usize) -> *const c_char,
         new_image: NewImage,
         load_png: LoadImage,
         load_jpeg: LoadImage,
@@ -164,6 +165,10 @@ mod linux {
             }
             let init = symbol!(c"vips_init", unsafe extern "C" fn(*const c_char) -> c_int);
             let vips = Self {
+                find_buffer_loader: symbol!(
+                    c"vips_foreign_find_load_buffer",
+                    unsafe extern "C" fn(*const c_void, usize) -> *const c_char
+                ),
                 new_image: symbol!(c"vips_image_new_from_buffer", NewImage),
                 load_png: symbol!(c"vips_pngload_buffer", LoadImage),
                 load_jpeg: symbol!(c"vips_jpegload_buffer", LoadImage),
@@ -229,6 +234,28 @@ mod linux {
             }
             unsafe { disable_cache(0) };
             Some(vips)
+        }
+
+        fn matches_decoder(&self, data: &[u8], kind: AttachmentImage) -> bool {
+            let expected = match kind {
+                AttachmentImage::Png => c"VipsForeignLoadPngBuffer",
+                AttachmentImage::Jpeg => c"VipsForeignLoadJpegBuffer",
+                #[cfg(feature = "http")]
+                AttachmentImage::Gif => c"VipsForeignLoadNsgifBuffer",
+                #[cfg(feature = "http")]
+                AttachmentImage::Webp => c"VipsForeignLoadWebpBuffer",
+                #[cfg(feature = "http")]
+                AttachmentImage::Tiff => c"VipsForeignLoadTiffBuffer",
+                #[cfg(feature = "http")]
+                AttachmentImage::Avif | AttachmentImage::Heic => c"VipsForeignLoadHeifBuffer",
+            };
+            // The thumbnail operation detects the format again from the same buffer.
+            let loader = unsafe { (self.find_buffer_loader)(data.as_ptr().cast(), data.len()) };
+            if loader.is_null() {
+                unsafe { (self.clear_errors)() };
+                return false;
+            }
+            unsafe { CStr::from_ptr(loader) == expected }
         }
 
         fn thumbnail_for<'a>(
@@ -399,17 +426,20 @@ mod linux {
         if !data.starts_with(b"\x89PNG\r\n\x1a\n") {
             return None;
         }
-        resize(data, shapes, false)
+        resize(data, shapes, Some(AttachmentImage::Png))
     }
 
     pub(super) fn resize<const N: usize>(
         data: &[u8],
         shapes: [Shape; N],
-        allow_animation: bool,
+        uploaded_kind: Option<AttachmentImage>,
     ) -> Option<[Vec<u8>; N]> {
         let vips = VIPS.get_or_init(Vips::load).as_ref()?;
+        if uploaded_kind.is_some_and(|kind| !vips.matches_decoder(data, kind)) {
+            return None;
+        }
         let [_, _, pages] = dimensions(vips, data)?;
-        if !allow_animation && pages != 1 {
+        if uploaded_kind.is_some() && pages != 1 {
             return None;
         }
         let images = shapes
@@ -427,7 +457,8 @@ mod linux {
         height: i32,
         animated: bool,
     ) -> Option<(Vec<u8>, [i32; 2])> {
-        if !kind.matches(data) {
+        let vips = VIPS.get_or_init(Vips::load).as_ref()?;
+        if !kind.matches(data) || !vips.matches_decoder(data, kind) {
             return None;
         }
         let metadata = attachment_metadata(data, kind)?;
@@ -444,7 +475,6 @@ mod linux {
                 &truncated
             }
         };
-        let vips = VIPS.get_or_init(Vips::load).as_ref()?;
         let image = vips.thumbnail_for(data, Shape::FitDown { width, height }, options)?;
         let dimensions = unsafe { [(vips.width)(image.value), (vips.page_height)(image.value)] };
         Some((vips.encode(&image, vips.save_webp)?, dimensions))
@@ -593,7 +623,7 @@ pub(crate) fn render_upload<const N: usize>(
     if data.starts_with(b"\xff\xd8\xff") {
         attachment_dimensions(data, AttachmentImage::Jpeg)?;
         #[cfg(unix)]
-        return linux::resize(data, shapes, false);
+        return linux::resize(data, shapes, Some(AttachmentImage::Jpeg));
     }
     render(data, shapes)
 }
@@ -625,7 +655,7 @@ pub fn available() -> bool {
 /// Render the default frame of an archived image as a PNG.
 pub fn render_first_frame(data: &[u8], shape: Shape) -> Option<Vec<u8>> {
     #[cfg(unix)]
-    return linux::resize(data, [shape], true).map(|[frame]| frame);
+    return linux::resize(data, [shape], None).map(|[frame]| frame);
     #[cfg(not(unix))]
     {
         let _ = (data, shape);
