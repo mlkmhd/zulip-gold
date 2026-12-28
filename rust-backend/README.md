@@ -2438,6 +2438,10 @@ Django handles validation failures and configured cross-realm bots. Use
 fixture and run `check_realm_domain_writes.py --api-key-writes` to verify
 authorization, revocation of the previous key, audit entries, cleanup and rollback.
 
+The combined native Compose profile also serves own-account rotation
+over HTTPS. The key change, encrypted device removal, local push token
+cleanup, and audit entry commit together.
+
 ## Read message pages through Rust
 
 Set `ZULIP_RUST_MESSAGE_FETCH_READ=1` for `GET` and `HEAD` on

@@ -329,6 +329,8 @@ GRANT SELECT ON
     zulip.zerver_device, zulip.zerver_muteduser,
     zulip.zerver_pushdevicetoken, zulip.zerver_usergroup, zulip.zerver_userpresence
 TO zulip_listener;
+GRANT DELETE ON zulip.zerver_device, zulip.zerver_pushdevicetoken TO zulip_listener;
+GRANT UPDATE (api_key) ON zulip.zerver_userprofile TO zulip_listener;
 GRANT INSERT (realm_id, user_profile_id, last_active_time, last_connected_time, last_update_id),
     UPDATE (last_active_time, last_connected_time, last_update_id)
     ON zulip.zerver_userpresence TO zulip_listener;

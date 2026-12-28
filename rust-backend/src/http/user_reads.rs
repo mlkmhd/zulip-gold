@@ -5576,19 +5576,33 @@ async fn write_api_key(
 ) -> Response {
     let (uri, headers) = (request.uri().clone(), request.headers().clone());
     let browser = uri.path().starts_with("/json/");
-    let Ok(form) = Form::parse(request).await else {
-        return api_key_write::django_fallback(browser);
+    let endpoint = Endpoint::ApiKeyWrite(target);
+    let parse = match Form::parse(request).await {
+        Ok(form) if form.value("method").is_none() => Ok(form),
+        Ok(_) => Err(ApiError::UnsupportedMethodOverride(endpoint)),
+        Err(error) => Err(ApiError::Form(error)),
     };
-    if form.value("method").is_some() {
-        return api_key_write::django_fallback(browser);
-    }
+    let form = match parse {
+        Ok(form) => form,
+        Err(error) if state.native_events.is_some() => {
+            return error_response(
+                error,
+                &state.locales,
+                Locales::for_request(&headers),
+                &headers,
+                uri.path(),
+                browser,
+            );
+        }
+        Err(_) => return api_key_write::django_fallback(browser),
+    };
     respond(
         state,
         peer,
         uri,
         headers,
         Some((WriteOperation::WriteApiKey(target), Ok(form))),
-        Some(Endpoint::ApiKeyWrite(target)),
+        Some(endpoint),
     )
     .await
 }
@@ -7375,8 +7389,11 @@ async fn respond_with_target(
             } else if let Some(WriteOperation::WriteApiKey(target)) = write {
                 let manifest = state.api_key_cache_manifest.as_ref().expect("API key cache configured");
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
-                prepared_api_key = target.prepare(writer.transaction().await?, user.id, user.realm_id, manifest).await?;
+                prepared_api_key = target.prepare(writer.transaction().await?, user.id, user.realm_id, manifest, state.native_events.is_some()).await?;
                 if prepared_api_key.is_none() {
+                    if state.native_events.is_some() {
+                        return Err(ApiError::RestrictedTargetUser);
+                    }
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -7977,8 +7994,11 @@ async fn respond_with_target(
             } else if let Some(WriteOperation::WriteApiKey(target)) = write {
                 let manifest = state.api_key_cache_manifest.as_ref().expect("API key cache configured");
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
-                prepared_api_key = target.prepare(writer.transaction().await?, user.id, user.realm_id, manifest).await?;
+                prepared_api_key = target.prepare(writer.transaction().await?, user.id, user.realm_id, manifest, state.native_events.is_some()).await?;
                 if prepared_api_key.is_none() {
+                    if state.native_events.is_some() {
+                        return Err(ApiError::RestrictedTargetUser);
+                    }
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -9136,11 +9156,15 @@ async fn respond_with_target(
                 manifest.invalidate(&prepared.cache).await.map_err(cache_error)?;
                 prepared.transaction.commit().await?;
                 let invalidation = manifest.invalidate(&prepared.cache).await.map_err(cache_error);
-                let activity = state.activity.as_ref().expect("API key rotation requires RabbitMQ");
-                activity.publish(api_key_write::QUEUE, prepared.job).await.map_err(|error| {
-                    eprintln!("Could not confirm push cleanup after API key rotation: {error}");
-                    ApiError::NotificationUnavailable
-                })?;
+                if let Some(user) = prepared.deferred_cleanup_user {
+                    let activity = state.activity.as_ref().expect("API key rotation requires RabbitMQ");
+                    activity.publish(api_key_write::QUEUE, serde_json::json!({
+                        "type": "clear_push_device_tokens", "user_profile_id": user,
+                    })).await.map_err(|error| {
+                        eprintln!("Could not confirm push cleanup after API key rotation: {error}");
+                        ApiError::NotificationUnavailable
+                    })?;
+                }
                 invalidation?;
                 let extra = ignored_parameters(&form, &["client"]);
                 let api_key = serde_json::to_string(&prepared.api_key).expect("API key is a string");

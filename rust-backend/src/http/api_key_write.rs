@@ -3,7 +3,6 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use rand::distr::{Alphanumeric, SampleString};
-use serde_json::{Value, json};
 use std::io;
 use tokio_postgres::{Error, Transaction, error::SqlState};
 
@@ -74,6 +73,7 @@ impl Target {
         actor: i32,
         realm: i32,
         cache_manifest: &CacheManifest,
+        clear_local_tokens: bool,
     ) -> Result<Option<Prepared<'a>>, Error> {
         let write = RealmWrite::lock(transaction, actor, realm).await?;
         if !write.has_actor() {
@@ -129,6 +129,13 @@ impl Target {
             &[&target],
         )
         .await?;
+        if clear_local_tokens {
+            tx.execute(
+                "DELETE FROM zulip.zerver_pushdevicetoken WHERE user_id=$1",
+                &[&target],
+            )
+            .await?;
+        }
         tx.execute(
             "INSERT INTO zulip.zerver_realmauditlog
                 (realm_id, acting_user_id, event_type, event_time, extra_data, backfilled, modified_user_id)
@@ -139,7 +146,7 @@ impl Target {
             transaction: write.transaction,
             cache,
             api_key,
-            job: json!({"type":"clear_push_device_tokens", "user_profile_id":target}),
+            deferred_cleanup_user: (!clear_local_tokens).then_some(target),
         }))
     }
 }
@@ -148,7 +155,7 @@ pub(super) struct Prepared<'a> {
     pub transaction: Transaction<'a>,
     pub cache: UserCache,
     pub api_key: String,
-    pub job: Value,
+    pub deferred_cleanup_user: Option<i32>,
 }
 
 pub(super) fn django_fallback(browser: bool) -> Response {

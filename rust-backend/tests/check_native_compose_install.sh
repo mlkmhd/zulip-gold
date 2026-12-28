@@ -174,6 +174,38 @@ SQL
 )" = t
 
 test_arguments=("$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$password")
+query --set=owner="$owner" <<'SQL' >/dev/null
+WITH targets AS (
+    SELECT id, 'rotation-owner' AS token FROM zulip.zerver_userprofile WHERE delivery_email = :'owner'
+    UNION ALL SELECT id, 'rotation-other' FROM (SELECT id FROM zulip.zerver_userprofile WHERE is_bot ORDER BY id LIMIT 1) AS bot
+), devices AS (
+    INSERT INTO zulip.zerver_device (user_id, push_key_id, push_token_id)
+    SELECT id, 424242, 123456 FROM targets
+)
+INSERT INTO zulip.zerver_pushdevicetoken (user_id, token, kind, last_updated)
+SELECT id, token, 1, now() FROM targets;
+SQL
+bash rust-backend/tests/check_native_api_key_rotation.sh "${test_arguments[@]}"
+test "$(query --set=owner="$owner" <<'SQL'
+SELECT NOT EXISTS (
+    SELECT FROM zulip.zerver_device AS device JOIN zulip.zerver_userprofile AS account ON account.id = device.user_id
+    WHERE device.push_key_id = 424242 AND account.delivery_email = :'owner'
+) AND EXISTS (
+    SELECT FROM zulip.zerver_device AS device JOIN zulip.zerver_userprofile AS account ON account.id = device.user_id
+    WHERE device.push_key_id = 424242 AND account.is_bot
+) AND NOT EXISTS (SELECT FROM zulip.zerver_pushdevicetoken WHERE token = 'rotation-owner')
+  AND EXISTS (SELECT FROM zulip.zerver_pushdevicetoken WHERE token = 'rotation-other')
+  AND 1 = (
+    SELECT count(*) FROM zulip.zerver_realmauditlog AS audit
+    JOIN zulip.zerver_userprofile AS account ON account.id = audit.modified_user_id
+    WHERE audit.event_type = 127 AND audit.acting_user_id = account.id AND account.delivery_email = :'owner'
+);
+SQL
+)" = t
+query <<'SQL' >/dev/null
+DELETE FROM zulip.zerver_pushdevicetoken WHERE token = 'rotation-other';
+DELETE FROM zulip.zerver_device WHERE push_key_id = 424242 AND push_token_id = 123456;
+SQL
 video_candidate="$COMPOSE_PROJECT_NAME-video"
 docker run --detach --name "$video_candidate" --network "${COMPOSE_PROJECT_NAME}_default" \
     --network-alias video-provider \
