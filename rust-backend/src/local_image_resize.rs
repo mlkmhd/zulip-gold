@@ -64,7 +64,7 @@ impl AttachmentImage {
     }
 }
 
-#[cfg(feature = "http")]
+#[cfg(any(feature = "http", feature = "database-admin"))]
 fn has_heif_brand(data: &[u8], brands: &[[u8; 4]]) -> bool {
     let Some(header) = data.first_chunk::<16>() else {
         return false;
@@ -82,6 +82,65 @@ fn has_heif_brand(data: &[u8], brands: &[[u8; 4]]) -> bool {
         .any(|brand| &header[8..12] == brand || compatible.contains(brand))
 }
 
+#[cfg(feature = "database-admin")]
+#[derive(Clone, Copy)]
+pub enum LegacyEmojiFormat {
+    Png,
+    Jpeg,
+    Gif,
+    Webp,
+    Avif,
+}
+
+#[cfg(feature = "database-admin")]
+impl LegacyEmojiFormat {
+    pub fn detect(data: &[u8]) -> Option<Self> {
+        if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+            Some(Self::Png)
+        } else if data.starts_with(b"\xff\xd8\xff") {
+            Some(Self::Jpeg)
+        } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
+            Some(Self::Gif)
+        } else if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") {
+            Some(Self::Webp)
+        } else if has_heif_brand(data, &[*b"avif", *b"avis"])
+            || data
+                .get(4..12)
+                .is_some_and(|header| matches!(header, b"ftypavif" | b"ftypavis"))
+        {
+            Some(Self::Avif)
+        } else {
+            None
+        }
+    }
+
+    pub fn extension(self) -> &'static std::ffi::CStr {
+        match self {
+            Self::Png => c".png",
+            Self::Jpeg => c".jpg",
+            Self::Gif => c".gif",
+            Self::Webp => c".webp",
+            Self::Avif => c".avif",
+        }
+    }
+
+    pub fn content_type(self) -> &'static str {
+        match self {
+            Self::Png => "image/png",
+            Self::Jpeg => "image/jpeg",
+            Self::Gif => "image/gif",
+            Self::Webp => "image/webp",
+            Self::Avif => "image/avif",
+        }
+    }
+}
+
+#[cfg(feature = "database-admin")]
+pub struct LegacyEmoji {
+    pub image: Vec<u8>,
+    pub still: Option<Vec<u8>>,
+}
+
 pub(crate) struct AttachmentMetadata {
     pub dimensions: [i32; 2],
     pub frames: i32,
@@ -91,6 +150,8 @@ pub(crate) struct AttachmentMetadata {
 #[cfg(unix)]
 mod linux {
     use super::{AttachmentImage, AttachmentMetadata, EmojiStill, Shape};
+    #[cfg(feature = "database-admin")]
+    use super::{LegacyEmoji, LegacyEmojiFormat};
     #[cfg(feature = "database-admin")]
     use std::{ffi::CString, fs::File, os::fd::AsRawFd};
     use std::{
@@ -109,6 +170,27 @@ mod linux {
     type Gravity =
         unsafe extern "C" fn(*mut c_void, *mut *mut c_void, c_int, c_int, c_int, ...) -> c_int;
 
+    #[cfg(feature = "database-admin")]
+    type SaveImage = unsafe extern "C" fn(
+        *mut c_void,
+        *const c_char,
+        *mut *mut c_void,
+        *mut usize,
+        ...
+    ) -> c_int;
+    #[cfg(feature = "database-admin")]
+    type ExtractArea = unsafe extern "C" fn(
+        *mut c_void,
+        *mut *mut c_void,
+        c_int,
+        c_int,
+        c_int,
+        c_int,
+        ...
+    ) -> c_int;
+    #[cfg(feature = "database-admin")]
+    type ArrayJoin = unsafe extern "C" fn(*mut *mut c_void, *mut *mut c_void, c_int, ...) -> c_int;
+
     struct Vips {
         find_buffer_loader: unsafe extern "C" fn(*const c_void, usize) -> *const c_char,
         new_image: NewImage,
@@ -126,6 +208,14 @@ mod linux {
         load_heif: LoadImage,
         thumbnail: Thumbnail,
         save_png: SaveBuffer,
+        #[cfg(feature = "database-admin")]
+        save_image: SaveImage,
+        #[cfg(feature = "database-admin")]
+        extract_area: ExtractArea,
+        #[cfg(feature = "database-admin")]
+        array_join: ArrayJoin,
+        #[cfg(feature = "database-admin")]
+        set_int: unsafe extern "C" fn(*mut c_void, *const c_char, c_int),
         #[cfg(feature = "http")]
         save_webp: SaveBuffer,
         has_alpha: unsafe extern "C" fn(*const c_void) -> c_int,
@@ -136,7 +226,7 @@ mod linux {
         width: unsafe extern "C" fn(*const c_void) -> c_int,
         height: unsafe extern "C" fn(*const c_void) -> c_int,
         pages: unsafe extern "C" fn(*const c_void) -> c_int,
-        #[cfg(feature = "http")]
+        #[cfg(any(feature = "http", feature = "database-admin"))]
         page_height: unsafe extern "C" fn(*const c_void) -> c_int,
         field_type: unsafe extern "C" fn(*const c_void, *const c_char) -> usize,
         integer_field: unsafe extern "C" fn(*const c_void, *const c_char, *mut c_int) -> c_int,
@@ -191,6 +281,17 @@ mod linux {
                 load_heif: symbol!(c"vips_heifload_buffer", LoadImage),
                 thumbnail: symbol!(c"vips_thumbnail_buffer", Thumbnail),
                 save_png: symbol!(c"vips_pngsave_buffer", SaveBuffer),
+                #[cfg(feature = "database-admin")]
+                save_image: symbol!(c"vips_image_write_to_buffer", SaveImage),
+                #[cfg(feature = "database-admin")]
+                extract_area: symbol!(c"vips_extract_area", ExtractArea),
+                #[cfg(feature = "database-admin")]
+                array_join: symbol!(c"vips_arrayjoin", ArrayJoin),
+                #[cfg(feature = "database-admin")]
+                set_int: symbol!(
+                    c"vips_image_set_int",
+                    unsafe extern "C" fn(*mut c_void, *const c_char, c_int)
+                ),
                 #[cfg(feature = "http")]
                 save_webp: symbol!(c"vips_webpsave_buffer", SaveBuffer),
                 has_alpha: symbol!(
@@ -219,7 +320,7 @@ mod linux {
                     c"vips_image_get_n_pages",
                     unsafe extern "C" fn(*const c_void) -> c_int
                 ),
-                #[cfg(feature = "http")]
+                #[cfg(any(feature = "http", feature = "database-admin"))]
                 page_height: symbol!(
                     c"vips_image_get_page_height",
                     unsafe extern "C" fn(*const c_void) -> c_int
@@ -538,6 +639,170 @@ mod linux {
         Some([width, height, pages])
     }
 
+    #[cfg(feature = "database-admin")]
+    pub(super) fn legacy_emoji(data: &[u8], format: LegacyEmojiFormat) -> Option<LegacyEmoji> {
+        const SIDE: c_int = 64;
+        const MAX_BYTES: usize = 128 * 1024 * 1024;
+        if data.len() > MAX_BYTES {
+            return None;
+        }
+        let vips = VIPS.get_or_init(Vips::load).as_ref()?;
+        let [width, height, pages] = dimensions(vips, data)?;
+        // Limit the decoded frame area before loading the animation.
+        if pages <= 0 || u64::try_from(pages).ok()? * width as u64 * height as u64 > MAX_PIXELS {
+            return None;
+        }
+        let first = vips.thumbnail_for(data, Shape::Square(SIDE), c"")?;
+        if pages == 1 {
+            return Some(LegacyEmoji {
+                image: encode_legacy_emoji(vips, &first, format)?,
+                still: None,
+            });
+        }
+        let mut output = ptr::null_mut();
+        let status = unsafe {
+            (vips.thumbnail)(
+                data.as_ptr().cast(),
+                data.len(),
+                &mut output,
+                SIDE,
+                c"height".as_ptr(),
+                SIDE,
+                c"option_string".as_ptr(),
+                c"n=-1".as_ptr(),
+                ptr::null::<c_char>(),
+            )
+        };
+        let animation = Image::new(output, vips)?;
+        if status != 0 {
+            return None;
+        }
+        let padded = square_legacy_animation(&animation, SIDE)?;
+        Some(LegacyEmoji {
+            image: encode_legacy_emoji(vips, padded.as_ref().unwrap_or(&animation), format)?,
+            still: Some(vips.png(&first)?),
+        })
+    }
+
+    #[cfg(feature = "database-admin")]
+    fn square_legacy_animation<'a>(image: &Image<'a>, side: c_int) -> Option<Option<Image<'a>>> {
+        let vips = image.vips;
+        let width = unsafe { (vips.width)(image.value) };
+        let page_height = unsafe { (vips.page_height)(image.value) };
+        if width == page_height {
+            return Some(None);
+        }
+        let full_height = unsafe { (vips.height)(image.value) };
+        if page_height <= 0 || full_height <= 0 || full_height % page_height != 0 {
+            return None;
+        }
+        let alpha = if unsafe { (vips.has_alpha)(image.value) } == 0 {
+            let mut output = ptr::null_mut();
+            let status =
+                unsafe { (vips.add_alpha)(image.value, &mut output, ptr::null::<c_char>()) };
+            let output = Image::new(output, vips)?;
+            if status != 0 {
+                return None;
+            }
+            Some(output)
+        } else {
+            None
+        };
+        let image = alpha.as_ref().unwrap_or(image);
+        let mut pages = Vec::new();
+        for top in (0..full_height).step_by(page_height as usize) {
+            let mut output = ptr::null_mut();
+            let status = unsafe {
+                (vips.extract_area)(
+                    image.value,
+                    &mut output,
+                    0,
+                    top,
+                    width,
+                    page_height,
+                    ptr::null::<c_char>(),
+                )
+            };
+            let page = Image::new(output, vips)?;
+            if status != 0 {
+                return None;
+            }
+            pages.push(pad_legacy_frame(vips, &page, side)?);
+        }
+        let mut frames: Vec<_> = pages.iter().map(|page| page.value).collect();
+        let mut output = ptr::null_mut();
+        let status = unsafe {
+            (vips.array_join)(
+                frames.as_mut_ptr(),
+                &mut output,
+                c_int::try_from(frames.len()).ok()?,
+                c"across".as_ptr(),
+                1 as c_int,
+                ptr::null::<c_char>(),
+            )
+        };
+        let output = Image::new(output, vips)?;
+        if status != 0 {
+            return None;
+        }
+        unsafe { (vips.set_int)(output.value, c"page-height".as_ptr(), side) };
+        Some(Some(output))
+    }
+
+    #[cfg(feature = "database-admin")]
+    fn pad_legacy_frame<'a>(vips: &'a Vips, page: &Image<'a>, side: c_int) -> Option<Image<'a>> {
+        let background = [0.0; 4];
+        let background = unsafe { (vips.array_double)(background.as_ptr(), 4) };
+        if background.is_null() {
+            return None;
+        }
+        let mut output = ptr::null_mut();
+        let status = unsafe {
+            let status = (vips.gravity)(
+                page.value,
+                &mut output,
+                0 as c_int,
+                side,
+                side,
+                c"extend".as_ptr(),
+                5 as c_int,
+                c"background".as_ptr(),
+                background,
+                ptr::null::<c_char>(),
+            );
+            (vips.area_unref)(background);
+            status
+        };
+        let output = Image::new(output, vips)?;
+        (status == 0).then_some(output)
+    }
+
+    #[cfg(feature = "database-admin")]
+    fn encode_legacy_emoji(
+        vips: &Vips,
+        image: &Image<'_>,
+        format: LegacyEmojiFormat,
+    ) -> Option<Vec<u8>> {
+        let mut bytes = ptr::null_mut();
+        let mut size = 0;
+        let status = unsafe {
+            (vips.save_image)(
+                image.value,
+                format.extension().as_ptr(),
+                &mut bytes,
+                &mut size,
+                ptr::null::<c_char>(),
+            )
+        };
+        if bytes.is_null() {
+            return None;
+        }
+        let output = (status == 0)
+            .then(|| unsafe { std::slice::from_raw_parts(bytes.cast::<u8>(), size).to_vec() });
+        unsafe { (vips.free)(bytes) };
+        output
+    }
+
     pub(super) fn emoji_still(data: &[u8], original: bool, animated: bool) -> Option<EmojiStill> {
         const SIZE: c_int = 64;
         const CENTRE: c_int = 0;
@@ -609,6 +874,11 @@ mod linux {
         }
         vips.png(&padded).map(EmojiStill::Rendered)
     }
+}
+
+#[cfg(all(unix, feature = "database-admin"))]
+pub fn render_legacy_emoji(data: &[u8], format: LegacyEmojiFormat) -> Option<LegacyEmoji> {
+    linux::legacy_emoji(data, format)
 }
 
 pub fn attachment_dimensions(data: &[u8], kind: AttachmentImage) -> Option<[i32; 2]> {

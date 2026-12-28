@@ -65,9 +65,27 @@ pub(super) fn replace_still(root: &File, images: &str, name: &str, data: &[u8]) 
         Err(error) => return Err(error.into()),
     }
     let directory = File::from(openat(&directory, "still", DIRECTORY_FLAGS, Mode::empty())?);
-    let temporary = format!(".zulip-still-{:032x}", rand::random::<u128>());
+    replace_at(&directory, name, data)
+}
+
+pub(super) fn replace_image(root: &File, images: &str, name: &str, data: &[u8]) -> Result<()> {
+    check_component(name)?;
+    let mut directory = root.try_clone()?;
+    for part in images.split('/') {
+        check_component(part)?;
+        match mkdirat(&directory, part, Mode::from_bits_truncate(0o755)) {
+            Ok(()) | Err(Errno::EXIST) => {}
+            Err(error) => return Err(error.into()),
+        }
+        directory = File::from(openat(&directory, part, DIRECTORY_FLAGS, Mode::empty())?);
+    }
+    replace_at(&directory, name, data)
+}
+
+fn replace_at(directory: &File, name: &str, data: &[u8]) -> Result<()> {
+    let temporary = format!(".zulip-image-{:032x}", rand::random::<u128>());
     let mut output = File::from(openat(
-        &directory,
+        directory,
         temporary.as_str(),
         OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC, // codespell:ignore wronly
         Mode::from_bits_truncate(0o644),
@@ -75,12 +93,12 @@ pub(super) fn replace_still(root: &File, images: &str, name: &str, data: &[u8]) 
     let result = (|| -> Result<()> {
         output.write_all(data)?;
         output.sync_all()?;
-        renameat(&directory, temporary.as_str(), &directory, name)?;
+        renameat(directory, temporary.as_str(), directory, name)?;
         directory.sync_all()?;
         Ok(())
     })();
     if result.is_err() {
-        let _ = unlinkat(&directory, temporary.as_str(), AtFlags::empty());
+        let _ = unlinkat(directory, temporary.as_str(), AtFlags::empty());
     }
     result
 }

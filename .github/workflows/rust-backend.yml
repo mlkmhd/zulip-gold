@@ -147,14 +147,16 @@ jobs:
             rust-backend/tests/seed_native_messaging_read.sql rust-backend/tests/seed_native_private_*.sql \
             rust-backend/tests/seed_native_upgrade_*.sql \
             "$RUNNER_TEMP/native-database-tests/"
+          docker build --tag zulip-native-db-test-media \
+            --file rust-backend/staging/native/Dockerfile.database-admin-media rust-backend/staging/native
           docker run --rm --network none --user postgres \
-            --env ZULIP_TEST_DATABASE_BOOTSTRAP=1 \
+            --env ZULIP_TEST_DATABASE_BOOTSTRAP=1 --env ZULIP_TEST_MEDIA_RENDER=1 \
             --mount "type=bind,src=$RUNNER_TEMP/zulip-db,dst=/tmp/zulip-db,readonly" \
             --mount "type=bind,src=$RUNNER_TEMP/native-database-tests,dst=/tests,readonly" \
             --mount "type=bind,src=$RUNNER_TEMP/en_us.dict,dst=/usr/share/postgresql/17/tsearch_data/en_us.dict,readonly" \
             --mount "type=bind,src=$RUNNER_TEMP/en_us.affix,dst=/usr/share/postgresql/17/tsearch_data/en_us.affix,readonly" \
             --mount "type=bind,src=$RUNNER_TEMP/zulip_english.stop,dst=/usr/share/postgresql/17/tsearch_data/zulip_english.stop,readonly" \
-            postgres:17-trixie@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57 \
+            zulip-native-db-test-media \
             bash -euc 'if command -v python || command -v python3; then exit 1; fi
               bash /tests/check_native_database_admin.sh /tmp/zulip-db
               exec bash /tests/check_native_realm_archives.sh /tmp/zulip-db'

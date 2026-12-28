@@ -4093,12 +4093,21 @@ from an organization archive. It records a password-change audit event.
 Email password sign-in requires the organization's Email authentication
 method and a configured listener for the destination host.
 
-## Upgrade a database from zerver migration 0553
+<a id="upgrade-a-database-from-zerver-migration-0553"></a>
+
+## Upgrade a database from zerver migration 0552
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0553_copy_emoji_images` or later applied.
+`0552_remove_realm_private_message_policy` or later applied.
+For a database at 0552 with custom emoji, install libvips 42 and point the
+upgrade at the original avatar storage. Set
+`ZULIP_NATIVE_LEGACY_AVATAR_SALT_FILE` to a protected file containing the exact
+legacy `AVATAR_SALT`, without a trailing newline. For local storage, the
+upgrade also accepts the existing `.avatar-salt` file in the avatar directory.
+The upgrade copies originals and generates new thumbnails using names derived
+from this salt. The old objects remain available through the upgrade.
 Databases before zerver 0750 need confirmation migration
 `0015_alter_confirmation_object_id` or a later confirmation migration.
 If the legacy Django installation customized `EMAIL_GATEWAY_BOT`, set
@@ -4120,7 +4129,7 @@ For a database before zerver 0743, set
 PGDATABASE=zulip zulip-db upgrade
 ```
 
-The command applies pending zerver migrations from 0554 through 0822 and records
+The command applies pending zerver migrations from 0553 through 0822 and records
 them in the existing migration ledger. For a database with pending migration
 0622 and legacy image attachments, set `ZULIP_NATIVE_LOCAL_FILES_DIR` to the
 original attachment directory or `ZULIP_NATIVE_S3_UPLOADS_BUCKET` to the

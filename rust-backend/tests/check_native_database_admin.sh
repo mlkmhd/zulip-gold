@@ -1457,6 +1457,27 @@ SQL
     createdb --template=upgrade_0558 upgrade_0553
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0553 \
         -f "$(dirname "$0")/seed_native_upgrade_0553.sql"
+    createdb --template=upgrade_0553 upgrade_0552_empty
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0552_empty <<'SQL'
+DELETE FROM zulip.django_migrations WHERE app = 'zerver' AND name = '0553_copy_emoji_images';
+DELETE FROM zulip.zerver_realmemoji;
+DELETE FROM zulip.zerver_realmauditlog WHERE event_type = 226;
+SQL
+    if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
+        createdb --template=upgrade_0552_empty upgrade_0552
+        psql -X -v ON_ERROR_STOP=1 -d upgrade_0552 <<'SQL'
+INSERT INTO zulip.zerver_realmemoji (id, name, file_name, is_animated, deactivated, realm_id, author_id)
+SELECT fixture.id, fixture.name, fixture.file_name, fixture.animated, false, owner.realm_id, owner.id
+FROM (SELECT id, realm_id FROM zulip.zerver_userprofile
+      WHERE role = 100 AND is_active AND NOT is_bot ORDER BY id LIMIT 1) AS owner
+CROSS JOIN (VALUES
+    (552001, 'imported-0552', 'imported.gif', false),
+    (552002, 'animation-0552', 'animation.jpg', true),
+    (552003, 'missing-0552', 'missing.gif', true),
+    (552004, 'corrupt-0552', 'corrupt.png', false)
+) AS fixture(id, name, file_name, animated);
+SQL
+    fi
     createdb --template=upgrade_0558 upgrade_0557
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0557 <<'SQL'
 DELETE FROM zulip.django_migrations WHERE app = 'zerver'
@@ -2721,6 +2742,65 @@ SELECT count(*) = 11 FROM zulip.django_migrations WHERE app = 'zerver'
 SQL
     PGDATABASE=upgrade_0558 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0558-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0558-status.json"
+
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0552_empty \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0552_empty "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0552-empty-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0552-empty-status.json"
+
+    if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
+        old_avatars="$scratch/upgrade-0552-avatars"
+        old_realm=$(psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0552 -c \
+            'SELECT realm_id FROM zulip.zerver_realmemoji WHERE id = 552001')
+        images="$old_avatars/$old_realm/emoji/images"
+        mkdir -p "$images"
+        cp "$scratch/avatar-source/21/realm/icon.png" "$images/imported.gif"
+        cp "$scratch/upgrade-0622-files/legacy-image-fixture/animated.gif" "$images/animation.jpg.original"
+        printf 'invalid PNG\n' >"$images/corrupt.png"
+        if PGDATABASE=upgrade_0552 "$zulip_db" upgrade "$old_avatars"; then
+            echo "Expected copying legacy emoji to require the original avatar salt" >&2
+            exit 1
+        fi
+        psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0552 <<'SQL' | grep -Fx t
+SELECT NOT EXISTS (SELECT FROM zulip.django_migrations WHERE app = 'zerver' AND name = '0553_copy_emoji_images')
+    AND EXISTS (SELECT FROM zulip.zerver_realmemoji WHERE id = 552002 AND file_name = 'animation.jpg');
+SQL
+        printf %s 'legacy-avatar-salt-0552' >"$scratch/upgrade-0552-avatar-salt"
+        ZULIP_NATIVE_LEGACY_AVATAR_SALT_FILE="$scratch/upgrade-0552-avatar-salt" \
+            ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+            ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0552 \
+            "$zulip_db" upgrade "$old_avatars"
+        PGDATABASE=upgrade_0552 "$zulip_db" upgrade
+        PGDATABASE=upgrade_0552 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0552-status.json"
+        cmp "$scratch/native-status.json" "$scratch/upgrade-0552-status.json"
+        fixture_name() {
+            local digest
+            digest=$(printf 'legacy-avatar-salt-0552:%s' "$1" | sha256sum)
+            printf '%s.%s' "${digest:0:8}" "$2"
+        }
+        imported=$(fixture_name 552001 png)
+        animation=$(fixture_name 552002 gif)
+        missing=$(fixture_name 552003 png)
+        corrupt=$(fixture_name 552004 png)
+        psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0552 \
+            -v imported="$imported" -v animation="$animation" -v missing="$missing" -v corrupt="$corrupt" <<'SQL' | grep -Fx t
+SELECT count(*) = 4 AND bool_and(CASE id
+    WHEN 552001 THEN file_name = :'imported' AND NOT is_animated AND NOT deactivated
+    WHEN 552002 THEN file_name = :'animation' AND is_animated AND NOT deactivated
+    WHEN 552003 THEN file_name = :'missing' AND NOT is_animated AND deactivated
+    WHEN 552004 THEN file_name = :'corrupt' AND NOT is_animated AND deactivated END)
+FROM zulip.zerver_realmemoji WHERE id BETWEEN 552001 AND 552004;
+SQL
+        cmp "$images/imported.gif" "$images/$imported.original"
+        cmp "$images/animation.jpg.original" "$images/$animation.original"
+        test "$(od -An -tx1 -j16 -N8 "$images/$imported" | tr -d ' \n')" = 0000004000000040
+        test "$(od -An -tx1 -j6 -N4 "$images/$animation" | tr -d ' \n')" = 40004000
+        test -s "$images/still/${animation%.gif}.png"
+        cmp "$images/$missing" "$images/$corrupt"
+        printf '%s  %s\n' 660843caeb16b9be03579090bf0111a25a2730e3d7bf784e3b98677b9bf9d213 \
+            "$images/$missing" | sha256sum --check
+    fi
 
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0553 <<'SQL'

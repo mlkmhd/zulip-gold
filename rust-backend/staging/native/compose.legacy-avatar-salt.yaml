@@ -1,0 +1,11 @@
+services:
+  database-admin:
+    environment:
+      ZULIP_NATIVE_LEGACY_AVATAR_SALT_FILE: /run/secrets/legacy_avatar_salt
+    volumes:
+      - type: bind
+        source: ${ZULIP_NATIVE_LEGACY_AVATAR_SALT_FILE:?Set ZULIP_NATIVE_LEGACY_AVATAR_SALT_FILE}
+        target: /run/secrets/legacy_avatar_salt
+        read_only: true
+        bind:
+          create_host_path: false

@@ -189,12 +189,45 @@ impl Bucket {
     }
 
     pub(super) fn write_still(&self, key: &str, source: &Object, bytes: &[u8]) -> Result<()> {
+        self.write_emoji(key, bytes, source.metadata.clone(), "image/png")
+    }
+
+    pub(super) fn write_migrated_emoji(
+        &self,
+        key: &str,
+        bytes: &[u8],
+        source: Option<&Download>,
+        realm_id: i32,
+        author_id: Option<i32>,
+        content_type: &str,
+    ) -> Result<()> {
+        let mut metadata: Vec<_> = source
+            .into_iter()
+            .flat_map(Download::metadata)
+            .filter(|(name, _)| {
+                *name != "realm_id" && (*name != "user_profile_id" || author_id.is_none())
+            })
+            .map(|(name, value)| format!("x-amz-meta-{name}: {value}"))
+            .collect();
+        metadata.push(format!("x-amz-meta-realm_id: {realm_id}"));
+        if let Some(author_id) = author_id {
+            metadata.push(format!("x-amz-meta-user_profile_id: {author_id}"));
+        }
+        self.write_emoji(key, bytes, metadata, content_type)
+    }
+
+    fn write_emoji(
+        &self,
+        key: &str,
+        bytes: &[u8],
+        mut metadata: Vec<String>,
+        content_type: &str,
+    ) -> Result<()> {
         let headers = NamedTempFile::new()?;
         let body = NamedTempFile::new()?;
         let mut upload = NamedTempFile::new()?;
         upload.write_all(bytes)?;
-        let mut metadata = source.metadata.clone();
-        metadata.push("Content-Type: image/png".into());
+        metadata.push(format!("Content-Type: {content_type}"));
         metadata.push("Cache-Control: public, max-age=31536000, immutable".into());
         let status = self.request(
             "PUT",
