@@ -86,6 +86,8 @@ jobs:
           cargo build --manifest-path rust-backend/Cargo.toml --locked --no-default-features \
             --features locale-tools --bin zulip-locales
           bash rust-backend/tests/check_native_locale_compiler.sh rust-backend/target/debug/zulip-locales
+      - name: Check the native realm registration catalog
+        run: tools/generate-native-realm-bootstrap --check
       - name: Validate the native Compose profile
         env:
           ZULIP_NATIVE_HOST: example.test

@@ -221,6 +221,8 @@ route families.
   The [Rust web asset and locale tools](README.md#install-the-production-web-assets)
   compile catalogs and language metadata, package the production Webpack assets,
   and render the native app templates.
+  The [realm registration catalog tool](README.md#regenerate-the-native-realm-registration-catalog)
+  includes server limits, group permissions and release metadata.
 - [The Rust database utility](README.md#back-up-and-restore-the-postgresql-database)
   runs a logical database dump and transactional restore with PostgreSQL's
   client tools. [Local site archives](README.md#back-up-and-recover-a-local-site)

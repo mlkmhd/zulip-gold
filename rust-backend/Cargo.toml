@@ -23,6 +23,7 @@ password-verification = ["python", "dep:argon2"]
 smtp-transport = ["python", "dep:lettre", "dep:tokio"]
 django-queue-worker = ["activity-worker", "tokio/io-util", "tokio/process"]
 webhook-worker = ["django-queue-worker"]
+realm-bootstrap-tool = ["dep:rustpython-parser", "dep:serde_json", "dep:tempfile"]
 locale-tools = ["dep:feruca", "dep:polib", "dep:serde_json", "dep:tempfile", "dep:unicode-normalization"]
 web-assets-export = ["dep:minijinja", "dep:minijinja-contrib", "dep:rustix", "dep:serde", "dep:serde_json", "dep:tempfile"]
 email-worker = ["django-queue-worker"]
@@ -50,6 +51,11 @@ required-features = ["http"]
 name = "zulip-http-bundle"
 path = "src/bin/zulip-http-bundle.rs"
 required-features = ["standalone-bundle"]
+
+[[bin]]
+name = "zulip-realm-bootstrap"
+path = "src/bin/zulip-realm-bootstrap.rs"
+required-features = ["realm-bootstrap-tool"]
 
 [[bin]]
 name = "zulip-locales"
@@ -215,6 +221,7 @@ rand = { version = "0.10", optional = true }
 redis = { version = "~1.0.4", default-features = false, features = ["connection-manager", "script", "tokio-comp"], optional = true }
 regex = { version = "1.12", optional = true }
 ring = { version = "0.17.14", optional = true }
+rustpython-parser = { version = "0.4", default-features = false, features = ["num-bigint"], optional = true }
 rustix = { version = "1", features = ["fs"], optional = true }
 sdenticon = { version = "1", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }

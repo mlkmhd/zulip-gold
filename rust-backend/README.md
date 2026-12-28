@@ -4790,6 +4790,13 @@ database, using that checkout's Django shell:
 
 Store the verified manifest as `rust-backend/sql/bootstrap_realm_migrations.json`.
 
+### Regenerate the native realm registration catalog
+
+Run `tools/generate-native-realm-bootstrap` after changing the shared server
+limits, group permission metadata, or release version. The Rust tool reads
+the source definitions and updates `rust-backend/data/realm_bootstrap.json`.
+Pass `--check` to compare the bundled catalog with the current source.
+
 ## Stage saved-snippet reads in nginx
 
 Start `zulip-http` on `127.0.0.1:9997` with the saved-snippet read settings,
