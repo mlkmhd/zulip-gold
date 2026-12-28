@@ -12511,6 +12511,18 @@ The listener verifies the browser's authorization state and checks the
 email addresses returned by GitHub. Users with multiple matching active
 Zulip accounts select the account to sign in to.
 
+### Enable GitLab browser sign-in in native Compose
+
+Register the organization HTTPS callback `/complete/gitlab/` with GitLab
+and grant the `read_user` scope. Enable GitLab authentication for the
+organization. Set `ZULIP_NATIVE_BROWSER_GITLAB_POLICY` to an owner-only
+JSON file and run `zulip-native start`.
+
+Use the same session settings as the GitHub browser policy. The GitLab
+provider takes `authorization_url`, `token_url`, `api_origin`, `client_id`,
+`client_secret` and an optional `provider_ca_pem`. The Rust listener uses
+GitLab's primary account email to sign in to a matching active human account.
+
 ### Enable one-time browser sign-in handoff in native Compose
 
 Provide a private policy JSON file in `ZULIP_NATIVE_BROWSER_HANDOFF_POLICY`.

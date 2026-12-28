@@ -17,7 +17,7 @@ use super::{
     ActivityConfig, Credential, ExternalSignIn, Form, Policy, SessionConfig, complete, configure,
     handoff_location, native_sign_in_error,
 };
-use super::{github_provider, oidc_provider};
+use super::{github_provider, gitlab_provider, oidc_provider};
 
 const CALLBACK: &str = "/complete/oidc/";
 const COOKIE: &str = "__Host-zulip-oidc";
@@ -26,6 +26,9 @@ const GITHUB_SELECT: &str = "/complete/github/select/";
 const GITHUB_SELECTION_COOKIE: &str = "__Host-zulip-github-select";
 const GITHUB_CALLBACK: &str = "/complete/github/";
 const GITHUB_COOKIE: &str = "__Host-zulip-github";
+pub const GITLAB_LOGIN: &str = "/accounts/login/social/gitlab";
+const GITLAB_CALLBACK: &str = "/complete/gitlab/";
+const GITLAB_COOKIE: &str = "__Host-zulip-gitlab";
 const STATE_AGE: u32 = 300;
 
 #[derive(Deserialize)]
@@ -68,6 +71,13 @@ struct GithubSettings {
     session: Policy,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GitlabSettings {
+    provider: gitlab_provider::Provider,
+    session: Policy,
+}
+
 fn provider_session(session: &Policy) -> bool {
     session.jwt_key.is_none() && !session.handoff && !session.send_login_emails
 }
@@ -75,6 +85,7 @@ fn provider_session(session: &Policy) -> bool {
 enum Provider {
     Oidc(oidc_provider::Provider),
     Github(github_provider::Provider),
+    Gitlab(gitlab_provider::Provider),
 }
 
 impl Provider {
@@ -82,6 +93,7 @@ impl Provider {
         match self {
             Self::Oidc(_) => "OpenID Connect",
             Self::Github(_) => "GitHub",
+            Self::Gitlab(_) => "GitLab",
         }
     }
 
@@ -89,6 +101,7 @@ impl Provider {
         match self {
             Self::Oidc(_) => CALLBACK,
             Self::Github(_) => GITHUB_CALLBACK,
+            Self::Gitlab(_) => GITLAB_CALLBACK,
         }
     }
 
@@ -96,6 +109,7 @@ impl Provider {
         match self {
             Self::Oidc(_) => COOKIE,
             Self::Github(_) => GITHUB_COOKIE,
+            Self::Gitlab(_) => GITLAB_COOKIE,
         }
     }
 
@@ -103,14 +117,35 @@ impl Provider {
         let prefix = match self {
             Self::Oidc(_) => "native_oidc",
             Self::Github(_) => "native_github",
+            Self::Gitlab(_) => "native_gitlab",
         };
         format!("{prefix}:{state}:{browser}")
+    }
+
+    fn realm_auth_method(&self) -> Option<&'static str> {
+        match self {
+            Self::Oidc(_) => None,
+            Self::Github(_) => Some("GitHub"),
+            Self::Gitlab(_) => Some("GitLab"),
+        }
+    }
+
+    fn disabled(&self) -> Response {
+        native_sign_in_error(
+            StatusCode::FORBIDDEN,
+            match self {
+                Self::Oidc(_) => "OpenID Connect sign-in is disabled for this organization.",
+                Self::Github(_) => "GitHub sign-in is disabled for this organization.",
+                Self::Gitlab(_) => "GitLab sign-in is disabled for this organization.",
+            },
+        )
     }
 
     fn authorization_issuer(&self) -> Option<&str> {
         match self {
             Self::Oidc(provider) => Some(provider.issuer()),
             Self::Github(_) => None,
+            Self::Gitlab(_) => None,
         }
     }
 
@@ -120,6 +155,7 @@ impl Provider {
             match self {
                 Self::Oidc(_) => "Invalid OpenID Connect sign-in",
                 Self::Github(_) => "Invalid GitHub sign-in",
+                Self::Gitlab(_) => "Invalid GitLab sign-in",
             },
         )
     }
@@ -130,6 +166,7 @@ impl Provider {
             match self {
                 Self::Oidc(_) => "OpenID Connect sign-in is unavailable",
                 Self::Github(_) => "GitHub sign-in is unavailable",
+                Self::Gitlab(_) => "GitLab sign-in is unavailable",
             },
         )
     }
@@ -214,6 +251,39 @@ pub async fn github_router(
     .await
 }
 
+pub async fn gitlab_router(
+    database: &str,
+    session: SessionConfig<'_>,
+    activity: ActivityConfig<'_>,
+    redis_url: &str,
+    policy: &Path,
+    native_browser: (&str, &str),
+) -> Result<Router, Box<dyn Error>> {
+    let settings: GitlabSettings = serde_json::from_slice(&fs::read(policy)?)?;
+    if !provider_session(&settings.session) {
+        return Err("Invalid native GitLab session policy".into());
+    }
+    settings
+        .provider
+        .validate()
+        .map_err(|error| error as Box<dyn Error>)?;
+    let sign_in = configure(
+        database,
+        session,
+        activity,
+        settings.session,
+        Some(native_browser),
+    )
+    .await?;
+    provider_router(
+        sign_in,
+        GITLAB_LOGIN,
+        Provider::Gitlab(settings.provider),
+        redis_url,
+    )
+    .await
+}
+
 async fn provider_router(
     sign_in: ExternalSignIn,
     login_path: &str,
@@ -255,15 +325,10 @@ async fn start(State(state): State<Arc<Login>>, request: Request) -> Response {
     if !valid_request(&state, &request) {
         return state.provider.invalid();
     }
-    if matches!(&state.provider, Provider::Github(_)) {
-        match github_sign_in_enabled(&state.sign_in).await {
+    if let Some(method) = state.provider.realm_auth_method() {
+        match provider_sign_in_enabled(&state.sign_in, method).await {
             Ok(true) => {}
-            Ok(false) => {
-                return native_sign_in_error(
-                    StatusCode::FORBIDDEN,
-                    "GitHub sign-in is disabled for this organization.",
-                );
-            }
+            Ok(false) => return state.provider.disabled(),
             Err(_) => return state.provider.unavailable(),
         }
     }
@@ -292,17 +357,12 @@ async fn start(State(state): State<Arc<Login>>, request: Request) -> Response {
                     },
                 )
             }),
-            Provider::Github(provider) => provider.authorize(&login.callback).map(|auth| {
-                (
-                    auth.location,
-                    auth.state,
-                    Pending {
-                        nonce: None,
-                        verifier: auth.verifier,
-                        redirect,
-                    },
-                )
-            }),
+            Provider::Github(provider) => {
+                oauth_pending(provider.authorize(&login.callback), redirect)
+            }
+            Provider::Gitlab(provider) => {
+                oauth_pending(provider.authorize(&login.callback), redirect)
+            }
         }
     })
     .await
@@ -385,6 +445,9 @@ async fn callback_login(State(state): State<Arc<Login>>, request: Request) -> Re
             Provider::Github(provider) => provider
                 .authenticate(&login.callback, code, verifier)
                 .map(Identity::Github),
+            Provider::Gitlab(provider) => provider
+                .authenticate(&login.callback, code, verifier)
+                .map(Identity::Gitlab),
         }
     })
     .await
@@ -401,6 +464,15 @@ async fn callback_login(State(state): State<Arc<Login>>, request: Request) -> Re
         Ok(Ok(Identity::Github(emails))) => {
             github_complete(&state, request.headers(), &redirect, emails).await
         }
+        Ok(Ok(Identity::Gitlab(email))) => {
+            complete(
+                &state.sign_in,
+                request.headers(),
+                &redirect,
+                Credential::Gitlab(&email),
+            )
+            .await
+        }
         _ => state.provider.invalid(),
     };
     let headers = response.headers_mut();
@@ -416,6 +488,22 @@ async fn callback_login(State(state): State<Arc<Login>>, request: Request) -> Re
             .expect("static external sign-in cookie"),
     );
     response
+}
+
+fn oauth_pending(
+    authorization: Result<super::oauth_https::Authorization, Box<dyn Error + Send + Sync>>,
+    redirect: String,
+) -> Result<(String, String, Pending), Box<dyn Error + Send + Sync>> {
+    let authorization = authorization?;
+    Ok((
+        authorization.location,
+        authorization.state,
+        Pending {
+            nonce: None,
+            verifier: authorization.verifier,
+            redirect,
+        },
+    ))
 }
 
 fn valid_request(state: &Login, request: &Request) -> bool {
@@ -468,6 +556,7 @@ fn cookie(name: &str, token: &str, age: u32) -> String {
 enum Identity {
     Oidc(String),
     Github(Vec<String>),
+    Gitlab(String),
 }
 
 async fn github_complete(
@@ -512,8 +601,9 @@ async fn github_complete(
     }
 }
 
-async fn github_sign_in_enabled(
+async fn provider_sign_in_enabled(
     state: &ExternalSignIn,
+    method: &str,
 ) -> Result<bool, Box<dyn Error + Send + Sync>> {
     let database = state.database.client().await?;
     Ok(database
@@ -521,9 +611,9 @@ async fn github_sign_in_enabled(
             "SELECT EXISTS (
              SELECT FROM zulip.zerver_realm AS r
              JOIN zulip.zerver_realmauthenticationmethod AS method ON method.realm_id = r.id
-             WHERE r.id = $1 AND r.string_id = $2 AND NOT r.deactivated AND method.name = 'GitHub'
+             WHERE r.id = $1 AND r.string_id = $2 AND NOT r.deactivated AND method.name = $3
          )",
-            &[&state.realm_id, &state.realm_subdomain],
+            &[&state.realm_id, &state.realm_subdomain, &method],
         )
         .await?
         .try_get(0)?)

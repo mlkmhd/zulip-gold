@@ -1,0 +1,11 @@
+services:
+  gateway:
+    volumes:
+      - ./nginx-browser-gitlab.conf:/etc/nginx/zulip-native/tls/browser-gitlab.conf:ro
+
+  listener:
+    environment:
+      ZULIP_RUST_BROWSER_GITLAB_POLICY: /run/zulip-browser-gitlab-policy.json
+      ZULIP_RUST_DJANGO_AUTH_BACKENDS: '["zproject.backends.EmailAuthBackend","zproject.backends.ZulipDummyBackend"]'
+    volumes:
+      - ${ZULIP_NATIVE_BROWSER_GITLAB_POLICY:?Set ZULIP_NATIVE_BROWSER_GITLAB_POLICY}:/run/secrets/browser-gitlab-policy:ro

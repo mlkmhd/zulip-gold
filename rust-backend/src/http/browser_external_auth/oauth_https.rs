@@ -8,6 +8,12 @@ const MAX_RESPONSE: usize = 1024 * 1024;
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
+pub(super) struct Authorization {
+    pub location: String,
+    pub state: String,
+    pub verifier: String,
+}
+
 pub(super) fn request_https(
     request: HttpRequest,
     provider_ca_pem: Option<&str>,

@@ -8,7 +8,7 @@ use oauth2::{
 };
 use serde::{Deserialize, de::DeserializeOwned};
 
-use super::oauth_https::{https_uri, request_https};
+use super::oauth_https::{Authorization, https_uri, request_https};
 
 const ORGANIZATION_SCOPE: &str = "read:org";
 const PAGE_SIZE: usize = 100;
@@ -28,12 +28,6 @@ pub(super) struct Provider {
     provider_ca_pem: Option<String>,
     organization: Option<String>,
     team_id: Option<u64>,
-}
-
-pub(super) struct Authorization {
-    pub location: String,
-    pub state: String,
-    pub verifier: String,
 }
 
 #[derive(Deserialize)]

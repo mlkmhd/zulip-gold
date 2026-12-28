@@ -25,6 +25,7 @@ relay=
 video_provider=
 oidc_provider=
 github_provider=
+gitlab_provider=
 summary_provider=
 push_test_provider=
 
@@ -38,6 +39,9 @@ cleanup() {
     fi
     if [ -n "$github_provider" ]; then
         docker rm -f "$github_provider" >/dev/null || true
+    fi
+    if [ -n "$gitlab_provider" ]; then
+        docker rm -f "$gitlab_provider" >/dev/null || true
     fi
     if [ -n "$oidc_provider" ]; then
         docker rm -f "$oidc_provider" >/dev/null || true
@@ -107,7 +111,7 @@ native() {
         --env ZULIP_NATIVE_INVITATION_CONFIG --env ZULIP_NATIVE_INVITATION_BRANDING_CONFIG \
         --env ZULIP_NATIVE_BROWSER_JWT_POLICY --env ZULIP_NATIVE_ENABLE_API_JWT \
         --env ZULIP_NATIVE_BROWSER_HANDOFF_POLICY --env ZULIP_NATIVE_BROWSER_OIDC_POLICY \
-        --env ZULIP_NATIVE_BROWSER_GITHUB_POLICY \
+        --env ZULIP_NATIVE_BROWSER_GITHUB_POLICY --env ZULIP_NATIVE_BROWSER_GITLAB_POLICY \
         --env ZULIP_NATIVE_VIDEO_CALL_CONFIG --env ZULIP_NATIVE_SUMMARY_POLICY \
         --env ZULIP_NATIVE_PUSH_TEST_POLICY --env ZULIP_NATIVE_REALM_SUBDOMAIN_POLICY \
         --env ZULIP_NATIVE_PORT --env ZULIP_NATIVE_HTTPS_PORT --env ZULIP_NATIVE_BROWSER_ORIGIN \
@@ -1649,4 +1653,24 @@ COMPOSE_FILE+=:rust-backend/staging/native/compose.browser-github.yaml
 native start
 bash rust-backend/tests/check_native_browser_github.sh "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate"
 test "$(query -c "SELECT last_login IS NOT NULL FROM zulip.zerver_userprofile WHERE email = 'github-alternate@example.test'")" = t
+export ZULIP_NATIVE_BROWSER_GITLAB_POLICY="$scratch/browser-gitlab-policy.json"
+gitlab_fixture="$scratch/gitlab-provider"
+bash rust-backend/tests/prepare_native_gitlab_provider.sh "$gitlab_fixture" "$ZULIP_NATIVE_BROWSER_GITLAB_POLICY" \
+    "$ZULIP_NATIVE_BROWSER_ORIGIN" "$jwt_realm_id"
+gitlab_candidate="$COMPOSE_PROJECT_NAME-gitlab"
+docker run --detach --name "$gitlab_candidate" --network "${COMPOSE_PROJECT_NAME}_default" \
+    --network-alias gitlab-provider \
+    --mount "type=bind,src=$repository/rust-backend/tests/fixtures/native_gitlab_provider.conf,dst=/etc/nginx/conf.d/default.conf,readonly" \
+    --mount "type=bind,src=$gitlab_fixture,dst=/fixtures,readonly" \
+    nginx:1.28-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236 >/dev/null
+gitlab_provider=$gitlab_candidate
+COMPOSE_FILE+=:rust-backend/staging/native/compose.browser-gitlab.yaml
+native start
+query --set=owner="$owner" --set=realm="$jwt_realm_id" <<'SQL'
+INSERT INTO zulip.zerver_realmauthenticationmethod (realm_id, name) VALUES (:realm, 'GitLab') ON CONFLICT DO NOTHING;
+INSERT INTO zulip.zerver_alertword (user_profile_id, realm_id, word)
+SELECT id, realm_id, 'gitlab-primary-fixture' FROM zulip.zerver_userprofile
+WHERE realm_id=:realm AND delivery_email=:'owner';
+SQL
+bash rust-backend/tests/check_native_browser_gitlab.sh "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate"
 echo 'Native installation, upgrade, restart, browser authentication, messaging, scheduled delivery, reminders, search, site backup and recovery, and password reset passed without Python.'
