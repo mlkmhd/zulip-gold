@@ -507,7 +507,7 @@ impl Prepared<'_> {
                     channel_metadata::recipients(
                         &self.tx,
                         self.realm,
-                        self.recipient,
+                        Some(self.recipient),
                         channel.try_get("invite_only")?,
                         channel.try_get("is_web_public")?,
                         &permission_groups,

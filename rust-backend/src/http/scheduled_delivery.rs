@@ -1,7 +1,6 @@
 use std::{
     error::Error,
     future::{Future, ready},
-    io,
     time::{Duration, SystemTime},
 };
 
@@ -11,7 +10,7 @@ use tokio_postgres::{Client, Error as DatabaseError, Row, Transaction};
 use super::{
     ActivityConfig, ScheduledWriteConfig,
     activity::ActivityPublisher,
-    channel_send,
+    channel_inactivity, channel_send,
     message_render::Snapshot,
     message_send::{DirectMode, Input, Prepared, Target},
     reminder_write::{format_reminder, reminder_target},
@@ -141,31 +140,37 @@ pub async fn watch_native(
 ) -> Result<(), DeliveryError> {
     let cleanup = postgres_connection::local_config(dsn, "zulip-scheduled-worker")
         .map_err(|error| error.to_string())?;
+    let day = Duration::from_secs(24 * 60 * 60);
     tokio::select! {
         result = watch_jobs(dsn, config, broker, notification_bot, None, shutdown) => result,
-        () = daily_maintenance(&cleanup, "Expired session cleanup", async |database| {
+        () = periodic_maintenance(&cleanup, day, "Expired session cleanup", async |database| {
             database.execute(include_str!("../../sql/clear_expired_sessions.sql"), &[]).await?;
             Ok(())
         }) => Ok(()),
-        () = daily_maintenance(&cleanup, "Channel subscriber count reconciliation", async |database| {
-            reconcile_subscriber_counts(database, subscriber_count_since_hours).await
+        () = periodic_maintenance(&cleanup, day, "Channel subscriber count reconciliation", async |database| {
+            reconcile_subscriber_counts(database, subscriber_count_since_hours).await?;
+            Ok(())
+        }) => Ok(()),
+        () = periodic_maintenance(&cleanup, 7 * day, "Channel inactivity cleanup", async |database| {
+            channel_inactivity::reconcile(database, broker).await
         }) => Ok(()),
     }
 }
 
-async fn daily_maintenance(
+async fn periodic_maintenance(
     connection: &tokio_postgres::Config,
+    interval: Duration,
     job_name: &str,
-    run: impl AsyncFn(&Client) -> Result<(), DatabaseError>,
+    run: impl AsyncFn(&mut Client) -> Result<(), DeliveryError>,
 ) {
     loop {
         let result = async {
-            let database = postgres_connection::open(connection, false).await?;
-            run(&database).await.map_err(io::Error::other)
+            let mut database = postgres_connection::open(connection, false).await?;
+            run(&mut database).await
         }
         .await;
         let delay = match result {
-            Ok(_) => Duration::from_secs(24 * 60 * 60),
+            Ok(_) => interval,
             Err(error) => {
                 eprintln!("{job_name} failed: {error}");
                 Duration::from_secs(60)

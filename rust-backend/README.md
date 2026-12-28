@@ -4316,7 +4316,9 @@ expired browser sessions and reconciles channel subscriber counts on startup
 and once a day. Large deployments can set
 `ZULIP_NATIVE_SUBSCRIBER_COUNT_SINCE_HOURS` to a lookback of at least 25 hours
 to reconcile channels affected by recent changes. The default of zero
-reconciles all channels. The same profile supports reminders in English-language
+reconciles all channels. On startup and once a week, the worker marks
+channels without messages in the past 180 days as inactive and notifies
+viewers who can see those channels. The same profile supports reminders in English-language
 organizations and accounts. The worker sends them from the built-in
 Notification Bot.
 Jobs that require unsupported delivery behavior remain pending and are reported by ID

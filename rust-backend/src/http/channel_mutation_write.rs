@@ -415,7 +415,8 @@ impl Change {
             row.try_get("can_add_subscribers_group_id")?,
         ];
         let recipients =
-            channel_metadata::recipients(tx, realm, recipient, private, web, &permissions).await?;
+            channel_metadata::recipients(tx, realm, Some(recipient), private, web, &permissions)
+                .await?;
         Ok(Some(Prepared {
             transaction: write.transaction,
             events,

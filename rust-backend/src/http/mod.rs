@@ -50,6 +50,7 @@ mod channel_folder_write;
 mod channel_folders;
 pub mod channel_icon;
 mod channel_id;
+mod channel_inactivity;
 mod channel_members;
 mod channel_metadata;
 mod channel_send;

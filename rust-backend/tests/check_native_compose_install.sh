@@ -751,18 +751,60 @@ expected_subscribers=$(query -c "SELECT count(*) FROM zulip.zerver_subscription 
     JOIN zulip.zerver_stream AS channel ON channel.recipient_id = subscription.recipient_id
     WHERE channel.id = $channel AND subscription.active AND subscription.is_user_active")
 query -c "UPDATE zulip.zerver_stream SET subscriber_count = $expected_subscribers + 10 WHERE id = $channel" >/dev/null
+dormant_channel=$(query --set=channel="$channel" <<'SQL'
+WITH template AS MATERIALIZED (
+    SELECT channel.*, nextval('zulip.zerver_stream_id_seq') AS test_id
+    FROM zulip.zerver_stream AS channel WHERE id = :channel
+), recipient AS (
+    INSERT INTO zulip.zerver_recipient (type, type_id)
+    SELECT 2, test_id FROM template RETURNING id
+)
+INSERT INTO zulip.zerver_stream
+SELECT channel.* FROM template CROSS JOIN recipient
+CROSS JOIN LATERAL jsonb_populate_record(NULL::zulip.zerver_stream, to_jsonb(template) || jsonb_build_object(
+    'id', template.test_id, 'name', 'Native dormant channel fixture', 'recipient_id', recipient.id,
+    'is_recently_active', true, 'first_message_id', NULL, 'subscriber_count', 0,
+    'invite_only', true, 'history_public_to_subscribers', false, 'is_web_public', false
+)) AS channel RETURNING id;
+SQL
+)
+channel_queue=$(schedule_request register "${schedule_auth[@]}" --data-urlencode 'event_types=["stream"]' \
+    | jq -er 'select(.last_event_id == -1) | .queue_id | strings')
 docker compose restart scheduled-worker
 for attempt in $(seq 1 30); do
     sessions=$(query -c "SELECT session_key FROM zulip.django_session
         WHERE session_key IN ('native-worker-expired', 'native-worker-live') ORDER BY session_key")
     subscribers=$(query -c "SELECT subscriber_count FROM zulip.zerver_stream WHERE id = $channel")
-    if [[ "$sessions" == native-worker-live && "$subscribers" == "$expected_subscribers" ]]; then
+    destination_state=$(query -c "SELECT is_recently_active FROM zulip.zerver_stream WHERE id = $dormant_channel")
+    if [[ "$sessions" == native-worker-live && "$subscribers" == "$expected_subscribers" && "$destination_state" == f ]]; then
         break
     fi
     sleep 1
 done
 test "$sessions" = native-worker-live
 test "$subscribers" = "$expected_subscribers"
+test "$destination_state" = f
+for attempt in $(seq 1 30); do
+    channel_events=$(schedule_request events "${schedule_auth[@]}" --get \
+        --data-urlencode "queue_id=$channel_queue" --data-urlencode 'last_event_id=-1' \
+        --data-urlencode 'dont_block=true')
+    if jq -e --argjson channel "$dormant_channel" '
+        any(.events[]; .type == "stream" and .op == "update"
+            and .stream_id == $channel and .property == "is_recently_active" and .value == false)
+    ' <<<"$channel_events" >/dev/null; then
+        break
+    fi
+    test "$attempt" -lt 30
+    sleep 1
+done
+schedule_request events "${schedule_auth[@]}" --request DELETE --data-urlencode "queue_id=$channel_queue" \
+    | jq -e '.result == "success"' >/dev/null
+query --set=channel="$dormant_channel" <<'SQL' >/dev/null
+WITH removed AS (
+    DELETE FROM zulip.zerver_stream WHERE id = :channel RETURNING recipient_id
+)
+DELETE FROM zulip.zerver_recipient AS recipient USING removed WHERE recipient.id = removed.recipient_id;
+SQL
 
 query <<'SQL' >/dev/null
 INSERT INTO zulip.zerver_scheduledmessage

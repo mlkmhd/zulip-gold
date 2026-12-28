@@ -5,7 +5,7 @@ use tokio_postgres::{Error, Transaction};
 pub(super) async fn recipients(
     tx: &Transaction<'_>,
     realm: i32,
-    recipient: i32,
+    recipient: Option<i32>,
     private: bool,
     web_public: bool,
     permission_groups: &[i64],
