@@ -183,7 +183,8 @@ impl Target {
             }
         };
         let Some(channel) = tx.query_opt(
-            "SELECT name, invite_only, is_web_public, history_public_to_subscribers, recipient_id
+            "SELECT name, invite_only, is_web_public, history_public_to_subscribers, recipient_id,
+                    can_administer_channel_group_id, can_add_subscribers_group_id, can_subscribe_group_id
              FROM zulip.zerver_stream WHERE id = $1 AND realm_id = $2 AND NOT deactivated",
             &[&stream, &realm],
         ).await? else {
@@ -196,7 +197,7 @@ impl Target {
         let profiles = tx.query(
             "SELECT u.id, u.email, u.full_name, u.delivery_email, u.realm_id, r.string_id,
                     u.avatar_source, u.avatar_version, u.email_address_visibility,
-                    u.is_mirror_dummy, u.is_bot, u.is_active, u.role,
+                    u.is_mirror_dummy, u.is_bot, u.bot_type, u.is_active, u.role,
                     u.enable_online_push_notifications AS online,
                     u.enable_offline_email_notifications AS email_notify,
                     u.enable_offline_push_notifications AS push,
@@ -220,7 +221,7 @@ impl Target {
                AND sub.recipient_id = $2 AND sub.active AND sub.is_user_active
              LEFT JOIN zulip.zerver_usertopic t ON t.user_profile_id = u.id AND t.stream_id = $3
                AND upper(t.topic_name) = upper($4::text)
-             WHERE sub.id IS NOT NULL OR ($5::boolean AND u.id = $1)
+             WHERE sub.id IS NOT NULL OR (u.id = $1 AND ($5::boolean OR (u.is_bot AND u.bot_type = 1)))
              ORDER BY u.id",
             &[&sender, &recipient, &stream, &self.topic, &internal],
         ).await?;
@@ -242,17 +243,21 @@ impl Target {
             }
             if profile.try_get::<_, i32>("realm_id")? != realm
                 || !profile.try_get::<_, bool>("is_active")?
-                || profile.try_get::<_, bool>("is_bot")?
+                || (profile.try_get::<_, bool>("is_bot")?
+                    && profile.try_get::<_, Option<i16>>("bot_type")? != Some(1))
                 || profile.try_get::<_, bool>("is_mirror_dummy")?
             {
                 return Ok(None);
             }
-            members.push(id);
+            if profile.try_get::<_, bool>("subscribed")? {
+                members.push(id);
+            }
         }
         let Some(sender_index) = sender_index else {
             return Ok(None);
         };
         let profile = &profiles[sender_index];
+        let mut alert = None;
         if !internal
             && (profile.try_get::<_, i16>("role")? == 600
                 || !matches!(
@@ -262,11 +267,12 @@ impl Target {
                         realm,
                         stream,
                         &self.topic,
-                        &mut None
+                        &mut alert
                     )
                     .await?,
                     Decision::Checked(_)
-                ))
+                )
+                || alert.is_some())
         {
             return Ok(None);
         }
@@ -274,18 +280,38 @@ impl Target {
         let web_public = channel.try_get::<_, bool>("is_web_public")?;
         let shared_history =
             public || web_public || channel.try_get::<_, bool>("history_public_to_subscribers")?;
+        let named_link = if internal
+            || public
+            || web_public
+            || profile.try_get::<_, bool>("subscribed")?
+            || matches!(profile.try_get::<_, i16>("role")?, 100 | 200)
+        {
+            true
+        } else {
+            let groups = scheduled_permissions::channel_groups(&tx, sender).await?;
+            let metadata_groups = [
+                channel.try_get("can_administer_channel_group_id")?,
+                channel.try_get("can_add_subscribers_group_id")?,
+                channel.try_get("can_subscribe_group_id")?,
+            ];
+            metadata_groups.iter().any(|id| groups.contains(id))
+        };
         let (rendered, automatic_visibility) = match content {
             Content::Report(body) => (PreparedBody::without_attachments(body), None),
             Content::Message(input) => {
-                let visibility = automatic_topic_visibility(
-                    &tx,
-                    profile,
-                    recipient,
-                    realm,
-                    &self.topic,
-                    shared_history,
-                )
-                .await?;
+                let visibility = if profile.try_get::<_, bool>("is_bot")? {
+                    None
+                } else {
+                    automatic_topic_visibility(
+                        &tx,
+                        profile,
+                        recipient,
+                        realm,
+                        &self.topic,
+                        shared_history,
+                    )
+                    .await?
+                };
                 let Some(rendered) = prepare_send_body(
                     &tx,
                     config,
@@ -329,6 +355,7 @@ impl Target {
             thumbnails: rendered.thumbnails,
             origin: origin.clone(),
             channel_name: channel.try_get("name")?,
+            named_link,
             public,
             web_public,
             realm,
@@ -399,6 +426,7 @@ pub(super) struct Prepared<'a> {
     thumbnails: Vec<Thumbnail>,
     origin: String,
     channel_name: String,
+    named_link: bool,
     public: bool,
     web_public: bool,
     realm: i32,
@@ -518,6 +546,7 @@ impl Prepared<'_> {
             _ => None,
         };
         let mut eligible = Vec::new();
+        let mut bots = Vec::new();
         let mut channel_push = Vec::new();
         let mut channel_email = Vec::new();
         let mut followed_push = Vec::new();
@@ -531,6 +560,10 @@ impl Prepared<'_> {
                 continue;
             }
             let member: i32 = profile.try_get("id")?;
+            if profile.try_get::<_, bool>("is_bot")? {
+                bots.push(member);
+                continue;
+            }
             let visibility: i16 = profile.try_get("visibility")?;
             let enabled =
                 visibility != 1 && (!profile.try_get::<_, bool>("is_muted")? || visibility == 2);
@@ -578,7 +611,7 @@ impl Prepared<'_> {
             "followed_topic_push_user_ids": order(&followed_push), "followed_topic_email_user_ids": order(&followed_email),
             "topic_wildcard_mention_in_followed_topic_user_ids": [],
             "stream_wildcard_mention_in_followed_topic_user_ids": [],
-            "muted_sender_user_ids": order(&muted), "all_bot_user_ids": [],
+            "muted_sender_user_ids": order(&muted), "all_bot_user_ids": order(&bots),
             "push_device_registered_user_ids": order(&devices), "disable_external_notifications": false,
         });
         if self.public {
@@ -596,25 +629,33 @@ impl Prepared<'_> {
             event["is_web_public"] = json!(true);
         }
         input.add_local_fields(&mut event);
-        let url = format!(
-            "{}/#narrow/{}/topic/{}/near/{id}",
-            self.origin,
-            encode_channel(self.stream, &self.channel_name, true),
-            encode_hash_component(&self.topic)
-        );
-        let displayed_topic = if self.topic.is_empty() {
-            EMPTY_TOPIC_NAME
+        let channel_url_fragment = if self.named_link {
+            encode_channel(self.stream, &self.channel_name, true)
         } else {
-            &self.topic
+            format!("channel/{}", self.stream)
         };
-        let mut caption = b"[#".to_vec();
-        append_topic_link_label(&mut caption, self.channel_name.as_bytes());
-        caption.extend_from_slice(b" > ");
-        append_topic_link_label(&mut caption, displayed_topic.as_bytes());
-        caption.extend_from_slice(" @ 💬](".as_bytes());
-        caption.extend_from_slice(url.as_bytes());
-        caption.push(b')');
-        let link = String::from_utf8(caption).expect("message link preserves valid UTF-8");
+        let url = format!(
+            "{}/#narrow/{channel_url_fragment}/topic/{}/near/{id}",
+            self.origin,
+            encode_hash_component(&self.topic),
+        );
+        let link = if self.named_link {
+            let displayed_topic = if self.topic.is_empty() {
+                EMPTY_TOPIC_NAME
+            } else {
+                &self.topic
+            };
+            let mut caption = b"[#".to_vec();
+            append_topic_link_label(&mut caption, self.channel_name.as_bytes());
+            caption.extend_from_slice(b" > ");
+            append_topic_link_label(&mut caption, displayed_topic.as_bytes());
+            caption.extend_from_slice(" @ 💬](".as_bytes());
+            caption.extend_from_slice(url.as_bytes());
+            caption.push(b')');
+            String::from_utf8(caption).expect("message link preserves valid UTF-8")
+        } else {
+            url.clone()
+        };
         let mut topic_events = None;
         if let Some(policy) = self.automatic_visibility {
             match TopicUpdate::for_send(self.stream, &self.topic, policy)

@@ -4678,6 +4678,10 @@ described below deliver the messages live in browser sessions.
 Active generic bots can send and receive supported direct messages in
 their own organization. Their direct messages use the regular API key and
 delivery receipts, and bots are excluded from email and push notifications.
+They can also send supported channel messages where the bot or its owner
+has posting access. A bot posting through its owner's membership can
+receive a link containing only the channel ID if the name is private.
+Subscribed generic bots receive messages through the usual channel queues.
 Native message history also opens conversations with the provisioned system
 bots, including unread welcome messages that the account may see.
 Senders can edit supported channel message text through the API and the
