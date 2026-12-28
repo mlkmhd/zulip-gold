@@ -19,6 +19,7 @@ use tokio::{sync::watch, time::timeout};
 use super::super::{
     channel_details::{self, OwnRoster},
     channel_folders, dm_pin, message_access, message_unread_details, muted_user_write,
+    oauth_video_call::Provider as CallProvider,
     own_profile::ProfileReadRehearsal,
     realm_presence,
     unicode_lowercase::UnicodeLowercase,
@@ -89,6 +90,7 @@ struct Subscription {
     pronouns: bool,
     device: bool,
     default_stream_groups: bool,
+    call_credentials: [bool; CallProvider::ALL.len()],
     incomplete_users: bool,
     client_gravatar: bool,
     linkifier_url_template: bool,
@@ -422,6 +424,14 @@ impl NativeEvents {
             ) => {
                 vec![Notice::RegistrationState(Arc::new(event.clone()))]
             }
+            Some(kind)
+                if event["value"].is_boolean()
+                    && CallProvider::ALL
+                        .iter()
+                        .any(|provider| kind == provider.credential_event()) =>
+            {
+                vec![Notice::RegistrationState(Arc::new(event.clone()))]
+            }
             Some("realm_domains" | "realm_linkifiers" | "realm_playgrounds") => {
                 vec![Notice::RealmMetadata(Arc::new(event.clone()))]
             }
@@ -503,7 +513,11 @@ impl NativeEvents {
                         Some("device") => queue.subscription.device,
                         Some("onboarding_steps") => queue.subscription.onboarding,
                         Some("default_stream_groups") => queue.subscription.default_stream_groups,
-                        _ => false,
+                        Some(kind) => CallProvider::ALL
+                            .into_iter()
+                            .zip(queue.subscription.call_credentials)
+                            .any(|(provider, active)| active && kind == provider.credential_event()),
+                        None => false,
                     },
                     Notice::RealmMetadata(event) => match event["type"].as_str() {
                         Some("realm_domains") => queue.subscription.realm_domains,
@@ -933,6 +947,11 @@ async fn register_queue(
         || realm_playgrounds
         || realm_user
         || realm
+        || types.iter().any(|kind| {
+            CallProvider::ALL
+                .iter()
+                .any(|provider| kind == provider.credential_event())
+        })
         || types.iter().chain(&snapshot).any(|kind| {
             additional_registration_state::supports(kind)
                 || browser_registration_state::supports(kind)
@@ -974,7 +993,10 @@ async fn register_queue(
             "realm_user" | "realm" => false,
             extra
                 if additional_registration_state::supports(extra)
-                    || browser_registration_state::supports(extra) =>
+                    || browser_registration_state::supports(extra)
+                    || CallProvider::ALL
+                        .iter()
+                        .any(|provider| extra == provider.credential_event()) =>
             {
                 false
             }
@@ -1006,7 +1028,10 @@ async fn register_queue(
             "realm_user" | "realm" => false,
             extra
                 if additional_registration_state::supports(extra)
-                    || browser_registration_state::supports(extra) =>
+                    || browser_registration_state::supports(extra)
+                    || CallProvider::ALL
+                        .iter()
+                        .any(|provider| extra == provider.credential_event()) =>
             {
                 false
             }
@@ -1093,6 +1118,11 @@ async fn register_queue(
         pronouns: event_register::supports_pronouns(user_agent).unwrap_or(true),
         device: types.iter().any(|kind| kind == "device"),
         default_stream_groups: types.iter().any(|kind| kind == "default_stream_groups"),
+        call_credentials: CallProvider::ALL.map(|provider| {
+            types
+                .iter()
+                .any(|kind| kind == "video_calls" || kind == provider.credential_event())
+        }),
         incomplete_users: capabilities.get("user_list_incomplete") == Some(&true),
         client_gravatar: form
             .json_bool("client_gravatar")

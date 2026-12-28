@@ -12394,6 +12394,10 @@ the browser to the realm. Django handles unsupported claims, account
 registration, existing sessions and requests that require sign-in email.
 Remove the JWT routing and unset the policy to roll back.
 
+Native browser logout revokes the active session and clears saved Google Meet,
+Webex and Zoom credentials from the account. The listener publishes the
+credential changes to that user's event queues.
+
 ### Enable OpenID Connect browser sign-in in native Compose
 
 Register `https://your-zulip-host/complete/oidc/` as the callback at your

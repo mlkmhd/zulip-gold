@@ -1022,6 +1022,11 @@ async fn native_browser_login_router(
     if web_package.is_some() && messaging.is_none() {
         return Err("The native web app requires browser messaging and event queues".into());
     }
+    let logout_cache = env::var_os("ZULIP_RUST_REALM_SETTINGS_CACHE_MANIFEST");
+    let logout_broker = logout_cache
+        .as_ref()
+        .map(|_| env::var("ZULIP_RUST_AMQP_URL"))
+        .transpose()?;
     let recovery_broker = if enabled("ZULIP_RUST_NATIVE_PASSWORD_RECOVERY")? {
         Some(env::var("ZULIP_RUST_AMQP_URL")?)
     } else {
@@ -1061,6 +1066,18 @@ async fn native_browser_login_router(
             signup_generated_avatars: env::var_os("ZULIP_RUST_AVATAR_UPLOAD_CONFIG").is_some()
                 && env::var_os("ZULIP_RUST_OWN_PROFILE_PILOT_DIR").is_some(),
             signup_welcome_delivery: enabled("ZULIP_RUST_NATIVE_WELCOME_DELIVERY")?,
+            logout_events: logout_broker.as_deref().zip(logout_cache.as_deref()).map(
+                |(url, path)| {
+                    (
+                        ActivityConfig {
+                            url,
+                            shards: 1,
+                            tornado_routing_file: None,
+                        },
+                        Path::new(path),
+                    )
+                },
+            ),
             oidc_login: oidc_policy
                 .map(_zulip_backend::http::browser_external_auth::native_oidc_login_path)
                 .transpose()?,

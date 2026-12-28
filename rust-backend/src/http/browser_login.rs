@@ -28,7 +28,7 @@ use super::{
     locale::Locales,
     password_api_key,
     rate_limit::RateLimiter,
-    session::{EMAIL_BACKEND, SessionCache, SessionLookup, Sessions},
+    session::{EMAIL_BACKEND, LogoutMode, SessionCache, SessionLookup, Sessions},
     user_directory::{DirectRecipient, search_direct_recipients},
     user_reads::{NEVER_CACHE, native_signup::public_signup_available},
     user_settings_write::UserCache,
@@ -55,6 +55,7 @@ pub struct NativeAssets<'a> {
     pub attachment_directory: Option<&'a Path>,
     pub thumbnail_renderer: Option<super::thumbnail_worker::OnDemand>,
     pub recovery_activity: Option<ActivityConfig<'a>>,
+    pub logout_events: Option<(ActivityConfig<'a>, &'a Path)>,
     pub public_signup: bool,
     pub signup_disposable_domains: bool,
     pub signup_generated_avatars: bool,
@@ -100,6 +101,7 @@ struct Login {
     native_web: Option<native_web::Home>,
     native_version: Option<native_server_settings::Version>,
     native_password_recovery: Option<native_password_recovery::Recovery>,
+    logout_signals: Option<LogoutSignals>,
     public_signup: bool,
     signup_disposable_domains: bool,
     signup_generated_avatars: bool,
@@ -107,6 +109,11 @@ struct Login {
     oidc_login: Option<String>,
     native_uploads: Option<Arc<LocalStorage>>,
     thumbnail_renderer: Option<super::thumbnail_worker::OnDemand>,
+}
+
+struct LogoutSignals {
+    activity: ActivityPublisher,
+    cache: CacheManifest,
 }
 
 pub async fn router(
@@ -156,6 +163,7 @@ pub async fn router(
         native_web: None,
         native_version: None,
         native_password_recovery: None,
+        logout_signals: None,
         public_signup: false,
         signup_disposable_domains: false,
         signup_generated_avatars: false,
@@ -236,6 +244,23 @@ pub async fn native_router(
     } else {
         None
     };
+    let logout_signals = if let Some((activity, cache)) = assets.logout_events {
+        Some(LogoutSignals {
+            activity: ActivityPublisher::connect(
+                activity,
+                false,
+                false,
+                false,
+                None,
+                None,
+                (false, false),
+            )
+            .await?,
+            cache: CacheManifest::load(cache)?,
+        })
+    } else {
+        None
+    };
     let native_web = assets.web_package.map(native_web::Home::load).transpose()?;
     let native_uploads = assets
         .attachment_directory
@@ -306,6 +331,7 @@ pub async fn native_router(
         native_web,
         native_version,
         native_password_recovery,
+        logout_signals,
         public_signup: assets.public_signup,
         signup_disposable_domains: assets.signup_disposable_domains,
         signup_generated_avatars: assets.signup_generated_avatars,
@@ -810,22 +836,49 @@ async fn native_logout(State(state): State<Arc<Login>>, request: Request) -> Res
     let Ok(tx) = writer.transaction().await else {
         return unavailable();
     };
-    match state
+    let revoked = match state
         .sessions
         .revoke_session(
             &tx,
             headers,
             &state.realm_subdomain,
             &[EMAIL_BACKEND, super::browser_external_auth::BACKEND],
+            LogoutMode::Native,
         )
         .await
     {
-        Ok(Some(_)) => {}
+        Ok(Some(revoked)) => revoked,
         Ok(None) => return StatusCode::UNAUTHORIZED.into_response(),
         Err(_) => return unavailable(),
+    };
+    let changed = state.logout_signals.as_ref().zip(revoked.call_credentials);
+    if let Some((signals, credentials)) = &changed
+        && let Err(error) = signals.cache.invalidate(&credentials.cache).await
+    {
+        eprintln!("Could not invalidate the profile cache during browser logout: {error}");
     }
     if tx.commit().await.is_err() {
         return unavailable();
+    }
+    if let Some((signals, credentials)) = changed {
+        if let Err(error) = signals.cache.invalidate(&credentials.cache).await {
+            eprintln!("Could not invalidate the profile cache after browser logout: {error}");
+        }
+        for provider in credentials.providers {
+            if let Err(error) = signals
+                .activity
+                .notify_event(
+                    credentials.realm,
+                    &[credentials.actor],
+                    provider.cleared_event(),
+                )
+                .await
+            {
+                eprintln!(
+                    "Could not deliver a cleared call credential event after browser logout: {error}"
+                );
+            }
+        }
     }
     let mut response = native_redirect(SHORT_LOGIN);
     response

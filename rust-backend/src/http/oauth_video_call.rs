@@ -22,6 +22,12 @@ pub(super) enum Provider {
 }
 
 impl Provider {
+    pub(super) const ALL: [Self; 3] = [Self::GoogleMeet, Self::Webex, Self::Zoom];
+
+    pub(super) fn cleared_event(self) -> Value {
+        json!({"type":self.credential_event(),"value":false})
+    }
+
     pub(super) fn name(self) -> &'static str {
         match self {
             Self::GoogleMeet => "Google Meet",
@@ -46,7 +52,7 @@ impl Provider {
         }
     }
 
-    fn credential_event(self) -> &'static str {
+    pub(super) fn credential_event(self) -> &'static str {
         match self {
             Self::GoogleMeet => "has_google_meet_token",
             Self::Webex => "has_webex_token",
@@ -316,10 +322,7 @@ impl Authorized {
              WHERE id=$1 AND realm_id=$2 AND third_party_api_state -> $3::text=$4::text::jsonb",
             &[&user,&realm,&provider.slug(),&self.token],
         ).await?;
-        Ok((changed == 1).then_some((
-            cache,
-            json!({"type":provider.credential_event(),"value":false}),
-        )))
+        Ok((changed == 1).then_some((cache, provider.cleared_event())))
     }
 }
 

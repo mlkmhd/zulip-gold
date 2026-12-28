@@ -17,7 +17,10 @@ use crate::django_signing::{
     SESSION_SALT, decode_session_payload, derive_key, mac, sign_session_payload,
 };
 
-use super::{SessionConfig, csrf, database::Database};
+use super::{
+    SessionConfig, csrf, database::Database, oauth_video_call::Provider,
+    user_settings_write::UserCache,
+};
 
 mod cache;
 pub(super) use cache::SessionCache;
@@ -35,6 +38,23 @@ const UPLOAD_SALT: &[u8] = b"user_uploads_signer";
 const AUTH_SALT: &[u8] = b"django.contrib.auth.models.AbstractBaseUser.get_session_auth_hash";
 pub(super) const EMAIL_BACKEND: &str = "zproject.backends.EmailAuthBackend";
 const CSRF_COOKIE_AGE: u64 = 31_449_600;
+
+pub(super) enum LogoutMode {
+    Staged,
+    Native,
+}
+
+pub(super) struct RevokedSession {
+    pub key: String,
+    pub call_credentials: Option<ClearedCallCredentials>,
+}
+
+pub(super) struct ClearedCallCredentials {
+    pub actor: i32,
+    pub realm: i32,
+    pub cache: UserCache,
+    pub providers: Vec<Provider>,
+}
 
 pub(super) struct Sessions {
     signing_key: [u8; 32],
@@ -219,7 +239,8 @@ impl Sessions {
         headers: &HeaderMap,
         realm: &str,
         revocable_backends: &[&str],
-    ) -> Result<Option<String>, tokio_postgres::Error> {
+        mode: LogoutMode,
+    ) -> Result<Option<RevokedSession>, tokio_postgres::Error> {
         let Some(key) = cookie(headers, &self.cookie_name).filter(|key| valid_session_key(key))
         else {
             return Ok(None);
@@ -249,20 +270,18 @@ impl Sessions {
         let Some(id) = session_user_id(&session) else {
             return Ok(None);
         };
-        // Django's logout signal clears saved video-call credentials. Only
-        // take over sessions where that signal would have no such work.
+        let providers = Provider::ALL.map(Provider::slug);
         let Some(actor) = tx
             .query_opt(
-                "SELECT u.password
+                "SELECT u.password, u.realm_id, u.email, u.delivery_email, u.api_key,
+                    ARRAY(SELECT provider FROM unnest($3::text[]) WITH ORDINALITY AS p(provider, position)
+                    WHERE u.third_party_api_state ->> provider IS NOT NULL ORDER BY position) AS credentials
                  FROM zulip.zerver_userprofile u
                  JOIN zulip.zerver_realm r ON r.id = u.realm_id
                  WHERE u.id = $1 AND r.string_id = $2 AND u.is_active AND NOT u.is_bot
                    AND NOT r.deactivated
-                   AND u.third_party_api_state ->> 'google_meet' IS NULL
-                   AND u.third_party_api_state ->> 'webex' IS NULL
-                   AND u.third_party_api_state ->> 'zoom' IS NULL
                  FOR UPDATE OF u",
-                &[&id, &realm],
+                &[&id, &realm, &providers.as_slice()],
             )
             .await?
         else {
@@ -271,12 +290,48 @@ impl Sessions {
         if !self.matches_user_hash(&session, actor.try_get("password")?) {
             return Ok(None);
         }
+        let present: Vec<String> = actor.try_get("credentials")?;
+        let call_credentials = if present.is_empty() {
+            None
+        } else {
+            if matches!(mode, LogoutMode::Staged) {
+                return Ok(None);
+            }
+            let updates: serde_json::Map<_, _> = present
+                .iter()
+                .map(|slug| (slug.clone(), Value::Null))
+                .collect();
+            let realm: i32 = actor.try_get("realm_id")?;
+            tx.execute(
+                "UPDATE zulip.zerver_userprofile
+                 SET third_party_api_state = third_party_api_state || $2::text::jsonb WHERE id = $1",
+                &[&id, &Value::Object(updates).to_string()],
+            ).await?;
+            Some(ClearedCallCredentials {
+                actor: id,
+                realm,
+                cache: UserCache::from_keys(UserCache::profile_keys(
+                    id,
+                    realm,
+                    actor.try_get("email")?,
+                    actor.try_get("delivery_email")?,
+                    actor.try_get("api_key")?,
+                )),
+                providers: Provider::ALL
+                    .into_iter()
+                    .filter(|provider| present.iter().any(|slug| slug == provider.slug()))
+                    .collect(),
+            })
+        };
         tx.execute(
             "DELETE FROM zulip.django_session WHERE session_key = $1",
             &[&key],
         )
         .await?;
-        Ok(Some(key.to_owned()))
+        Ok(Some(RevokedSession {
+            key: key.to_owned(),
+            call_credentials,
+        }))
     }
 
     fn decode(&self, signed: &str) -> Option<Value> {

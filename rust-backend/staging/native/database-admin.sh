@@ -548,7 +548,7 @@ SQL
         ;;
     configure-browser-auth)
         exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
-GRANT UPDATE (last_login) ON zulip.zerver_userprofile TO zulip_listener;
+GRANT UPDATE (third_party_api_state, last_login) ON zulip.zerver_userprofile TO zulip_listener;
 GRANT SELECT (user_profile_id, query, last_visit) ON zulip.zerver_useractivity TO zulip_listener;
 -- Revocation locks the session row before checking and deleting it.
 GRANT INSERT (session_key, session_data, expire_date), UPDATE (expire_date), DELETE

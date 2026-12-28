@@ -1238,7 +1238,47 @@ SQL
 fi
 
 bash rust-backend/tests/check_native_browser_jwt.sh "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$jwt_key" yes
+query --set=email="$owner" <<'SQL' >/dev/null
+UPDATE zulip.zerver_userprofile AS account
+SET third_party_api_state = account.third_party_api_state || '{
+    "google_meet":{"access_token":"fixture-google"},
+    "webex":{"access_token":"fixture-webex"},
+    "zoom":{"access_token":"fixture-zoom"},
+    "fixture":"preserved"
+}'::jsonb
+FROM zulip.zerver_realm AS realm
+WHERE account.delivery_email=:'email' AND account.realm_id=realm.id AND realm.string_id='';
+SQL
+video_logout_queue=$(schedule_request register "${schedule_auth[@]}" \
+    --data-urlencode 'event_types=["has_google_meet_token","has_webex_token","has_zoom_token"]' \
+    --data-urlencode 'fetch_event_types=["video_calls"]' | jq -er '
+        select(.has_google_meet_token and .has_webex_token and .has_zoom_token) | .queue_id | strings
+    ')
 bash rust-backend/tests/check_native_browser_handoff.sh "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" ''
+test "$(query --set=email="$owner" <<'SQL'
+SELECT account.third_party_api_state @> '{"google_meet":null,"webex":null,"zoom":null,"fixture":"preserved"}'::jsonb
+FROM zulip.zerver_userprofile AS account
+JOIN zulip.zerver_realm AS realm ON realm.id=account.realm_id
+WHERE account.delivery_email=:'email' AND realm.string_id='';
+SQL
+)" = t
+video_logout_cursor=-1
+for _ in {1..3}; do
+    schedule_request events "${schedule_auth[@]}" --get --data-urlencode "queue_id=$video_logout_queue" \
+        --data-urlencode "last_event_id=$video_logout_cursor" >"$scratch/video-logout-event-batch"
+    cat "$scratch/video-logout-event-batch" >>"$scratch/video-logout-events"
+    if jq -es 'map(.events[]) | map(select(.type | startswith("has_"))) | map([.type,.value])
+        == [["has_google_meet_token",false],["has_webex_token",false],["has_zoom_token",false]]' \
+        "$scratch/video-logout-events" >/dev/null; then
+        break
+    fi
+    video_logout_cursor=$(jq -er '[.events[].id] | max' "$scratch/video-logout-event-batch")
+done
+jq -es 'map(.events[]) | map(select(.type | startswith("has_"))) | map([.type,.value])
+    == [["has_google_meet_token",false],["has_webex_token",false],["has_zoom_token",false]]' \
+    "$scratch/video-logout-events" >/dev/null
+schedule_request events "${schedule_auth[@]}" --request DELETE --data-urlencode "queue_id=$video_logout_queue" >/dev/null
+echo 'Native logout cleared saved call credentials and notified the account.'
 
 export ZULIP_NATIVE_BROWSER_OIDC_POLICY="$scratch/browser-oidc-policy.json"
 oidc_fixture="$scratch/oidc-provider"

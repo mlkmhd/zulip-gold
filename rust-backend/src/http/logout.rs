@@ -13,7 +13,7 @@ use super::{
     database::Database,
     form::Form,
     locale::Locales,
-    session::{EMAIL_BACKEND, Sessions},
+    session::{EMAIL_BACKEND, LogoutMode, Sessions},
 };
 use crate::user_profile_cache::Manifest;
 
@@ -159,10 +159,16 @@ async fn logout(State(state): State<Arc<Logout>>, request: Request) -> Response 
     };
     let key = match state
         .sessions
-        .revoke_session(&tx, &headers, &state.realm, &[EMAIL_BACKEND])
+        .revoke_session(
+            &tx,
+            &headers,
+            &state.realm,
+            &[EMAIL_BACKEND],
+            LogoutMode::Staged,
+        )
         .await
     {
-        Ok(Some(key)) => key,
+        Ok(Some(revoked)) => revoked.key,
         Ok(None) => return fallback(),
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
