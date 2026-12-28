@@ -14,6 +14,12 @@ if [ -n "${ZULIP_RUST_PASSWORD_API_KEY_CONFIG:-}" ] && [ -f /run/secrets/passwor
     export ZULIP_RUST_REDIS_URL="redis://:$redis_token@auth-redis:6379/0"
     unset redis_token
 fi
+if [ -n "${ZULIP_RUST_HEALTH_ORIGIN:-}" ]; then
+    export ZULIP_RUST_HEALTH_DATABASE_URL="$ZULIP_RUST_DATABASE_URL"
+    export ZULIP_RUST_HEALTH_AMQP_URL="${ZULIP_RUST_AMQP_URL:?Readiness requires the activity broker}"
+else
+    unset ZULIP_RUST_HEALTH_ORIGIN
+fi
 export ZULIP_RUST_DJANGO_SECRET_KEY_FILE=/run/zulip-session-key
 export ZULIP_LOCALE_DIR=/opt/zulip/locale
 install -m 400 -o nobody -g nogroup /run/secrets/session_key "$ZULIP_RUST_DJANGO_SECRET_KEY_FILE"

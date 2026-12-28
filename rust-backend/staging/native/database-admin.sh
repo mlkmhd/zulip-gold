@@ -615,6 +615,7 @@ GRANT USAGE ON SCHEMA zulip TO zulip_listener;
 GRANT SELECT ON
     zulip.zerver_userprofile, zulip.zerver_realm, zulip.zerver_alertword, zulip.django_session
 TO zulip_listener;
+GRANT SELECT (id) ON zulip.django_migrations TO zulip_listener;
 \endif
 SQL
         ;;

@@ -58,6 +58,9 @@ services:
       ZULIP_RUST_MAX_MESSAGE_LENGTH: "10000"
       ZULIP_RUST_SCHEDULED_REALM_URLS: "${ZULIP_NATIVE_MESSAGE_REALM_URLS:?Set ZULIP_NATIVE_MESSAGE_REALM_URLS}"
       ZULIP_RUST_WEB_POST_SCHEME: https
+      ZULIP_RUST_HEALTH_ORIGIN: "${ZULIP_NATIVE_BROWSER_ORIGIN:-}"
+      ZULIP_RUST_HEALTH_MEMCACHED_ADDRESS: 127.0.0.1:11211
+      ZULIP_RUST_HEALTH_CACHE_PREFIX: "zulip-native:1:"
     volumes:
       - ./message-cache-manifest.json:/run/secrets/messaging-cache:ro
       - ./native-onboarding.json:/run/secrets/native-onboarding:ro

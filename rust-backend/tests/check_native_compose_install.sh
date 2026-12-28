@@ -220,6 +220,29 @@ csp_status=$(native_test_request "$csp_headers" "$csp_body" "${permalink_transpo
 test "$csp_status" = 405
 grep -iq '^allow: POST' "$csp_headers"
 docker compose logs --no-color listener | grep -F 'native-csp-fixture' | grep -Fq "blocked URI('line break')"
+health_headers="$scratch/health-headers"
+health_body="$scratch/health-body"
+health_endpoint="$ZULIP_NATIVE_BROWSER_ORIGIN/health"
+health_status=$(native_test_request "$health_headers" "$health_body" "${permalink_transport[@]}" \
+    --cookie 'public-page-fixture=1' "$health_endpoint")
+test "$health_status" = 200
+jq -e '.result == "success"' "$health_body" >/dev/null
+health_status=$(native_test_request "$health_headers" "$health_body" "${permalink_transport[@]}" \
+    --head "$health_endpoint")
+test "$health_status" = 200
+health_status=$(native_test_request "$health_headers" "$health_body" "${permalink_transport[@]}" \
+    --request POST "$health_endpoint")
+test "$health_status" = 405
+grep -iq '^allow: GET, HEAD' "$health_headers"
+health_gateway=$(docker compose ps -q gateway)
+docker compose stop message-cache
+health_status=$(native_test_request "$health_headers" "$health_body" "${permalink_transport[@]}" "$health_endpoint")
+test "$health_status" = 500
+jq -e '.code == "SERVER_NOT_READY" and .msg == "Cannot query memcached"' "$health_body" >/dev/null
+docker compose up -d --no-deps --no-recreate --wait --wait-timeout 30 message-cache
+test "$(docker compose ps -q gateway)" = "$health_gateway"
+health_status=$(native_test_request "$health_headers" "$health_body" "${permalink_transport[@]}" "$health_endpoint")
+test "$health_status" = 200
 query --set=owner="$owner" <<'SQL' >/dev/null
 WITH targets AS (
     SELECT id, 'rotation-owner' AS token FROM zulip.zerver_userprofile WHERE delivery_email = :'owner'

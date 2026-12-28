@@ -13431,6 +13431,11 @@ localized readiness failure until the dependency recovers. Requests
 outside the configured host, method, and header scope use Django. Remove
 the nginx includes and unset the origin to roll back.
 
+In combined native Compose, the HTTPS gateway serves `/health` using
+the same Rust readiness handler. It checks the native PostgreSQL socket,
+activity broker, password Redis and message cache. The existing listener
+container health check still probes the listener independently.
+
 ### Stage registration transfer verification
 
 Set `ZULIP_RUST_REGISTRATION_TRANSFER_ORIGIN` to the canonical HTTPS
