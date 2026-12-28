@@ -1348,6 +1348,9 @@ SQL
     createdb --template=upgrade_0659 upgrade_0648
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0648 \
         -f "$(dirname "$0")/seed_native_upgrade_0648.sql"
+    createdb --template=upgrade_0648 upgrade_0640
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0640 \
+        -f "$(dirname "$0")/seed_native_upgrade_0640.sql"
     createdb --template=upgrade_0716 upgrade_0714
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0714 <<'SQL'
 BEGIN;
@@ -2230,6 +2233,29 @@ SELECT count(*) = 11 FROM zulip.django_migrations WHERE app = 'zerver'
 SQL
     PGDATABASE=upgrade_0648 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0648-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0648-status.json"
+
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        PGDATABASE=upgrade_0640 "$zulip_db" upgrade "$legacy_avatars"
+    PGDATABASE=upgrade_0640 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0640 <<'SQL' | diff -u <(printf '%s\n' t t t t t) -
+SELECT count(*) = 4 AND bool_and((named.realm_id = channel.realm_id AND named.is_system_group
+    AND named.name = permissions.name) IS TRUE)
+FROM (VALUES ('1', 'role:everyone'), ('2', 'role:administrators'),
+             ('3', 'role:fullmembers'), ('4', 'role:moderators')) AS permissions(id, name)
+JOIN zulip.zerver_stream AS channel ON channel.name = 'phase6-0640-post-policy-' || permissions.id
+LEFT JOIN zulip.zerver_namedusergroup AS named ON named.usergroup_ptr_id = channel.can_send_message_group_id;
+SELECT count(*) = 4 AND bool_and(is_recently_active = (name = 'phase6-0640-post-policy-1'))
+FROM zulip.zerver_stream WHERE name LIKE 'phase6-0640-post-policy-%';
+SELECT (SELECT count(*) > 0 AND bool_and(web_suggest_update_timezone) FROM zulip.zerver_userprofile)
+    AND (SELECT count(*) > 0 AND bool_and(web_suggest_update_timezone) FROM zulip.zerver_realmuserdefault);
+SELECT count(*) > 0 AND bool_and(scheduled_deletion_date IS NULL AND moderation_request_channel_id IS NULL
+    AND pg_typeof(moderation_request_channel_id) = 'bigint'::regtype)
+FROM zulip.zerver_realm;
+SELECT count(*) = 8 FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0641' AND '0648';
+SQL
+    PGDATABASE=upgrade_0640 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0640-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0640-status.json"
 
     ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false PGDATABASE=upgrade_0714 "$zulip_db" upgrade "$avatars"
     psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0714 <<'SQL' | diff -u <(printf '%s\n' t) -
