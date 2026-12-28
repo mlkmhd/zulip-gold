@@ -2164,7 +2164,12 @@ without accessing the file or starting an image decoder.
 Use `thumbnail-status-read-map.conf` and `thumbnail-status-read-routes.conf`
 for staging. `check_realm_domain_writes.py --thumbnail-status` verifies both
 aliases, quota, activity, protected attachments, existing and pending variants,
-legacy metadata and rollback. Django handles errors and unsupported metadata.
+legacy metadata and rollback. Django handles errors and unsupported metadata
+in staged deployments.
+
+The native Compose attachment profile includes this endpoint with the default
+thumbnail formats. Requests without access or without an image attachment
+receive the same `Invalid attachment` error.
 
 ## Issue temporary attachment URLs through Rust
 

@@ -6966,6 +6966,7 @@ async fn respond_with_target(
         _ => Endpoint::AlertWords,
     });
     let attachment_url = matches!(endpoint, Endpoint::AttachmentUrl);
+    let native_attachments = state.native_events.is_some() && state.attachment_upload.is_some();
     let billing_redirect = matches!(endpoint, Endpoint::SelfHostedBilling { redirect: true });
     let thumbnail = if matches!(endpoint, Endpoint::ThumbnailStatus) {
         Some(
@@ -7763,25 +7764,29 @@ async fn respond_with_target(
             if let Some(attachment) = &attachment {
                 let writer = attachment_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 let tx = writer.transaction().await?;
-                match attachment.check_access(&tx, user.id, user.realm_id).await? {
-                    attachment_url::Access::Allowed => {},
-                    access if attachment_url && state.native_events.is_some() && state.attachment_upload.is_some() => {
-                        return Err(match access {
-                            attachment_url::Access::Missing => ApiError::AttachmentMissing,
-                            attachment_url::Access::Forbidden => ApiError::AttachmentForbidden,
-                            attachment_url::Access::Allowed => unreachable!(),
-                        });
-                    }
-                    _ => {
-                        delegate = true;
-                        return Ok(String::new());
-                    }
-                }
                 if let Some(policy) = thumbnail {
-                    thumbnail_ready = thumbnail_read::ready(&tx, attachment.path_id(), policy).await?;
-                    if thumbnail_ready.is_none() {
+                    let readiness = thumbnail_read::prepare(
+                        &tx, attachment, user.id, user.realm_id, policy, native_attachments,
+                    ).await?;
+                    if matches!(readiness, thumbnail_read::Preparation::Delegate) {
                         delegate = true;
                         return Ok(String::new());
+                    }
+                    thumbnail_ready = Some(readiness);
+                } else {
+                    match attachment.check_access(&tx, user.id, user.realm_id).await? {
+                        attachment_url::Access::Allowed => {},
+                        access if native_attachments => {
+                            return Err(match access {
+                                attachment_url::Access::Missing => ApiError::AttachmentMissing,
+                                attachment_url::Access::Forbidden => ApiError::AttachmentForbidden,
+                                attachment_url::Access::Allowed => unreachable!(),
+                            });
+                        }
+                        _ => {
+                            delegate = true;
+                            return Ok(String::new());
+                        }
                     }
                 }
                 prepared_attachment = Some(tx);
@@ -8357,25 +8362,29 @@ async fn respond_with_target(
             if let Some(attachment) = &attachment {
                 let writer = attachment_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 let tx = writer.transaction().await?;
-                match attachment.check_access(&tx, user.id, user.realm_id).await? {
-                    attachment_url::Access::Allowed => {},
-                    access if attachment_url && state.native_events.is_some() && state.attachment_upload.is_some() => {
-                        return Err(match access {
-                            attachment_url::Access::Missing => ApiError::AttachmentMissing,
-                            attachment_url::Access::Forbidden => ApiError::AttachmentForbidden,
-                            attachment_url::Access::Allowed => unreachable!(),
-                        });
-                    }
-                    _ => {
-                        delegate = true;
-                        return Ok(String::new());
-                    }
-                }
                 if let Some(policy) = thumbnail {
-                    thumbnail_ready = thumbnail_read::ready(&tx, attachment.path_id(), policy).await?;
-                    if thumbnail_ready.is_none() {
+                    let readiness = thumbnail_read::prepare(
+                        &tx, attachment, user.id, user.realm_id, policy, native_attachments,
+                    ).await?;
+                    if matches!(readiness, thumbnail_read::Preparation::Delegate) {
                         delegate = true;
                         return Ok(String::new());
+                    }
+                    thumbnail_ready = Some(readiness);
+                } else {
+                    match attachment.check_access(&tx, user.id, user.realm_id).await? {
+                        attachment_url::Access::Allowed => {},
+                        access if native_attachments => {
+                            return Err(match access {
+                                attachment_url::Access::Missing => ApiError::AttachmentMissing,
+                                attachment_url::Access::Forbidden => ApiError::AttachmentForbidden,
+                                attachment_url::Access::Allowed => unreachable!(),
+                            });
+                        }
+                        _ => {
+                            delegate = true;
+                            return Ok(String::new());
+                        }
                     }
                 }
                 prepared_attachment = Some(tx);
@@ -8452,7 +8461,15 @@ async fn respond_with_target(
             (database, user.id, user.realm_id, user.is_bot, client_id)
         };
         if let (Some(attachment), Some(tx)) = (attachment, prepared_attachment) {
-            if let Some(ready) = thumbnail_ready {
+            if let Some(readiness) = thumbnail_ready {
+                let ready = match readiness {
+                    thumbnail_read::Preparation::Ready(ready) => ready,
+                    thumbnail_read::Preparation::InvalidAttachment => {
+                        tx.commit().await?;
+                        return Err(ApiError::BadRequest("Invalid attachment"));
+                    }
+                    thumbnail_read::Preparation::Delegate => unreachable!("delegated before accounting"),
+                };
                 let form = Form::from_query(uri.query()).map_err(ApiError::Form)?;
                 let extra = ignored_parameters(&form, &["client"]);
                 tx.commit().await?;

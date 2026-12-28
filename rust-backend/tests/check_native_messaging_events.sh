@@ -420,6 +420,9 @@ if [ "$check_mode" = attachments ]; then
         --form "file=@$scratch/native-attachment.txt;type=text/plain")" 200
     path=$(jq -er '.url | select(startswith("/user_uploads/"))' "$scratch/attachment_uploaded.json")
     expect_status "$(request raw_without_auth "$path")" 401
+    expect_status "$(request non_image_thumbnail "/api/v1/thumbnail/status/${path#/user_uploads/}" \
+        "${auth[@]}")" 400
+    jq -e '.msg == "Invalid attachment"' "$scratch/non_image_thumbnail.json" >/dev/null
     expect_status "$(request temporary_url "/api/v1$path" "${auth[@]}")" 200
     signed=$(jq -er '.url | select(test("^/user_uploads/temporary/[0-9A-F]+/native-attachment.txt$"))' \
         "$scratch/temporary_url.json")
@@ -433,6 +436,9 @@ if [ "$check_mode" = attachments ]; then
     expect_status "$(request image_uploaded /api/v1/user_uploads "${auth[@]}" \
         --form "file=@$scratch/native-attachment.png;type=image/png")" 200
     path=$(jq -er '.url | select(startswith("/user_uploads/"))' "$scratch/image_uploaded.json")
+    expect_status "$(request pending_thumbnail "/api/v1/thumbnail/status/${path#/user_uploads/}" \
+        "${auth[@]}")" 200
+    jq -e '.has_thumbnail == false' "$scratch/pending_thumbnail.json" >/dev/null
     expect_status "$(request temporary_image_url "/api/v1$path" "${auth[@]}")" 200
     signed=$(jq -er '.url | select(endswith("/native-attachment.png"))' "$scratch/temporary_image_url.json")
     expect_status "$(request downloaded_image "$signed")" 200
@@ -443,6 +449,21 @@ if [ "$check_mode" = attachments ]; then
         and any(.attachments[]; .name == "native-attachment.png" and .message_ids == [])
     ' "$scratch/listed_attachments.json" >/dev/null
     echo 'Native upload, temporary download authorization and partial HTTPS transfer passed.'
+    exit 0
+fi
+
+if [ "$check_mode" = thumbnail_ready ]; then
+    path="/api/v1/thumbnail/status/${6:?Pass a disposable image attachment path}"
+    member_auth=${7:?Pass the disposable member auth file}
+    expect_status "$(request thumbnail_without_auth "$path")" 401
+    expect_status "$(request ready_thumbnail "$path" "${auth[@]}")" 200
+    jq -e '.has_thumbnail == true' "$scratch/ready_thumbnail.json" >/dev/null
+    expect_status "$(request head_thumbnail "$path" "${auth[@]}" --head)" 200
+    expect_status "$(request hidden_thumbnail "$path" --config "$member_auth")" 400
+    expect_status "$(request missing_thumbnail "${path%/*}/unuploaded.png" "${auth[@]}")" 400
+    jq -e '.msg == "Invalid attachment"' "$scratch/hidden_thumbnail.json" >/dev/null
+    cmp "$scratch/hidden_thumbnail.json" "$scratch/missing_thumbnail.json"
+    echo 'Native HTTPS reported stored thumbnail readiness and protected private attachment metadata.'
     exit 0
 fi
 

@@ -8,7 +8,7 @@ owner=${3:?Pass the disposable owner email}
 password_file=${4:?Pass the disposable password file}
 message_fixture=${5:-}
 messaging_mode=${6:-read}
-channel_icon_file=${7:-}
+image_fixture=${7:-}
 if [[ $messaging_mode != read && $messaging_mode != events && ($messaging_mode != send || -z $message_fixture) ]]; then
     echo "Expected read mode, events mode, or send mode with a disposable messaging fixture" >&2
     exit 1
@@ -322,9 +322,9 @@ if [ "$messaging_mode" = events ]; then
     actor=$(jq -er '.events[0].message.sender_id | numbers' "$scratch/body")
     channel=$(jq -er '.events[0].message.stream_id | numbers' "$scratch/body")
 
-    if [ -n "$channel_icon_file" ]; then
+    if [ -n "$image_fixture" ]; then
         icon_path="$origin/json/streams/$channel/icon"
-        icon_form=(--form "file=@$channel_icon_file;type=image/png")
+        icon_form=(--form "file=@$image_fixture;type=image/png")
         expect_status "$(request --header "Origin: $origin" "${icon_form[@]}" "$icon_path")" 403
         expect_status "$(request "${web_write[@]}" "${icon_form[@]}" "$icon_path")" 200
         icon=$(jq -er --arg channel "$channel" '
@@ -334,6 +334,18 @@ if [ "$messaging_mode" = events ]; then
         grep -qi '^content-type: image/png' "$scratch/headers"
         expect_status "$(request "${web_write[@]}" --request DELETE "$icon_path")" 200
         expect_status "$(request "$origin$icon")" 404
+
+        expect_status "$(request "${web_write[@]}" \
+            --form "file=@$image_fixture;filename=native-browser-thumbnail.png;type=image/png" \
+            "$origin/json/user_uploads")" 200
+        image_path=$(jq -er '.url | select(startswith("/user_uploads/"))' "$scratch/body")
+        expect_status "$(request "$origin/json/thumbnail/status/${image_path#/user_uploads/}")" 200
+        jq -e '.has_thumbnail == false' "$scratch/body" >/dev/null
+        expect_status "$(request "$origin/json/attachments")" 200
+        attachment=$(jq -er --arg path "${image_path#/user_uploads/}" '
+            .attachments[] | select(.path_id == $path) | .id | numbers
+        ' "$scratch/body")
+        expect_status "$(request "${web_write[@]}" --request DELETE "$origin/json/attachments/$attachment")" 200
     fi
 
     expect_status "$(request "${web_write[@]}" --data-urlencode 'fetch_event_types=[]' \

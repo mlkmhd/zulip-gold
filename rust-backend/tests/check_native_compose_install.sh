@@ -245,6 +245,19 @@ bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" 
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" realm_bootstrap
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" organization_settings
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" attachments
+thumbnail_path=$(query -c "SELECT path_id FROM zulip.zerver_attachment WHERE file_name = 'native-attachment.png'")
+test -n "$thumbnail_path"
+# Readiness also applies to thumbnail metadata recovered from a site archive.
+test "$(query --set=path_id="$thumbnail_path" <<'SQL'
+UPDATE zulip.zerver_imageattachment
+SET thumbnail_metadata = '[{"extension":"webp","max_width":840,"max_height":560,"animated":false,
+    "content_type":"image/webp","width":1,"height":1,"byte_size":44}]'
+WHERE path_id = :'path_id'
+RETURNING path_id;
+SQL
+)" = "$thumbnail_path"
+bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" thumbnail_ready \
+    "$thumbnail_path" "$directory_guest_auth"
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" channel_icon \
     "$repository/static/images/default-avatar.png" "$directory_guest_auth" \
     "$repository/zerver/tests/images/orientation.jpg"

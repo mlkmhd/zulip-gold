@@ -522,10 +522,10 @@ Django نام تکراری را در view بررسی می‌کند و رقابت
 ### وضعیت تصویر بندانگشتی
 
 `GET /api/v1/thumbnail/status/{realm_id_str}/{filename}` و مسیر متناظر
-وب مسیر اختیاری Rust برای درخواست احرازشده دارند. handler مجوز
-را بررسی می‌کند، دیدپذیریِ محاسبه‌نشدهٔ پیوست را تازه می‌کند و
-آمادگی را با فرادادهٔ ذخیره‌شدهٔ تصویر می‌سنجد. Django خطاهای دسترسی
-و فرادادهٔ پشتیبانی‌نشده را پاسخ می‌دهد.
+وب در پروفایل بومی پیوست‌ها به Rust می‌روند. handler مجوز را بررسی
+می‌کند، دیدپذیریِ محاسبه‌نشدهٔ پیوست را تازه می‌کند و آمادگی را با
+فرادادهٔ ذخیره‌شدهٔ تصویر می‌سنجد. پیوست ناموجود، بدون مجوز یا
+بدون رکورد تصویر، خطای یکسانی می‌دهد.
 [پیکربندی و بازپخش](README.md#check-thumbnail-readiness-through-rust)
 
 ## قرارداد ایموجی‌های سفارشی
@@ -1010,7 +1010,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `GET`    | `/api/v1/streams/{stream_id}/icon`                      | `get-channel-picture`                  | `zerver.views.channel_icon.serve_channel_icon`                                 | Rust بومی با ذخیرهٔ محلی                   |
 | `POST`   | `/api/v1/streams/{stream_id}/icon`                      | `upload-channel-picture`               | `zerver.views.channel_icon.upload_channel_icon`                                | Rust بومی برای PNG و JPEG با ذخیرهٔ محلی   |
 | `GET`    | `/api/v1/streams/{stream_id}/members`                   | `get-subscribers`                      | `zerver.views.streams.get_subscribers_backend`                                 | Rust اختیاری                               |
-| `GET`    | `/api/v1/thumbnail/status/{realm_id_str}/{filename}`    | `check-thumbnail-status`               | `zerver.views.thumbnail.check_thumbnail_status`                                | Rust آزمایشی با واگذاری به Django          |
+| `GET`    | `/api/v1/thumbnail/status/{realm_id_str}/{filename}`    | `check-thumbnail-status`               | `zerver.views.thumbnail.check_thumbnail_status`                                | Rust بومی در پروفایل پیوست‌ها                |
 | `POST`   | `/api/v1/typing`                                        | `set-typing-status`                    | `zerver.views.typing.send_notification_backend`                                | Rust آزمایشی با واگذاری به Django          |
 | `GET`    | `/api/v1/user_groups`                                   | `get-user-groups`                      | `zerver.views.user_groups.get_user_groups`                                     | Rust اختیاری                               |
 | `POST`   | `/api/v1/user_groups/create`                            | `create-user-group`                    | `zerver.views.user_groups.add_user_group`                                      | Rust آزمایشی با واگذاری                    |
@@ -1214,7 +1214,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/streams/{stream_id}/icon`                      | `DELETE`, `GET`, `POST`  | Rust بومی با ذخیرهٔ محلی و بارگذاری PNG و JPEG |
 | `/json/streams/{stream_id}/members`                   | `GET`                    | Rust اختیاری                                                                                                      |
 | `/json/submessage`                                    | `POST`                   | Rust آزمایشی با واگذاری به Django                                                                                 |
-| `/json/thumbnail/status/{realm_id_str}/{filename}`    | `GET`                    | Rust آزمایشی با واگذاری به Django                                                                                 |
+| `/json/thumbnail/status/{realm_id_str}/{filename}`    | `GET`                    | Rust بومی در پروفایل پیوست‌ها                                                                                      |
 | `/json/typing`                                        | `POST`                   | Rust آزمایشی با واگذاری به Django                                                                                 |
 | `/json/user_groups`                                   | `GET`                    | Rust اختیاری                                                                                                      |
 | `/json/user_groups/create`                            | `POST`                   | Rust آزمایشی با واگذاری                                                                                           |

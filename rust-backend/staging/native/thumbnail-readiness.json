@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "normal": [
+    {"extension": "webp", "width": 840, "height": 560, "animated": true},
+    {"extension": "webp", "width": 840, "height": 560, "animated": false}
+  ],
+  "transcode": {"extension": "webp", "width": 4032, "height": 3024, "animated": false},
+  "inline_mime": [
+    "application/pdf",
+    "audio/aac",
+    "audio/flac",
+    "audio/mp4",
+    "audio/mpeg",
+    "audio/vnd.wave",
+    "audio/wav",
+    "audio/webm",
+    "audio/x-wav",
+    "image/apng",
+    "image/avif",
+    "image/gif",
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "text/plain",
+    "video/mp4",
+    "video/quicktime",
+    "video/webm"
+  ]
+}

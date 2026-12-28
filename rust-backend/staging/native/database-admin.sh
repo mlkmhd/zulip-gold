@@ -152,7 +152,7 @@ GRANT SELECT (id, path_id, owner_id, realm_id, is_realm_public, is_web_public, f
     INSERT (file_name, path_id, owner_id, realm_id, create_time, size, content_type, is_realm_public, is_web_public),
     UPDATE (is_realm_public, is_web_public), DELETE ON zulip.zerver_attachment TO zulip_listener;
 GRANT USAGE ON SEQUENCE zulip.zerver_attachment_id_seq TO zulip_listener;
-GRANT SELECT (id, path_id, realm_id, thumbnail_metadata),
+GRANT SELECT (id, path_id, realm_id, content_type, original_width_px, original_height_px, frames, thumbnail_metadata),
     INSERT (path_id, realm_id, content_type, original_width_px, original_height_px, frames, thumbnail_metadata),
     UPDATE (id), DELETE ON zulip.zerver_imageattachment TO zulip_listener;
 GRANT USAGE ON SEQUENCE zulip.zerver_imageattachment_id_seq TO zulip_listener;
