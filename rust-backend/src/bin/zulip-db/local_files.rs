@@ -33,7 +33,16 @@ pub(super) fn check_component(part: &str) -> Result<()> {
 }
 
 pub(super) fn read_optional(root: &File, relative: &str) -> Result<Option<Vec<u8>>> {
-    let mut file = match open_file(root, relative) {
+    let Some(mut file) = open_optional(root, relative)? else {
+        return Ok(None);
+    };
+    let mut data = Vec::new();
+    file.read_to_end(&mut data)?;
+    Ok(Some(data))
+}
+
+pub(super) fn open_optional(root: &File, relative: &str) -> Result<Option<File>> {
+    let file = match open_file(root, relative) {
         Ok(file) => file,
         Err(error) if error.downcast_ref::<Errno>() == Some(&Errno::NOENT) => return Ok(None),
         Err(error) => return Err(format!("Stored file {relative:?}: {error}").into()),
@@ -41,9 +50,7 @@ pub(super) fn read_optional(root: &File, relative: &str) -> Result<Option<Vec<u8
     if !file.metadata()?.is_file() {
         return Err(format!("Expected a regular stored file: {relative:?}").into());
     }
-    let mut data = Vec::new();
-    file.read_to_end(&mut data)?;
-    Ok(Some(data))
+    Ok(Some(file))
 }
 
 pub(super) fn replace_still(root: &File, images: &str, name: &str, data: &[u8]) -> Result<()> {

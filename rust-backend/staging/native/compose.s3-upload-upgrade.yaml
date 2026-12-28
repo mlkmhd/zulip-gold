@@ -1,0 +1,8 @@
+services:
+  database-admin:
+    extends:
+      file: compose.media-upgrade.yaml
+      service: database-admin
+    network_mode: !reset null
+    environment:
+      ZULIP_NATIVE_S3_UPLOADS_BUCKET: ${ZULIP_NATIVE_S3_UPLOADS_BUCKET:?Set ZULIP_NATIVE_S3_UPLOADS_BUCKET}

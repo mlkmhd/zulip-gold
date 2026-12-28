@@ -233,9 +233,10 @@ route families.
 - [The native schema and data upgrade](README.md#upgrade-a-database-from-zerver-migration-0616)
   applies pending zerver migrations from 0617 through 0822, confirmation
   migrations 0016 and 0017, and Zilencer migrations from 0065 through 0071.
-  It records them in the existing migration ledger. Older schemas still need
-  their existing migration paths. The emoji image migration can read and
-  write a local avatar directory or its S3 counterpart.
+  It records them in the existing migration ledger. Attachment image metadata
+  can be backfilled from a local upload directory or an S3 upload bucket.
+  Older schemas still need their existing migration paths. The emoji image
+  migration can read and write a local avatar directory or its S3 counterpart.
 - [The embedded database baseline](README.md#regenerate-the-embedded-postgresql-baseline)
   creates the staged PostgreSQL schema, migration ledger, permissions and
   content types in an empty database through `zulip-db initialize`.

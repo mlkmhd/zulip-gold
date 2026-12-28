@@ -1378,6 +1378,11 @@ SQL
     createdb --template=upgrade_0628 upgrade_0622
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0622 \
         -f "$(dirname "$0")/seed_native_upgrade_0622.sql"
+    if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
+        createdb --template=upgrade_0622 upgrade_image_backfill
+        psql -X -v ON_ERROR_STOP=1 -d upgrade_image_backfill \
+            -f "$(dirname "$0")/seed_native_upgrade_0622_images.sql"
+    fi
     createdb --template=upgrade_0622 upgrade_0616
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0616 \
         -f "$(dirname "$0")/seed_native_upgrade_0616.sql"
@@ -2376,6 +2381,35 @@ SELECT count(*) = 6 FROM zulip.django_migrations WHERE app = 'zerver'
 SQL
     PGDATABASE=upgrade_0616 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0616-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0616-status.json"
+
+    if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
+        legacy_files="$scratch/upgrade-0622-files"
+        mkdir -p "$legacy_files/legacy-image-fixture"
+        base64 -d >"$legacy_files/legacy-image-fixture/animated.gif" <<'GIF'
+R0lGODlhDAAGAPAAAPBAMAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQADAAAACwAAAAADAAG
+AAACB4SPqcvtrwoAIfkEAAwAAAAsAAAAAAwABgCAMEDwAAAAAgeEj6nL7a8KADs=
+GIF
+        cp "$legacy_files/legacy-image-fixture/animated.gif" "$legacy_files/legacy-image-fixture/uppercase.GIF"
+        printf 'invalid image\n' >"$legacy_files/legacy-image-fixture/invalid.jpg"
+        if PGDATABASE=upgrade_image_backfill "$zulip_db" upgrade "$legacy_avatars"; then
+            echo "Expected legacy attachment images to require their storage location" >&2
+            exit 1
+        fi
+        ZULIP_NATIVE_LOCAL_FILES_DIR="$legacy_files" ZULIP_SYSTEM_BOT_REALM=system-test \
+            ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false PGDATABASE=upgrade_image_backfill \
+            "$zulip_db" upgrade "$legacy_avatars"
+        PGDATABASE=upgrade_image_backfill "$zulip_db" upgrade
+        psql -XAt -v ON_ERROR_STOP=1 -d upgrade_image_backfill <<'SQL' | diff -u <(printf '%s\n' t t t) -
+SELECT count(*) = 1 AND bool_and(original_width_px = 12 AND original_height_px = 6 AND frames = 2
+    AND thumbnail_metadata = '[]'::jsonb)
+FROM zulip.zerver_imageattachment WHERE path_id = 'legacy-image-fixture/animated.gif';
+SELECT count(*) = 1 AND bool_and(original_width_px = 11 AND original_height_px = 12 AND frames = 1)
+FROM zulip.zerver_imageattachment WHERE path_id = 'legacy-image-fixture/existing.gif';
+SELECT count(*) = 2 FROM zulip.zerver_imageattachment WHERE path_id LIKE 'legacy-image-fixture/%';
+SQL
+        PGDATABASE=upgrade_image_backfill "$zulip_db" export-realm-migration-status >"$scratch/upgrade-image-status.json"
+        cmp "$scratch/native-status.json" "$scratch/upgrade-image-status.json"
+    fi
 
     ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false PGDATABASE=upgrade_0714 "$zulip_db" upgrade "$avatars"
     psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0714 <<'SQL' | diff -u <(printf '%s\n' t) -

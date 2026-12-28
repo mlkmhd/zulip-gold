@@ -4054,8 +4054,7 @@ method and a configured listener for the destination host.
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0616_userprofile_can_change_user_emails` or later, and
-`0622_backfill_imageattachment_again`, applied.
+`0616_userprofile_can_change_user_emails` or later applied.
 Databases before zerver 0750 need confirmation migration
 `0015_alter_confirmation_object_id` or a later confirmation migration.
 If the legacy Django installation customized `EMAIL_GATEWAY_BOT`, set
@@ -4073,7 +4072,15 @@ PGDATABASE=zulip zulip-db upgrade
 ```
 
 The command applies pending zerver migrations from 0617 through 0822 and records
-them in the existing migration ledger. It preserves topic movement permissions,
+them in the existing migration ledger. For a database with pending migration
+0622 and legacy image attachments, set `ZULIP_NATIVE_LOCAL_FILES_DIR` to the
+original attachment directory or `ZULIP_NATIVE_S3_UPLOADS_BUCKET` to the
+original attachment bucket. Both paths use libvips 42 to read image headers
+and retain existing image metadata. The Compose upgrade mounts a local
+attachment directory read-only. For S3, provide the same AWS connection
+settings used for avatar upgrades below.
+
+The upgrade preserves topic movement permissions,
 removes legacy archived-channel prefixes where names are available, and keeps organization invitation
 permissions and existing channel email tokens, supports large organization
 export sizes,

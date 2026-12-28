@@ -29,6 +29,10 @@ pub(super) enum Created {
 }
 
 impl Download {
+    pub(super) fn file(&self) -> &fs::File {
+        self.body.as_file()
+    }
+
     pub(super) fn len(&self) -> Result<u64> {
         Ok(self.body.as_file().metadata()?.len())
     }

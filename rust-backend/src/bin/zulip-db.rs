@@ -56,6 +56,8 @@ mod scim;
 mod site;
 #[path = "zulip-db/table_export.rs"]
 mod table_export;
+#[path = "zulip-db/upgrade_attachment_images.rs"]
+mod upgrade_attachment_images;
 #[path = "zulip-db/upgrade_emoji.rs"]
 mod upgrade_emoji;
 
@@ -339,11 +341,13 @@ fn upgrade_database(location: upgrade_emoji::Location<'_>) -> Result<()> {
         "SET LOCAL zulip.realm_creation_link_validity_days = '{link_validity_days}';\n\
          SET LOCAL zulip.legacy_push_notification_redact_content = '{redact_push}';\n"
     );
+    let attachment_images = upgrade_attachment_images::prepare(&database)?;
     let emoji = upgrade_emoji::prepare(&database, location)?;
     run_sql(
         &database,
         &[
             legacy_settings.as_bytes(),
+            &attachment_images,
             TOPIC_MOVE_PERMISSION_UPGRADE_SQL,
             ORGANIZATION_INVITE_UPGRADE_SQL,
             CHANNEL_EMAIL_AND_INVITE_UPGRADE_SQL,

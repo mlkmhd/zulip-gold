@@ -1,0 +1,14 @@
+services:
+  database-admin:
+    extends:
+      file: compose.media-upgrade.yaml
+      service: database-admin
+    environment:
+      ZULIP_NATIVE_LOCAL_FILES_DIR: /legacy-files
+    volumes:
+      - type: bind
+        source: ${ZULIP_NATIVE_LOCAL_FILES_DIR:?Set ZULIP_NATIVE_LOCAL_FILES_DIR}
+        target: /legacy-files
+        read_only: true
+        bind:
+          create_host_path: false

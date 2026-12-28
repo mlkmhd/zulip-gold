@@ -91,6 +91,8 @@ pub(crate) struct AttachmentMetadata {
 #[cfg(unix)]
 mod linux {
     use super::{AttachmentImage, AttachmentMetadata, EmojiStill, Shape};
+    #[cfg(feature = "database-admin")]
+    use std::{ffi::CString, fs::File, os::fd::AsRawFd};
     use std::{
         ffi::{CStr, c_char, c_int, c_void},
         ptr,
@@ -110,6 +112,8 @@ mod linux {
     struct Vips {
         find_buffer_loader: unsafe extern "C" fn(*const c_void, usize) -> *const c_char,
         new_image: NewImage,
+        #[cfg(feature = "database-admin")]
+        new_file_image: unsafe extern "C" fn(*const c_char, ...) -> *mut c_void,
         load_png: LoadImage,
         load_jpeg: LoadImage,
         #[cfg(feature = "http")]
@@ -170,6 +174,11 @@ mod linux {
                     unsafe extern "C" fn(*const c_void, usize) -> *const c_char
                 ),
                 new_image: symbol!(c"vips_image_new_from_buffer", NewImage),
+                #[cfg(feature = "database-admin")]
+                new_file_image: symbol!(
+                    c"vips_image_new_from_file",
+                    unsafe extern "C" fn(*const c_char, ...) -> *mut c_void
+                ),
                 load_png: symbol!(c"vips_pngload_buffer", LoadImage),
                 load_jpeg: symbol!(c"vips_jpegload_buffer", LoadImage),
                 #[cfg(feature = "http")]
@@ -387,6 +396,35 @@ mod linux {
         if result != 0 {
             return None;
         }
+        let metadata = image_metadata(&original)?;
+        let [width, height] = metadata.dimensions;
+        let pages = metadata.frames;
+        let pixels = width as u64 * height as u64;
+        if (pages == 1 && pixels > MAX_PIXELS)
+            || (pages > 1 && pixels > MAX_ANIMATED_PIXELS / pages.min(3) as u64)
+        {
+            return None;
+        }
+        Some(metadata)
+    }
+
+    #[cfg(feature = "database-admin")]
+    pub(super) fn stored_attachment_metadata(file: &File) -> Option<AttachmentMetadata> {
+        let vips = VIPS.get_or_init(Vips::load).as_ref()?;
+        #[cfg(target_os = "linux")]
+        let descriptor_dir = "/proc/self/fd";
+        #[cfg(not(target_os = "linux"))]
+        let descriptor_dir = "/dev/fd";
+        let name = CString::new(format!("{descriptor_dir}/{}", file.as_raw_fd())).ok()?;
+        // Read headers through the already opened file using VIPS_ACCESS_SEQUENTIAL.
+        let value = unsafe {
+            (vips.new_file_image)(name.as_ptr(), c"access".as_ptr(), 1, ptr::null::<c_char>())
+        };
+        image_metadata(&Image::new(value, vips)?)
+    }
+
+    fn image_metadata(original: &Image<'_>) -> Option<AttachmentMetadata> {
+        let vips = original.vips;
         let (width, height, pages, orientation) = unsafe {
             (
                 (vips.width)(original.value),
@@ -396,12 +434,6 @@ mod linux {
             )
         };
         if width <= 0 || height <= 0 || pages <= 0 {
-            return None;
-        }
-        let pixels = width as u64 * height as u64;
-        if (pages == 1 && pixels > MAX_PIXELS)
-            || (pages > 1 && pixels > MAX_ANIMATED_PIXELS / pages.min(3) as u64)
-        {
             return None;
         }
         let mut rotation = 0;
@@ -603,6 +635,11 @@ pub(crate) fn attachment_metadata(
         let _ = (data, kind);
         None
     }
+}
+
+#[cfg(all(unix, feature = "database-admin"))]
+pub fn stored_attachment_metadata(file: &std::fs::File) -> Option<([i32; 2], i32)> {
+    linux::stored_attachment_metadata(file).map(|metadata| (metadata.dimensions, metadata.frames))
 }
 
 pub fn render<const N: usize>(data: &[u8], shapes: [Shape; N]) -> Option<[Vec<u8>; N]> {
