@@ -51,6 +51,8 @@ mod native_mail_job;
 pub mod native_mail_worker;
 
 #[cfg(feature = "native-email-worker")]
+mod native_digest_delivery;
+#[cfg(feature = "native-email-worker")]
 mod native_digest_enqueue;
 #[cfg(feature = "native-email-worker")]
 mod native_scheduled_email;

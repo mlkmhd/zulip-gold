@@ -1251,6 +1251,7 @@ SQL
     done
     test -f "$scratch/offline-mail-passed"
     source rust-backend/tests/check_native_scheduled_digest.sh
+    source rust-backend/tests/check_native_rich_digest.sh
     idle_channel=$(schedule_request channels/create "${schedule_auth[@]}" \
         --data-urlencode 'name=Native idle fixture' --data-urlencode 'subscribers=[]' | jq -er '.id | numbers')
     for auth_file in "$scratch/schedule-auth" "$scratch/idle-auth"; do

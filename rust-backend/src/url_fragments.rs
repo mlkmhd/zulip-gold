@@ -106,7 +106,7 @@ pub(crate) fn parse_recipient_slug(slug: &str) -> Option<(Vec<i64>, &str)> {
     Some((ids, suffix))
 }
 
-#[cfg(any(feature = "python", test))]
+#[cfg(any(feature = "native-email-worker", feature = "python", test))]
 pub(crate) fn decode_hash_component_valid_utf8(input: &str) -> Option<String> {
     fn digit(value: u8) -> Option<u8> {
         match value {
