@@ -1436,6 +1436,9 @@ SQL
     createdb --template=upgrade_0602 upgrade_0598
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0598 \
         -f "$(dirname "$0")/seed_native_upgrade_0598.sql"
+    createdb --template=upgrade_0598 upgrade_0594
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0594 \
+        -f "$(dirname "$0")/seed_native_upgrade_0594.sql"
     createdb --template=upgrade_0716 upgrade_0714
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0714 <<'SQL'
 BEGIN;
@@ -2507,6 +2510,26 @@ SELECT count(*) = 4 FROM zulip.django_migrations WHERE app = 'zerver'
 SQL
     PGDATABASE=upgrade_0598 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0598-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0598-status.json"
+
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test \
+        PGDATABASE=upgrade_0594 "$zulip_db" upgrade "$legacy_avatars"
+    PGDATABASE=upgrade_0594 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0594 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+SELECT array_agg(status ORDER BY id) = ARRAY[1, 2, 3, 4, 5]::smallint[]
+    AND bool_and(type = 1 AND acting_user_id IS NOT NULL AND date_succeeded IS NULL)
+FROM zulip.zerver_realmexport;
+SELECT count(*) = 1 AND bool_and(date_started = to_timestamp(1700000010) AND date_failed = to_timestamp(1700000020)
+    AND date_deleted = to_timestamp(1700000030) AND export_path = 'older-deleted.tar.gz')
+FROM zulip.zerver_realmexport WHERE status = 5;
+SELECT count(*) > 0 AND bool_and((nobody.realm_id = target.realm_id AND nobody.is_system_group AND nobody.name = 'role:nobody') IS TRUE)
+FROM zulip.zerver_namedusergroup AS target LEFT JOIN zulip.zerver_namedusergroup AS nobody
+    ON nobody.usergroup_ptr_id = target.can_join_group_id;
+SELECT count(*) = 4 FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0595' AND '0598';
+SQL
+    PGDATABASE=upgrade_0594 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0594-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0594-status.json"
 
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         legacy_files="$scratch/upgrade-0622-files"
