@@ -1315,6 +1315,22 @@ SQL
     createdb --template=upgrade_0718 upgrade_0716
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0716 \
         -f "$(dirname "$0")/seed_native_upgrade_0716.sql"
+    createdb --template=upgrade_0716 upgrade_0709
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0709 \
+        -f "$(dirname "$0")/seed_native_upgrade_0709.sql"
+    createdb --template=upgrade_0716 upgrade_0714
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0714 <<'SQL'
+BEGIN;
+ALTER TABLE zulip.zerver_realm ALTER COLUMN can_set_topics_policy_group_id DROP NOT NULL;
+UPDATE zulip.zerver_realm realm SET can_set_topics_policy_group_id = (
+    SELECT usergroup_ptr_id FROM zulip.zerver_namedusergroup
+    WHERE realm_id = realm.id AND is_system_group AND name = 'role:administrators'
+) WHERE string_id = '';
+UPDATE zulip.zerver_realm SET can_set_topics_policy_group_id = NULL WHERE string_id <> '';
+DELETE FROM zulip.django_migrations WHERE app = 'zerver'
+    AND name IN ('0715_set_default_value_for_can_set_topics_policy_group', '0716_alter_realm_can_set_topics_policy_group');
+COMMIT;
+SQL
     createdb --template=upgrade_0770 conflict_0770
     psql -X -v ON_ERROR_STOP=1 -d conflict_0770 \
         -c 'ALTER TABLE zulip.zerver_userprofile ADD COLUMN web_left_sidebar_show_avatars boolean'
@@ -1886,6 +1902,33 @@ AND name IN ('0717_stream_topics_policy', '0718_fix_topics_for_direct_messages')
 SQL
     PGDATABASE=upgrade_0716 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0716-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0716-status.json"
+
+    ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false PGDATABASE=upgrade_0709 "$zulip_db" upgrade "$avatars"
+    PGDATABASE=upgrade_0709 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0709 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+SELECT count(*) FILTER (WHERE string_id = '') = 1 AND count(*) FILTER (WHERE string_id <> '') > 0
+    AND bool_and(topics_policy = CASE WHEN string_id = '' THEN 3 ELSE 2 END)
+FROM zulip.zerver_realm;
+SELECT NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'zulip'
+    AND table_name = 'zerver_realm' AND column_name = 'mandatory_topics');
+SELECT count(*) > 0 AND bool_and((named.name = 'role:members' AND named.is_system_group
+    AND named.realm_id = realm.id) IS TRUE)
+FROM zulip.zerver_realm realm LEFT JOIN zulip.zerver_namedusergroup named
+    ON named.usergroup_ptr_id = realm.can_set_topics_policy_group_id;
+SELECT count(*) = 7 FROM zulip.django_migrations WHERE app = 'zerver'
+AND substring(name FROM '^[0-9]{4}') BETWEEN '0710' AND '0716';
+SQL
+    PGDATABASE=upgrade_0709 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0709-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0709-status.json"
+
+    ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false PGDATABASE=upgrade_0714 "$zulip_db" upgrade "$avatars"
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0714 <<'SQL' | diff -u <(printf '%s\n' t) -
+SELECT count(*) FILTER (WHERE realm.string_id = '') = 1 AND bool_and((named.is_system_group
+    AND named.realm_id = realm.id AND named.name = CASE WHEN realm.string_id = ''
+        THEN 'role:administrators' ELSE 'role:members' END) IS TRUE)
+FROM zulip.zerver_realm realm LEFT JOIN zulip.zerver_namedusergroup named
+    ON named.usergroup_ptr_id = realm.can_set_topics_policy_group_id;
+SQL
 
     createdb occupied
     psql -X -v ON_ERROR_STOP=1 -d occupied <<'SQL'

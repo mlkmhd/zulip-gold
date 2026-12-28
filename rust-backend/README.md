@@ -4049,12 +4049,12 @@ from an organization archive. It records a password-change audit event.
 Email password sign-in requires the organization's Email authentication
 method and a configured listener for the destination host.
 
-## Upgrade a database from zerver migration 0716
+## Upgrade a database from zerver migration 0709
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0716_alter_realm_can_set_topics_policy_group` or a later supported migration
+`0709_navigationview` or a later supported migration
 applied. Databases before zerver 0750 need confirmation migration
 `0015_alter_confirmation_object_id` or a later confirmation migration.
 If the legacy Django installation customized `CAN_CREATE_REALM_LINK_VALIDITY_DAYS`,
@@ -4068,12 +4068,13 @@ For a database before zerver 0743, set
 PGDATABASE=zulip zulip-db upgrade
 ```
 
-The command applies pending zerver migrations from 0717 through 0822 and records them
-in the existing migration ledger. It initializes channel topic policies and updates
-legacy direct-message topics in live, archived and scheduled messages. It fills in
-policy group defaults for message movement, topic resolution, and deletion,
-and enables the unread summary preference for older databases. It deduplicates APNs tokens using the most
-recent timestamp and carries forward the legacy push notification policy.
+The command applies pending zerver migrations from 0710 through 0822 and records
+them in the existing migration ledger. It carries forward the organization's
+mandatory topic policy, initializes channel topic policies, and updates legacy
+direct-message topics in live, archived and scheduled messages. It fills in policy
+group defaults for message movement, topic resolution, and deletion, and enables
+the unread summary preference for older databases. It deduplicates APNs tokens
+using the most recent timestamp and carries forward the legacy push notification policy.
 It preserves legacy organization creation links and their expiration dates
 while migrating them to confirmations.
 It initializes channel folder order by name,
