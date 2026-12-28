@@ -1333,6 +1333,9 @@ SQL
     createdb --template=upgrade_0689 upgrade_0684
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0684 \
         -f "$(dirname "$0")/seed_native_upgrade_0684.sql"
+    createdb --template=upgrade_0684 upgrade_0679
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0679 \
+        -f "$(dirname "$0")/seed_native_upgrade_0679.sql"
     createdb --template=upgrade_0716 upgrade_0714
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0714 <<'SQL'
 BEGIN;
@@ -2096,6 +2099,40 @@ SELECT count(*) = 5 FROM zulip.django_migrations WHERE app = 'zerver'
 SQL
     PGDATABASE=upgrade_0684 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0684-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0684-status.json"
+
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        PGDATABASE=upgrade_0679 "$zulip_db" upgrade "$legacy_avatars"
+    PGDATABASE=upgrade_0679 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0679 <<'SQL' | diff -u <(printf '%s\n' t t t t t t) -
+WITH messages AS (
+    SELECT subject, content, edit_history FROM zulip.zerver_message
+    UNION ALL SELECT subject, content, edit_history FROM zulip.zerver_archivedmessage
+)
+SELECT count(*) = 2 AND bool_and(subject = '' AND edit_history::jsonb->0->>'prev_topic' = 'general chat')
+FROM messages WHERE content = 'Legacy general chat';
+SELECT count(*) = 1 AND bool_and(subject = '') FROM zulip.zerver_scheduledmessage WHERE content = 'Legacy general chat';
+SELECT count(*) = 1 AND bool_and(preference.topic_name = '' AND preference.visibility_policy = 2)
+FROM zulip.zerver_usertopic AS preference JOIN zulip.zerver_message AS message
+    ON message.sender_id = preference.user_profile_id AND message.recipient_id = preference.recipient_id
+WHERE message.content = 'Legacy general chat' AND preference.last_updated = '2024-12-20 10:00:00+00';
+SELECT count(*) = 1 AND bool_and(realm.can_manage_billing_group_id <> owners.usergroup_ptr_id
+    AND EXISTS (SELECT FROM zulip.zerver_usergroupmembership AS membership
+        WHERE membership.user_group_id = realm.can_manage_billing_group_id AND membership.user_profile_id = (
+            SELECT id FROM zulip.zerver_userprofile WHERE realm_id = realm.id AND role = 100 ORDER BY id LIMIT 1))
+    AND EXISTS (SELECT FROM zulip.zerver_groupgroupmembership AS membership
+        WHERE membership.supergroup_id = realm.can_manage_billing_group_id AND membership.subgroup_id = owners.usergroup_ptr_id))
+FROM zulip.zerver_realm AS realm JOIN zulip.zerver_namedusergroup AS owners
+    ON owners.realm_id = realm.id AND owners.is_system_group AND owners.name = 'role:owners'
+WHERE realm.string_id = '';
+SELECT count(*) > 0 AND bool_and(realm.can_manage_billing_group_id = owners.usergroup_ptr_id)
+FROM zulip.zerver_realm AS realm JOIN zulip.zerver_namedusergroup AS owners
+    ON owners.realm_id = realm.id AND owners.is_system_group AND owners.name = 'role:owners'
+WHERE realm.string_id <> '';
+SELECT count(*) = 5 FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0680' AND '0684';
+SQL
+    PGDATABASE=upgrade_0679 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0679-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0679-status.json"
 
     ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false PGDATABASE=upgrade_0714 "$zulip_db" upgrade "$avatars"
     psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0714 <<'SQL' | diff -u <(printf '%s\n' t) -
