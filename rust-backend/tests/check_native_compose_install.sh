@@ -111,7 +111,7 @@ native() {
         --env ZULIP_NATIVE_INVITATION_CONFIG --env ZULIP_NATIVE_INVITATION_BRANDING_CONFIG \
         --env ZULIP_NATIVE_BROWSER_JWT_POLICY --env ZULIP_NATIVE_ENABLE_API_JWT \
         --env ZULIP_NATIVE_BROWSER_HANDOFF_POLICY --env ZULIP_NATIVE_BROWSER_OIDC_POLICY \
-        --env ZULIP_NATIVE_BROWSER_GITHUB_POLICY --env ZULIP_NATIVE_BROWSER_GITLAB_POLICY \
+        --env ZULIP_NATIVE_BROWSER_GITHUB_POLICY --env ZULIP_NATIVE_BROWSER_GITLAB_POLICY --env ZULIP_NATIVE_BROWSER_GOOGLE_POLICY \
         --env ZULIP_NATIVE_VIDEO_CALL_CONFIG --env ZULIP_NATIVE_SUMMARY_POLICY \
         --env ZULIP_NATIVE_PUSH_TEST_POLICY --env ZULIP_NATIVE_REALM_SUBDOMAIN_POLICY \
         --env ZULIP_NATIVE_PORT --env ZULIP_NATIVE_HTTPS_PORT --env ZULIP_NATIVE_BROWSER_ORIGIN \
@@ -1682,6 +1682,22 @@ SELECT id, realm_id, 'gitlab-primary-fixture' FROM zulip.zerver_userprofile
 WHERE realm_id=:realm AND delivery_email=:'owner';
 SQL
 bash rust-backend/tests/check_native_browser_gitlab.sh "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate"
+export ZULIP_NATIVE_BROWSER_GOOGLE_POLICY="$scratch/browser-google-policy.json"
+jq 'del(.idp)' "$ZULIP_NATIVE_BROWSER_OIDC_POLICY" >"$ZULIP_NATIVE_BROWSER_GOOGLE_POLICY"
+COMPOSE_FILE+=:rust-backend/staging/native/compose.browser-google.yaml
+native start
+query --set=realm="$jwt_realm_id" <<'SQL'
+DELETE FROM zulip.zerver_realmauthenticationmethod WHERE realm_id = :realm AND name = 'Google';
+SQL
+test "$(native_test_request "$scratch/google-disabled-headers" "$scratch/google-disabled-response" \
+    --silent --show-error --max-time 30 --noproxy '*' --cacert "$certificate" \
+    --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \
+    "$ZULIP_NATIVE_BROWSER_ORIGIN/accounts/login/social/google")" = 403
+query --set=realm="$jwt_realm_id" <<'SQL'
+INSERT INTO zulip.zerver_realmauthenticationmethod (realm_id, name) VALUES (:realm, 'Google');
+SQL
+bash rust-backend/tests/check_native_browser_oidc.sh \
+    "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$oidc_fixture" google
 export ZULIP_NATIVE_ENABLE_WEB_PUBLIC_STREAMS=1
 COMPOSE_FILE+=:rust-backend/staging/native/compose.web-public-messages.yaml
 native start

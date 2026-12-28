@@ -12531,6 +12531,18 @@ provider takes `authorization_url`, `token_url`, `api_origin`, `client_id`,
 `client_secret` and an optional `provider_ca_pem`. The Rust listener uses
 GitLab's primary account email to sign in to a matching active human account.
 
+### Enable Google browser sign-in in native Compose
+
+Register the organization HTTPS callback `/complete/google/` in Google
+Cloud and enable Google authentication for the organization. Set
+`ZULIP_NATIVE_BROWSER_GOOGLE_POLICY` to an owner-only JSON file and run
+`zulip-native start`.
+
+Use the same session and provider fields as the OpenID Connect policy.
+Omit the top-level `idp` field and set the provider issuer to
+`https://accounts.google.com`. Sign-in requires a verified Google email
+that matches an active human account in the organization.
+
 ### Enable one-time browser sign-in handoff in native Compose
 
 Provide a private policy JSON file in `ZULIP_NATIVE_BROWSER_HANDOFF_POLICY`.

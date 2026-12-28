@@ -1,0 +1,11 @@
+services:
+  gateway:
+    volumes:
+      - ./nginx-browser-google.conf:/etc/nginx/zulip-native/tls/browser-google.conf:ro
+
+  listener:
+    environment:
+      ZULIP_RUST_BROWSER_GOOGLE_POLICY: /run/zulip-browser-google-policy.json
+      ZULIP_RUST_DJANGO_AUTH_BACKENDS: '["zproject.backends.EmailAuthBackend","zproject.backends.ZulipDummyBackend"]'
+    volumes:
+      - ${ZULIP_NATIVE_BROWSER_GOOGLE_POLICY:?Set ZULIP_NATIVE_BROWSER_GOOGLE_POLICY}:/run/secrets/browser-google-policy:ro

@@ -31,6 +31,11 @@ pub(super) struct Provider {
     provider_ca_pem: Option<String>,
 }
 
+pub(super) enum EmailVerification {
+    RejectExplicitlyUnverified,
+    RequireVerified,
+}
+
 pub(super) struct Authorization {
     pub location: String,
     pub state: String,
@@ -110,6 +115,7 @@ impl Provider {
         code: String,
         nonce: String,
         pkce_verifier: String,
+        email_verification: EmailVerification,
     ) -> Result<String> {
         let client = self.discover(callback)?;
         let http_client = |request| self.request(request);
@@ -146,7 +152,11 @@ impl Provider {
                 info.email_verified(),
             )
         };
-        if verified == Some(false)
+        let allowed = match email_verification {
+            EmailVerification::RejectExplicitlyUnverified => verified != Some(false),
+            EmailVerification::RequireVerified => verified == Some(true),
+        };
+        if !allowed
             || email.is_empty()
             || email.contains('\0')
             || subject.as_str().is_empty()

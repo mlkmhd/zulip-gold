@@ -63,6 +63,7 @@ pub struct NativeAssets<'a> {
     pub oidc_login: Option<String>,
     pub github_login: bool,
     pub gitlab_login: bool,
+    pub google_login: bool,
 }
 
 const LOGIN: &str = "/accounts/login/";
@@ -111,6 +112,7 @@ struct Login {
     oidc_login: Option<String>,
     github_login: bool,
     gitlab_login: bool,
+    google_login: bool,
     native_uploads: Option<Arc<LocalStorage>>,
     thumbnail_renderer: Option<super::thumbnail_worker::OnDemand>,
 }
@@ -175,6 +177,7 @@ pub async fn router(
         oidc_login: None,
         github_login: false,
         gitlab_login: false,
+        google_login: false,
         native_uploads: None,
         thumbnail_renderer: None,
     });
@@ -345,6 +348,7 @@ pub async fn native_router(
         oidc_login: assets.oidc_login,
         github_login: assets.github_login,
         gitlab_login: assets.gitlab_login,
+        google_login: assets.google_login,
         native_uploads,
         thumbnail_renderer: assets.thumbnail_renderer,
     })))
@@ -962,6 +966,12 @@ fn native_login_form(
     } else {
         String::new()
     };
+    let google = if state.google_login {
+        let path = super::browser_external_auth::GOOGLE_LOGIN;
+        format!(r#"<p><a href="{path}">Sign in with Google</a></p>"#)
+    } else {
+        String::new()
+    };
     native_page(
         status,
         "Sign in",
@@ -970,7 +980,7 @@ fn native_login_form(
         <input type="hidden" name="csrfmiddlewaretoken" value="{token}">
         <label>Email <input type="email" name="username" autocomplete="username" required></label>
         <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
-        <button type="submit">Sign in</button></form>{oidc}{github}{gitlab}{reset}{signup}"#
+        <button type="submit">Sign in</button></form>{oidc}{github}{gitlab}{google}{reset}{signup}"#
         ),
         cookie,
     )

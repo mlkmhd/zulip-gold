@@ -39,9 +39,9 @@ mod oidc;
 mod oidc_provider;
 
 pub use oidc::{
-    GITHUB_LOGIN, GITLAB_LOGIN, github_router as native_github_router,
-    gitlab_router as native_gitlab_router, login_path as native_oidc_login_path,
-    router as native_oidc_router,
+    GITHUB_LOGIN, GITLAB_LOGIN, GOOGLE_LOGIN, github_router as native_github_router,
+    gitlab_router as native_gitlab_router, google_router as native_google_router,
+    login_path as native_oidc_login_path, router as native_oidc_router,
 };
 
 const JWT_PATH: &str = "/accounts/login/jwt/";
@@ -99,6 +99,7 @@ enum Credential<'a> {
     Oidc(&'a str),
     Github(&'a str),
     Gitlab(&'a str),
+    Google(&'a str),
 }
 
 pub async fn jwt_router(
@@ -355,9 +356,10 @@ async fn complete(
 ) -> Response {
     let (email, query, fallback_location) = match &credential {
         Credential::Jwt(email) => (*email, "remote_user_jwt", JWT_FALLBACK),
-        Credential::Oidc(email) | Credential::Github(email) | Credential::Gitlab(email) => {
-            (*email, "log_into_subdomain", HANDOFF_FALLBACK)
-        }
+        Credential::Oidc(email)
+        | Credential::Github(email)
+        | Credential::Gitlab(email)
+        | Credential::Google(email) => (*email, "log_into_subdomain", HANDOFF_FALLBACK),
         Credential::Handoff(claim) => {
             (claim.email.as_str(), "log_into_subdomain", HANDOFF_FALLBACK)
         }
@@ -371,6 +373,7 @@ async fn complete(
     let required_method = match &credential {
         Credential::Github(_) => Some("GitHub"),
         Credential::Gitlab(_) => Some("GitLab"),
+        Credential::Google(_) => Some("Google"),
         _ => None,
     };
     let account = tx
@@ -402,6 +405,7 @@ async fn complete(
                 Credential::Oidc(_) => "An active account is required for OpenID Connect sign-in.",
                 Credential::Github(_) => "An active account is required for GitHub sign-in.",
                 Credential::Gitlab(_) => "An active account is required for GitLab sign-in.",
+                Credential::Google(_) => "An active account is required for Google sign-in.",
             };
             return native_sign_in_error(StatusCode::FORBIDDEN, message);
         }

@@ -29,6 +29,9 @@ const GITHUB_COOKIE: &str = "__Host-zulip-github";
 pub const GITLAB_LOGIN: &str = "/accounts/login/social/gitlab";
 const GITLAB_CALLBACK: &str = "/complete/gitlab/";
 const GITLAB_COOKIE: &str = "__Host-zulip-gitlab";
+pub const GOOGLE_LOGIN: &str = "/accounts/login/social/google";
+const GOOGLE_CALLBACK: &str = "/complete/google/";
+const GOOGLE_COOKIE: &str = "__Host-zulip-google";
 const STATE_AGE: u32 = 300;
 
 #[derive(Deserialize)]
@@ -78,6 +81,13 @@ struct GitlabSettings {
     session: Policy,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GoogleSettings {
+    provider: oidc_provider::Provider,
+    session: Policy,
+}
+
 fn provider_session(session: &Policy) -> bool {
     session.jwt_key.is_none() && !session.handoff && !session.send_login_emails
 }
@@ -86,6 +96,7 @@ enum Provider {
     Oidc(oidc_provider::Provider),
     Github(github_provider::Provider),
     Gitlab(gitlab_provider::Provider),
+    Google(oidc_provider::Provider),
 }
 
 impl Provider {
@@ -94,6 +105,7 @@ impl Provider {
             Self::Oidc(_) => "OpenID Connect",
             Self::Github(_) => "GitHub",
             Self::Gitlab(_) => "GitLab",
+            Self::Google(_) => "Google",
         }
     }
 
@@ -102,6 +114,7 @@ impl Provider {
             Self::Oidc(_) => CALLBACK,
             Self::Github(_) => GITHUB_CALLBACK,
             Self::Gitlab(_) => GITLAB_CALLBACK,
+            Self::Google(_) => GOOGLE_CALLBACK,
         }
     }
 
@@ -110,6 +123,7 @@ impl Provider {
             Self::Oidc(_) => COOKIE,
             Self::Github(_) => GITHUB_COOKIE,
             Self::Gitlab(_) => GITLAB_COOKIE,
+            Self::Google(_) => GOOGLE_COOKIE,
         }
     }
 
@@ -118,6 +132,7 @@ impl Provider {
             Self::Oidc(_) => "native_oidc",
             Self::Github(_) => "native_github",
             Self::Gitlab(_) => "native_gitlab",
+            Self::Google(_) => "native_google",
         };
         format!("{prefix}:{state}:{browser}")
     }
@@ -127,6 +142,7 @@ impl Provider {
             Self::Oidc(_) => None,
             Self::Github(_) => Some("GitHub"),
             Self::Gitlab(_) => Some("GitLab"),
+            Self::Google(_) => Some("Google"),
         }
     }
 
@@ -137,13 +153,14 @@ impl Provider {
                 Self::Oidc(_) => "OpenID Connect sign-in is disabled for this organization.",
                 Self::Github(_) => "GitHub sign-in is disabled for this organization.",
                 Self::Gitlab(_) => "GitLab sign-in is disabled for this organization.",
+                Self::Google(_) => "Google sign-in is disabled for this organization.",
             },
         )
     }
 
     fn authorization_issuer(&self) -> Option<&str> {
         match self {
-            Self::Oidc(provider) => Some(provider.issuer()),
+            Self::Oidc(provider) | Self::Google(provider) => Some(provider.issuer()),
             Self::Github(_) => None,
             Self::Gitlab(_) => None,
         }
@@ -156,6 +173,7 @@ impl Provider {
                 Self::Oidc(_) => "Invalid OpenID Connect sign-in",
                 Self::Github(_) => "Invalid GitHub sign-in",
                 Self::Gitlab(_) => "Invalid GitLab sign-in",
+                Self::Google(_) => "Invalid Google sign-in",
             },
         )
     }
@@ -167,6 +185,7 @@ impl Provider {
                 Self::Oidc(_) => "OpenID Connect sign-in is unavailable",
                 Self::Github(_) => "GitHub sign-in is unavailable",
                 Self::Gitlab(_) => "GitLab sign-in is unavailable",
+                Self::Google(_) => "Google sign-in is unavailable",
             },
         )
     }
@@ -284,6 +303,39 @@ pub async fn gitlab_router(
     .await
 }
 
+pub async fn google_router(
+    database: &str,
+    session: SessionConfig<'_>,
+    activity: ActivityConfig<'_>,
+    redis_url: &str,
+    policy: &Path,
+    native_browser: (&str, &str),
+) -> Result<Router, Box<dyn Error>> {
+    let settings: GoogleSettings = serde_json::from_slice(&fs::read(policy)?)?;
+    if !provider_session(&settings.session) {
+        return Err("Invalid native Google session policy".into());
+    }
+    settings
+        .provider
+        .validate()
+        .map_err(|error| error as Box<dyn Error>)?;
+    let sign_in = configure(
+        database,
+        session,
+        activity,
+        settings.session,
+        Some(native_browser),
+    )
+    .await?;
+    provider_router(
+        sign_in,
+        GOOGLE_LOGIN,
+        Provider::Google(settings.provider),
+        redis_url,
+    )
+    .await
+}
+
 async fn provider_router(
     sign_in: ExternalSignIn,
     login_path: &str,
@@ -346,17 +398,19 @@ async fn start(State(state): State<Arc<Login>>, request: Request) -> Response {
     let Ok(Ok((location, authorization_state, pending))) = tokio::task::spawn_blocking(move || {
         let _slot = slot;
         match &login.provider {
-            Provider::Oidc(provider) => provider.authorize(&login.callback).map(|auth| {
-                (
-                    auth.location,
-                    auth.state,
-                    Pending {
-                        nonce: Some(auth.nonce),
-                        verifier: auth.verifier,
-                        redirect,
-                    },
-                )
-            }),
+            Provider::Oidc(provider) | Provider::Google(provider) => {
+                provider.authorize(&login.callback).map(|auth| {
+                    (
+                        auth.location,
+                        auth.state,
+                        Pending {
+                            nonce: Some(auth.nonce),
+                            verifier: auth.verifier,
+                            redirect,
+                        },
+                    )
+                })
+            }
             Provider::Github(provider) => {
                 oauth_pending(provider.authorize(&login.callback), redirect)
             }
@@ -434,14 +488,22 @@ async fn callback_login(State(state): State<Arc<Login>>, request: Request) -> Re
     let mut response = match tokio::task::spawn_blocking(move || {
         let _slot = slot;
         match &login.provider {
-            Provider::Oidc(provider) => provider
-                .authenticate(
-                    &login.callback,
-                    code,
-                    nonce.ok_or("Missing OpenID Connect nonce")?,
-                    verifier,
-                )
-                .map(Identity::Oidc),
+            Provider::Oidc(provider) | Provider::Google(provider) => {
+                let email_verification = if matches!(login.provider, Provider::Google(_)) {
+                    oidc_provider::EmailVerification::RequireVerified
+                } else {
+                    oidc_provider::EmailVerification::RejectExplicitlyUnverified
+                };
+                provider
+                    .authenticate(
+                        &login.callback,
+                        code,
+                        nonce.ok_or("Missing OpenID Connect nonce")?,
+                        verifier,
+                        email_verification,
+                    )
+                    .map(Identity::Oidc)
+            }
             Provider::Github(provider) => provider
                 .authenticate(&login.callback, code, verifier)
                 .map(Identity::Github),
@@ -453,13 +515,12 @@ async fn callback_login(State(state): State<Arc<Login>>, request: Request) -> Re
     .await
     {
         Ok(Ok(Identity::Oidc(email))) => {
-            complete(
-                &state.sign_in,
-                request.headers(),
-                &redirect,
-                Credential::Oidc(&email),
-            )
-            .await
+            let credential = if matches!(state.provider, Provider::Google(_)) {
+                Credential::Google(&email)
+            } else {
+                Credential::Oidc(&email)
+            };
+            complete(&state.sign_in, request.headers(), &redirect, credential).await
         }
         Ok(Ok(Identity::Github(emails))) => {
             github_complete(&state, request.headers(), &redirect, emails).await

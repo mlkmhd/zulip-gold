@@ -14,11 +14,25 @@ fi
 host=${BASH_REMATCH[1]}
 port=${BASH_REMATCH[3]:-443}
 issuer=https://oidc-provider:19443
-login=/accounts/login/social/oidc/fixture
-callback=/complete/oidc/
+identity_provider=${5:-oidc}
+case "$identity_provider" in
+    oidc)
+        title='OpenID Connect'
+        login=/accounts/login/social/oidc/fixture
+        callback=/complete/oidc/
+        flow_cookie=__Host-zulip-oidc
+        ;;
+    google)
+        title=Google
+        login=/accounts/login/social/google
+        callback=/complete/google/
+        flow_cookie=__Host-zulip-google
+        ;;
+    *) echo 'Expected the oidc or google provider' >&2; exit 1 ;;
+esac
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
-trap 'printf "Native OpenID Connect check failed at line %s\n" "$LINENO" >&2' ERR
+trap 'printf "Native %s check failed at line %s\n" "$title" "$LINENO" >&2' ERR
 
 request() {
     local expected=$1 path=$2 status
@@ -51,7 +65,7 @@ new_flow() {
     [[ "$state" =~ ^[A-Za-z0-9_-]{22,128}$ && "$nonce" =~ ^[A-Za-z0-9_-]{22,128}$ ]]
     grep -qi '^cache-control: no-store' "$scratch/headers"
     grep -qi '^referrer-policy: no-referrer' "$scratch/headers"
-    grep -qi '^set-cookie: __Host-zulip-oidc=.*path=/.*secure.*httponly.*samesite=lax' "$scratch/headers"
+    grep -qi "^set-cookie: $flow_cookie=.*path=/.*secure.*httponly.*samesite=lax" "$scratch/headers"
 }
 
 base64url() {
@@ -62,11 +76,11 @@ issue_token() {
     local signed token now
     now=$(date +%s)
     signed=$(printf '%s' '{"alg":"RS256","kid":"fixture"}' | base64url).$(
-        jq -cn --arg issuer "$issuer" --arg nonce "$1" --arg email "$owner" \
+        jq -cn --arg issuer "$issuer" --arg nonce "$1" --arg email "${4:-$owner}" \
             --arg audience "${3:-zulip-native-fixture}" --argjson now "$now" --argjson verified "$2" '{
                 iss:$issuer, sub:"fixture-subject", aud:$audience,
-                iat:$now, exp:($now + 180), nonce:$nonce, email:$email, email_verified:$verified
-            }' | base64url
+                iat:$now, exp:($now + 180), nonce:$nonce, email:$email
+            } + if $verified == null then {} else {email_verified:$verified} end' | base64url
     )
     token=$signed.$(printf '%s' "$signed" | openssl dgst -sha256 -sign "$provider/signing.pem" | base64url)
     jq -n --arg token "$token" '{access_token:"fixture-access", token_type:"Bearer", id_token:$token}' \
@@ -81,12 +95,25 @@ new_flow
 issue_token extra-"$nonce" true
 request 400 "$callback" --cookie "$scratch/flow" \
     --get --data-urlencode code=fixture --data-urlencode "state=$state"
-test "$(jq -er .msg "$scratch/body")" = 'Invalid OpenID Connect sign-in'
+test "$(jq -er .msg "$scratch/body")" = "Invalid $title sign-in"
 
 new_flow
 issue_token "$nonce" false
 request 400 "$callback" --cookie "$scratch/flow" \
     --get --data-urlencode code=fixture --data-urlencode "state=$state"
+
+if [ "$identity_provider" = google ]; then
+    new_flow
+    issue_token "$nonce" null
+    request 400 "$callback" --cookie "$scratch/flow" \
+        --get --data-urlencode code=fixture --data-urlencode "state=$state"
+    test "$(jq -er .msg "$scratch/body")" = 'Invalid Google sign-in'
+    new_flow
+    issue_token "$nonce" true zulip-native-fixture unknown-google-account@example.test
+    request 403 "$callback" --cookie "$scratch/flow" \
+        --get --data-urlencode code=fixture --data-urlencode "state=$state"
+    test "$(jq -er .msg "$scratch/body")" = 'An active account is required for Google sign-in.'
+fi
 
 new_flow
 issue_token "$nonce" true other-client
@@ -110,4 +137,4 @@ test "${#csrf}" = 32
 request 302 /accounts/logout/ --cookie "$scratch/session" --header "Origin: $origin" \
     --data-urlencode "csrfmiddlewaretoken=$csrf"
 request 401 /json/users/me/alert_words --cookie "$scratch/session" --header 'X-Requested-With: XMLHttpRequest'
-echo 'Native HTTPS verified OpenID Connect login, consumed callback state, and revoked the browser session.'
+printf 'Native HTTPS verified %s login, consumed callback state, and revoked the browser session.\n' "$title"
