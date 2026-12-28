@@ -1345,6 +1345,9 @@ SQL
     createdb --template=upgrade_0663 upgrade_0659
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0659 \
         -f "$(dirname "$0")/seed_native_upgrade_0659.sql"
+    createdb --template=upgrade_0659 upgrade_0648
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0648 \
+        -f "$(dirname "$0")/seed_native_upgrade_0648.sql"
     createdb --template=upgrade_0716 upgrade_0714
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0714 <<'SQL'
 BEGIN;
@@ -2202,6 +2205,31 @@ SELECT count(*) = 4 FROM zulip.django_migrations WHERE app = 'zerver'
 SQL
     PGDATABASE=upgrade_0659 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0659-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0659-status.json"
+
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        PGDATABASE=upgrade_0648 "$zulip_db" upgrade "$legacy_avatars"
+    PGDATABASE=upgrade_0648 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0648 <<'SQL' | diff -u <(printf '%s\n' t t t t t) -
+SELECT count(*) > 0 AND bool_and((named.realm_id = realm.id AND named.is_system_group AND named.name = CASE realm.string_id
+       WHEN '' THEN 'role:moderators' WHEN 'system-test' THEN 'role:fullmembers' ELSE 'role:members' END) IS TRUE)
+FROM zulip.zerver_realm AS realm LEFT JOIN zulip.zerver_namedusergroup AS named
+    ON named.usergroup_ptr_id = realm.can_add_subscribers_group_id;
+SELECT count(*) > 0 AND bool_and((named.realm_id = stream.realm_id AND named.is_system_group AND named.name = 'role:nobody') IS TRUE)
+FROM zulip.zerver_stream AS stream LEFT JOIN zulip.zerver_namedusergroup AS named
+    ON named.usergroup_ptr_id = stream.can_add_subscribers_group_id;
+SELECT count(*) > 0 AND bool_and((named.realm_id = realm.id AND named.is_system_group AND named.name = CASE
+       WHEN realm.string_id IN ('', 'system-test') THEN 'role:administrators' ELSE 'role:members' END) IS TRUE)
+FROM zulip.zerver_realm AS realm LEFT JOIN zulip.zerver_namedusergroup AS named
+    ON named.usergroup_ptr_id = realm.can_create_bots_group_id;
+SELECT count(*) > 0 AND bool_and((named.realm_id = realm.id AND named.is_system_group AND named.name = CASE
+       WHEN realm.string_id = 'system-test' THEN 'role:administrators' ELSE 'role:members' END) IS TRUE)
+FROM zulip.zerver_realm AS realm LEFT JOIN zulip.zerver_namedusergroup AS named
+    ON named.usergroup_ptr_id = realm.can_create_write_only_bots_group_id;
+SELECT count(*) = 11 FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0649' AND '0659';
+SQL
+    PGDATABASE=upgrade_0648 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0648-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0648-status.json"
 
     ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false PGDATABASE=upgrade_0714 "$zulip_db" upgrade "$avatars"
     psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0714 <<'SQL' | diff -u <(printf '%s\n' t) -

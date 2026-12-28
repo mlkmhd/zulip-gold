@@ -4049,12 +4049,12 @@ from an organization archive. It records a password-change audit event.
 Email password sign-in requires the organization's Email authentication
 method and a configured listener for the destination host.
 
-## Upgrade a database from zerver migration 0659
+## Upgrade a database from zerver migration 0648
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0659_remove_realm_bot_creation_policy` or a later supported migration applied. Databases before zerver 0750 need confirmation migration
+`0648_remove_stream_stream_post_policy` or a later supported migration applied. Databases before zerver 0750 need confirmation migration
 `0015_alter_confirmation_object_id` or a later confirmation migration.
 If the legacy Django installation customized `CAN_CREATE_REALM_LINK_VALIDITY_DAYS`,
 set `ZULIP_NATIVE_REALM_CREATION_LINK_VALIDITY_DAYS` to that value before
@@ -4067,8 +4067,10 @@ For a database before zerver 0743, set
 PGDATABASE=zulip zulip-db upgrade
 ```
 
-The command applies pending zerver migrations from 0660 through 0822 and records
-them in the existing migration ledger. It restores image content types from attachment
+The command applies pending zerver migrations from 0649 through 0822 and records
+them in the existing migration ledger. It preserves channel invitation and bot
+creation permissions by mapping the legacy policies to the corresponding groups.
+It restores image content types from attachment
 metadata, clears organization settings that reference deactivated channels, and
 initializes the archive retention and guest warning preferences. It initializes
 topic summarization permissions
