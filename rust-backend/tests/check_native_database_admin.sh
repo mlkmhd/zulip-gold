@@ -1433,6 +1433,9 @@ SQL
     createdb --template=upgrade_0606 upgrade_0602
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0602 \
         -f "$(dirname "$0")/seed_native_upgrade_0602.sql"
+    createdb --template=upgrade_0602 upgrade_0598
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0598 \
+        -f "$(dirname "$0")/seed_native_upgrade_0598.sql"
     createdb --template=upgrade_0716 upgrade_0714
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0714 <<'SQL'
 BEGIN;
@@ -2484,6 +2487,26 @@ SELECT count(*) = 4 FROM zulip.django_migrations WHERE app = 'zerver'
 SQL
     PGDATABASE=upgrade_0602 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0602-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0602-status.json"
+
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test \
+        PGDATABASE=upgrade_0598 "$zulip_db" upgrade "$legacy_avatars"
+    PGDATABASE=upgrade_0598 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0598 <<'SQL' | diff -u <(printf '%s\n' t t t) -
+SELECT count(*) > 0 AND bool_and((CASE realm.string_id WHEN '' THEN target.can_add_members_group_id = target.usergroup_ptr_id
+    ELSE allowed.realm_id = realm.id AND allowed.is_system_group AND
+        allowed.name = CASE realm.string_id WHEN 'system-test' THEN 'role:owners' ELSE 'role:moderators' END END) IS TRUE)
+FROM zulip.zerver_namedusergroup AS target JOIN zulip.zerver_realm AS realm ON realm.id = target.realm_id
+LEFT JOIN zulip.zerver_namedusergroup AS allowed ON allowed.usergroup_ptr_id = target.can_add_members_group_id;
+SELECT count(*) > 0 AND bool_and((manager.realm_id = realm.id AND manager.is_system_group
+    AND manager.name = 'role:administrators') IS TRUE)
+FROM zulip.zerver_realm AS realm LEFT JOIN zulip.zerver_namedusergroup AS manager
+    ON manager.usergroup_ptr_id = realm.can_manage_all_groups_id;
+SELECT count(*) = 4 FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0599' AND '0602';
+SQL
+    PGDATABASE=upgrade_0598 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0598-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0598-status.json"
 
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         legacy_files="$scratch/upgrade-0622-files"
