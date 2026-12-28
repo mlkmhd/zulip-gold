@@ -1312,6 +1312,9 @@ SQL
     createdb --template=upgrade_0728 upgrade_0718
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0718 \
         -f "$(dirname "$0")/seed_native_upgrade_0718.sql"
+    createdb --template=upgrade_0718 upgrade_0716
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0716 \
+        -f "$(dirname "$0")/seed_native_upgrade_0716.sql"
     createdb --template=upgrade_0770 conflict_0770
     psql -X -v ON_ERROR_STOP=1 -d conflict_0770 \
         -c 'ALTER TABLE zulip.zerver_userprofile ADD COLUMN web_left_sidebar_show_avatars boolean'
@@ -1858,6 +1861,31 @@ AND substring(name FROM '^[0-9]{4}') BETWEEN '0719' AND '0728';
 SQL
     PGDATABASE=upgrade_0718 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0718-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0718-status.json"
+
+    ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false PGDATABASE=upgrade_0716 "$zulip_db" upgrade "$avatars"
+    PGDATABASE=upgrade_0716 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0716 <<'SQL' | diff -u <(printf '%s\n' t t t t t) -
+SELECT count(*) > 0 AND bool_and(topics_policy = 1) FROM zulip.zerver_stream;
+SELECT count(*) = 1 AND bool_and(column_default IS NULL AND is_nullable = 'NO' AND data_type = 'smallint')
+FROM information_schema.columns WHERE table_schema = 'zulip' AND table_name = 'zerver_stream'
+    AND column_name = 'topics_policy';
+WITH messages AS (
+    SELECT subject, content FROM zulip.zerver_message
+    UNION ALL SELECT subject, content FROM zulip.zerver_archivedmessage
+    UNION ALL SELECT subject, content FROM zulip.zerver_scheduledmessage
+)
+SELECT count(*) FILTER (WHERE content != 'Preserve channel topic') = 3
+    AND count(*) FILTER (WHERE content = 'Preserve channel topic') = 3
+    AND bool_and(subject = CASE WHEN content = 'Preserve channel topic' THEN 'Channel topic' ELSE chr(7) END)
+FROM messages WHERE content IN ('preserve self', 'preserve archived', 'preserve scheduled', 'Preserve channel topic');
+SELECT count(*) = 1 AND bool_and(message.content = 'preserve self')
+FROM zulip.fts_update_log queue JOIN zulip.zerver_message message ON message.id = queue.message_id
+WHERE message.content IN ('preserve self', 'Preserve channel topic');
+SELECT count(*) = 2 FROM zulip.django_migrations WHERE app = 'zerver'
+AND name IN ('0717_stream_topics_policy', '0718_fix_topics_for_direct_messages');
+SQL
+    PGDATABASE=upgrade_0716 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0716-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0716-status.json"
 
     createdb occupied
     psql -X -v ON_ERROR_STOP=1 -d occupied <<'SQL'
