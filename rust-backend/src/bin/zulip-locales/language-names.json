@@ -1,0 +1,194 @@
+{
+  "ar": [
+    "Arabic",
+    "العربيّة"
+  ],
+  "be": [
+    "Belarusian",
+    "беларуская"
+  ],
+  "bg": [
+    "Bulgarian",
+    "български"
+  ],
+  "bn": [
+    "Bengali",
+    "বাংলা"
+  ],
+  "ca": [
+    "Catalan",
+    "català"
+  ],
+  "cs": [
+    "Czech",
+    "česky"
+  ],
+  "cy": [
+    "Welsh",
+    "Cymraeg"
+  ],
+  "da": [
+    "Danish",
+    "dansk"
+  ],
+  "de": [
+    "German",
+    "Deutsch"
+  ],
+  "el": [
+    "Greek",
+    "Ελληνικά"
+  ],
+  "en-gb": [
+    "British English",
+    "British English"
+  ],
+  "eo": [
+    "Esperanto",
+    "Esperanto"
+  ],
+  "es": [
+    "Spanish",
+    "español"
+  ],
+  "et": [
+    "Estonian",
+    "eesti"
+  ],
+  "fa": [
+    "Persian",
+    "فارسی"
+  ],
+  "fi": [
+    "Finnish",
+    "suomi"
+  ],
+  "fr": [
+    "French",
+    "français"
+  ],
+  "gl": [
+    "Galician",
+    "galego"
+  ],
+  "hi": [
+    "Hindi",
+    "हिंदी"
+  ],
+  "hr": [
+    "Croatian",
+    "Hrvatski"
+  ],
+  "hu": [
+    "Hungarian",
+    "Magyar"
+  ],
+  "hy": [
+    "Armenian",
+    "հայերեն"
+  ],
+  "id": [
+    "Indonesian",
+    "Bahasa Indonesia"
+  ],
+  "it": [
+    "Italian",
+    "italiano"
+  ],
+  "ja": [
+    "Japanese",
+    "日本語"
+  ],
+  "kk": [
+    "Kazakh",
+    "Қазақ"
+  ],
+  "ko": [
+    "Korean",
+    "한국어"
+  ],
+  "lt": [
+    "Lithuanian",
+    "Lietuviškai"
+  ],
+  "lv": [
+    "Latvian",
+    "latviešu"
+  ],
+  "ml": [
+    "Malayalam",
+    "മലയാളം"
+  ],
+  "mn": [
+    "Mongolian",
+    "Mongolian"
+  ],
+  "my": [
+    "Burmese",
+    "မြန်မာဘာသာ"
+  ],
+  "nl": [
+    "Dutch",
+    "Nederlands"
+  ],
+  "nn": [
+    "Norwegian Nynorsk",
+    "norsk (nynorsk)"
+  ],
+  "no": [
+    "Norwegian",
+    "norsk"
+  ],
+  "pl": [
+    "Polish",
+    "polski"
+  ],
+  "pt": [
+    "Portuguese",
+    "Português"
+  ],
+  "ro": [
+    "Romanian",
+    "Română"
+  ],
+  "ru": [
+    "Russian",
+    "Русский"
+  ],
+  "sl": [
+    "Slovenian",
+    "Slovenščina"
+  ],
+  "sr": [
+    "Serbian",
+    "српски"
+  ],
+  "sv": [
+    "Swedish",
+    "svenska"
+  ],
+  "ta": [
+    "Tamil",
+    "தமிழ்"
+  ],
+  "th": [
+    "Thai",
+    "ภาษาไทย"
+  ],
+  "tr": [
+    "Turkish",
+    "Türkçe"
+  ],
+  "uk": [
+    "Ukrainian",
+    "Українська"
+  ],
+  "vi": [
+    "Vietnamese",
+    "Tiếng Việt"
+  ],
+  "zh-hans": [
+    "Simplified Chinese",
+    "简体中文"
+  ]
+}

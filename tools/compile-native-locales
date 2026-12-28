@@ -1,0 +1,7 @@
+#!/bin/sh
+# Compile the translation catalogs used by the native server.
+set -eu
+script=$(realpath -- "$0")
+repository=$(CDPATH='' cd -- "$(dirname -- "$script")/.." && pwd)
+exec cargo run --quiet --locked --manifest-path "$repository/rust-backend/Cargo.toml" \
+    --no-default-features --features locale-tools --bin zulip-locales -- "$repository" "$@"

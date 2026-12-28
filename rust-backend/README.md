@@ -4634,11 +4634,14 @@ and manage subgroups. The API can read direct and inherited memberships.
 
 ### Install the production web assets
 
-After building the production frontend, run `tools/export-native-web-assets`
-with a new destination directory. The tool builds the Rust exporter with
-Cargo and packages the modern and classic app templates and their static
-assets. Run the existing `compilemessages`
-management command before exporting to include the web translation catalog.
+Build the production frontend and run `tools/compile-native-locales` before
+exporting the web assets. The Rust locale compiler uses GNU `msgfmt` to
+compile backend catalogs and writes the language metadata for the web app.
+Pass `--metadata-only` to refresh the web metadata without compiling catalogs.
+
+Run `tools/export-native-web-assets` with a new destination directory. The
+tool builds the Rust exporter with Cargo and packages the modern and classic
+app templates, static assets and available translation catalogs.
 
 Use `zulip-native install-web-assets PACKAGE_DIR` to publish an exported
 package in an existing native runtime directory. The next `start`, `install`,
