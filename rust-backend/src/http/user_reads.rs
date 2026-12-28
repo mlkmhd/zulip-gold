@@ -2908,6 +2908,7 @@ enum ApiError {
     UserSettingsCacheUnavailable,
     MutedUserCacheUnavailable,
     MessageCacheUnavailable,
+    PreviousMessageContentMismatch,
     ReactionAlreadyExists,
     ReactionDoesNotExist,
     CannotMuteSelf,
@@ -7197,7 +7198,7 @@ async fn respond_with_target(
         let mut prepared_avatar_reset = None;
         let mut message_content_writer = None;
         let mut prepared_message_delete = None;
-        let mut prepared_message_content = None;
+        let mut prepared_message_content = message_content_write::Preparation::Delegate;
         let mut registration_writer = None;
         let mut prepared_push_registration = None;
         let mut prepared_group_membership = None;
@@ -7595,7 +7596,7 @@ async fn respond_with_target(
                 let config = state.scheduled_writes.as_ref().expect("message content writes configured");
                 let writer = message_content_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_message_content = change.prepare(writer.transaction().await?, config, user.id, user.realm_id).await?;
-                if prepared_message_content.is_none() {
+                if matches!(prepared_message_content, message_content_write::Preparation::Delegate) {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -8189,7 +8190,7 @@ async fn respond_with_target(
                 let config = state.scheduled_writes.as_ref().expect("message content writes configured");
                 let writer = message_content_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 prepared_message_content = change.prepare(writer.transaction().await?, config, user.id, user.realm_id).await?;
-                if prepared_message_content.is_none() {
+                if matches!(prepared_message_content, message_content_write::Preparation::Delegate) {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -9132,7 +9133,16 @@ async fn respond_with_target(
                 let extra = ignored_parameters(&form, &fields);
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{extra}}}\n"));
             }
-            if let Some(prepared) = prepared_message_content {
+            if let WriteOperation::WriteMessageContent(_) = write {
+                let prepared = match prepared_message_content {
+                    message_content_write::Preparation::Ready(prepared) => prepared,
+                    message_content_write::Preparation::PreviousContentMismatch => {
+                        return Err(ApiError::PreviousMessageContentMismatch);
+                    }
+                    message_content_write::Preparation::Delegate => {
+                        unreachable!("delegation precedes recording activity");
+                    }
+                };
                 let cache = state.scheduled_writes.as_ref().and_then(|config| config.send_cache.as_ref())
                     .expect("message content writes require Memcached");
                 let activity = state.activity.as_ref().expect("message content writes require RabbitMQ");
@@ -10880,6 +10890,11 @@ fn error_response(
             "BAD_REQUEST",
             "Message cache unavailable",
         ),
+        ApiError::PreviousMessageContentMismatch => (
+            StatusCode::BAD_REQUEST,
+            "EXPECTATION_MISMATCH",
+            "'{field_name}' value does not match the expected value.",
+        ),
         ApiError::ReactionAlreadyExists => (
             StatusCode::BAD_REQUEST,
             "REACTION_ALREADY_EXISTS",
@@ -11348,6 +11363,9 @@ fn error_response(
         ApiError::BotStorageLimitExceeded { excess, limit } => message
             .replace("{excess}", &excess.to_string())
             .replace("{limit}", &limit.to_string()),
+        ApiError::PreviousMessageContentMismatch => {
+            translated.replace("{field_name}", "prev_content_sha256")
+        }
         ApiError::Form(FormError::ItemTooLong(name, index, length)) => translated
             .replace("{var_name}", &format!("{name}[{index}]"))
             .replace("{max_length}", &length.to_string()),
@@ -11358,6 +11376,9 @@ fn error_response(
     };
     let message = serde_json::to_string(&message).expect("strings can serialize to JSON");
     let details = match &error {
+        ApiError::PreviousMessageContentMismatch => {
+            r#","field_name":"prev_content_sha256""#.to_owned()
+        }
         ApiError::RealmPlaygroundDuplicate | ApiError::LinkifierDuplicatePattern => {
             format!(",\"errors\":{{\"__all__\":[{message}]}}")
         }
@@ -11409,6 +11430,7 @@ fn error_response(
         | ApiError::MissingReadTopic(_)
         | ApiError::ChannelListMissingBotOwner
         | ApiError::InvalidMessage
+        | ApiError::PreviousMessageContentMismatch
         | ApiError::ReactionAlreadyExists
         | ApiError::ReactionDoesNotExist
         | ApiError::CannotMuteSelf

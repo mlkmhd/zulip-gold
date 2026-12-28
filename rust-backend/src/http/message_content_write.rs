@@ -36,6 +36,12 @@ pub(super) struct Change {
     previous_hash: Option<String>,
 }
 
+pub(super) enum Preparation<'a> {
+    Ready(Box<Prepared<'a>>),
+    PreviousContentMismatch,
+    Delegate,
+}
+
 pub(super) struct Prepared<'a> {
     transaction: Transaction<'a>,
     id: i32,
@@ -87,16 +93,16 @@ impl Change {
         config: &ScheduledWriteConfig,
         actor: i32,
         realm: i32,
-    ) -> Result<Option<Prepared<'a>>, Error> {
+    ) -> Result<Preparation<'a>, Error> {
         let Some(threshold) = config
             .send_cache
             .as_ref()
             .and_then(|cache| cache.offline_threshold_secs)
         else {
-            return Ok(None);
+            return Ok(Preparation::Delegate);
         };
         let Some(origin) = config.realm_urls.get(&realm) else {
-            return Ok(None);
+            return Ok(Preparation::Delegate);
         };
         static EDITABLE: LazyLock<String> = LazyLock::new(|| {
             format!(
@@ -125,7 +131,7 @@ impl Change {
             )
             .await?
         else {
-            return Ok(None);
+            return Ok(Preparation::Delegate);
         };
         let previous_content: String = row.try_get("content")?;
         if let Some(hash) = &self.previous_hash {
@@ -138,11 +144,11 @@ impl Change {
                 ]
             });
             if !encoded.eq(hash.bytes()) {
-                return Ok(None);
+                return Ok(Preparation::PreviousContentMismatch);
             }
         }
         let Some(previous_html) = row.try_get::<_, Option<String>>("rendered_content")? else {
-            return Ok(None);
+            return Ok(Preparation::Delegate);
         };
         let recipient: i32 = row.try_get("recipient_id")?;
         let channel_id: Option<i64> = row.try_get("channel_id")?;
@@ -193,12 +199,12 @@ impl Change {
                     || profile.try_get::<_, bool>("is_bot")?
                     || profile.try_get::<_, i16>("role")? == 600)
             {
-                return Ok(None);
+                return Ok(Preparation::Delegate);
             }
             members.push(profile.try_get("id")?);
         }
         if !is_channel && !members.contains(&actor) {
-            return Ok(None);
+            return Ok(Preparation::Delegate);
         }
         let receipts: BTreeMap<i32, i64> = transaction.query(
             "SELECT user_profile_id, flags FROM zulip.zerver_usermessage WHERE message_id=$1 ORDER BY id FOR UPDATE",
@@ -209,7 +215,7 @@ impl Change {
                 && (receipts.len() != members.len()
                     || members.iter().any(|member| !receipts.contains_key(member))))
         {
-            return Ok(None);
+            return Ok(Preparation::Delegate);
         }
         let Some(body) =
             message_send::render_body(&transaction, config, realm, actor, &self.content, origin)
@@ -220,14 +226,14 @@ impl Change {
                         && !body.html.contains("<a ")
                 })
         else {
-            return Ok(None);
+            return Ok(Preparation::Delegate);
         };
         let receipt_users: Vec<_> = receipts.keys().copied().collect();
         let Some(alerts) =
             message_alert_words::matching_recipients(&transaction, &receipt_users, &self.content)
                 .await?
         else {
-            return Ok(None);
+            return Ok(Preparation::Delegate);
         };
         let idle = message_send::presence_idle(&transaction, &members, threshold).await?;
         let muted: Vec<i32> = transaction
@@ -239,7 +245,7 @@ impl Change {
             .iter()
             .map(|row| row.try_get(0))
             .collect::<Result<_, Error>>()?;
-        Ok(Some(Prepared {
+        Ok(Preparation::Ready(Box::new(Prepared {
             transaction,
             id: self.id,
             actor,
@@ -254,7 +260,7 @@ impl Change {
             alerts,
             idle,
             muted,
-        }))
+        })))
     }
 }
 

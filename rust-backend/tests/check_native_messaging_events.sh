@@ -396,11 +396,21 @@ if [ "$check_mode" = channel_edit ]; then
         and .content == $updated and .rendered_content == ("<p>" + $updated + "</p>")
         and ((.flags | index("read")) != null)
     ' "$scratch/channel_edit_event.json" >/dev/null
+    expect_status "$(request stale_channel_edit "/api/v1/messages/$message" "${auth[@]}" \
+        --request PATCH --data-urlencode "content=$original" \
+        --data-urlencode "prev_content_sha256=$old_hash")" 400
+    jq -e --arg msg "'prev_content_sha256' value does not match the expected value." '
+        . == {result: "error", msg: $msg, code: "EXPECTATION_MISMATCH", field_name: "prev_content_sha256"}
+    ' "$scratch/stale_channel_edit.json" >/dev/null
     expect_status "$(request channel_edit_fetch "/api/v1/messages/$message?apply_markdown=false" "${auth[@]}")" 200
     jq -e --arg content "$changed" '.message.content == $content' "$scratch/channel_edit_fetch.json" >/dev/null
+    expect_status "$(request stale_channel_edit_events /api/v1/events "${auth[@]}" --get \
+        --data-urlencode "queue_id=$queue" --data-urlencode last_event_id=0 \
+        --data-urlencode dont_block=true)" 200
+    jq -e '.events == []' "$scratch/stale_channel_edit_events.json" >/dev/null
     expect_status "$(request channel_edit_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
         --data-urlencode "queue_id=$queue")" 200
-    echo 'Native API clients received the edited channel message over HTTPS.'
+    echo 'Native API clients received the channel edit and the stale edit was rejected without an event.'
     exit 0
 fi
 

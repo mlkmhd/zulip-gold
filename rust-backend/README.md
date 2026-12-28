@@ -2811,10 +2811,12 @@ and the corresponding `/json/` route with signed sessions and CSRF. It
 supports the sender's edits to direct messages between active people in the
 same organization and to visible messages in active channels for the supported
 Markdown cases. It checks the edit time limit and optional previous-content
-hash, records the previous content and rendering, updates alert word flags,
-and invalidates the message cache before publishing the edit. The channel
-event goes to users with current access. Django handles attachments, links,
-mentions, topic moves and validation errors.
+hash. A stale hash returns `EXPECTATION_MISMATCH` with
+`field_name: prev_content_sha256` so clients can recover from conflicting
+edits. Successful edits record the previous content and rendering, update
+alert word flags, and invalidate the message cache before publishing an
+event. The channel event goes to users with current access. Django handles
+attachments, links, mentions, topic moves and other validation errors.
 
 Use the private nginx `message-content-write-map.conf` with the shared
 `message-read-one-routes.conf`. The PATCH map selects edits. A private map

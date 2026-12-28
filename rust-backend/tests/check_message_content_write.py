@@ -246,7 +246,7 @@ def exercise(
         edit(WEB, upstream, "   ", "(deleted)")
         edit(WEB, upstream, "/me edits these notes", "/me edits these notes", item=note)
         request(
-            API, fallback, {"content": "Stale edit", "prev_content_sha256": "0" * 64}, status=400
+            API, upstream, {"content": "Stale edit", "prev_content_sha256": "0" * 64}, status=400
         )
         request(WEB, fallback, {"content": "Unauthorized edit"}, actor=peer, status=400)
         Message.objects.filter(id=main.id).update(date_sent=now() - timedelta(days=1))

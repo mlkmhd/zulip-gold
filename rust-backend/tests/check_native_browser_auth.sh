@@ -193,7 +193,9 @@ if [ "$messaging_mode" = send ]; then
         jq -e '.result == "success"' "$scratch/body" >/dev/null
         expect_status "$(request "${patch[@]}" --header "X-CSRFToken: $authenticated_csrf" \
             --data-urlencode "prev_content_sha256=$(printf '0%.0s' {1..64})" \
-            "$origin/json/messages/$sent")" 501
+            "$origin/json/messages/$sent")" 400
+        jq -e '.code == "EXPECTATION_MISMATCH" and .field_name == "prev_content_sha256"' \
+            "$scratch/body" >/dev/null
         expect_status "$(request "$origin/json/messages/$sent?apply_markdown=false")" 200
         jq -e --arg edited "$edited" '
             .message.content == $edited and (.message.last_edit_timestamp | type == "number")
