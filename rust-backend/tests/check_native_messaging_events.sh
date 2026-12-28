@@ -815,6 +815,24 @@ if [ "$check_mode" = preferences ]; then
     exit 0
 fi
 
+if [ "$check_mode" = export_consents ]; then
+    peer_id=${6:?Pass the disposable member ID}
+    peer_auth=${7:?Pass the disposable member auth file}
+    owner_id=$(jq -er '.user_id | numbers' "$scratch/credentials.json")
+    path=/api/v1/export/realm/consents
+    expect_status "$(request consents "$path" "${auth[@]}")" 200
+    jq -e --argjson owner "$owner_id" --argjson peer "$peer_id" '
+        .export_consents | any(.user_id == $owner) and any(.user_id == $peer)
+        and all(keys == ["consented", "email_address_visibility", "user_id"]
+            and (.consented | type == "boolean") and (.email_address_visibility | type == "number"))
+    ' "$scratch/consents.json" >/dev/null
+    expect_status "$(request rejected_consents "$path" --config "$peer_auth")" 400
+    jq -e '.code == "UNAUTHORIZED_PRINCIPAL" and (has("export_consents") | not)' \
+        "$scratch/rejected_consents.json" >/dev/null
+    echo 'Native HTTPS returned export-consent flags to an administrator and denied a member.'
+    exit 0
+fi
+
 if [ "$check_mode" = read_receipts ]; then
     reader=${6:?Pass the disposable recipient ID}
     reader_auth=(--config "${7:?Pass the disposable recipient credentials}")

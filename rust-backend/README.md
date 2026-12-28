@@ -4443,6 +4443,8 @@ Compose files. The HTTPS gateway then exposes the API and signed-session
 GET and HEAD routes for channel listings, channel details, topics, message
 pages and individual messages. The API and browser aliases for `get_stream_id`
 look up active channels by name using the same content-access policy.
+Organization administrators can read their members' export-consent flags
+over the API and browser aliases.
 Forms or narrow expressions outside the supported
 [message read contract](#read-message-pages-through-rust) can return HTTP 501
 in this profile.

@@ -381,6 +381,11 @@ if [ "$messaging_mode" = events ]; then
         jq -e '.code == "BAD_REQUEST" and (has("stream_id") | not)' "$scratch/body" >/dev/null
     done
 
+    expect_status "$(request "$origin/json/export/realm/consents")" 200
+    jq -e --argjson actor "$actor" '
+        any(.export_consents[]; .user_id == $actor and (.consented | type == "boolean"))
+    ' "$scratch/body" >/dev/null
+
     snippet_registration=(--data-urlencode 'event_types=["saved_snippets"]'
         --data-urlencode 'fetch_event_types=["saved_snippets"]')
     expect_status "$(request "${web_write[@]}" "${snippet_registration[@]}" "$origin/json/register")" 200
