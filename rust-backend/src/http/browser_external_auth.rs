@@ -68,7 +68,7 @@ struct ExternalSignIn {
     realm_subdomain: String,
     session_age: u32,
     send_login_emails: bool,
-    native_jwt: bool,
+    native: bool,
 }
 
 struct JwtSignIn {
@@ -157,12 +157,13 @@ pub async fn handoff_router(
     activity: ActivityConfig<'_>,
     redis_url: &str,
     policy: &Path,
+    native_browser: Option<(&str, &str)>,
 ) -> Result<Router, Box<dyn Error>> {
     let policy: Policy = serde_json::from_slice(&fs::read(policy)?)?;
     if !policy.handoff || policy.jwt_key.is_some() {
         return Err("Browser handoff requires its own sign-in policy".into());
     }
-    let sign_in = configure(database, session, activity, policy, None).await?;
+    let sign_in = configure(database, session, activity, policy, native_browser).await?;
     let pending = HandoffStore::connect(redis_url).await?;
     Ok(Router::new()
         .route(HANDOFF_PATH, get(handoff))
@@ -218,7 +219,7 @@ async fn configure(
         realm_subdomain: policy.realm_subdomain,
         session_age: policy.session_age,
         send_login_emails: policy.send_login_emails,
-        native_jwt: native_browser.is_some(),
+        native: native_browser.is_some(),
     })
 }
 
@@ -277,6 +278,7 @@ async fn jwt(State(state): State<Arc<JwtSignIn>>, request: Request) -> Response 
 
 async fn handoff(State(state): State<Arc<HandoffSignIn>>, request: Request) -> Response {
     let (parts, _) = request.into_parts();
+    let invalid = || handoff_error(&state.sign_in);
     if parts.method != Method::GET
         || !ordinary_request(&state.sign_in, &parts.uri, &parts.headers)
         || parts.headers.contains_key(header::TRANSFER_ENCODING)
@@ -285,10 +287,10 @@ async fn handoff(State(state): State<Arc<HandoffSignIn>>, request: Request) -> R
             .get(header::CONTENT_LENGTH)
             .is_some_and(|value| value != "0")
     {
-        return fallback(HANDOFF_FALLBACK);
+        return invalid();
     }
     let Some(token) = parts.uri.path().strip_prefix(HANDOFF_PREFIX) else {
-        return fallback(HANDOFF_FALLBACK);
+        return invalid();
     };
     let claim = match state
         .pending
@@ -296,11 +298,11 @@ async fn handoff(State(state): State<Arc<HandoffSignIn>>, request: Request) -> R
         .await
     {
         Ok(Some(claim)) => claim,
-        Ok(None) => return fallback(HANDOFF_FALLBACK),
+        Ok(None) => return invalid(),
         Err(_) => return unavailable(),
     };
     let Some(location) = handoff_location(&state.sign_in.origin, &claim.redirect_to) else {
-        return fallback(HANDOFF_FALLBACK);
+        return invalid();
     };
     complete(
         &state.sign_in,
@@ -361,11 +363,12 @@ async fn complete(
         .await;
     let account = match account {
         Ok(Some(account)) => account,
-        Ok(None) if state.native_jwt => {
-            return native_jwt_error(
-                StatusCode::FORBIDDEN,
-                "An active account is required for JWT sign-in.",
-            );
+        Ok(None) if state.native => {
+            let message = match credential {
+                Credential::Jwt(_) => "An active account is required for JWT sign-in.",
+                Credential::Handoff(_) => "An active account is required for browser sign-in.",
+            };
+            return native_sign_in_error(StatusCode::FORBIDDEN, message);
         }
         Ok(None) => return fallback(fallback_location),
         Err(_) => return unavailable(),
@@ -386,7 +389,7 @@ async fn complete(
     if let Credential::Handoff(claim) = credential {
         match claim.take().await {
             Ok(true) => {}
-            Ok(false) => return fallback(fallback_location),
+            Ok(false) => return handoff_error(state),
             Err(_) => return unavailable(),
         }
     }
@@ -449,6 +452,11 @@ async fn complete(
         ],
     )
         .into_response();
+    if state.native {
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
     for cookie in session.cache_after_commit().await.into_iter().rev() {
         response.headers_mut().append(header::SET_COOKIE, cookie);
     }
@@ -464,13 +472,20 @@ fn fallback(location: &str) -> Response {
 }
 
 fn jwt_error(state: &ExternalSignIn, message: &'static str) -> Response {
-    if state.native_jwt {
-        return native_jwt_error(StatusCode::BAD_REQUEST, message);
+    if state.native {
+        return native_sign_in_error(StatusCode::BAD_REQUEST, message);
     }
     fallback(JWT_FALLBACK)
 }
 
-fn native_jwt_error(status: StatusCode, message: &'static str) -> Response {
+fn handoff_error(state: &ExternalSignIn) -> Response {
+    if state.native {
+        return native_sign_in_error(StatusCode::BAD_REQUEST, "Invalid browser sign-in token");
+    }
+    fallback(HANDOFF_FALLBACK)
+}
+
+fn native_sign_in_error(status: StatusCode, message: &'static str) -> Response {
     (
         status,
         [

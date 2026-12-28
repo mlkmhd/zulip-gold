@@ -37,6 +37,7 @@ Use an empty SUBDOMAIN for the root organization.
 Set ZULIP_NATIVE_BROWSER_REALM to select an existing subdomain organization for browser sign-in.
 Set ZULIP_NATIVE_BROWSER_JWT_POLICY to enable JWT sign-in with a private policy file.
 Set ZULIP_NATIVE_ENABLE_API_JWT=1 to enable JWT API-key exchange with the same policy.
+Set ZULIP_NATIVE_BROWSER_HANDOFF_POLICY to enable one-time browser sign-in handoffs.
 For a site backup, enable local attachments and supply the name of a settings
 subdirectory in the prepared backups directory.
 Set ZULIP_NATIVE_LOCAL_AVATARS_DIR for a legacy upgrade that needs local emoji files.
@@ -366,22 +367,26 @@ compose=(docker compose
     -f "$directory/compose.messaging-write.yaml"
     -f "$directory/compose.messaging-events.yaml"
     -f "$directory/compose.search-worker.yaml")
-if [ -n "${ZULIP_NATIVE_BROWSER_JWT_POLICY:-}" ]; then
+for sign_in in jwt handoff; do
+    policy_var="ZULIP_NATIVE_BROWSER_${sign_in^^}_POLICY"
+    if [ -z "${!policy_var:-}" ]; then
+        continue
+    fi
     if [ "${ZULIP_NATIVE_ROOT_BROWSER_AUTH:-1}" != 1 ]; then
-        echo "Enable native browser authentication before configuring JWT sign-in" >&2
+        printf 'Enable native browser authentication before configuring %s sign-in\n' "${sign_in^^}" >&2
         exit 1
     fi
-    ZULIP_NATIVE_BROWSER_JWT_POLICY=$(realpath -e -- "$ZULIP_NATIVE_BROWSER_JWT_POLICY")
-    test -f "$ZULIP_NATIVE_BROWSER_JWT_POLICY"
-    test -r "$ZULIP_NATIVE_BROWSER_JWT_POLICY"
-    jwt_policy_mode=$(stat -c '%a' -- "$ZULIP_NATIVE_BROWSER_JWT_POLICY")
-    if (( (8#$jwt_policy_mode & 077) != 0 )); then
-        echo "Use a private file for the native browser JWT policy" >&2
+    browser_policy=$(realpath -e -- "${!policy_var}")
+    test -f "$browser_policy"
+    test -r "$browser_policy"
+    policy_mode=$(stat -c '%a' -- "$browser_policy")
+    if (( (8#$policy_mode & 077) != 0 )); then
+        printf 'Use a private file for the native browser %s policy\n' "${sign_in^^}" >&2
         exit 1
     fi
-    export ZULIP_NATIVE_BROWSER_JWT_POLICY
-    compose+=(-f "$directory/compose.browser-jwt.yaml")
-fi
+    export "$policy_var=$browser_policy"
+    compose+=(-f "$directory/compose.browser-$sign_in.yaml")
+done
 if [ "${ZULIP_NATIVE_ENABLE_API_JWT:-0}" = 1 ]; then
     if [ -z "${ZULIP_NATIVE_BROWSER_JWT_POLICY:-}" ]; then
         echo "Configure the browser JWT policy before enabling JWT API-key exchange" >&2

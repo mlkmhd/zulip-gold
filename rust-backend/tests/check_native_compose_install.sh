@@ -86,6 +86,7 @@ native() {
         --env ZULIP_NATIVE_ENABLE_MISSED_EMAIL \
         --env ZULIP_NATIVE_INVITATION_CONFIG --env ZULIP_NATIVE_INVITATION_BRANDING_CONFIG \
         --env ZULIP_NATIVE_BROWSER_JWT_POLICY --env ZULIP_NATIVE_ENABLE_API_JWT \
+        --env ZULIP_NATIVE_BROWSER_HANDOFF_POLICY \
         --env ZULIP_NATIVE_PORT --env ZULIP_NATIVE_HTTPS_PORT --env ZULIP_NATIVE_BROWSER_ORIGIN \
         debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 \
         bash -euc '
@@ -1080,6 +1081,10 @@ jq -n --arg origin "$ZULIP_NATIVE_BROWSER_ORIGIN" --argjson realm "$jwt_realm_id
 COMPOSE_FILE+=:rust-backend/staging/native/compose.browser-jwt.yaml
 export ZULIP_NATIVE_ENABLE_API_JWT=1
 COMPOSE_FILE+=:rust-backend/staging/native/compose.api-jwt.yaml
+export ZULIP_NATIVE_BROWSER_HANDOFF_POLICY="$scratch/browser-handoff-policy.json"
+jq 'del(.jwt_key) | .handoff = true' "$ZULIP_NATIVE_BROWSER_JWT_POLICY" >"$ZULIP_NATIVE_BROWSER_HANDOFF_POLICY"
+chmod 600 "$ZULIP_NATIVE_BROWSER_HANDOFF_POLICY"
+COMPOSE_FILE+=:rust-backend/staging/native/compose.browser-handoff.yaml
 
 scim_token="$scratch/scim-token"
 openssl rand -hex 32 >"$scim_token"
@@ -1212,4 +1217,5 @@ SQL
 fi
 
 bash rust-backend/tests/check_native_browser_jwt.sh "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$jwt_key" yes
+bash rust-backend/tests/check_native_browser_handoff.sh "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" ''
 echo 'Native installation, upgrade, restart, browser authentication, messaging, scheduled delivery, reminders, search, site backup and recovery, and password reset passed without Python.'

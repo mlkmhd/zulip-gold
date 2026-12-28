@@ -1,0 +1,11 @@
+services:
+  gateway:
+    volumes:
+      - ./nginx-browser-handoff.conf:/etc/nginx/zulip-native/tls/browser-handoff.conf:ro
+
+  listener:
+    environment:
+      ZULIP_RUST_BROWSER_HANDOFF_POLICY: /run/zulip-browser-handoff-policy.json
+      ZULIP_RUST_DJANGO_AUTH_BACKENDS: '["zproject.backends.EmailAuthBackend","zproject.backends.ZulipDummyBackend"]'
+    volumes:
+      - ${ZULIP_NATIVE_BROWSER_HANDOFF_POLICY:?Set ZULIP_NATIVE_BROWSER_HANDOFF_POLICY}:/run/secrets/browser-handoff-policy:ro

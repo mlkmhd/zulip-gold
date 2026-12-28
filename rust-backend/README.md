@@ -12356,6 +12356,20 @@ the browser to the realm. Django handles unsupported claims, account
 registration, existing sessions and requests that require sign-in email.
 Remove the JWT routing and unset the policy to roll back.
 
+### Enable one-time browser sign-in handoff in native Compose
+
+Provide a private policy JSON file in `ZULIP_NATIVE_BROWSER_HANDOFF_POLICY`.
+Use the browser JWT policy fields for the HTTPS origin, organization and
+session configuration. Set `handoff` to `true` and omit `jwt_key`.
+
+A trusted sign-in service can place a short-lived login value in the native
+installation's private Redis database 0. Use the `login_key_` prefix with a
+32-character alphanumeric token and a JSON value containing `email`,
+`subdomain` and `is_signup` set to `false`. The optional `redirect_to` field
+selects a local path. Direct the browser to `/accounts/login/subdomain/TOKEN`.
+Rust consumes the token once and issues a browser session for an existing
+active account in the configured organization.
+
 ### Stage one-time browser sign-in handoff
 
 Run `./manage.py export_rust_browser_login PATH REALM CACHE_MANIFEST --handoff`
