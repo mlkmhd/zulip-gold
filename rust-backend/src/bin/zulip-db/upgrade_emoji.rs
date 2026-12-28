@@ -10,7 +10,7 @@ use super::{Result, local_files, s3, table_export, write_copy_line};
 const UNRESTORED_EMOJI: &str = include_str!("../../../sql/select_unrestored_legacy_emoji.sql");
 const RECREATE_REQUIRED: &str = "EXISTS (
     SELECT FROM zulip.django_migrations WHERE app = 'zerver'
-    AND substring(name FROM '^[0-9]{4}') BETWEEN '0582' AND '0769'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0577' AND '0769'
 ) AND NOT EXISTS (
     SELECT FROM zulip.django_migrations WHERE app = 'zerver'
     AND substring(name FROM '^[0-9]{4}') BETWEEN '0770' AND '0822'
@@ -97,7 +97,7 @@ pub(super) fn prepare(database: &str, location: Location<'_>) -> Result<Vec<u8>>
         r"SELECT {RECREATE_REQUIRED} AS recreate_legacy_emoji,
            EXISTS (
                SELECT FROM zulip.django_migrations
-               WHERE app = 'zerver' AND substring(name FROM '^[0-9]{{4}}') BETWEEN '0582' AND '0791'
+               WHERE app = 'zerver' AND substring(name FROM '^[0-9]{{4}}') BETWEEN '0577' AND '0791'
            ) AND NOT EXISTS (
                SELECT FROM zulip.django_migrations WHERE app = 'zerver' AND name IN (
                    '0792_fix_animated_emoji_still_images',

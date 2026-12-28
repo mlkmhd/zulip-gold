@@ -4070,12 +4070,12 @@ from an organization archive. It records a password-change audit event.
 Email password sign-in requires the organization's Email authentication
 method and a configured listener for the destination host.
 
-## Upgrade a database from zerver migration 0582
+## Upgrade a database from zerver migration 0577
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0582_remove_realm_delete_own_message_policy` or later applied.
+`0577_merge_20240829_0153` or later applied.
 Databases before zerver 0750 need confirmation migration
 `0015_alter_confirmation_object_id` or a later confirmation migration.
 If the legacy Django installation customized `EMAIL_GATEWAY_BOT`, set

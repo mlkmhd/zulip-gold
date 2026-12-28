@@ -1445,6 +1445,9 @@ SQL
     createdb --template=upgrade_0587 upgrade_0582
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0582 \
         -f "$(dirname "$0")/seed_native_upgrade_0582.sql"
+    createdb --template=upgrade_0582 upgrade_0577
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0577 \
+        -f "$(dirname "$0")/seed_native_upgrade_0577.sql"
     createdb --template=upgrade_0716 upgrade_0714
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0714 <<'SQL'
 BEGIN;
@@ -2592,6 +2595,25 @@ SELECT count(*) = 5 FROM zulip.django_migrations WHERE app = 'zerver'
 SQL
     PGDATABASE=upgrade_0582 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0582-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0582-status.json"
+
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test \
+        PGDATABASE=upgrade_0577 "$zulip_db" upgrade "$legacy_avatars"
+    PGDATABASE=upgrade_0577 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0577 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+SELECT count(*) >= 3 AND bool_and((allowed.realm_id = realm.id AND allowed.is_system_group AND allowed.name =
+    CASE realm.string_id WHEN '' THEN 'role:everyone' WHEN 'system-test' THEN 'role:fullmembers'
+        WHEN 'upgrade-0792-peer' THEN 'role:administrators' ELSE 'role:members' END) IS TRUE)
+FROM zulip.zerver_realm AS realm LEFT JOIN zulip.zerver_namedusergroup AS allowed
+    ON allowed.usergroup_ptr_id = realm.can_delete_own_message_group_id;
+SELECT NOT EXISTS (SELECT FROM zulip.zerver_namedusergroup WHERE deactivated);
+SELECT NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'zulip'
+    AND table_name = 'zerver_realm' AND column_name = 'delete_own_message_policy');
+SELECT count(*) = 5 FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0578' AND '0582';
+SQL
+    PGDATABASE=upgrade_0577 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0577-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0577-status.json"
 
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         legacy_files="$scratch/upgrade-0622-files"
