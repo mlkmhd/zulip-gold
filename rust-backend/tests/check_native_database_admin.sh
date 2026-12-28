@@ -1442,6 +1442,9 @@ SQL
     createdb --template=upgrade_0594 upgrade_0587
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0587 \
         -f "$(dirname "$0")/seed_native_upgrade_0587.sql"
+    createdb --template=upgrade_0587 upgrade_0582
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0582 \
+        -f "$(dirname "$0")/seed_native_upgrade_0582.sql"
     createdb --template=upgrade_0716 upgrade_0714
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0714 <<'SQL'
 BEGIN;
@@ -2557,6 +2560,38 @@ SELECT count(*) = 7 FROM zulip.django_migrations WHERE app = 'zerver'
 SQL
     PGDATABASE=upgrade_0587 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0587-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0587-status.json"
+
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test \
+        PGDATABASE=upgrade_0582 "$zulip_db" upgrade "$legacy_avatars"
+    PGDATABASE=upgrade_0582 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0582 <<'SQL' | diff -u <(printf '%s\n' t t t t t t) -
+SELECT count(*) = 1 AND bool_and((named.creator_id = owner.id AND named.date_created = to_timestamp(1700000100)) IS TRUE)
+FROM zulip.zerver_namedusergroup AS named JOIN zulip.zerver_realm AS realm ON realm.id = named.realm_id
+JOIN LATERAL (
+    SELECT id FROM zulip.zerver_userprofile
+    WHERE realm_id = realm.id AND role = 100 AND is_active AND NOT is_bot ORDER BY id LIMIT 1
+) AS owner ON true
+WHERE realm.string_id = '' AND named.is_system_group AND named.name = 'role:fullmembers';
+SELECT count(*) = 1 AND bool_and(named.creator_id IS NULL AND named.date_created = to_timestamp(1700000200))
+FROM zulip.zerver_namedusergroup AS named JOIN zulip.zerver_realm AS realm ON realm.id = named.realm_id
+WHERE realm.string_id = '' AND named.name = 'role:moderators';
+SELECT NOT EXISTS (SELECT FROM zulip.zerver_userprofile WHERE allow_private_data_export)
+    AND NOT EXISTS (SELECT FROM zulip.zerver_realmuserdefault WHERE allow_private_data_export);
+SELECT count(*) = 1 AND bool_and(editable_by_user)
+FROM zulip.zerver_customprofilefield WHERE name = 'Historical profile field';
+WITH new_snippet AS (
+    INSERT INTO zulip.zerver_savedsnippet (title, content, date_created, realm_id, user_profile_id)
+    SELECT 'First migrated snippet', 'Saved body', now(), owner.realm_id, owner.id
+    FROM zulip.zerver_userprofile AS owner JOIN zulip.zerver_realm AS realm ON realm.id = owner.realm_id
+    WHERE realm.string_id = '' AND owner.role = 100 ORDER BY owner.id LIMIT 1 RETURNING id
+)
+SELECT count(*) = 1 AND bool_and(id = 1) FROM new_snippet;
+SELECT count(*) = 5 FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0583' AND '0587';
+SQL
+    PGDATABASE=upgrade_0582 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0582-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0582-status.json"
 
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         legacy_files="$scratch/upgrade-0622-files"

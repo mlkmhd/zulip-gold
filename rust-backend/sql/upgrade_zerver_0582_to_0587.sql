@@ -1,0 +1,109 @@
+LOCK TABLE zulip.django_migrations IN SHARE ROW EXCLUSIVE MODE;
+
+DO $upgrade$
+BEGIN
+    IF EXISTS (
+        SELECT FROM zulip.django_migrations WHERE app = 'zerver'
+        AND (substring(name FROM '^[0-9]{4}') BETWEEN '0587' AND '0621'
+             OR substring(name FROM '^[0-9]{4}') BETWEEN '0623' AND '0638'
+             OR substring(name FROM '^[0-9]{4}') BETWEEN '0640' AND '0822')
+    ) THEN
+        RETURN;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT FROM zulip.django_migrations WHERE app = 'zerver'
+            AND name = '0582_remove_realm_delete_own_message_policy'
+    ) THEN
+        RAISE EXCEPTION 'Missing prerequisite zerver migration 0582_remove_realm_delete_own_message_policy';
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT FROM zulip.django_migrations WHERE app = 'zerver'
+            AND name = '0583_namedusergroup_creator_namedusergroup_date_created'
+    ) THEN
+        ALTER TABLE zulip.zerver_namedusergroup ADD COLUMN creator_id integer,
+            ADD COLUMN date_created timestamptz DEFAULT statement_timestamp(),
+            ADD CONSTRAINT zerver_namedusergrou_creator_id_c8fde7ca_fk_zerver_us
+                FOREIGN KEY (creator_id) REFERENCES zulip.zerver_userprofile (id) DEFERRABLE INITIALLY DEFERRED;
+        ALTER TABLE zulip.zerver_namedusergroup ALTER COLUMN date_created DROP DEFAULT;
+        CREATE INDEX zerver_namedusergroup_creator_id_c8fde7ca ON zulip.zerver_namedusergroup (creator_id);
+        INSERT INTO zulip.django_migrations (app, name, applied)
+        VALUES ('zerver', '0583_namedusergroup_creator_namedusergroup_date_created', clock_timestamp());
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT FROM zulip.django_migrations WHERE app = 'zerver'
+            AND name = '0584_namedusergroup_creator_date_created_backfill'
+    ) THEN
+        IF EXISTS (
+            SELECT FROM zulip.zerver_realmauditlog WHERE event_type = 701 AND modified_user_group_id IS NULL
+        ) THEN
+            RAISE EXCEPTION 'Group creation audit entry does not reference a group';
+        END IF;
+
+        -- Django bulk_update uses the first entry for a group in each batch of 1000.
+        WITH creator_events AS (
+            SELECT id, modified_user_group_id, acting_user_id, (row_number() OVER (ORDER BY id) - 1) / 1000 AS batch
+            FROM zulip.zerver_realmauditlog WHERE event_type = 701 AND acting_user_id IS NOT NULL
+        ), creators AS (
+            SELECT DISTINCT ON (modified_user_group_id) modified_user_group_id, acting_user_id
+            FROM creator_events ORDER BY modified_user_group_id, batch DESC, id
+        )
+        UPDATE zulip.zerver_namedusergroup AS named SET creator_id = creators.acting_user_id
+        FROM creators WHERE named.usergroup_ptr_id = creators.modified_user_group_id;
+
+        WITH date_events AS (
+            SELECT id, modified_user_group_id, event_time, (row_number() OVER (ORDER BY id) - 1) / 1000 AS batch
+            FROM zulip.zerver_realmauditlog WHERE event_type = 701
+        ), dates AS (
+            SELECT DISTINCT ON (modified_user_group_id) modified_user_group_id, event_time
+            FROM date_events ORDER BY modified_user_group_id, batch DESC, id
+        )
+        UPDATE zulip.zerver_namedusergroup AS named SET date_created = dates.event_time
+        FROM dates WHERE named.usergroup_ptr_id = dates.modified_user_group_id;
+        SET CONSTRAINTS ALL IMMEDIATE;
+        SET CONSTRAINTS ALL DEFERRED;
+        INSERT INTO zulip.django_migrations (app, name, applied)
+        VALUES ('zerver', '0584_namedusergroup_creator_date_created_backfill', clock_timestamp());
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT FROM zulip.django_migrations WHERE app = 'zerver'
+            AND name = '0585_userprofile_allow_private_data_export_and_more'
+    ) THEN
+        ALTER TABLE zulip.zerver_realmuserdefault ADD COLUMN allow_private_data_export boolean NOT NULL DEFAULT false;
+        ALTER TABLE zulip.zerver_realmuserdefault ALTER COLUMN allow_private_data_export DROP DEFAULT;
+        ALTER TABLE zulip.zerver_userprofile ADD COLUMN allow_private_data_export boolean NOT NULL DEFAULT false;
+        ALTER TABLE zulip.zerver_userprofile ALTER COLUMN allow_private_data_export DROP DEFAULT;
+        INSERT INTO zulip.django_migrations (app, name, applied)
+        VALUES ('zerver', '0585_userprofile_allow_private_data_export_and_more', clock_timestamp());
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT FROM zulip.django_migrations WHERE app = 'zerver'
+            AND name = '0586_customprofilefield_editable_by_user'
+    ) THEN
+        ALTER TABLE zulip.zerver_customprofilefield ADD COLUMN editable_by_user boolean NOT NULL DEFAULT true;
+        INSERT INTO zulip.django_migrations (app, name, applied)
+        VALUES ('zerver', '0586_customprofilefield_editable_by_user', clock_timestamp());
+    END IF;
+
+    CREATE TABLE zulip.zerver_savedsnippet (
+        id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+        title text NOT NULL,
+        content text NOT NULL,
+        date_created timestamptz NOT NULL,
+        realm_id integer NOT NULL,
+        user_profile_id integer NOT NULL,
+        CONSTRAINT zerver_savedsnippet_realm_id_c97e4aee_fk_zerver_realm_id
+            FOREIGN KEY (realm_id) REFERENCES zulip.zerver_realm (id) DEFERRABLE INITIALLY DEFERRED,
+        CONSTRAINT zerver_savedsnippet_user_profile_id_43f0d808_fk_zerver_us
+            FOREIGN KEY (user_profile_id) REFERENCES zulip.zerver_userprofile (id) DEFERRABLE INITIALLY DEFERRED
+    );
+    CREATE INDEX zerver_savedsnippet_realm_id_c97e4aee ON zulip.zerver_savedsnippet (realm_id);
+    CREATE INDEX zerver_savedsnippet_user_profile_id_43f0d808 ON zulip.zerver_savedsnippet (user_profile_id);
+    INSERT INTO zulip.django_migrations (app, name, applied)
+    VALUES ('zerver', '0587_savedsnippet', clock_timestamp());
+END
+$upgrade$;
