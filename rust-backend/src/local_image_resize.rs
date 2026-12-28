@@ -223,34 +223,11 @@ mod linux {
                 clear_errors: symbol!(c"vips_error_clear", unsafe extern "C" fn()),
             };
             let disable_cache = symbol!(c"vips_cache_set_max", unsafe extern "C" fn(c_int));
-            #[cfg(feature = "http")]
-            let block_operation = symbol!(
-                c"vips_operation_block_set",
-                unsafe extern "C" fn(*const c_char, c_int)
-            );
-            #[cfg(feature = "http")]
-            let block_untrusted = symbol!(c"vips_block_untrusted_set", unsafe extern "C" fn(c_int));
             if unsafe { init(c"zulip-native".as_ptr()) } != 0 {
                 unsafe { libc::dlclose(library) };
                 return None;
             }
             unsafe { disable_cache(0) };
-            // The thumbnail operation detects the format again when it decodes the upload.
-            #[cfg(feature = "http")]
-            unsafe {
-                block_operation(c"VipsForeignLoad".as_ptr(), 1);
-                for loader in [
-                    c"VipsForeignLoadHeif",
-                    c"VipsForeignLoadNsgif",
-                    c"VipsForeignLoadJpeg",
-                    c"VipsForeignLoadPng",
-                    c"VipsForeignLoadTiff",
-                    c"VipsForeignLoadWebp",
-                ] {
-                    block_operation(loader.as_ptr(), 0);
-                }
-                block_untrusted(1);
-            }
             Some(vips)
         }
 

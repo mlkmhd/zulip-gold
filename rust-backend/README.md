@@ -2181,7 +2181,6 @@ registered variant using animation, format, the client's Accept header,
 width and byte size.
 
 The native listener consumes thumbnail jobs for PNG, JPEG, GIF, WebP, TIFF, AVIF and HEIC uploads.
-The listener uses the same libvips loader restrictions as the Django thumbnail worker.
 It uses libvips to fit a WebP thumbnail inside 840 by 560 pixels, writes
 it to the attachment volume and records the dimensions and size in
 PostgreSQL. Animated GIF and WebP uploads get still and animated WebP variants. TIFF
