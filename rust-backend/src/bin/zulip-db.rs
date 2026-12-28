@@ -50,6 +50,8 @@ mod realm_media;
 mod realm_settings;
 #[path = "zulip-db/s3.rs"]
 mod s3;
+#[path = "zulip-db/scim.rs"]
+mod scim;
 #[path = "zulip-db/site.rs"]
 mod site;
 #[path = "zulip-db/table_export.rs"]
@@ -93,6 +95,7 @@ const USAGE: &str = "Usage:
   PGDATABASE=NAME zulip-db export-realm-settings REALM_SUBDOMAIN NEW_FILE [--scope=consent|--scope=full]
   PGDATABASE=NAME zulip-db export-realm-media REALM_SUBDOMAIN LOCAL_AVATARS_DIR AVATAR_SALT_FILE NEW_DIRECTORY
   PGDATABASE=NAME zulip-db export-realm-migration-status
+  PGDATABASE=NAME zulip-db export-scim-reads-policy BASE_HTTPS_ORIGIN REALM_SUBDOMAIN CLIENT_NAME NAME_FORMATTED TOKEN_FILE
   PGDATABASE=NAME zulip-db check-realm-import EXPORT_DIRECTORY
   zulip-db check-realm-import EXPORT_DIRECTORY SERVER_MIGRATION_STATUS
   PGDATABASE=NAME zulip-db import-public-realm DESTINATION_SUBDOMAIN EXPORT_DIRECTORY [LOCAL_FILES_DIR [LOCAL_AVATARS_DIR AVATAR_SALT_FILE]]
@@ -366,6 +369,28 @@ fn main() -> Result<()> {
                 Path::new(password_file),
             )
         }
+        [
+            action,
+            origin,
+            subdomain,
+            client_name,
+            name_formatted,
+            token,
+        ] if action == "export-scim-reads-policy" => scim::export_read_policy(
+            &database_name()?,
+            origin.to_str().ok_or("Expected a UTF-8 HTTPS origin")?,
+            subdomain
+                .to_str()
+                .ok_or("Expected a UTF-8 realm subdomain")?,
+            client_name
+                .to_str()
+                .ok_or("Expected a UTF-8 SCIM client name")?,
+            name_formatted
+                .to_str()
+                .ok_or("Expected true or false")?
+                .parse()?,
+            Path::new(token),
+        ),
         [action, archive] if action == "backup" => backup(&database_name()?, Path::new(archive)),
         [action] if action == "backup-stdout" => {
             let mut command = dump_command(&database_name()?, "custom");

@@ -81,6 +81,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         return Err("Deactivation notice redirects require the browser redirect origin".into());
     }
     let scim_reads_policy = env::var_os("ZULIP_RUST_SCIM_READS_POLICY");
+    let native_scim_reads = enabled("ZULIP_RUST_NATIVE_SCIM_READS")?;
     let scim_group_create = enabled("ZULIP_RUST_SCIM_GROUP_CREATE")?;
     let scim_group_rename = enabled("ZULIP_RUST_SCIM_GROUP_RENAME")?;
     let scim_group_membership = enabled("ZULIP_RUST_SCIM_GROUP_MEMBERSHIP")?;
@@ -104,6 +105,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         || scim_user_email_cache.is_some()
         || scim_user_reactivation_cache.is_some()
         || scim_user_deactivation_cache.is_some();
+    if native_scim_reads && (scim_reads_policy.is_none() || scim_writes) {
+        return Err("Native SCIM reads require a policy and a read-only configuration".into());
+    }
     if scim_writes && scim_reads_policy.is_none() {
         return Err("SCIM writes require ZULIP_RUST_SCIM_READS_POLICY".into());
     }
@@ -204,7 +208,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 #[cfg(unix)]
                 {
                     let path = Path::new(&path);
-                    let scim = if scim_writes {
+                    let scim = if native_scim_reads {
+                        _zulip_backend::http::scim_reads::native_read_router(&database, path)
+                            .await?
+                    } else if scim_writes {
                         scim_write_router(
                             &database,
                             path,

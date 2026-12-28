@@ -16,6 +16,7 @@ Usage:
   zulip-native backup-site FILE_NAME SETTINGS_DIRECTORY
   zulip-native restore-site FILE_NAME
   zulip-native set-user-password SUBDOMAIN EMAIL PASSWORD_FILE
+  zulip-native export-scim-reads-policy SUBDOMAIN CLIENT_NAME NAME_FORMATTED TOKEN_FILE
   zulip-native install-web-assets PACKAGE_DIR
   zulip-native install-tls TLS_CERTIFICATE TLS_KEY
   zulip-native install-binaries BINARY_DIR
@@ -23,7 +24,8 @@ Usage:
 
 Set ZULIP_NATIVE_FILES to a new directory for prepare or prepare-bundle.
 For the other commands, also set ZULIP_NATIVE_HOST and ZULIP_NATIVE_BROWSER_ORIGIN.
-Use - as PASSWORD_FILE to read the password from standard input.
+Use - as PASSWORD_FILE or TOKEN_FILE to read the secret from standard input.
+Set ZULIP_NATIVE_SCIM_READS_POLICY to enable the SCIM read overlay.
 Use an empty SUBDOMAIN for the root organization.
 Set ZULIP_NATIVE_BROWSER_REALM to select an existing subdomain organization for browser sign-in.
 For a site backup, enable local attachments and supply the name of a settings
@@ -221,6 +223,13 @@ case "${1:-}" in
         fi
         password_file=$4
         ;;
+    export-scim-reads-policy)
+        if [ "$#" -ne 5 ]; then
+            usage >&2
+            exit 2
+        fi
+        secret_file=$5
+        ;;
     start | stop | upgrade)
         if [ "$#" -ne 1 ]; then
             usage >&2
@@ -265,6 +274,10 @@ esac
 
 if [ "${password_file:--}" != - ] && [ ! -r "$password_file" ]; then
     echo "Cannot read the password file" >&2
+    exit 1
+fi
+if [ "${secret_file:--}" != - ] && [ ! -r "$secret_file" ]; then
+    echo "Cannot read the SCIM token file" >&2
     exit 1
 fi
 
@@ -353,6 +366,11 @@ elif [ "$web_app" = 1 ]; then
 fi
 if [ "${ZULIP_NATIVE_ENABLE_ATTACHMENTS:-0}" = 1 ]; then
     compose+=(-f "$directory/compose.attachments.yaml")
+fi
+if [ -n "${ZULIP_NATIVE_SCIM_READS_POLICY:-}" ]; then
+    ZULIP_NATIVE_SCIM_READS_POLICY=$(realpath -e -- "$ZULIP_NATIVE_SCIM_READS_POLICY")
+    export ZULIP_NATIVE_SCIM_READS_POLICY
+    compose+=(-f "$directory/compose.scim-reads.yaml")
 fi
 workers=(listener activity-worker activity-interval-worker event-notice-worker search-worker)
 if [ "${ZULIP_NATIVE_ENABLE_ATTACHMENTS:-0}" = 1 ]; then
@@ -472,11 +490,13 @@ admin_with_input() {
 admin() {
     admin_with_input "$@" </dev/null
 }
-admin_with_password() {
-    if [ "$password_file" = - ]; then
+admin_with_secret() {
+    local secret_file=$1
+    shift
+    if [ "$secret_file" = - ]; then
         admin_with_input "$@" -
     else
-        admin_with_input "$@" - <"$password_file"
+        admin_with_input "$@" - <"$secret_file"
     fi
 }
 
@@ -522,7 +542,11 @@ if [[ "$1" = backup || "$1" = backup-site ]]; then
     exit 0
 fi
 if [ "$1" = set-user-password ]; then
-    admin_with_password set-user-password "$2" "$3"
+    admin_with_secret "$password_file" set-user-password "$2" "$3"
+    exit 0
+fi
+if [ "$1" = export-scim-reads-policy ]; then
+    admin_with_secret "$secret_file" export-scim-reads-policy "$ZULIP_NATIVE_BROWSER_ORIGIN" "$2" "$3" "$4"
     exit 0
 fi
 
@@ -577,7 +601,7 @@ case "$1" in
         admin export-realm-migration-status >/dev/null
         case "$(admin first-realm-state "$3")" in
             missing)
-                admin_with_password create-first-realm "$ZULIP_NATIVE_HOST" "$2" "$3" "$4"
+                admin_with_secret "$password_file" create-first-realm "$ZULIP_NATIVE_HOST" "$2" "$3" "$4"
                 ;;
             installed)
                 ;;

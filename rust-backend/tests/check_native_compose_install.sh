@@ -70,7 +70,7 @@ native() {
         --env LD_LIBRARY_PATH=/stage-libs --env DOCKER_HOST=unix:///var/run/docker.sock \
         --env DOCKER_CONFIG=/tmp/native-docker-config \
         --env COMPOSE_PROJECT_NAME --env ZULIP_NATIVE_FILES --env ZULIP_NATIVE_HOST \
-        --env ZULIP_NATIVE_ENABLE_ATTACHMENTS \
+        --env ZULIP_NATIVE_ENABLE_ATTACHMENTS --env ZULIP_NATIVE_SCIM_READS_POLICY \
         --env ZULIP_NATIVE_MAIL_CONFIG --env ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG \
         --env ZULIP_NATIVE_ENABLE_PASSWORD_RECOVERY --env ZULIP_NATIVE_ENABLE_SIGNUP \
         --env ZULIP_NATIVE_ENABLE_WELCOME_EMAILS --env ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG \
@@ -1029,5 +1029,21 @@ SQL
         | jq -e '.result == "success"' >/dev/null
     test "$(query -c "SELECT count(*) FROM zulip.zerver_scheduledemail WHERE type=3 AND address='invite-reminder@example.test';")" = 0
 fi
+
+scim_token="$scratch/scim-token"
+openssl rand -hex 32 >"$scim_token"
+export ZULIP_NATIVE_SCIM_READS_POLICY="$scratch/scim-policy.json"
+# Generate the policy from the original database before adding the overlay.
+(
+    unset ZULIP_NATIVE_SCIM_READS_POLICY
+    native export-scim-reads-policy '' fixture-client false "$scim_token"
+) >"$ZULIP_NATIVE_SCIM_READS_POLICY"
+jq -e --arg origin "$ZULIP_NATIVE_BROWSER_ORIGIN" '
+    .origin == $origin and .realm_subdomain == "" and .realm_id > 0
+    and .client_name == "fixture-client" and (.authorization_digest | length == 32)
+' "$ZULIP_NATIVE_SCIM_READS_POLICY" >/dev/null
+COMPOSE_FILE+=:rust-backend/staging/native/compose.scim-reads.yaml
+native start
+bash rust-backend/tests/check_native_scim_reads.sh "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$scim_token"
 
 echo 'Native installation, upgrade, restart, browser authentication, messaging, scheduled delivery, reminders, search, site backup and recovery, and password reset passed without Python.'

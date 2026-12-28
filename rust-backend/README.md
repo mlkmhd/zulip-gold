@@ -11092,6 +11092,31 @@ Unset the switch and restart Django to roll back.
 Run `./tools/test-backend zerver.tests.test_scim` with the switch set on a
 provisioned test instance to exercise requests through the native adapter.
 
+### Serve SCIM reads in the native Compose profile
+
+Use the native installer to export a SCIM policy for an active organization.
+Pass an empty subdomain for the root organization and set the name format
+expected by your identity provider. The export accepts the bearer token from
+a private file or standard input and writes its digest and organization
+identity to standard output.
+
+```bash
+umask 077
+scripts/setup/install --native export-scim-reads-policy '' okta false /path/to/scim-token \
+    > /path/to/native-scim-reads.json
+export ZULIP_NATIVE_SCIM_READS_POLICY=/path/to/native-scim-reads.json
+scripts/setup/install --native start
+```
+
+With the same bearer token at the organization's HTTPS origin, the profile
+supports individual and paginated user and group reads and user search under
+`/scim/v2/`. It uses the same filters and response shapes as the staged SCIM
+reads below. Native account and group provisioning require the SCIM write
+features described in the staging sections.
+
+To replace the token, export to a new policy file and start with its path.
+Unset `ZULIP_NATIVE_SCIM_READS_POLICY` and start to disable the routes.
+
 ### Stage individual SCIM reads
 
 Run `./manage.py export_rust_scim_reads PATH REALM` for an active

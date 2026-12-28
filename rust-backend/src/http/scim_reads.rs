@@ -13,6 +13,7 @@ use axum::{
     body::to_bytes,
     extract::{Path as RoutePath, Request, State},
     http::{HeaderMap, Method, StatusCode, Uri, header},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{any, get, post},
 };
@@ -234,6 +235,47 @@ pub async fn router(database: &str, policy_path: &Path) -> Result<Router, Box<dy
         UserWriteState::default(),
     )
     .await
+}
+
+pub async fn native_read_router(
+    database: &str,
+    policy_path: &Path,
+) -> Result<Router, Box<dyn Error>> {
+    Ok(router(database, policy_path)
+        .await?
+        .route_layer(middleware::from_fn_with_state(
+            policy_path.to_owned(),
+            authenticate_native,
+        )))
+}
+
+async fn authenticate_native(
+    State(policy_path): State<PathBuf>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let policy = tokio::task::spawn_blocking(move || Policy::load(&policy_path)).await;
+    let Ok(Ok(policy)) = policy else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    if !policy.allows(request.headers()) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            [
+                (header::WWW_AUTHENTICATE, r#"Basic realm="django-scim2""#),
+                (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+                (
+                    header::CONTENT_LANGUAGE,
+                    Locales::for_request(request.headers()),
+                ),
+                (header::VARY, "Accept-Language"),
+            ],
+        )
+            .into_response();
+    }
+    let mut response = next.run(request).await;
+    response.headers_mut().remove("x-accel-redirect");
+    response
 }
 
 #[derive(Clone, Copy, Default)]

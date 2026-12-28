@@ -186,7 +186,9 @@ without a Python interpreter, Python libraries or fallbacks.
 - [SCIM routing](README.md#stage-individual-scim-reads) covers the supported
   user and group reads, search, lifecycle changes, member and profile changes,
   and account creation. The handoff records the supported filters, field
-  types and configuration limits.
+  types and configuration limits. The native Compose profile can
+  [export a read policy and serve user and group reads](README.md#serve-scim-reads-in-the-native-compose-profile)
+  over HTTPS.
 - [Anonymous public pages](README.md#stage-anonymous-documentation-pages),
   [deployment redirects](README.md#stage-deployment-specific-landing-redirects),
   [self-hosted billing](README.md#stage-registration-and-self-hosted-billing),
