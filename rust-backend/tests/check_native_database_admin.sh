@@ -1330,6 +1330,9 @@ SQL
     createdb --template=upgrade_0695 upgrade_0689
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0689 \
         -f "$(dirname "$0")/seed_native_upgrade_0689.sql"
+    createdb --template=upgrade_0689 upgrade_0684
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0684 \
+        -f "$(dirname "$0")/seed_native_upgrade_0684.sql"
     createdb --template=upgrade_0716 upgrade_0714
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0714 <<'SQL'
 BEGIN;
@@ -2066,6 +2069,33 @@ SELECT count(*) = 7 FROM zulip.django_migrations WHERE app = 'zilencer'
 SQL
     PGDATABASE=upgrade_0689 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0689-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0689-status.json"
+
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        PGDATABASE=upgrade_0684 "$zulip_db" upgrade "$legacy_avatars"
+    PGDATABASE=upgrade_0684 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0684 <<'SQL' | diff -u <(printf '%s\n' t t t t t) -
+SELECT count(*) = 1 AND bool_and(realm.can_resolve_topics_group_id <> realm.can_move_messages_between_topics_group_id
+    AND EXISTS (SELECT FROM zulip.zerver_usergroupmembership AS membership
+        WHERE membership.user_group_id = realm.can_resolve_topics_group_id AND membership.user_profile_id = (
+            SELECT id FROM zulip.zerver_userprofile WHERE realm_id = realm.id AND role = 100 ORDER BY id LIMIT 1))
+    AND EXISTS (SELECT FROM zulip.zerver_groupgroupmembership AS membership
+        JOIN zulip.zerver_namedusergroup AS named ON named.usergroup_ptr_id = membership.subgroup_id
+        WHERE membership.supergroup_id = realm.can_resolve_topics_group_id AND named.is_system_group AND named.name = 'role:members'))
+FROM zulip.zerver_realm AS realm WHERE realm.string_id = '';
+SELECT count(*) > 0 AND bool_and(realm.can_resolve_topics_group_id = realm.can_move_messages_between_topics_group_id)
+FROM zulip.zerver_realm AS realm JOIN zulip.zerver_namedusergroup AS named
+    ON named.usergroup_ptr_id = realm.can_move_messages_between_topics_group_id;
+SELECT count(*) = 0 FROM information_schema.columns WHERE table_schema = 'zulip' AND column_name = 'dense_mode'
+    AND table_name IN ('zerver_userprofile', 'zerver_realmuserdefault');
+SELECT NOT EXISTS (
+    SELECT FROM zulip.zerver_userprofile AS profile WHERE NOT profile.is_bot AND NOT profile.is_mirror_dummy
+    AND NOT EXISTS (SELECT FROM zulip.zerver_onboardingstep AS step WHERE step.user_id = profile.id
+        AND step.onboarding_step = 'navigation_tour_video'));
+SELECT count(*) = 5 FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0685' AND '0689';
+SQL
+    PGDATABASE=upgrade_0684 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0684-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0684-status.json"
 
     ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false PGDATABASE=upgrade_0714 "$zulip_db" upgrade "$avatars"
     psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0714 <<'SQL' | diff -u <(printf '%s\n' t) -

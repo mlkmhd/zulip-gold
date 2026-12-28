@@ -40,6 +40,9 @@ BEGIN
         AND name = '0712_alter_realm_topics_policy'
     ) THEN
         UPDATE zulip.zerver_realm SET topics_policy = 2 WHERE topics_policy IS NULL;
+        -- Earlier upgrades may have queued the realm's permission group checks.
+        SET CONSTRAINTS ALL IMMEDIATE;
+        SET CONSTRAINTS ALL DEFERRED;
         ALTER TABLE zulip.zerver_realm ALTER COLUMN topics_policy SET NOT NULL;
         INSERT INTO zulip.django_migrations (app, name, applied)
         VALUES ('zerver', '0712_alter_realm_topics_policy', clock_timestamp());
