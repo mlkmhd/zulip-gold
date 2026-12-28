@@ -124,6 +124,7 @@ Upgrade applies zerver migrations 0544 through 0822 to an existing database.";
 
 const EARLY_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0803_to_0812.sql");
 const DATA_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0800_to_0803.sql");
+const ONBOARDING_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0540_to_0543.sql");
 const EARLY_ATTACHMENT_UPGRADE_SQL: &[u8] =
     include_bytes!("../../sql/upgrade_zerver_0543_to_0546.sql");
 const EARLY_MESSAGE_POLICY_UPGRADE_SQL: &[u8] =
@@ -377,6 +378,7 @@ fn upgrade_database(location: upgrade_emoji::Location<'_>) -> Result<()> {
         "SET LOCAL zulip.realm_creation_link_validity_days = '{link_validity_days}';\n\
          SET LOCAL zulip.legacy_push_notification_redact_content = '{redact_push}';\n"
     );
+    run_sql(&database, &[ONBOARDING_UPGRADE_SQL])?;
     upgrade_avatar_copy::migrate(&database, &location)?;
     run_sql(
         &database,

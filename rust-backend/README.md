@@ -4099,14 +4099,18 @@ method and a configured listener for the destination host.
 
 <a id="upgrade-a-database-from-zerver-migration-0546"></a>
 
-## Upgrade a database from zerver migration 0543
+<a id="upgrade-a-database-from-zerver-migration-0543"></a>
+
+## Upgrade a database from zerver migration 0540
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0543_preregistrationuser_notify_referrer_on_join` or later applied.
-For a database at 0552 or earlier with custom emoji or at 0543 with
-uploaded user avatars, install libvips 42 and point the upgrade at the
+`0540_remove_realm_create_private_stream_policy` or later applied.
+The upgrade creates the onboarding message table and keeps referrer
+notifications enabled for invitations that predate the preference.
+For a database at 0552 or earlier with custom emoji or at 0543 or earlier
+with uploaded user avatars, install libvips 42 and point the upgrade at the
 original avatar storage. Set
 `ZULIP_NATIVE_LEGACY_AVATAR_SALT_FILE` to a protected file containing the exact
 legacy `AVATAR_SALT`, without a trailing newline. For local storage, the

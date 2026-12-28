@@ -1492,6 +1492,23 @@ SET name = replace(permission.name, 'direct message group', 'huddle'),
     codename = replace(permission.codename, 'directmessagegroup', 'huddle')
 FROM old_model WHERE content_type_id = old_model.id;
 SQL
+    createdb --template=upgrade_0543_empty upgrade_0540
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0540 <<'SQL'
+DELETE FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0541' AND '0543';
+DROP TABLE zulip.zerver_onboardingusermessage;
+DELETE FROM zulip.auth_permission WHERE content_type_id = (
+    SELECT id FROM zulip.django_content_type WHERE (app_label, model) = ('zerver', 'onboardingusermessage')
+);
+DELETE FROM zulip.django_content_type WHERE (app_label, model) = ('zerver', 'onboardingusermessage');
+ALTER TABLE zulip.zerver_preregistrationuser DROP COLUMN notify_referrer_on_join;
+INSERT INTO zulip.zerver_preregistrationuser (
+    email, full_name_validated, invited_at, realm_creation, password_required, status,
+    invited_as, include_realm_default_subscriptions, realm_id
+)
+SELECT 'before-0543@example.test', false, clock_timestamp(), false, true, 0,
+    400, true, id FROM zulip.zerver_realm WHERE string_id = '';
+SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         createdb --template=upgrade_0543_empty upgrade_0543
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0543 <<'SQL'
@@ -2807,6 +2824,23 @@ AND table_name IN ('zerver_attachment', 'zerver_archivedattachment');
 SELECT count(*) = 4 AND bool_and(right(permission.codename, length('directmessagegroup')) = 'directmessagegroup')
 FROM zulip.auth_permission AS permission JOIN zulip.django_content_type AS kind ON kind.id = permission.content_type_id
 WHERE (kind.app_label, kind.model) = ('zerver', 'directmessagegroup');
+SQL
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0540 \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0540 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0540 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0540-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0540-status.json"
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0540 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+SELECT count(*) = 3 FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0541' AND '0543';
+SELECT count(*) = 1 AND bool_and(notify_referrer_on_join)
+    FROM zulip.zerver_preregistrationuser WHERE email = 'before-0543@example.test';
+SELECT count(*) = 4 FROM zulip.auth_permission AS permission
+    JOIN zulip.django_content_type AS kind ON kind.id = permission.content_type_id
+    WHERE (kind.app_label, kind.model) = ('zerver', 'onboardingusermessage');
+SELECT count(*) = 2 AND bool_and(condeferrable AND condeferred) FROM pg_catalog.pg_constraint
+    WHERE conrelid = 'zulip.zerver_onboardingusermessage'::regclass AND contype = 'f';
 SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         upgrade_avatars="$scratch/upgrade-0543-avatars"
