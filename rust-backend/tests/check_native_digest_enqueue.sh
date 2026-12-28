@@ -21,37 +21,60 @@ WITH inserted AS (
 )
 INSERT INTO zulip.zerver_useractivityinterval (user_profile_id, start, "end")
 SELECT id, now() - interval '1 minute', now() FROM inserted WHERE delivery_email = 'weekly-digest-active@example.test';
+INSERT INTO zulip.zerver_subscription (active,is_user_active,is_muted,color,pin_to_top,recipient_id,user_profile_id)
+SELECT true,true,false,'#76ce90',false,channel.recipient_id,u.id
+FROM zulip.zerver_userprofile u JOIN zulip.zerver_stream channel ON channel.realm_id=u.realm_id
+WHERE u.delivery_email='weekly-digest-rich@example.test' AND channel.name='general';
+INSERT INTO zulip.zerver_message (type, subject, content, rendered_content, rendered_content_version,
+    date_sent, has_attachment, has_image, has_link, sender_id, sending_client_id, realm_id, recipient_id, is_channel_message)
+SELECT 2, 'Digest topic fixture', example.content, '', 1, now() - interval '1 minute',
+    false,false,false,sender.id,client.id,channel.realm_id,channel.recipient_id,true
+FROM zulip.zerver_stream channel JOIN zulip.zerver_userprofile sender
+    ON sender.realm_id=channel.realm_id AND sender.delivery_email=:'owner'
+CROSS JOIN zulip.zerver_client client
+CROSS JOIN (VALUES ('The public topic excerpt is included.'),
+    (E'~~~spoiler\nThe digest must never reveal this spoiler.\n~~~')) AS example(content)
+WHERE channel.name='general' AND client.name='website';
 SQL
     export ZULIP_NATIVE_ENABLE_DIGEST_ENQUEUE=1
     COMPOSE_FILE+=:rust-backend/staging/native/compose.digest-enqueue.yaml
     native start
     for _ in {1..30}; do
         docker logs "$relay" | tr -d '\r' > "$scratch/native-weekly-digest-mail"
-        if grep -Fq 'To: <weekly-digest-eligible@example.test>' "$scratch/native-weekly-digest-mail"; then break; fi
+        if [ "$(grep -Ec '^To: <weekly-digest-[a-z]+@example\.test>$' "$scratch/native-weekly-digest-mail")" = 2 ]; then break; fi
         sleep 1
     done
-    test "$(grep -Ec '^To: <weekly-digest-[a-z]+@example\.test>$' "$scratch/native-weekly-digest-mail")" = 1
+    test "$(grep -Ec '^To: <weekly-digest-[a-z]+@example\.test>$' "$scratch/native-weekly-digest-mail")" = 2
     grep -Fxq 'To: <weekly-digest-eligible@example.test>' "$scratch/native-weekly-digest-mail"
     test "$(query <<'SQL'
-SELECT count(*) = 1 AND bool_and(u.delivery_email = 'weekly-digest-eligible@example.test')
+SELECT count(*) = 2 AND bool_and(u.delivery_email IN ('weekly-digest-eligible@example.test', 'weekly-digest-rich@example.test'))
 FROM zulip.zerver_realmauditlog audit JOIN zulip.zerver_userprofile u ON u.id = audit.modified_user_id
 WHERE audit.event_type = 133 AND u.delivery_email LIKE 'weekly-digest-%@example.test';
 SQL
     )" = t
     test "$(query <<'SQL'
-SELECT count(*) = 1 AND bool_and(u.delivery_email = 'weekly-digest-eligible@example.test'
+SELECT count(*) = 2 AND bool_and(u.delivery_email IN ('weekly-digest-eligible@example.test', 'weekly-digest-rich@example.test')
     AND length(confirmation.confirmation_key) = 40 AND confirmation.expiry_date IS NULL)
 FROM zulip.confirmation_confirmation confirmation JOIN zulip.zerver_userprofile u ON u.id = confirmation.object_id
 WHERE confirmation.type = 4 AND u.delivery_email LIKE 'weekly-digest-%@example.test';
 SQL
     )" = t
+    body=$(awk '
+        /^From: / { selected=0; content=0 }
+        /^To: <weekly-digest-rich@example.test>$/ { selected=1 }
+        selected && /^$/ { content=1; next }
+        content { print }
+    ' "$scratch/native-weekly-digest-mail" | base64 -d)
+    grep -Fq 'The public topic excerpt is included.' <<< "$body"
+    grep -Fq 'Open Zulip to see the spoiler content' <<< "$body"
+    if grep -Fq 'The digest must never reveal this spoiler.' <<< "$body"; then exit 1; fi
     docker compose restart mail-worker >/dev/null
     for _ in {1..20}; do
         if [ "$(docker compose logs --no-color mail-worker | grep -Fc 'Consuming native_transactional_email')" -ge 2 ]; then break; fi
         sleep 1
     done
     docker logs "$relay" | tr -d '\r' > "$scratch/native-weekly-digest-mail"
-    test "$(grep -Ec '^To: <weekly-digest-[a-z]+@example\.test>$' "$scratch/native-weekly-digest-mail")" = 1
+    test "$(grep -Ec '^To: <weekly-digest-[a-z]+@example\.test>$' "$scratch/native-weekly-digest-mail")" = 2
     query --set=previous="$previous" <<'SQL'
 UPDATE zulip.zerver_realm SET
     digest_emails_enabled = (:'previous'::jsonb->>0)::boolean,
@@ -64,7 +87,11 @@ DELETE FROM zulip.confirmation_confirmation WHERE type = 4 AND object_id IN
     (SELECT id FROM zulip.zerver_userprofile WHERE delivery_email LIKE 'weekly-digest-%@example.test');
 DELETE FROM zulip.zerver_useractivityinterval WHERE user_profile_id IN
     (SELECT id FROM zulip.zerver_userprofile WHERE delivery_email LIKE 'weekly-digest-%@example.test');
+DELETE FROM zulip.zerver_subscription WHERE user_profile_id IN
+    (SELECT id FROM zulip.zerver_userprofile WHERE delivery_email LIKE 'weekly-digest-%@example.test');
+DELETE FROM zulip.zerver_message WHERE subject = 'Digest topic fixture'
+    AND realm_id=(SELECT id FROM zulip.zerver_realm WHERE string_id='');
 DELETE FROM zulip.zerver_userprofile WHERE delivery_email LIKE 'weekly-digest-%@example.test';
 SQL
-    printf 'Native weekly digests selected the eligible fixture account and skipped other recipients.\n'
+    printf 'Native weekly digests selected eligible accounts and redacted spoiler content.\n'
 )

@@ -55,6 +55,8 @@ mod native_digest_delivery;
 #[cfg(feature = "native-email-worker")]
 mod native_digest_enqueue;
 #[cfg(feature = "native-email-worker")]
+mod native_rich_digest_enqueue;
+#[cfg(feature = "native-email-worker")]
 mod native_scheduled_email;
 
 #[cfg(any(feature = "http", feature = "native-email-worker"))]
