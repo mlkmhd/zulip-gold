@@ -4049,13 +4049,13 @@ from an organization archive. It records a password-change audit event.
 Email password sign-in requires the organization's Email authentication
 method and a configured listener for the destination host.
 
-## Upgrade a database from zerver migration 0622
+## Upgrade a database from zerver migration 0616
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0622_backfill_imageattachment_again` and `0621_remove_realm_edit_topic_policy`
-or a later supported migration applied.
+`0616_userprofile_can_change_user_emails` or later, and
+`0622_backfill_imageattachment_again`, applied.
 Databases before zerver 0750 need confirmation migration
 `0015_alter_confirmation_object_id` or a later confirmation migration.
 If the legacy Django installation customized `EMAIL_GATEWAY_BOT`, set
@@ -4072,8 +4072,9 @@ For a database before zerver 0743, set
 PGDATABASE=zulip zulip-db upgrade
 ```
 
-The command applies pending zerver migrations from 0623 through 0822 and records
-them in the existing migration ledger. It keeps organization invitation
+The command applies pending zerver migrations from 0617 through 0822 and records
+them in the existing migration ledger. It preserves topic movement permissions,
+removes legacy archived-channel prefixes where names are available, and keeps organization invitation
 permissions and existing channel email tokens, supports large organization
 export sizes,
 initializes invitation group associations, migrates legacy locale settings and
