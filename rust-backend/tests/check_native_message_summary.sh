@@ -49,6 +49,8 @@ request 400 "$summary" "${auth[@]}" --get --data-urlencode "narrow=$narrow"
 jq -e '.msg == "No messages in conversation to summarize"' "$scratch/body" >/dev/null
 request 200 /api/v1/messages "${auth[@]}" --data-urlencode type=stream --data-urlencode to=general \
     --data-urlencode "topic=$topic" --data-urlencode 'content=The meeting will take place on Friday.'
+message=$(jq -er '.id | numbers' "$scratch/body")
 request 200 "$summary" "${auth[@]}" --get --data-urlencode "narrow=$narrow"
 jq -e '.result == "success" and (.summary | contains("<strong>verified</strong>"))' "$scratch/body" >/dev/null
+request 200 "/api/v1/messages/$message" "${auth[@]}" --request DELETE
 echo 'Native HTTPS rendered a provider summary for an accessible topic.'
