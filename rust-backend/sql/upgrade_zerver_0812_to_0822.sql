@@ -35,6 +35,9 @@ BEGIN
                 'UPDATE zulip.zerver_userprofile SET fluid_layout_width = true WHERE NOT fluid_layout_width'
             ]),
             (5, ARRAY['0816_enable_full_width_by_default'], '0817_userprofile_web_ui_version', ARRAY[
+                -- Historical data updates and this schema change share a transaction.
+                'SET CONSTRAINTS ALL IMMEDIATE',
+                'SET CONSTRAINTS ALL DEFERRED',
                 $sql$ALTER TABLE zulip.zerver_userprofile ADD COLUMN web_ui_version varchar(7) DEFAULT '' NOT NULL$sql$,
                 'ALTER TABLE zulip.zerver_userprofile ALTER COLUMN web_ui_version DROP DEFAULT'
             ]),

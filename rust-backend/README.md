@@ -4049,14 +4049,18 @@ from an organization archive. It records a password-change audit event.
 Email password sign-in requires the organization's Email authentication
 method and a configured listener for the destination host.
 
-## Upgrade a database from zerver migration 0640
+## Upgrade a database from zerver migration 0622
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0640_merge_20241211_1953` or a later supported migration applied.
+`0622_backfill_imageattachment_again` and `0621_remove_realm_edit_topic_policy`
+or a later supported migration applied.
 Databases before zerver 0750 need confirmation migration
 `0015_alter_confirmation_object_id` or a later confirmation migration.
+If the legacy Django installation customized `EMAIL_GATEWAY_BOT`, set
+`ZULIP_NATIVE_LEGACY_EMAIL_GATEWAY_BOT` to the same email address so the
+upgrade can preserve the sender for existing channel email addresses.
 If the legacy Django installation customized `CAN_CREATE_REALM_LINK_VALIDITY_DAYS`,
 set `ZULIP_NATIVE_REALM_CREATION_LINK_VALIDITY_DAYS` to that value before
 running either upgrade command. It defaults to seven days.
@@ -4068,8 +4072,13 @@ For a database before zerver 0743, set
 PGDATABASE=zulip zulip-db upgrade
 ```
 
-The command applies pending zerver migrations from 0641 through 0822 and records
-them in the existing migration ledger. It preserves channel posting, channel
+The command applies pending zerver migrations from 0623 through 0822 and records
+them in the existing migration ledger. It keeps organization invitation
+permissions and existing channel email tokens, supports large organization
+export sizes,
+initializes invitation group associations, migrates legacy locale settings and
+initializes channel administration and group member removal permissions.
+It preserves channel posting, channel
 invitation and bot creation permissions by mapping legacy policies to their
 corresponding groups, and updates the historical channel activity markers.
 It restores image content types from attachment
