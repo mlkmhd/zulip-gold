@@ -816,6 +816,9 @@ runtime_capabilities=()
 if [ -n "${ZULIP_NATIVE_SUMMARY_POLICY:-}" ]; then
     runtime_capabilities+=(message-summary)
 fi
+if [ -n "${ZULIP_NATIVE_PUSH_TEST_POLICY:-}" ]; then
+    runtime_capabilities+=(push-test)
+fi
 if [ "$scim_lifecycle" = 1 ]; then
     runtime_capabilities+=(scim-lifecycle)
 fi

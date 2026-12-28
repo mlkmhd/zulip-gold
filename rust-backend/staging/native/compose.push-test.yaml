@@ -6,5 +6,6 @@ services:
   listener:
     environment:
       ZULIP_RUST_PUSH_TEST_CONFIG: /run/zulip-push-test-policy.json
+      ZULIP_RUST_NATIVE_E2EE_PUSH_CACHE_MANIFEST: /run/zulip-realm-settings-cache.json
     volumes:
       - ${ZULIP_NATIVE_PUSH_TEST_POLICY:?Set ZULIP_NATIVE_PUSH_TEST_POLICY}:/run/secrets/push-test-policy:ro

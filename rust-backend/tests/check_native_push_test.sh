@@ -57,3 +57,17 @@ request 200 "/json/$path" "${cookies[@]}" --header "Origin: $origin" \
     --header "X-CSRFToken: $csrf" --header 'X-Requested-With: XMLHttpRequest' \
     --data-urlencode token=native-push-fixture-owner
 echo 'Native API and browser requests reached the test bouncer for the authenticated account.'
+
+if [ -n "${ZULIP_NATIVE_TEST_FOREIGN_E2EE_DEVICE:-}" ]; then
+    endpoint=mobile_push/e2ee/test_notification
+    request 401 "/api/v1/$endpoint" --request POST
+    request 400 "/api/v1/$endpoint" --config "$scratch/auth" \
+        --data-urlencode "device_id=$ZULIP_NATIVE_TEST_FOREIGN_E2EE_DEVICE"
+    jq -e '.code == "NO_ACTIVE_PUSH_DEVICE"' "$scratch/body" >/dev/null
+    request 200 "/api/v1/$endpoint" --config "$scratch/auth" --request POST
+    request 400 "/json/$endpoint" "${cookies[@]}" --header "Origin: $origin" \
+        --header "X-CSRFToken: $csrf" --header 'X-Requested-With: XMLHttpRequest' \
+        --data-urlencode "device_id=$ZULIP_NATIVE_TEST_FOREIGN_E2EE_DEVICE"
+    jq -e '.code == "NO_ACTIVE_PUSH_DEVICE"' "$scratch/body" >/dev/null
+    echo 'Native encrypted push reached the bouncer and rejected an unrelated device.'
+fi

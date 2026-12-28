@@ -2948,7 +2948,9 @@ loopback bouncer.
 For native Compose, set `ZULIP_NATIVE_PUSH_TEST_POLICY` to an owner-only
 JSON file containing those settings and run `zulip-native start`. The
 gateway exposes the API and signed-session endpoints for testing existing
-device tokens through that remote service.
+device tokens through that remote service. The same overlay supports devices
+registered for encrypted notifications. It uses the installation's Redis
+connection to record recent successful bouncer requests.
 
 ## Send encrypted test notifications through Rust
 

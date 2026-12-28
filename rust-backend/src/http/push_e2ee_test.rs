@@ -40,14 +40,26 @@ pub struct Policy {
 impl Policy {
     pub fn from_file(path: &Path) -> io::Result<Self> {
         let file: FilePolicy = serde_json::from_slice(&std::fs::read(path)?)?;
-        let redis = redis::Client::open(file.redis_url).map_err(|_| {
+        Self::new(
+            &file.redis_url,
+            &file.redis_prefix,
+            &file.profile_cache_manifest,
+        )
+    }
+
+    pub fn new(
+        redis_url: &str,
+        redis_prefix: &str,
+        profile_cache_manifest: &Path,
+    ) -> io::Result<Self> {
+        let redis = redis::Client::open(redis_url).map_err(|_| {
             io::Error::new(io::ErrorKind::InvalidData, "Invalid push status Redis URL")
         })?;
-        let cache = CacheManifest::load(&file.profile_cache_manifest)?;
+        let cache = CacheManifest::load(profile_cache_manifest)?;
         Ok(Self {
             cache,
             redis,
-            redis_key: format!("{}{RECENT_KEY}", file.redis_prefix),
+            redis_key: format!("{redis_prefix}{RECENT_KEY}"),
         })
     }
 

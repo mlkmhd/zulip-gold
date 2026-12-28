@@ -1804,11 +1804,23 @@ async fn user_read_router(
                 }
                 (None, false) => None,
             },
-            push_e2ee_test_policy: env::var_os("ZULIP_RUST_E2EE_PUSH_TEST_CONFIG")
-                .map(|path| {
-                    _zulip_backend::http::push_e2ee_test::Policy::from_file(Path::new(&path))
-                })
-                .transpose()?,
+            push_e2ee_test_policy: match (
+                env::var_os("ZULIP_RUST_E2EE_PUSH_TEST_CONFIG"),
+                env::var_os("ZULIP_RUST_NATIVE_E2EE_PUSH_CACHE_MANIFEST"),
+            ) {
+                (Some(_), Some(_)) => {
+                    return Err("Configure only one encrypted push test policy".into());
+                }
+                (Some(path), None) => Some(
+                    _zulip_backend::http::push_e2ee_test::Policy::from_file(Path::new(&path))?,
+                ),
+                (None, Some(path)) => Some(_zulip_backend::http::push_e2ee_test::Policy::new(
+                    &env::var("ZULIP_RUST_REDIS_URL")?,
+                    &optional_env("ZULIP_RUST_REDIS_KEY_PREFIX")?.unwrap_or_default(),
+                    Path::new(&path),
+                )?),
+                (None, None) => None,
+            },
             push_test_policy: env::var_os("ZULIP_RUST_PUSH_TEST_CONFIG")
                 .map(|path| _zulip_backend::http::push_test::Policy::from_file(Path::new(&path)))
                 .transpose()?,

@@ -1542,8 +1542,49 @@ WITH targets AS (
 INSERT INTO zulip.zerver_pushdevicetoken (user_id, token, kind, last_updated)
 SELECT id, token, 1, now() FROM targets;
 SQL
-bash rust-backend/tests/check_native_push_test.sh "${test_arguments[@]}"
+e2ee_foreign_device=$(query --set=owner="$owner" <<'SQL'
+WITH accounts AS (
+    SELECT id, realm_id, is_bot FROM zulip.zerver_userprofile WHERE delivery_email = :'owner'
+    UNION ALL SELECT id, realm_id, is_bot FROM (
+        SELECT id, realm_id, is_bot FROM zulip.zerver_userprofile WHERE is_bot ORDER BY id LIMIT 1
+    ) AS other
+), fixture AS (
+    INSERT INTO zulip.zerver_device (user_id, push_key, push_key_id, push_token_id, push_token_kind)
+    SELECT accounts.id, convert_to('1' || repeat('K', 32), 'UTF8'), 767676, device.token, device.kind
+    FROM accounts CROSS JOIN (VALUES (42, 'fcm', false), (43, 'apns', false), (94, 'fcm', true)) AS device(token, kind, bot)
+    WHERE accounts.is_bot = device.bot
+    RETURNING id, push_token_id
+), state AS (
+    UPDATE zulip.zerver_realm AS realm
+    SET push_notifications_enabled = false, push_notifications_enabled_end_timestamp = NULL
+    FROM accounts WHERE realm.id = accounts.realm_id AND NOT accounts.is_bot
+)
+SELECT id FROM fixture WHERE push_token_id = 94;
+SQL
+)
+[[ "$e2ee_foreign_device" =~ ^[0-9]+$ ]]
+ZULIP_NATIVE_TEST_FOREIGN_E2EE_DEVICE="$e2ee_foreign_device" bash rust-backend/tests/check_native_push_test.sh "${test_arguments[@]}"
 test "$(docker logs "$push_test_provider" 2>&1 | grep -Fc 'POST /api/v1/remotes/push/test_notification')" = 2
+test "$(docker logs "$push_test_provider" 2>&1 | grep -Fc 'POST /api/v1/remotes/push/e2ee/notify')" = 1
+test "$(query --set=owner="$owner" --set=foreign="$e2ee_foreign_device" <<'SQL'
+SELECT EXISTS (
+    SELECT FROM zulip.zerver_device AS device
+    JOIN zulip.zerver_userprofile AS account ON account.id = device.user_id
+    WHERE device.push_key_id = 767676 AND device.push_token_id IS NULL AND account.delivery_email = :'owner'
+) AND EXISTS (
+    SELECT FROM zulip.zerver_device WHERE push_key_id = 767676 AND id = :foreign AND push_token_id = 94
+) AND EXISTS (
+    SELECT FROM zulip.analytics_realmcount AS counts JOIN zulip.zerver_realm AS realm ON realm.id = counts.realm_id
+    WHERE realm.string_id = '' AND realm.push_notifications_enabled
+        AND extract(epoch FROM realm.push_notifications_enabled_end_timestamp) = 2147000000
+        AND counts.property = 'mobile_pushes_sent::day' AND counts.value = 1
+);
+SQL
+)" = t
+test "$(docker compose exec -T auth-redis sh -ec '
+    export REDISCLI_AUTH=$(cat /run/secrets/password_redis_password)
+    redis-cli --raw EXISTS push_notifications_recently_working_ts
+')" = 1
 
 gateway=$(docker compose ps -q gateway)
 summary_guest=$(query <rust-backend/tests/seed_native_summary_guest.sql)

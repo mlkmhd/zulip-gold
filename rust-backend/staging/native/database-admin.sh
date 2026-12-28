@@ -118,7 +118,7 @@ SQL
             case "$capability" in
                 scim-lifecycle | scim-profile-names | scim-profile-roles | scim-profile-emails | \
                     missed-mail | attachment-storage | scheduled-messaging | \
-                    account-creation | welcome-delivery | public-signup | invitations | message-summary) ;;
+                    account-creation | welcome-delivery | public-signup | invitations | message-summary | push-test) ;;
                 *)
                     printf 'Unknown runtime capability: %s\n' "$capability" >&2
                     exit 2
@@ -156,6 +156,16 @@ GRANT SELECT (path_id) ON zulip.zerver_imageattachment TO zulip_listener;
 GRANT INSERT (attachment_id, message_id) ON zulip.zerver_attachment_messages TO zulip_listener;
 GRANT SELECT (value, end_time, realm_id, property, subgroup) ON zulip.analytics_realmcount TO zulip_listener;
 GRANT SELECT (user_profile_id, last_visit) ON zulip.zerver_useractivity TO zulip_listener;
+SQL
+        ;;
+    configure-push-test)
+        exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
+GRANT UPDATE (push_token_id) ON zulip.zerver_device TO zulip_listener;
+GRANT UPDATE (push_notifications_enabled, push_notifications_enabled_end_timestamp) ON zulip.zerver_realm TO zulip_listener;
+GRANT SELECT (realm_id, property, subgroup, end_time, value),
+    INSERT (realm_id, property, subgroup, end_time, value), UPDATE (value)
+    ON zulip.analytics_realmcount TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.analytics_realmcount_id_seq TO zulip_listener;
 SQL
         ;;
     configure-message-summary)
