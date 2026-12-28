@@ -1454,6 +1454,18 @@ SQL
     createdb --template=upgrade_0569 upgrade_0558
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0558 \
         -f "$(dirname "$0")/seed_native_upgrade_0558.sql"
+    createdb --template=upgrade_0558 upgrade_0553
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0553 \
+        -f "$(dirname "$0")/seed_native_upgrade_0553.sql"
+    createdb --template=upgrade_0558 upgrade_0557
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0557 <<'SQL'
+DELETE FROM zulip.django_migrations WHERE app = 'zerver'
+    AND name = '0558_realmuserdefault_web_animate_image_previews_and_more';
+ALTER TABLE zulip.zerver_realmuserdefault DROP COLUMN web_animate_image_previews;
+ALTER TABLE zulip.zerver_userprofile DROP COLUMN web_animate_image_previews;
+UPDATE zulip.zerver_realmuserdefault SET dense_mode = true, web_font_size_px = 14, web_line_height_percent = 125;
+UPDATE zulip.zerver_userprofile SET dense_mode = true, web_font_size_px = 14, web_line_height_percent = 125;
+SQL
     createdb --template=upgrade_0716 upgrade_0714
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0714 <<'SQL'
 BEGIN;
@@ -2709,6 +2721,56 @@ SELECT count(*) = 11 FROM zulip.django_migrations WHERE app = 'zerver'
 SQL
     PGDATABASE=upgrade_0558 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0558-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0558-status.json"
+
+    if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
+        psql -X -v ON_ERROR_STOP=1 -d upgrade_0553 <<'SQL'
+DELETE FROM zulip.django_migrations WHERE app = 'zerver' AND name = '0622_backfill_imageattachment_again';
+INSERT INTO zulip.zerver_attachment (file_name, path_id, create_time, size, owner_id, realm_id)
+SELECT 'animated.gif', 'legacy-image-fixture/animated.gif', now(), 100, id, realm_id
+FROM zulip.zerver_userprofile WHERE role = 100 AND is_active AND NOT is_bot ORDER BY id LIMIT 1;
+SQL
+    fi
+    for database in upgrade_0553 upgrade_0557; do
+        ZULIP_NATIVE_LOCAL_FILES_DIR="$scratch/upgrade-0622-files" ZULIP_SYSTEM_BOT_REALM=system-test \
+            ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test \
+            PGDATABASE="$database" "$zulip_db" upgrade "$legacy_avatars"
+        PGDATABASE="$database" "$zulip_db" upgrade
+        PGDATABASE="$database" "$zulip_db" export-realm-migration-status >"$scratch/$database-status.json"
+        cmp "$scratch/native-status.json" "$scratch/$database-status.json"
+    done
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0553 <<'SQL' | diff -u <(printf '%s\n' t t t t t t) -
+SELECT count(*) > 0 AND bool_and(web_font_size_px = 16
+    AND web_line_height_percent = 140 AND web_animate_image_previews = 'on_hover')
+FROM zulip.zerver_userprofile;
+SELECT count(*) > 0 AND bool_and(web_font_size_px = 16
+    AND web_line_height_percent = 140 AND web_animate_image_previews = 'on_hover')
+FROM zulip.zerver_realmuserdefault;
+SELECT NOT EXISTS (SELECT FROM information_schema.columns WHERE
+    table_schema = 'zulip' AND table_name IN ('zerver_userprofile', 'zerver_realmuserdefault')
+    AND column_name = 'dense_mode');
+SELECT character_maximum_length = 40 FROM information_schema.columns WHERE
+    (table_schema, table_name, column_name) = ('zulip', 'zerver_onboardingstep', 'onboarding_step');
+SELECT count(*) = 4 FROM zulip.auth_permission AS permission
+JOIN zulip.django_content_type AS kind ON kind.id = permission.content_type_id
+WHERE (kind.app_label, kind.model) = ('zerver', 'imageattachment');
+SELECT count(*) = 5 FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0554' AND '0558';
+SQL
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0557 <<'SQL' | diff -u <(printf '%s\n' t t) -
+SELECT count(*) > 0 AND bool_and(web_font_size_px = 14
+    AND web_line_height_percent = 125 AND web_animate_image_previews = 'on_hover')
+FROM zulip.zerver_userprofile;
+SELECT count(*) > 0 AND bool_and(web_font_size_px = 14
+    AND web_line_height_percent = 125 AND web_animate_image_previews = 'on_hover')
+FROM zulip.zerver_realmuserdefault;
+SQL
+    if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
+        psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0553 <<'SQL' | diff -u <(printf '%s\n' t) -
+SELECT count(*) = 1 AND bool_and(original_width_px = 12 AND original_height_px = 6 AND frames = 2
+    AND thumbnail_metadata = '[]'::jsonb)
+FROM zulip.zerver_imageattachment WHERE path_id = 'legacy-image-fixture/animated.gif';
+SQL
+    fi
 
     ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false PGDATABASE=upgrade_0714 "$zulip_db" upgrade "$avatars"
     psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0714 <<'SQL' | diff -u <(printf '%s\n' t) -

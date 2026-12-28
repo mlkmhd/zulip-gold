@@ -8,7 +8,7 @@ use super::{Result, local_files, s3, table_export, write_copy_line};
 
 const PENDING: &str = "EXISTS (
     SELECT FROM zulip.django_migrations WHERE app = 'zerver'
-    AND (substring(name FROM '^[0-9]{4}') BETWEEN '0558' AND '0616' OR name = '0001_squashed_0569')
+    AND (substring(name FROM '^[0-9]{4}') BETWEEN '0553' AND '0616' OR name = '0001_squashed_0569')
 ) AND NOT EXISTS (
     SELECT FROM zulip.django_migrations WHERE app = 'zerver' AND name = '0622_backfill_imageattachment_again'
 )";
@@ -56,11 +56,17 @@ pub(super) fn prepare(database: &str) -> Result<Vec<u8>> {
     let candidates = format!(
         r"SELECT {PENDING} AS backfill_attachment_images \gset
           \if :backfill_attachment_images
+          SELECT to_regclass('zulip.zerver_imageattachment') IS NOT NULL AS have_image_table \gset
+          \if :have_image_table
+          \set missing_image 'AND NOT EXISTS (SELECT FROM zulip.zerver_imageattachment AS image WHERE image.path_id = attachment.path_id)'
+          \else
+          \set missing_image ''
+          \endif
           SELECT 'pending';
           SELECT row_to_json(candidate) FROM (
               SELECT attachment.id, attachment.path_id FROM zulip.zerver_attachment AS attachment
               WHERE attachment.id > 0 AND attachment.file_name ~ '[.](bmp|gif|jpe|jpeg|jpg|png|webp)$'
-              AND NOT EXISTS (SELECT FROM zulip.zerver_imageattachment AS image WHERE image.path_id = attachment.path_id)
+              :missing_image
               ORDER BY attachment.id
           ) AS candidate;
           \endif"

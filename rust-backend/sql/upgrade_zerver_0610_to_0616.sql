@@ -89,6 +89,9 @@ BEGIN
         VALUES ('zerver', '0615_system_bot_avatars', clock_timestamp());
     END IF;
 
+    -- The avatar update can leave deferred profile triggers in a combined upgrade.
+    SET CONSTRAINTS ALL IMMEDIATE;
+    SET CONSTRAINTS ALL DEFERRED;
     ALTER TABLE zulip.zerver_userprofile ADD COLUMN can_change_user_emails boolean NOT NULL DEFAULT false;
     ALTER TABLE zulip.zerver_userprofile ALTER COLUMN can_change_user_emails DROP DEFAULT;
     CREATE INDEX zerver_userprofile_can_change_user_emails_f1463466 ON zulip.zerver_userprofile (can_change_user_emails);
