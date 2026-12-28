@@ -1,0 +1,11 @@
+services:
+  mail-worker:
+    environment:
+      ZULIP_RUST_NATIVE_DIGEST_DELIVERY: "1"
+    secrets:
+      - listener_password
+    volumes:
+      - database-socket:/var/run/postgresql:ro
+    depends_on:
+      database:
+        condition: service_healthy

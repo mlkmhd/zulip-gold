@@ -16,6 +16,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     };
     let welcome = env::var("ZULIP_RUST_NATIVE_WELCOME_DELIVERY").ok();
     let invitations = env::var("ZULIP_RUST_NATIVE_INVITATION_REMINDERS").ok();
+    let digests = env::var("ZULIP_RUST_NATIVE_DIGEST_DELIVERY").ok();
     let missed = env::var("ZULIP_RUST_NATIVE_MISSED_EMAIL").ok();
     let origins: Option<HashMap<i32, String>> = if missed.as_deref() == Some("1") {
         let origins: HashMap<i32, String> =
@@ -35,14 +36,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
     } else {
         None
     };
-    if welcome.is_none() && invitations.is_none() && missed.is_none() {
+    if welcome.is_none() && invitations.is_none() && missed.is_none() && digests.is_none() {
         return native_mail_worker::run_with_database(&config, &broker, database.as_deref()).await;
     }
     let mail = ScheduledMail {
         welcome: welcome.as_deref() == Some("1"),
         invitations: invitations.as_deref() == Some("1"),
+        digests: digests.as_deref() == Some("1"),
     };
-    if (mail.welcome || mail.invitations || origins.is_some()) && database.is_none() {
+    if (mail.welcome || mail.invitations || mail.digests || origins.is_some()) && database.is_none()
+    {
         return Err("Scheduled native email requires a database connection".into());
     }
     native_mail_worker::run_selected(

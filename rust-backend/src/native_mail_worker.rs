@@ -40,6 +40,7 @@ struct Authentication {
 pub struct ScheduledMail {
     pub welcome: bool,
     pub invitations: bool,
+    pub digests: bool,
 }
 
 pub async fn run(configuration: &Path, broker: &str) -> Result<(), Box<dyn Error>> {
@@ -58,6 +59,7 @@ pub async fn run_with_database(
         ScheduledMail {
             welcome: true,
             invitations: true,
+            digests: false,
         },
         None,
     )
@@ -117,7 +119,7 @@ pub async fn run_selected(
         None
     };
     let scheduled = async {
-        match database.filter(|_| mail.welcome || mail.invitations) {
+        match database.filter(|_| mail.welcome || mail.invitations || mail.digests) {
             Some(dsn) => {
                 native_scheduled_email::watch(dsn, support, mail, async |job, unsubscribe| {
                     deliver(

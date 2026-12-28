@@ -1,4 +1,4 @@
-//! Deliver supported scheduled welcome emails and invitation reminders.
+//! Deliver supported scheduled notifications and invitation reminders.
 
 use std::{error::Error, time::Duration};
 
@@ -36,6 +36,13 @@ struct Context {
     invite_users: Option<String>,
     trying_out_zulip: Option<String>,
     why_zulip: Option<String>,
+    show_message_content: Option<bool>,
+    new_messages_count: Option<u64>,
+    new_streams_count: Option<u64>,
+    #[serde(default)]
+    message_content_disabled_by_realm: bool,
+    #[serde(default)]
+    message_content_disabled_by_user: bool,
 }
 
 impl Scheduled {
@@ -44,11 +51,17 @@ impl Scheduled {
         recipient: String,
         preferred_language: &str,
         support: &str,
+        digest: bool,
     ) -> Option<(TextEmail, Option<String>)> {
         if self.context.corporate_enabled
             || self.language.as_deref().unwrap_or(preferred_language) != "en"
         {
             return None;
+        }
+        if digest {
+            return (self.template_prefix == "zerver/emails/digest")
+                .then(|| self.context.digest(recipient))
+                .flatten();
         }
         let c = self.context;
         let unsubscribe = c.unsubscribe_link?;
@@ -121,6 +134,65 @@ impl Scheduled {
     }
 }
 
+impl Context {
+    fn digest(self, recipient: String) -> Option<(TextEmail, Option<String>)> {
+        if self.show_message_content != Some(false) {
+            return None;
+        }
+        let messages = self.new_messages_count?;
+        let channels = self.new_streams_count?;
+        let realm = self.realm_name;
+        let origin = self.realm_url?;
+        let parsed = url::Url::parse(&origin).ok()?;
+        if parsed.scheme() != "https" || parsed.origin().ascii_serialization() != origin {
+            return None;
+        }
+        let unsubscribe = self.unsubscribe_link?;
+        let key = unsubscribe
+            .strip_prefix(&origin)?
+            .strip_prefix("/accounts/unsubscribe/digest/")?;
+        let valid_key = match key.len() {
+            24 => key.bytes().all(|b| matches!(b, b'a'..=b'z' | b'2'..=b'7')),
+            40 => key
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()),
+            _ => false,
+        };
+        if !valid_key {
+            return None;
+        }
+        let summary = match (messages, channels) {
+            (0, 0) => return None,
+            (0, _) => format!("There are {channels} new channels in {realm}."),
+            (_, 0) => format!("You have {messages} new messages in {realm}."),
+            (_, _) => format!(
+                "You have {messages} new messages, and there are {channels} new channels in {realm}."
+            ),
+        };
+        let privacy = if self.message_content_disabled_by_realm {
+            format!(
+                "This email does not include message content because your organization hides message content in email notifications. See {origin}/help/hide-message-content-in-emails for more details."
+            )
+        } else if self.message_content_disabled_by_user {
+            format!(
+                "This email does not include message content because you have chosen to hide message content in email notifications. See {origin}/help/email-notifications#hide-message-content for more details."
+            )
+        } else {
+            return None;
+        };
+        Some((
+            TextEmail {
+                recipient,
+                subject: format!("Zulip digest for {realm}"),
+                body: format!(
+                    "{summary}\n\n{privacy}\n\nLog in to Zulip to catch up: {origin}.\n\n--\nManage email preferences:\n\n{origin}/#settings/notifications\n\nUnsubscribe from digest emails:\n\n{unsubscribe}\n"
+                ),
+            },
+            Some(unsubscribe),
+        ))
+    }
+}
+
 pub(super) async fn watch(
     dsn: &str,
     support: &str,
@@ -162,13 +234,15 @@ async fn deliver_one(
     let tx = client.transaction().await?;
     let Some(job) = tx
         .query_opt(
-            "SELECT j.id::bigint, j.data, j.realm_id, j.address, r.default_language
+            "SELECT j.id::bigint, j.data, j.realm_id, j.address, r.default_language,
+                    j.type=2 AS digest, r.digest_emails_enabled
            FROM zulip.zerver_scheduledemail j JOIN zulip.zerver_realm r ON r.id=j.realm_id
-          WHERE j.id > $1 AND ($2 AND j.type=1 AND j.address IS NULL OR $3 AND j.type=3 AND j.address IS NOT NULL
-            AND NOT EXISTS (SELECT 1 FROM zulip.zerver_scheduledemail_users m WHERE m.scheduledemail_id=j.id))
+          WHERE j.id > $1 AND (((($2 AND j.type=1) OR ($4 AND j.type=2)) AND j.address IS NULL)
+            OR ($3 AND j.type=3 AND j.address IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM zulip.zerver_scheduledemail_users m WHERE m.scheduledemail_id=j.id)))
             AND j.scheduled_timestamp <= statement_timestamp() AND NOT r.deactivated
           ORDER BY j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED",
-            &[&after_id, &mail.welcome, &mail.invitations],
+            &[&after_id, &mail.welcome, &mail.invitations, &mail.digests],
         )
         .await?
     else {
@@ -189,9 +263,12 @@ async fn deliver_one(
         }
         return Ok(Some(id));
     }
+    let digest: bool = job.try_get("digest")?;
+    let realm_allows_digest: bool = job.try_get("digest_emails_enabled")?;
     let recipients = tx
         .query(
-            "SELECT u.delivery_email::text, u.default_language, u.is_active
+            "SELECT u.delivery_email::text, u.default_language, u.is_active,
+                u.enable_digest_emails AND NOT u.is_bot AS receives_digest
            FROM zulip.zerver_scheduledemail_users j
            JOIN zulip.zerver_userprofile u ON u.id=j.userprofile_id
           WHERE j.scheduledemail_id=$1 AND u.realm_id=$2 LIMIT 2",
@@ -199,10 +276,13 @@ async fn deliver_one(
         )
         .await?;
     if let [recipient] = recipients.as_slice() {
-        if recipient.try_get::<_, bool>(2)? {
+        if recipient.try_get::<_, bool>(2)?
+            && (!digest
+                || (realm_allows_digest && recipient.try_get::<_, bool>("receives_digest")?))
+        {
             let scheduled = serde_json::from_str::<Scheduled>(job.try_get(1)?).ok();
             let Some((job, unsubscribe)) = scheduled.and_then(|scheduled| {
-                scheduled.render(recipient.get(0), recipient.get(1), support)
+                scheduled.render(recipient.get(0), recipient.get(1), support, digest)
             }) else {
                 return Ok(Some(id));
             };

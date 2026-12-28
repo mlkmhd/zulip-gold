@@ -107,7 +107,7 @@ native() {
         --env ZULIP_NATIVE_MAIL_CONFIG --env ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG \
         --env ZULIP_NATIVE_ENABLE_PASSWORD_RECOVERY --env ZULIP_NATIVE_ENABLE_SIGNUP \
         --env ZULIP_NATIVE_ENABLE_WELCOME_EMAILS --env ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG \
-        --env ZULIP_NATIVE_ENABLE_MISSED_EMAIL \
+        --env ZULIP_NATIVE_ENABLE_MISSED_EMAIL --env ZULIP_NATIVE_ENABLE_DIGEST_DELIVERY \
         --env ZULIP_NATIVE_INVITATION_CONFIG --env ZULIP_NATIVE_INVITATION_BRANDING_CONFIG \
         --env ZULIP_NATIVE_BROWSER_JWT_POLICY --env ZULIP_NATIVE_ENABLE_API_JWT \
         --env ZULIP_NATIVE_BROWSER_HANDOFF_POLICY --env ZULIP_NATIVE_BROWSER_OIDC_POLICY \
@@ -1134,6 +1134,7 @@ if [ -x "$binaries/zulip-native-email-worker" ]; then
     export ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG="$ZULIP_NATIVE_FILES/generated-account-policy.${ZULIP_NATIVE_HOST}_${ZULIP_NATIVE_HTTPS_PORT}.json"
     export ZULIP_NATIVE_ENABLE_PASSWORD_RECOVERY=1 ZULIP_NATIVE_ENABLE_SIGNUP=1
     export ZULIP_NATIVE_ENABLE_WELCOME_EMAILS=1 ZULIP_NATIVE_ENABLE_MISSED_EMAIL=1
+    export ZULIP_NATIVE_ENABLE_DIGEST_DELIVERY=1
     export ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG="$scratch/signup-disposable-domains.json"
     export ZULIP_NATIVE_INVITATION_CONFIG="$scratch/invitation-email.json"
     export ZULIP_NATIVE_INVITATION_BRANDING_CONFIG="$scratch/invitation-branding.json"
@@ -1187,6 +1188,7 @@ JSON
     COMPOSE_FILE+=:rust-backend/staging/native/compose.welcome-delivery.yaml
     COMPOSE_FILE+=:rust-backend/staging/native/compose.invitations.yaml
     COMPOSE_FILE+=:rust-backend/staging/native/compose.missed-mail.yaml
+    COMPOSE_FILE+=:rust-backend/staging/native/compose.digest-delivery.yaml
     ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG= native start
     test -s "$ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG"
     docker compose exec -T mail-worker sh -ec '
@@ -1247,6 +1249,7 @@ SQL
         sleep 1
     done
     test -f "$scratch/offline-mail-passed"
+    source rust-backend/tests/check_native_scheduled_digest.sh
     idle_channel=$(schedule_request channels/create "${schedule_auth[@]}" \
         --data-urlencode 'name=Native idle fixture' --data-urlencode 'subscribers=[]' | jq -er '.id | numbers')
     for auth_file in "$scratch/schedule-auth" "$scratch/idle-auth"; do
