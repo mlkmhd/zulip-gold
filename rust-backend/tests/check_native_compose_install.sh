@@ -421,11 +421,20 @@ WITH realm AS (
 INSERT INTO zulip.zerver_defaultstreamgroup_streams (defaultstreamgroup_id, stream_id)
 SELECT added.id, s.id FROM added JOIN zulip.zerver_stream s ON s.realm_id = added.realm_id
 WHERE s.name = 'general';
-INSERT INTO zulip.zerver_device (user_id, push_key_id, push_token_id)
-SELECT u.id, 7, 1 FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id = u.realm_id
-WHERE r.string_id = '' AND u.role = 100;
 SQL
+registration_device=$(query --set=owner="$owner" <<'SQL'
+INSERT INTO zulip.zerver_device (user_id, push_key_id, push_token_id)
+SELECT account.id, 7, 1 FROM zulip.zerver_userprofile AS account
+JOIN zulip.zerver_realm AS realm ON realm.id = account.realm_id
+WHERE realm.string_id = '' AND account.delivery_email = :'owner' AND account.role = 100
+RETURNING id;
+SQL
+)
+[[ "$registration_device" =~ ^[0-9]+$ ]]
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" registration_extras
+query --set=device="$registration_device" <<'SQL' >/dev/null
+DELETE FROM zulip.zerver_device WHERE id = :device;
+SQL
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" realm_bootstrap
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" organization_settings
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" attachments
