@@ -2147,6 +2147,9 @@ companion metadata, updates storage usage, invalidates the usage cache
 and publishes an owner event. Django handles completed thumbnails, claimed
 files, remote storage and unsupported paths.
 
+In the native Compose profile, deleting an unclaimed PNG or JPEG also
+removes the files in its local thumbnail directory.
+
 Use `attachment-delete-map.conf` and `attachment-delete-routes.conf` in
 staging. `check_realm_domain_writes.py --attachment-delete` verifies ownership,
 file removal, quota, cache, notification and rollback against Django.

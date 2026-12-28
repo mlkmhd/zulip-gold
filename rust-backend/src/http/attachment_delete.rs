@@ -77,6 +77,7 @@ pub(super) struct Prepared<'a> {
     pub transaction: Transaction<'a>,
     pub file: Deletion,
     pub metadata: Deletion,
+    pub thumbnails: Vec<Deletion>,
     pub event: Value,
 }
 
@@ -86,6 +87,7 @@ pub(super) async fn prepare<'tx>(
     realm: i32,
     id: i64,
     storage: Arc<Storage>,
+    delete_thumbnails: bool,
 ) -> Result<Option<Prepared<'tx>>, Error> {
     let write = RealmWrite::lock(transaction, actor, realm).await?;
     if !write.has_actor() {
@@ -142,26 +144,29 @@ pub(super) async fn prepare<'tx>(
         Some(image)
             if supported_image
                 && image.try_get::<_, i32>("realm_id")? == realm
-                && image.try_get::<_, bool>("pending")? =>
+                && (delete_thumbnails || image.try_get::<_, bool>("pending")?) =>
         {
             Some(image.try_get::<_, i64>("id")?)
         }
         Some(_) => return Ok(None),
         None => None,
     };
-    let Ok(Ok((file, metadata))) = tokio::task::spawn_blocking(move || -> io::Result<_> {
-        if !storage
-            .root
-            .plan_delete(&format!("files/thumbnail/{path}"))?
-            .is_missing()
-        {
-            return Err(io::Error::from(io::ErrorKind::Unsupported));
-        }
-        let file = storage.root.plan_delete(&format!("files/{path}"))?;
-        let metadata = storage.root.plan_delete(&format!("files/{path}.info"))?;
-        Ok((file, metadata))
-    })
-    .await
+    let Ok(Ok((file, metadata, thumbnails))) =
+        tokio::task::spawn_blocking(move || -> io::Result<_> {
+            let thumbnail_directory = format!("files/thumbnail/{path}");
+            let thumbnails = if delete_thumbnails && image_id.is_some() {
+                storage.root.plan_delete_directory(&thumbnail_directory)?
+            } else {
+                if !storage.root.plan_delete(&thumbnail_directory)?.is_missing() {
+                    return Err(io::Error::from(io::ErrorKind::Unsupported));
+                }
+                Vec::new()
+            };
+            let file = storage.root.plan_delete(&format!("files/{path}"))?;
+            let metadata = storage.root.plan_delete(&format!("files/{path}.info"))?;
+            Ok((file, metadata, thumbnails))
+        })
+        .await
     else {
         return Ok(None);
     };
@@ -180,6 +185,7 @@ pub(super) async fn prepare<'tx>(
         transaction: write.transaction,
         file,
         metadata,
+        thumbnails,
         event,
     }))
 }

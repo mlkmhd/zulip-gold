@@ -136,6 +136,31 @@ mod posix {
         }
 
         pub fn plan_delete(&self, name: &str) -> io::Result<Deletion> {
+            self.plan_delete_entry(name, false)
+        }
+
+        pub fn plan_delete_directory(&self, name: &str) -> io::Result<Vec<Deletion>> {
+            let mut directory = self.0.try_clone()?;
+            for part in name.split('/') {
+                directory = match open_directory(&directory, &component(part)?) {
+                    Ok(child) => child,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+                    Err(error) => return Err(error),
+                };
+            }
+            let mut files = Vec::new();
+            for entry in rustix::fs::Dir::read_from(&directory)? {
+                let entry = entry?;
+                let basename = entry.file_name().to_str().map_err(|_| invalid_path())?;
+                if !matches!(basename, "." | "..") {
+                    files.push(self.plan_delete(&format!("{name}/{basename}"))?);
+                }
+            }
+            files.push(self.plan_delete_entry(name, true)?);
+            Ok(files)
+        }
+
+        fn plan_delete_entry(&self, name: &str, remove_directory: bool) -> io::Result<Deletion> {
             let (parent, basename) = name.rsplit_once('/').ok_or_else(invalid_path)?;
             let basename = component(basename)?;
             let mut directories = vec![self.0.try_clone()?];
@@ -174,13 +199,19 @@ mod posix {
             }
             // SAFETY: successful fstatat initialized the buffer.
             let stat = unsafe { stat.assume_init() };
-            if stat.st_mode & libc::S_IFMT != libc::S_IFREG {
+            let expected = if remove_directory {
+                libc::S_IFDIR
+            } else {
+                libc::S_IFREG
+            };
+            if stat.st_mode & libc::S_IFMT != expected {
                 return Err(invalid_path());
             }
             Ok(Deletion::Present {
                 directories,
                 names,
                 basename,
+                remove_directory,
             })
         }
     }
@@ -191,6 +222,7 @@ mod posix {
             directories: Vec<File>,
             names: Vec<CString>,
             basename: CString,
+            remove_directory: bool,
         },
     }
 
@@ -204,6 +236,7 @@ mod posix {
                 directories,
                 names,
                 basename,
+                remove_directory,
             } = self
             else {
                 return Ok(());
@@ -214,7 +247,11 @@ mod posix {
                 libc::unlinkat(
                     directories.last().expect("open parent").as_raw_fd(),
                     basename.as_ptr(),
-                    0,
+                    if remove_directory {
+                        libc::AT_REMOVEDIR
+                    } else {
+                        0
+                    },
                 )
             };
             if result != 0 {
@@ -303,6 +340,10 @@ mod unsupported {
         }
 
         pub fn plan_delete(&self, _name: &str) -> io::Result<Deletion> {
+            Err(io::Error::from(io::ErrorKind::Unsupported))
+        }
+
+        pub fn plan_delete_directory(&self, _name: &str) -> io::Result<Vec<Deletion>> {
             Err(io::Error::from(io::ErrorKind::Unsupported))
         }
     }

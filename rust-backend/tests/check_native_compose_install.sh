@@ -268,15 +268,6 @@ docker compose exec -T --user nobody listener sh -euc '
 ' sh "$thumbnail_path" <"$stored_thumbnail_file"
 bash rust-backend/tests/check_native_browser_auth.sh "${test_arguments[@]}" '' read \
     "$stored_thumbnail_file" "/user_uploads/thumbnail/$thumbnail_path/840x560.webp"
-# The deletion check uses a pending image attachment.
-docker compose exec -T --user nobody listener sh -euc '
-    directory="/opt/zulip/native-uploads/files/thumbnail/$1"
-    rm -- "$directory/840x560.webp" "$directory/1680x1120.webp"
-    rmdir -- "$directory"
-' sh "$thumbnail_path"
-query --set=path_id="$thumbnail_path" <<'SQL'
-UPDATE zulip.zerver_imageattachment SET thumbnail_metadata = '[]' WHERE path_id = :'path_id';
-SQL
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" channel_icon \
     "$repository/static/images/default-avatar.png" "$directory_guest_auth" \
     "$repository/zerver/tests/images/orientation.jpg"
@@ -287,6 +278,12 @@ for attachment_name in native-attachment.txt native-attachment.png; do
     bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" delete_attachment "$attachment_id"
     test "$(query -c "SELECT count(*) FROM zulip.zerver_attachment WHERE id = $attachment_id")" = 0
 done
+docker compose exec -T listener sh -euc '
+    root=/opt/zulip/native-uploads/files
+    test ! -e "$root/$1"
+    test ! -e "$root/$1.info"
+    test ! -e "$root/thumbnail/$1"
+' sh "$thumbnail_path"
 default_fixture_channel=$(query -c "SELECT id FROM zulip.zerver_stream
     WHERE realm_id = (SELECT id FROM zulip.zerver_realm WHERE string_id = '') AND name = 'general'")
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" default_channels \

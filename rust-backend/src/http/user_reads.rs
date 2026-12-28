@@ -7393,7 +7393,9 @@ async fn respond_with_target(
             } else if let Some(WriteOperation::DeleteAttachment(id)) = write {
                 let root = state.attachment_storage.as_ref().expect("local attachment storage is configured");
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
-                prepared_attachment_delete = attachment_delete::prepare(writer.transaction().await?, user.id, user.realm_id, id, Arc::clone(root)).await?;
+                prepared_attachment_delete = attachment_delete::prepare(
+                    writer.transaction().await?, user.id, user.realm_id, id, Arc::clone(root), native_attachments,
+                ).await?;
                 if prepared_attachment_delete.is_none() {
                     delegate = true;
                     return Ok(String::new());
@@ -7991,7 +7993,9 @@ async fn respond_with_target(
             } else if let Some(WriteOperation::DeleteAttachment(id)) = write {
                 let root = state.attachment_storage.as_ref().expect("local attachment storage is configured");
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
-                prepared_attachment_delete = attachment_delete::prepare(writer.transaction().await?, user.id, user.realm_id, id, Arc::clone(root)).await?;
+                prepared_attachment_delete = attachment_delete::prepare(
+                    writer.transaction().await?, user.id, user.realm_id, id, Arc::clone(root), native_attachments,
+                ).await?;
                 if prepared_attachment_delete.is_none() {
                     delegate = true;
                     return Ok(String::new());
@@ -8843,6 +8847,9 @@ async fn respond_with_target(
                     .await.ok_or(ApiError::NotificationUnavailable)?;
                 root.invalidate(realm_id).await.map_err(ApiError::database_unavailable)?;
                 tokio::task::spawn_blocking(move || {
+                    for thumbnail in prepared.thumbnails {
+                        thumbnail.remove()?;
+                    }
                     prepared.file.remove()?;
                     prepared.metadata.remove()
                 }).await.map_err(ApiError::database_unavailable)?
