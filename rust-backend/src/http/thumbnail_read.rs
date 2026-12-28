@@ -116,41 +116,43 @@ fn closest_variant<'a>(
         .map(|(_, variant)| variant)
 }
 
-pub(super) async fn select_stored_variant(
+pub(super) enum VariantSelection {
+    Stored(FormatKey, String),
+    Pending(FormatKey, i64),
+}
+
+pub(super) async fn select_variant(
     tx: &Transaction<'_>,
     attachment: &Selection,
     requested: FormatKey,
     accept: &str,
-) -> Result<Option<(FormatKey, String)>, Error> {
+) -> Result<Option<VariantSelection>, Error> {
     if let Some(content_type) = stored_content_type(tx, attachment, &requested).await? {
-        return Ok(Some((requested, content_type)));
+        return Ok(Some(VariantSelection::Stored(requested, content_type)));
     }
     let Some(row) = tx
         .query_opt(
-            "SELECT frames,thumbnail_metadata::text FROM zulip.zerver_imageattachment WHERE path_id=$1",
+            "SELECT id,frames,thumbnail_metadata::text FROM zulip.zerver_imageattachment WHERE path_id=$1",
             &[&attachment.path_id()],
         )
         .await?
     else {
         return Ok(None);
     };
-    let frames: i32 = row.try_get(0)?;
-    if requested.extension == "webp"
-        && requested.width == 840
-        && requested.height == 560
-        && (!requested.animated || frames > 1)
-    {
-        // This is a supported output which has not been generated yet.
-        return Ok(None);
+    if super::thumbnail_worker::configured(&requested, row.try_get("frames")?) {
+        return Ok(Some(VariantSelection::Pending(
+            requested,
+            row.try_get("id")?,
+        )));
     }
-    let Ok(metadata) = serde_json::from_str(row.try_get(1)?) else {
+    let Ok(metadata) = serde_json::from_str(row.try_get(2)?) else {
         return Ok(None);
     };
     let Some(variants) = stored_variants(&metadata) else {
         return Ok(None);
     };
     Ok(closest_variant(variants, &requested, accept)
-        .map(|variant| (variant.key, variant.content_type.to_owned())))
+        .map(|variant| VariantSelection::Stored(variant.key, variant.content_type.to_owned())))
 }
 
 pub(super) fn django_fallback(browser: bool) -> Response {

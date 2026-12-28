@@ -14,7 +14,7 @@ use crate::{
     http::{
         attachment_native_file_response::{self, Metadata},
         attachment_url::{Access, Selection},
-        thumbnail_read,
+        thumbnail_read::{self, VariantSelection},
     },
     thumbnail_status::FormatKey,
 };
@@ -98,16 +98,46 @@ async fn respond(
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let mut metadata = attachment(&tx, &selection, user, state.realm_id).await?;
-    let path = if let Some(variant) = variant {
+    let selected = if let Some(variant) = variant {
         let accept = headers
             .get(header::ACCEPT)
             .and_then(|value| value.to_str().ok())
             .unwrap_or("*/*");
-        let (variant, content_type) =
-            thumbnail_read::select_stored_variant(&tx, &selection, variant, accept)
+        Some(
+            thumbnail_read::select_variant(&tx, &selection, variant, accept)
                 .await
                 .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-                .ok_or(StatusCode::NOT_FOUND)?;
+                .ok_or(StatusCode::NOT_FOUND)?,
+        )
+    } else {
+        None
+    };
+    tx.commit()
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    drop(database);
+
+    let path = if let Some(selected) = selected {
+        let (variant, content_type) = match selected {
+            VariantSelection::Stored(variant, mime) => (variant, mime),
+            VariantSelection::Pending(variant, id) => {
+                let renderer = state
+                    .thumbnail_renderer
+                    .as_ref()
+                    .ok_or(StatusCode::NOT_FOUND)?;
+                if !renderer
+                    .render(&state.database, id)
+                    .await
+                    .map_err(|error| {
+                        eprintln!("Could not generate an on-demand thumbnail: {error}");
+                        StatusCode::SERVICE_UNAVAILABLE
+                    })?
+                {
+                    return Err(StatusCode::NOT_FOUND);
+                }
+                (variant, "image/webp".to_owned())
+            }
+        };
         let filename = variant.filename();
         let path = format!("thumbnail/{}/{filename}", selection.path_id());
         metadata = Metadata {
@@ -118,12 +148,6 @@ async fn respond(
     } else {
         Cow::Borrowed(selection.path_id())
     };
-    tx.commit()
-        .await
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-
-    drop(database);
-
     let download = uri.path().starts_with("/user_uploads/download/")
         || uri.query().is_some_and(|query| {
             form_urlencoded::parse(query.as_bytes())

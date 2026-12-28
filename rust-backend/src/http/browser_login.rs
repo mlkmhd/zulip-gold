@@ -53,6 +53,7 @@ pub struct NativeAssets<'a> {
     pub serve_server_settings: bool,
     pub web_package: Option<&'a Path>,
     pub attachment_directory: Option<&'a Path>,
+    pub thumbnail_renderer: Option<super::thumbnail_worker::OnDemand>,
     pub recovery_activity: Option<ActivityConfig<'a>>,
     pub public_signup: bool,
     pub signup_disposable_domains: bool,
@@ -103,6 +104,7 @@ struct Login {
     signup_generated_avatars: bool,
     signup_welcome_delivery: bool,
     native_uploads: Option<Arc<LocalStorage>>,
+    thumbnail_renderer: Option<super::thumbnail_worker::OnDemand>,
 }
 
 pub async fn router(
@@ -157,6 +159,7 @@ pub async fn router(
         signup_generated_avatars: false,
         signup_welcome_delivery: false,
         native_uploads: None,
+        thumbnail_renderer: None,
     });
     let router = Router::new()
         .route(LOGIN, post(login))
@@ -305,6 +308,7 @@ pub async fn native_router(
         signup_generated_avatars: assets.signup_generated_avatars,
         signup_welcome_delivery: assets.signup_welcome_delivery,
         native_uploads,
+        thumbnail_renderer: assets.thumbnail_renderer,
     })))
 }
 

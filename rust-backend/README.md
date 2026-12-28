@@ -2178,7 +2178,9 @@ The profile serves stored variants at
 session and the original attachment's access rules.
 For an unsupported format or size, the listener selects the closest
 registered variant using animation, format, the client's Accept header,
-width and byte size.
+width and byte size. An authorized request for a configured preview can
+render missing variants immediately. It shares the image row lock with
+queued thumbnail jobs.
 
 The native listener consumes thumbnail jobs for PNG, JPEG, GIF, WebP, TIFF, AVIF and HEIC uploads.
 It uses libvips to fit a WebP thumbnail inside 840 by 560 pixels, writes

@@ -274,8 +274,22 @@ docker compose exec -T --user nobody listener sh -euc '
 ' sh "$thumbnail_path" >"$stored_thumbnail_file"
 test "$(stat -c '%s' "$stored_thumbnail_file")" = "$thumbnail_size"
 file --brief --mime-type "$stored_thumbnail_file" | grep -Fxq 'image/webp'
+# Keep the original upload and clear the rendered variant of a completed job.
+query --set=path_id="$thumbnail_path" --file=- <<'SQL' >/dev/null
+UPDATE zulip.zerver_imageattachment SET thumbnail_metadata='[]'::jsonb WHERE path_id=:'path_id';
+SQL
+docker compose exec -T --user nobody listener rm -- \
+    "/opt/zulip/native-uploads/files/thumbnail/$thumbnail_path/840x560.webp"
+thumbnail_url="$ZULIP_NATIVE_BROWSER_ORIGIN/user_uploads/thumbnail/$thumbnail_path/840x560.webp"
+unauthenticated=$(curl --silent --show-error --max-time 10 --noproxy '*' \
+    --cacert "$certificate" --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \
+    --output /dev/null --write-out '%{http_code}' "$thumbnail_url")
+test "$unauthenticated" = 401
+test -z "$(query --set=path_id="$thumbnail_path" <<<"$variant_query")"
 bash rust-backend/tests/check_native_browser_auth.sh "${test_arguments[@]}" '' read \
     "$stored_thumbnail_file" "/user_uploads/thumbnail/$thumbnail_path/840x560.webp"
+test "$(query --set=path_id="$thumbnail_path" <<<"$variant_query")" = "$thumbnail_size"
+printf 'An authorized HTTPS request generated the missing configured thumbnail.\n'
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" thumbnail_jpeg \
     "$repository/zerver/tests/images/orientation.jpg"
 message_thumbnail_path=$(query -c "SELECT path_id FROM zulip.zerver_attachment WHERE file_name = 'orientation.jpg'")

@@ -100,34 +100,88 @@ async fn consume(
                 eprintln!("Ignoring malformed thumbnail job");
                 return Ok(());
             };
-            let Some(ReadyImage {
-                realm,
-                path,
-                animated,
-                transcode,
-            }) = process(&database, Arc::clone(config), job).await?
-            else {
-                return Ok(());
-            };
-            if let Some(cache) = cache {
-                let path = path.path_id();
-                let filename = variant(animated).filename();
-                let url = format!("/user_uploads/thumbnail/{path}/{filename}");
-                let transcoded = transcode.as_ref().map(FormatKey::filename);
-                let preview = message_thumbnail_preview::Preview {
-                    url: &url,
-                    animated,
-                    transcoded: transcoded.as_deref(),
-                };
-                message_thumbnail_preview::refresh(
-                    &database, &publisher, cache, realm, path, &preview,
-                )
-                .await?;
+            if let Some(ready) = process(&database, Arc::clone(config), job).await?
+                && let Some(cache) = cache
+            {
+                notify(&database, &publisher, cache, ready).await?;
             }
             Ok(())
         },
     )
     .await
+}
+
+async fn notify(
+    database: &Database,
+    publisher: &ActivityPublisher,
+    cache: &MessageSendCache,
+    ready: ReadyImage,
+) -> Result<(), Box<dyn Error>> {
+    let path = ready.path.path_id();
+    let filename = variant(ready.animated).filename();
+    let url = format!("/user_uploads/thumbnail/{path}/{filename}");
+    let transcoded = ready.transcode.as_ref().map(FormatKey::filename);
+    let preview = message_thumbnail_preview::Preview {
+        url: &url,
+        animated: ready.animated,
+        transcoded: transcoded.as_deref(),
+    };
+    message_thumbnail_preview::refresh(database, publisher, cache, ready.realm, path, &preview)
+        .await
+}
+
+pub(super) fn configured(format: &FormatKey, frames: i32) -> bool {
+    if format.animated && frames <= 1 {
+        return false;
+    }
+    *format == variant(format.animated)
+}
+
+pub struct OnDemand {
+    config: Arc<Config>,
+    publisher: ActivityPublisher,
+    cache: Option<MessageSendCache>,
+    slots: tokio::sync::Semaphore,
+}
+
+impl OnDemand {
+    pub async fn connect(
+        activity: ActivityConfig<'_>,
+        config: Config,
+        cache: Option<MessageSendCache>,
+    ) -> Result<Self, Box<dyn Error>> {
+        if let Some(cache) = &cache {
+            cache.validate()?;
+        }
+        let publisher =
+            ActivityPublisher::connect(activity, true, false, false, None, None, (false, false))
+                .await?;
+        Ok(Self {
+            config: Arc::new(config),
+            publisher,
+            cache,
+            slots: tokio::sync::Semaphore::new(2),
+        })
+    }
+
+    pub(super) async fn render(
+        &self,
+        database: &Database,
+        id: i64,
+    ) -> Result<bool, Box<dyn Error>> {
+        let permit = self.slots.acquire().await?;
+        let ready = process(database, Arc::clone(&self.config), Job { id }).await?;
+        drop(permit);
+        let Some(ready) = ready else {
+            return Ok(false);
+        };
+        if let Some(cache) = &self.cache
+            && let Err(error) = notify(database, &self.publisher, cache, ready).await
+        {
+            eprintln!("Could not publish the on-demand thumbnail update: {error}");
+        }
+        Ok(true)
+    }
 }
 
 async fn process(

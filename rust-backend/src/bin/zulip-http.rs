@@ -751,14 +751,21 @@ async fn native_channel_read_cleanup() -> Result<(), Box<dyn Error>> {
     std::future::pending().await
 }
 
-async fn native_thumbnail_worker() -> Result<(), Box<dyn Error>> {
+struct NativeThumbnailSettings {
+    broker: String,
+    shards: u32,
+    routing_file: Option<PathBuf>,
+    config: _zulip_backend::http::attachment_upload::Config,
+    send_cache: Option<_zulip_backend::http::MessageSendCache>,
+}
+
+fn native_thumbnail_settings() -> Result<Option<NativeThumbnailSettings>, Box<dyn Error>> {
     if !enabled("ZULIP_RUST_NATIVE_THUMBNAIL_WORKER")? {
-        return std::future::pending().await;
+        return Ok(None);
     }
     if env::var_os("ZULIP_RUST_NATIVE_EVENTS_SECRET_FILE").is_none() {
         return Err("The native thumbnail worker requires native event delivery".into());
     }
-    let database = env::var("ZULIP_RUST_DATABASE_URL")?;
     let broker = env::var("ZULIP_RUST_AMQP_URL")?;
     let manifest = env::var_os("ZULIP_RUST_ATTACHMENT_UPLOAD_CONFIG")
         .ok_or("The native thumbnail worker requires ZULIP_RUST_ATTACHMENT_UPLOAD_CONFIG")?;
@@ -769,17 +776,50 @@ async fn native_thumbnail_worker() -> Result<(), Box<dyn Error>> {
     let send_cache = optional_env("ZULIP_RUST_MESSAGE_SEND_CACHE")?
         .map(|value| serde_json::from_str::<_zulip_backend::http::MessageSendCache>(&value))
         .transpose()?;
+    Ok(Some(NativeThumbnailSettings {
+        broker,
+        shards,
+        routing_file,
+        config,
+        send_cache,
+    }))
+}
+
+async fn native_thumbnail_worker() -> Result<(), Box<dyn Error>> {
+    let Some(settings) = native_thumbnail_settings()? else {
+        return std::future::pending().await;
+    };
+    let database = env::var("ZULIP_RUST_DATABASE_URL")?;
     _zulip_backend::http::thumbnail_worker::run(
         &database,
         ActivityConfig {
-            url: &broker,
-            shards,
-            tornado_routing_file: routing_file.as_deref(),
+            url: &settings.broker,
+            shards: settings.shards,
+            tornado_routing_file: settings.routing_file.as_deref(),
         },
-        config,
-        send_cache,
+        settings.config,
+        settings.send_cache,
     )
     .await
+}
+
+async fn browser_thumbnail_renderer()
+-> Result<Option<_zulip_backend::http::thumbnail_worker::OnDemand>, Box<dyn Error>> {
+    let Some(settings) = native_thumbnail_settings()? else {
+        return Ok(None);
+    };
+    Ok(Some(
+        _zulip_backend::http::thumbnail_worker::OnDemand::connect(
+            ActivityConfig {
+                url: &settings.broker,
+                shards: settings.shards,
+                tornado_routing_file: settings.routing_file.as_deref(),
+            },
+            settings.config,
+            settings.send_cache,
+        )
+        .await?,
+    ))
 }
 
 async fn logout_router(
@@ -922,6 +962,12 @@ async fn native_browser_login_router(
         None
     };
     let realm_subdomain = optional_env("ZULIP_RUST_NATIVE_BROWSER_REALM")?.unwrap_or_default();
+    let attachment_directory = env::var_os("ZULIP_RUST_NATIVE_ATTACHMENT_ROOT");
+    let thumbnail_renderer = if attachment_directory.is_some() {
+        browser_thumbnail_renderer().await?
+    } else {
+        None
+    };
     _zulip_backend::http::browser_login::native_router(
         database,
         SessionConfig {
@@ -955,9 +1001,8 @@ async fn native_browser_login_router(
                 tornado_routing_file: None,
             }),
             web_package: web_package.as_deref().map(Path::new),
-            attachment_directory: env::var_os("ZULIP_RUST_NATIVE_ATTACHMENT_ROOT")
-                .as_deref()
-                .map(Path::new),
+            attachment_directory: attachment_directory.as_deref().map(Path::new),
+            thumbnail_renderer,
         },
     )
     .await
