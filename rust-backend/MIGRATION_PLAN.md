@@ -6,7 +6,7 @@ the corresponding behavior and side effects have been verified.
 
 | Order | Work                                                                                                   | Status                                                                                                 |
 | ----- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| 1     | Bare Content-Type parsing for thumbnail readiness                                                      | Verified for simple ASCII metadata. Complex headers still require Python                               |
+| 1     | Bare Content-Type parsing for thumbnail readiness                                                      | Verified for ordinary media types and quoted parameters. Complex encodings use the Python reference    |
 | 2     | Attachment authorization, visibility refresh and metadata, then thumbnail status GET/HEAD              | Verified for authenticated requests with supported metadata. Django handles remaining cases            |
 | 3     | Remaining API operations, including scheduled writes after Markdown, permissions and attachment parity | Verified for staged API routing and scheduled writes. Compatibility limits are recorded in the handoff |
 | 4     | Queue consumers, scheduled delivery, event ordering, long polling, notifications and integrations      | Verified for staged routing and supported jobs. Compatibility limits are recorded in the handoff       |

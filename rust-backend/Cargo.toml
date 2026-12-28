@@ -35,7 +35,7 @@ event-http = [
 activity-worker = ["dep:futures-lite", "dep:lapin", "dep:serde", "dep:serde_json", "dep:tokio", "dep:tokio-postgres", "serde_json/float_roundtrip", "tokio/signal"]
 http = [
     "dep:aho-corasick", "dep:argon2", "dep:axum", "dep:base64", "dep:crypto_box", "dep:crypto_secretbox", "dep:ctutils", "dep:curl", "dep:flate2", "dep:form_urlencoded", "dep:gettext", "dep:hmac",
-    "dep:futures-lite", "dep:httpdate", "dep:jiter", "dep:lapin", "dep:md-5", "dep:rand", "dep:redis", "dep:serde", "dep:serde_json", "native-markdown",
+    "dep:futures-lite", "dep:httpdate", "dep:jiter", "dep:lapin", "dep:md-5", "dep:mime", "dep:rand", "dep:redis", "dep:serde", "dep:serde_json", "native-markdown",
     "dep:ring", "dep:rustix", "dep:sdenticon", "dep:sha2", "dep:tokio", "dep:tokio-postgres", "dep:unicode-properties", "dep:zxcvbn", "tokio/fs", "tokio/io-util", "tokio/process", "tokio/signal",
 ]
 
@@ -193,6 +193,7 @@ lapin = { version = "~4.7.2", default-features = false, features = ["default-run
 lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "tokio1-native-tls"], optional = true }
 libc = { version = "0.2", optional = true }
 md-5 = { version = "0.11", optional = true }
+mime = { version = "0.3", optional = true }
 pyo3 = { version = "0.30.1", features = ["abi3-py310", "num-bigint"], optional = true }
 rand = { version = "0.10", optional = true }
 redis = { version = "~1.0.4", default-features = false, features = ["connection-manager", "script", "tokio-comp"], optional = true }

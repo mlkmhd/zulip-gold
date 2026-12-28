@@ -3324,6 +3324,7 @@ dependencies = [
  "libc",
  "mailparse",
  "md-5",
+ "mime",
  "pyo3",
  "rand",
  "redis",

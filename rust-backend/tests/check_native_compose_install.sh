@@ -270,8 +270,15 @@ for _ in {1..30}; do
     sleep 1
 done
 [[ "$thumbnail_size" =~ ^[1-9][0-9]*$ ]]
+query --set=path_id="$thumbnail_path" --file=- <<'SQL' >/dev/null
+UPDATE zulip.zerver_imageattachment SET content_type='Image/PNG; name="thumbnail; example.png"'
+WHERE path_id=:'path_id';
+SQL
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" thumbnail_ready \
     "$thumbnail_path" "$directory_guest_auth"
+query --set=path_id="$thumbnail_path" --file=- <<'SQL' >/dev/null
+UPDATE zulip.zerver_imageattachment SET content_type='image/png' WHERE path_id=:'path_id';
+SQL
 stored_thumbnail_file="$scratch/stored-thumbnail.webp"
 docker compose exec -T --user nobody listener sh -euc '
     directory="/opt/zulip/native-uploads/files/thumbnail/$1"

@@ -139,13 +139,20 @@ impl ThumbnailReadinessConfig {
         if !simple_mime(parts.next()?) {
             return None;
         }
-        // Quoting, comments and extended parameter encodings need Django's
-        // full parser, which can fail even on a discarded parameter.
-        for parameter in parts {
-            let (name, value) = parameter.split_once('=')?;
-            if !simple_token(name) || !simple_token(value) {
-                return None;
-            }
+        // Keep accepting the existing unquoted forms with surrounding
+        // whitespace. Validate other forms with a MIME parameter parser.
+        let simple_parameters = parts.all(|parameter| {
+            parameter
+                .split_once('=')
+                .is_some_and(|(name, value)| simple_token(name) && simple_token(value))
+        });
+        if !simple_parameters
+            && value
+                .trim_matches([' ', '\t'])
+                .parse::<mime::Mime>()
+                .is_err()
+        {
+            return None;
         }
         let normalized = crate::mime_types::bare_content_type(value).ok()?;
         Some(!self.inline_mime.contains(&normalized))
@@ -397,6 +404,8 @@ mod metadata_tests {
             Some(""),
             Some("image/jpeg; legacy=yes"),
             Some(" IMAGE/JPEG \t; charset=utf-8; name=a.jpg"),
+            Some(r#"IMAGE/JPEG; name="mountains; spring.jpg""#),
+            Some(r#"image/jpeg; name="تصویر.jpg"; charset=utf-8"#),
         ] {
             assert_eq!(
                 policy.ready(&metadata, value, 1, 25, 50),
@@ -408,9 +417,19 @@ mod metadata_tests {
             policy.ready(&metadata, Some("image/tiff; name=sample"), 1, 25, 50),
             Some(false)
         );
+        assert_eq!(
+            policy.ready(
+                &metadata,
+                Some(r#"image/tiff; name="mountains; spring.tiff""#),
+                1,
+                25,
+                50,
+            ),
+            Some(false)
+        );
         for value in [
             "image/jpeg; name*=utf-16''a",
-            "image/jpeg; name=\"a;b\"",
+            "image/jpeg; name=\"unfinished",
             "image/jpeg; x=(unfinished",
             "image/jpeg)(",
             "image/\u{1c89}",

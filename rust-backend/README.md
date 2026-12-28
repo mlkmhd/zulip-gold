@@ -8332,10 +8332,11 @@ This is a default-off in-process bridge, not an independent HTTP route.
 ### Verify thumbnail Content-Type normalization
 
 The standalone `ThumbnailReadinessConfig::ready` calculation also accepts
-ASCII media types with surrounding spaces or tabs and simple unquoted
-parameters such as `IMAGE/JPEG; charset=UTF-8`. Missing or empty types
-keep the historical no-transcode decision. Unsupported headers return
-`None` for the caller to defer to Django. Exported configuration still
+ASCII media types with surrounding spaces or tabs and ordinary MIME
+parameters such as `IMAGE/JPEG; charset=UTF-8` or `image/jpeg; name="a;b.jpg"`.
+Missing or empty types keep the historical no-transcode decision.
+Unsupported headers return `None` for the caller to defer to Django.
+Exported configuration still
 requires bare lowercase types. The Django extension keeps its existing
 bare-type contract.
 
