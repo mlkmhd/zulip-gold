@@ -8,6 +8,7 @@ certificate=${2:?Pass the disposable TLS certificate}
 owner=${3:?Pass the disposable owner email}
 token_file=${4:?Pass the disposable SCIM token file}
 provision_email=${5:-}
+exercise_lifecycle=${6:-no}
 authority=${origin#https://}
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
@@ -81,4 +82,20 @@ if [ -n "$provision_email" ]; then
     expect_status "$(request --config "$scratch/auth" "$users/$provisioned_id")" 200
     jq -e --arg email "$provision_email" '.userName == $email and .active' "$scratch/body" >/dev/null
     printf 'Native SCIM created the requested account and rejected duplicate provisioning.\n'
+fi
+
+if [ "$exercise_lifecycle" = yes ]; then
+    for active in false true; do
+        transition=$(jq -cn --argjson active "$active" '{
+            schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            Operations: [{op: "replace", path: "active", value: $active}]
+        }')
+        expect_status "$(request --config "$scratch/auth" -H 'Content-Type: application/scim+json' \
+            --request PATCH --data "$transition" "$users/$provisioned_id")" 200
+        jq -e --arg email "$provision_email" --argjson active "$active" \
+            '.userName == $email and .active == $active' "$scratch/body" >/dev/null
+        expect_status "$(request --config "$scratch/auth" "$users/$provisioned_id")" 200
+        jq -e --argjson active "$active" '.active == $active' "$scratch/body" >/dev/null
+    done
+    echo 'Native SCIM deactivated and reactivated the provisioned account.'
 fi

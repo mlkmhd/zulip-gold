@@ -11131,10 +11131,19 @@ Configure the native SMTP worker, export the SCIM organization policy with
 The installer uses the existing native account policy. Creating an
 account with `POST /scim/v2/Users` records it in the authorized
 organization and sends its registration email through the native mail worker.
-The profile uses local attachment storage for generated avatars. For an
+If the organization uses generated default avatars, set
+`ZULIP_NATIVE_ENABLE_ATTACHMENTS=1` to store them locally. For an
 organization that excludes disposable email addresses, configure
 `ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG` or install a web asset package that
 includes the disposable domain policy.
+
+### Manage SCIM account activation in native Compose
+
+Export the organization policy with `--user-lifecycle` after the token
+file and set `ZULIP_NATIVE_ENABLE_SCIM_LIFECYCLE=1` before starting.
+A SCIM update to the `active` field changes supported accounts and
+subscriptions through the native user lifecycle handlers. Deactivation
+also revokes the account's existing browser sessions.
 
 ### Stage individual SCIM reads
 

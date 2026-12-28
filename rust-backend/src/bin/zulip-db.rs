@@ -95,7 +95,7 @@ const USAGE: &str = "Usage:
   PGDATABASE=NAME zulip-db export-realm-settings REALM_SUBDOMAIN NEW_FILE [--scope=consent|--scope=full]
   PGDATABASE=NAME zulip-db export-realm-media REALM_SUBDOMAIN LOCAL_AVATARS_DIR AVATAR_SALT_FILE NEW_DIRECTORY
   PGDATABASE=NAME zulip-db export-realm-migration-status
-  PGDATABASE=NAME zulip-db export-scim-reads-policy BASE_HTTPS_ORIGIN REALM_SUBDOMAIN CLIENT_NAME NAME_FORMATTED [--user-creation] TOKEN_FILE
+  PGDATABASE=NAME zulip-db export-scim-reads-policy BASE_HTTPS_ORIGIN REALM_SUBDOMAIN CLIENT_NAME NAME_FORMATTED [--user-creation] [--user-lifecycle] TOKEN_FILE
   PGDATABASE=NAME zulip-db check-realm-import EXPORT_DIRECTORY
   zulip-db check-realm-import EXPORT_DIRECTORY SERVER_MIGRATION_STATUS
   PGDATABASE=NAME zulip-db import-public-realm DESTINATION_SUBDOMAIN EXPORT_DIRECTORY [LOCAL_FILES_DIR [LOCAL_AVATARS_DIR AVATAR_SALT_FILE]]
@@ -382,11 +382,14 @@ fn main() -> Result<()> {
             options @ ..,
             token,
         ] if action == "export-scim-reads-policy" => {
-            let user_creation = match options {
-                [] => false,
-                [option] if option == "--user-creation" => true,
-                _ => return Err(USAGE.into()),
-            };
+            let mut capabilities = scim::Capabilities::default();
+            for option in options {
+                match option.to_str() {
+                    Some("--user-creation") => capabilities.user_creation = true,
+                    Some("--user-lifecycle") => capabilities.user_lifecycle = true,
+                    _ => return Err(USAGE.into()),
+                }
+            }
             scim::export_read_policy(
                 &database_name()?,
                 origin.to_str().ok_or("Expected a UTF-8 HTTPS origin")?,
@@ -400,7 +403,7 @@ fn main() -> Result<()> {
                     .to_str()
                     .ok_or("Expected true or false")?
                     .parse()?,
-                user_creation,
+                capabilities,
                 Path::new(token),
             )
         }

@@ -183,6 +183,23 @@ GRANT SELECT (object_id, content_type_id, type, realm_id, confirmation_key, expi
 GRANT USAGE ON SEQUENCE zulip.confirmation_confirmation_id_seq TO zulip_listener;
 SQL
         ;;
+    configure-scim-lifecycle)
+        exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
+GRANT UPDATE (is_active) ON zulip.zerver_userprofile TO zulip_listener;
+GRANT UPDATE (is_user_active) ON zulip.zerver_subscription TO zulip_listener;
+GRANT UPDATE (subscriber_count) ON zulip.zerver_stream TO zulip_listener;
+GRANT SELECT (id, referred_by_id, status)
+    ON zulip.zerver_preregistrationuser TO zulip_listener;
+GRANT SELECT (id, referred_by_id) ON zulip.zerver_multiuseinvite TO zulip_listener;
+GRANT SELECT (id, app_label, model) ON zulip.django_content_type TO zulip_listener;
+GRANT SELECT (id, content_type_id, object_id, expiry_date, type),
+    UPDATE (expiry_date) ON zulip.confirmation_confirmation TO zulip_listener;
+GRANT SELECT (id), UPDATE (scheduled_timestamp), DELETE
+    ON zulip.zerver_scheduledemail TO zulip_listener;
+GRANT SELECT (scheduledemail_id, userprofile_id), DELETE
+    ON zulip.zerver_scheduledemail_users TO zulip_listener;
+SQL
+        ;;
     configure-account-creation)
         exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
 GRANT INSERT ON zulip.zerver_userprofile TO zulip_listener;

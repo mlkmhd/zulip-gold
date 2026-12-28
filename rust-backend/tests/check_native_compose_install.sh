@@ -71,7 +71,7 @@ native() {
         --env DOCKER_CONFIG=/tmp/native-docker-config \
         --env COMPOSE_PROJECT_NAME --env ZULIP_NATIVE_FILES --env ZULIP_NATIVE_HOST \
         --env ZULIP_NATIVE_ENABLE_ATTACHMENTS --env ZULIP_NATIVE_SCIM_READS_POLICY \
-        --env ZULIP_NATIVE_ENABLE_SCIM_PROVISIONING \
+        --env ZULIP_NATIVE_ENABLE_SCIM_PROVISIONING --env ZULIP_NATIVE_ENABLE_SCIM_LIFECYCLE \
         --env ZULIP_NATIVE_MAIL_CONFIG --env ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG \
         --env ZULIP_NATIVE_ENABLE_PASSWORD_RECOVERY --env ZULIP_NATIVE_ENABLE_SIGNUP \
         --env ZULIP_NATIVE_ENABLE_WELCOME_EMAILS --env ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG \
@@ -1073,15 +1073,17 @@ scim_token="$scratch/scim-token"
 openssl rand -hex 32 >"$scim_token"
 scim_options=()
 scim_account=
+scim_lifecycle=no
 if [ -n "$relay" ]; then
-    export ZULIP_NATIVE_ENABLE_SCIM_PROVISIONING=1
-    scim_options+=(--user-creation)
+    export ZULIP_NATIVE_ENABLE_SCIM_PROVISIONING=1 ZULIP_NATIVE_ENABLE_SCIM_LIFECYCLE=1
+    scim_options+=(--user-creation --user-lifecycle)
+    scim_lifecycle=yes
     scim_account=provisioned-by-scim@example.test
 fi
 export ZULIP_NATIVE_SCIM_READS_POLICY="$scratch/scim-policy.json"
 # Generate the policy from the running database before adding the overlay.
 (
-    unset ZULIP_NATIVE_SCIM_READS_POLICY ZULIP_NATIVE_ENABLE_SCIM_PROVISIONING
+    unset ZULIP_NATIVE_SCIM_READS_POLICY ZULIP_NATIVE_ENABLE_SCIM_PROVISIONING ZULIP_NATIVE_ENABLE_SCIM_LIFECYCLE
     native export-scim-reads-policy '' fixture-client false "$scim_token" "${scim_options[@]}"
 ) >"$ZULIP_NATIVE_SCIM_READS_POLICY"
 jq -e --arg origin "$ZULIP_NATIVE_BROWSER_ORIGIN" '
@@ -1091,10 +1093,11 @@ jq -e --arg origin "$ZULIP_NATIVE_BROWSER_ORIGIN" '
 COMPOSE_FILE+=:rust-backend/staging/native/compose.scim-reads.yaml
 if [ -n "$scim_account" ]; then
     COMPOSE_FILE+=:rust-backend/staging/native/compose.scim-provisioning.yaml
+    COMPOSE_FILE+=:rust-backend/staging/native/compose.scim-lifecycle.yaml
 fi
 native start
 bash rust-backend/tests/check_native_scim_reads.sh \
-    "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$scim_token" "$scim_account"
+    "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$scim_token" "$scim_account" "$scim_lifecycle"
 if [ -n "$scim_account" ]; then
     for _ in {1..25}; do
         docker logs "$relay" >"$scratch/scim-mail" 2>&1
@@ -1114,6 +1117,12 @@ if [ -n "$scim_account" ]; then
 SELECT avatar_source FROM zulip.zerver_userprofile WHERE delivery_email=:'email';
 SQL
 )" = J
+    test "$(query --set=email="$scim_account" --file=- <<'SQL'
+SELECT string_agg(a.event_type::text, ',' ORDER BY a.id)
+FROM zulip.zerver_realmauditlog a JOIN zulip.zerver_userprofile u ON u.id=a.modified_user_id
+WHERE u.delivery_email=:'email' AND a.event_type IN (103,104);
+SQL
+)" = 103,104
     echo 'Native SCIM created a generated avatar and delivered a registration email through SMTP.'
 fi
 

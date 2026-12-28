@@ -11,13 +11,19 @@ use url::{Host, Url};
 
 use super::{Result, table_export};
 
+#[derive(Default)]
+pub(super) struct Capabilities {
+    pub user_creation: bool,
+    pub user_lifecycle: bool,
+}
+
 pub(super) fn export_read_policy(
     database: &str,
     base_origin: &str,
     realm: &str,
     client_name: &str,
     name_formatted: bool,
-    user_creation: bool,
+    capabilities: Capabilities,
     token_path: &Path,
 ) -> Result<()> {
     let base = Url::parse(base_origin)?;
@@ -95,7 +101,9 @@ pub(super) fn export_read_policy(
             "client_name": client_name,
             "authorization_digest": authorization_digest,
             "name_formatted": name_formatted,
-            "user_creation": user_creation,
+            "user_creation": capabilities.user_creation,
+            "user_reactivation": capabilities.user_lifecycle,
+            "user_deactivation": capabilities.user_lifecycle.then(|| json!({"session_cache_key_prefix": null})),
         }),
     )?;
     writeln!(stdout)?;
