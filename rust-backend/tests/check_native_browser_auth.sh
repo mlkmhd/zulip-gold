@@ -9,6 +9,7 @@ password_file=${4:?Pass the disposable password file}
 message_fixture=${5:-}
 messaging_mode=${6:-read}
 image_fixture=${7:-}
+stored_thumbnail=${8:-}
 if [[ $messaging_mode != read && $messaging_mode != events && ($messaging_mode != send || -z $message_fixture) ]]; then
     echo "Expected read mode, events mode, or send mode with a disposable messaging fixture" >&2
     exit 1
@@ -70,6 +71,9 @@ grep -qi '^set-cookie: __Host-zulip-csrf=.*httponly.*path=/.*samesite=lax.*secur
 token=$(form_token)
 test "${#token}" = 64
 anonymous_csrf=$(awk '$6 == "__Host-zulip-csrf" { print $7 }' "$scratch/cookies")
+if [ -n "$stored_thumbnail" ]; then
+    expect_status "$(request "$origin$stored_thumbnail")" 401
+fi
 
 expect_status "$(printf '%s' "$(cat "$password_file")" | submit_login https://untrusted.invalid "$owner")" 403
 expect_status "$(printf '%s' "$(cat "$password_file")" \
@@ -124,6 +128,15 @@ test "${#token}" = 64
 expect_status "$(request --header 'X-Requested-With: XMLHttpRequest' "$origin/json/users/me/alert_words")" 200
 jq -e '.result == "success" and (.alert_words | type == "array")' "$scratch/body" >/dev/null
 alert_words=$(jq -c '.alert_words' "$scratch/body")
+if [ -n "$stored_thumbnail" ]; then
+    expect_status "$(request "$origin$stored_thumbnail")" 200
+    grep -qi '^content-type: image/webp' "$scratch/headers"
+    grep -qi '^cache-control: private, no-store' "$scratch/headers"
+    cmp "$image_fixture" "$scratch/body"
+    expect_status "$(request --head "$origin$stored_thumbnail")" 200
+    expect_status "$(request "$origin${stored_thumbnail%/*}/1680x1120.webp")" 404
+    echo 'Native HTTPS served the stored thumbnail to its authenticated owner.'
+fi
 if [ -n "$message_fixture" ]; then
     bash "$(dirname -- "$0")/check_native_messaging_read.sh" \
         "$origin" "$certificate" "$scratch/cookies" "$message_fixture" "${messaging_mode/events/read}"

@@ -12,6 +12,40 @@ pub struct FormatKey {
     pub animated: bool,
 }
 
+#[cfg(any(feature = "http", feature = "python"))]
+impl FormatKey {
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        let (dimensions, extension) = name.rsplit_once('.')?;
+        let animated = dimensions.ends_with("-anim");
+        let dimensions = dimensions.strip_suffix("-anim").unwrap_or(dimensions);
+        let (width, height) = dimensions.split_once('x')?;
+        if [width, height].iter().any(|number| {
+            number.is_empty() || number.len() > 19 || !number.bytes().all(|b| b.is_ascii_digit())
+        }) || extension.is_empty()
+            || !extension
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return None;
+        }
+        Some(Self {
+            extension: extension.into(),
+            width: width.parse().ok()?,
+            height: height.parse().ok()?,
+            animated,
+        })
+    }
+
+    #[cfg(feature = "http")]
+    pub(crate) fn filename(&self) -> String {
+        let animation = if self.animated { "-anim" } else { "" };
+        format!(
+            "{}x{}{animation}.{}",
+            self.width, self.height, self.extension
+        )
+    }
+}
+
 pub fn complete(
     seen: &HashSet<FormatKey>,
     normal: Vec<FormatKey>,

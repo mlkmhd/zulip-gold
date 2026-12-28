@@ -1273,7 +1273,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `GET`       | `/user_avatars/{path}`                                                 | `zerver.views.upload.serve_local_avatar_unauthed`       | Django                |
 | `GET`       | `/user_uploads/download/{realm_id_str}/{filename}`                     | `zerver.views.upload.serve_file_download_backend`       | Django                |
 | `GET`       | `/user_uploads/temporary/{token}/{filename}`                           | `zerver.views.upload.serve_file_unauthed_from_token`    | Django                |
-| `GET`       | `/user_uploads/thumbnail/{realm_id_str}/{filename}/{thumbnail_format}` | `zerver.views.upload.serve_file_backend`                | Django                |
+| `GET`       | `/user_uploads/thumbnail/{realm_id_str}/{filename}/{thumbnail_format}` | `zerver.views.upload.serve_file_backend`                | Rust بومی برای نسخه‌های ذخیره‌شده |
 | `GET`       | `/user_uploads/{realm_id_str}/{filename}`                              | `zerver.views.upload.serve_file_backend`                | Django                |
 
 ## Webhookهای ورودی

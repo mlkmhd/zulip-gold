@@ -251,14 +251,29 @@ test -n "$thumbnail_path"
 test "$(query --set=path_id="$thumbnail_path" <<'SQL'
 UPDATE zulip.zerver_imageattachment
 SET thumbnail_metadata = '[{"extension":"webp","max_width":840,"max_height":560,"animated":false,
-    "content_type":"image/webp","width":1,"height":1,"byte_size":44}]'
+    "content_type":"image/webp","width":1,"height":1,"byte_size":38}]'
 WHERE path_id = :'path_id'
 RETURNING path_id;
 SQL
 )" = "$thumbnail_path"
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" thumbnail_ready \
     "$thumbnail_path" "$directory_guest_auth"
+stored_thumbnail_file="$scratch/stored-thumbnail.webp"
+printf '%s' 'UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAdQwIIUuP+BiOh/AAA=' | base64 --decode >"$stored_thumbnail_file"
+docker compose exec -T --user nobody listener sh -euc '
+    directory="/opt/zulip/native-uploads/files/thumbnail/$1"
+    mkdir -p -- "$directory"
+    cat > "$directory/840x560.webp"
+    cp -- "$directory/840x560.webp" "$directory/1680x1120.webp"
+' sh "$thumbnail_path" <"$stored_thumbnail_file"
+bash rust-backend/tests/check_native_browser_auth.sh "${test_arguments[@]}" '' read \
+    "$stored_thumbnail_file" "/user_uploads/thumbnail/$thumbnail_path/840x560.webp"
 # The deletion check uses a pending image attachment.
+docker compose exec -T --user nobody listener sh -euc '
+    directory="/opt/zulip/native-uploads/files/thumbnail/$1"
+    rm -- "$directory/840x560.webp" "$directory/1680x1120.webp"
+    rmdir -- "$directory"
+' sh "$thumbnail_path"
 query --set=path_id="$thumbnail_path" <<'SQL'
 UPDATE zulip.zerver_imageattachment SET thumbnail_metadata = '[]' WHERE path_id = :'path_id';
 SQL

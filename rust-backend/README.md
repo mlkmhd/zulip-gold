@@ -2170,6 +2170,9 @@ in staged deployments.
 The native Compose attachment profile includes this endpoint with the default
 thumbnail formats. Requests without access or without an image attachment
 receive the same `Invalid attachment` error.
+The profile serves stored variants at
+`/user_uploads/thumbnail/{path_id}/{format}` after checking the browser
+session and the original attachment's access rules.
 
 ## Issue temporary attachment URLs through Rust
 

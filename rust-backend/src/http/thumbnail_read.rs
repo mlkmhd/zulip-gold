@@ -4,7 +4,7 @@ use axum::{
 };
 use tokio_postgres::{Error, Transaction};
 
-use crate::thumbnail_status::ThumbnailReadinessConfig;
+use crate::thumbnail_status::{FormatKey, ThumbnailReadinessConfig};
 
 use super::attachment_url::{Access, Selection};
 
@@ -59,6 +59,36 @@ pub(super) async fn prepare(
             i64::from(row.try_get::<_, i32>("original_height_px")?),
         )
         .map_or(Preparation::Delegate, Preparation::Ready))
+}
+
+pub(super) async fn stored_content_type(
+    tx: &Transaction<'_>,
+    attachment: &Selection,
+    format: &FormatKey,
+) -> Result<Option<String>, Error> {
+    let variant = serde_json::json!({
+        "extension": format.extension,
+        "max_width": format.width,
+        "max_height": format.height,
+        "animated": format.animated,
+    });
+    let Some(row) = tx
+        .query_opt(
+            "SELECT variant->>'content_type'
+               FROM zulip.zerver_imageattachment
+               CROSS JOIN LATERAL jsonb_array_elements(
+                   CASE WHEN jsonb_typeof(thumbnail_metadata) = 'array'
+                        THEN thumbnail_metadata ELSE '[]'::jsonb END
+               ) AS thumbnail(variant)
+               WHERE path_id=$1 AND variant @> $2::text::jsonb
+               LIMIT 1",
+            &[&attachment.path_id(), &variant.to_string()],
+        )
+        .await?
+    else {
+        return Ok(None);
+    };
+    row.try_get(0)
 }
 
 pub(super) fn django_fallback(browser: bool) -> Response {

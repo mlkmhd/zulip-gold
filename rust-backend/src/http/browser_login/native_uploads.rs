@@ -1,4 +1,4 @@
-use std::{io, sync::Arc, time::SystemTime};
+use std::{borrow::Cow, io, sync::Arc, time::SystemTime};
 
 use axum::{
     Router,
@@ -10,16 +10,26 @@ use axum::{
 use tokio_postgres::Transaction;
 
 use super::{Login, native_host, native_session};
-use crate::http::{
-    attachment_native_file_response::{self, Metadata},
-    attachment_url::{Access, Selection},
+use crate::{
+    http::{
+        attachment_native_file_response::{self, Metadata},
+        attachment_url::{Access, Selection},
+        thumbnail_read,
+    },
+    thumbnail_status::FormatKey,
 };
+
+const THUMBNAIL_PREFIX: &str = "/user_uploads/thumbnail/";
 
 pub(super) fn routes(router: Router<Arc<Login>>) -> Router<Arc<Login>> {
     router
         .route("/user_uploads/{realm_id}/{*filename}", get(download))
         .route(
             "/user_uploads/download/{realm_id}/{*filename}",
+            get(download),
+        )
+        .route(
+            "/user_uploads/thumbnail/{realm_id}/{*filename}",
             get(download),
         )
         .route("/user_uploads/temporary/{token}/{filename}", get(temporary))
@@ -31,16 +41,23 @@ async fn download(
     method: Method,
     uri: Uri,
 ) -> Result<Response, StatusCode> {
-    let path = uri
-        .path()
-        .strip_prefix("/user_uploads/download/")
-        .or_else(|| uri.path().strip_prefix("/user_uploads/"))
-        .ok_or(StatusCode::NOT_FOUND)?;
+    let (path, variant) = if let Some(path) = uri.path().strip_prefix(THUMBNAIL_PREFIX) {
+        let (original, name) = path.rsplit_once('/').ok_or(StatusCode::NOT_FOUND)?;
+        let format = FormatKey::from_name(name).ok_or(StatusCode::NOT_FOUND)?;
+        (original, Some(format))
+    } else {
+        let path = uri
+            .path()
+            .strip_prefix("/user_uploads/download/")
+            .or_else(|| uri.path().strip_prefix("/user_uploads/"))
+            .ok_or(StatusCode::NOT_FOUND)?;
+        (path, None)
+    };
     let selection = Selection::from_path_id(path).ok_or(StatusCode::NOT_FOUND)?;
     let Some(user) = native_session(&state, &headers).await? else {
         return Err(StatusCode::UNAUTHORIZED);
     };
-    respond(state, selection, Some(user), &headers, method, uri).await
+    respond(state, selection, Some(user), variant, &headers, method, uri).await
 }
 
 async fn temporary(
@@ -56,13 +73,14 @@ async fn temporary(
     let selection =
         Selection::from_temporary_link(&token, &filename, &state.sessions, SystemTime::now())
             .ok_or(StatusCode::NOT_FOUND)?;
-    respond(state, selection, None, &headers, method, uri).await
+    respond(state, selection, None, None, &headers, method, uri).await
 }
 
 async fn respond(
     state: Arc<Login>,
     selection: Selection,
     user: Option<i32>,
+    variant: Option<FormatKey>,
     headers: &HeaderMap,
     method: Method,
     uri: Uri,
@@ -79,7 +97,22 @@ async fn respond(
         .transaction()
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    let metadata = attachment(&tx, &selection, user, state.realm_id).await?;
+    let mut metadata = attachment(&tx, &selection, user, state.realm_id).await?;
+    let path = if let Some(variant) = variant {
+        let content_type = thumbnail_read::stored_content_type(&tx, &selection, &variant)
+            .await
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+            .ok_or(StatusCode::NOT_FOUND)?;
+        let filename = variant.filename();
+        let path = format!("thumbnail/{}/{filename}", selection.path_id());
+        metadata = Metadata {
+            name: filename,
+            content_type: Some(content_type),
+        };
+        Cow::Owned(path)
+    } else {
+        Cow::Borrowed(selection.path_id())
+    };
     tx.commit()
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
@@ -93,7 +126,7 @@ async fn respond(
         });
     let response = attachment_native_file_response::serve(
         Arc::clone(storage),
-        selection.path_id(),
+        &path,
         metadata,
         headers,
         method == Method::HEAD,
