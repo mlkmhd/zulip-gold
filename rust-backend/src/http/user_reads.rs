@@ -2124,6 +2124,7 @@ impl UserReads {
         user: i32,
         realm: i32,
         query: Option<&str>,
+        language: &str,
     ) -> Result<message_summary::Preparation, ApiError> {
         use message_summary::{Access, Preparation};
         let policy = self
@@ -2152,13 +2153,21 @@ impl UserReads {
             .start()
             .await?;
         let prepared = match policy.access(&transaction, user, realm).await? {
-            Access::Delegate if policy.uses_native_renderer() => {
-                Preparation::Reject("Insufficient permission")
-            }
             Access::Delegate => Preparation::Delegate,
             Access::Denied => Preparation::Reject("Insufficient permission"),
             Access::LimitReached => Preparation::Reject("Reached monthly limit for AI credits."),
-            Access::Allowed => match selection.read(&transaction, user, realm).await? {
+            Access::Allowed {
+                sender_visibility_group,
+            } => match selection
+                .read(
+                    &transaction,
+                    user,
+                    realm,
+                    sender_visibility_group,
+                    self.locales.gettext(language, "Unknown user"),
+                )
+                .await?
+            {
                 None => unsupported(),
                 Some(messages) if messages.is_empty() => {
                     Preparation::Reject("No messages in conversation to summarize")
@@ -7636,7 +7645,7 @@ async fn respond_with_target(
                 }
             }
             if matches!(endpoint, Endpoint::MessageSummary) {
-                let prepared = state.prepare_message_summary(user.id, user.realm_id, uri.query()).await?;
+                let prepared = state.prepare_message_summary(user.id, user.realm_id, uri.query(), language).await?;
                 if matches!(prepared, message_summary::Preparation::Delegate) {
                     delegate = true;
                     return Ok(String::new());
@@ -8241,7 +8250,7 @@ async fn respond_with_target(
                 }
             }
             if matches!(endpoint, Endpoint::MessageSummary) {
-                let prepared = state.prepare_message_summary(user.id, user.realm_id, uri.query()).await?;
+                let prepared = state.prepare_message_summary(user.id, user.realm_id, uri.query(), language).await?;
                 if matches!(prepared, message_summary::Preparation::Delegate) {
                     delegate = true;
                     return Ok(String::new());

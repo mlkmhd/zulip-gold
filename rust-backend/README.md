@@ -8907,7 +8907,9 @@ to the file and run `zulip-native start`.
 
 The HTTPS listener checks the organization's summary permission and the
 viewer's access to the selected messages before sending a provider request.
-It supports non-guest viewers, channel topics and direct conversations.
+It supports channel topics and direct conversations. When organization
+policy permits a guest to summarize messages, the listener replaces names
+of senders the guest cannot access before calling the provider.
 The listener tracks the configured usage cost and renders summaries with
 the built-in Rust Markdown renderer.
 

@@ -1389,4 +1389,26 @@ oidc_provider=$oidc_candidate
 COMPOSE_FILE+=:rust-backend/staging/native/compose.browser-oidc.yaml
 native start
 bash rust-backend/tests/check_native_browser_oidc.sh "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$oidc_fixture"
+gateway=$(docker compose ps -q gateway)
+summary_guest=$(query <rust-backend/tests/seed_native_summary_guest.sql)
+summary_guest_auth="$scratch/summary-guest-auth"
+jq -er '"user = \"" + .email + ":" + .api_key + "\""' <<<"$summary_guest" >"$summary_guest_auth"
+rustc --edition=2024 rust-backend/tests/fixtures/native_guest_summary_provider.rs -o "$scratch/guest-summary-provider"
+summary_candidate="$COMPOSE_PROJECT_NAME-summary-guest"
+docker run --detach --name "$summary_candidate" --network "container:$gateway" \
+    --mount "type=bind,src=$scratch/guest-summary-provider,dst=/opt/guest-summary-provider,readonly" \
+    --entrypoint /opt/guest-summary-provider \
+    debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 >/dev/null
+summary_provider=$summary_candidate
+curl --fail --silent --show-error --max-time 35 --noproxy '*' --retry 4 --retry-delay 1 \
+    --cacert "$certificate" --resolve "example.test:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \
+    --config "$summary_guest_auth" --get \
+    --data-urlencode 'narrow=[["channel","general"],["topic","Native summary guest fixture"]]' \
+    "$ZULIP_NATIVE_BROWSER_ORIGIN/api/v1/messages/summary" | jq -e '
+        .result == "success" and (.summary | contains("Guest summary <strong>verified</strong>"))
+    ' >/dev/null
+rm "$summary_guest_auth"
+docker rm -f "$summary_provider" >/dev/null
+summary_provider=
+printf 'Native guest summaries redact inaccessible sender names before calling the provider.\n'
 echo 'Native installation, upgrade, restart, browser authentication, messaging, scheduled delivery, reminders, search, site backup and recovery, and password reset passed without Python.'

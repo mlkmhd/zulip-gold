@@ -60,7 +60,9 @@ struct NativePolicy {
 }
 
 pub(super) enum Access {
-    Allowed,
+    Allowed {
+        sender_visibility_group: Option<i64>,
+    },
     Denied,
     LimitReached,
     Delegate,
@@ -189,7 +191,7 @@ impl Policy {
              )
              SELECT u.role = 600, EXISTS (
                  SELECT 1 FROM groups WHERE id = r.can_summarize_topics_group_id
-             )
+             ), r.can_access_all_users_group_id
              FROM zulip.zerver_userprofile AS u JOIN zulip.zerver_realm AS r ON r.id = u.realm_id
              WHERE u.id = $1 AND r.id = $2 AND u.is_active AND NOT r.deactivated",
             &[&user, &realm],
@@ -197,10 +199,11 @@ impl Policy {
         if !row.try_get::<_, bool>(1)? {
             return Ok(Access::Denied);
         }
-        // Guest visibility can redact the sender's name even for visible messages.
-        if row.try_get::<_, bool>(0)? {
+        let guest: bool = row.try_get(0)?;
+        if guest && !self.uses_native_renderer() {
             return Ok(Access::Delegate);
         }
+        let sender_visibility_group = if guest { Some(row.try_get(2)?) } else { None };
         if let Some(limit) = self.settings.monthly_cost {
             let threshold = (limit * 1_000_000_000.0).ceil() as i64;
             let exhausted: bool = transaction
@@ -221,7 +224,9 @@ impl Policy {
                 return Ok(Access::LimitReached);
             }
         }
-        Ok(Access::Allowed)
+        Ok(Access::Allowed {
+            sender_visibility_group,
+        })
     }
 
     pub(super) async fn complete(

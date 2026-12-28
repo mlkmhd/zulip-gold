@@ -303,6 +303,8 @@ impl SummarySelection {
         transaction: &Transaction<'_>,
         viewer: i32,
         realm: i32,
+        sender_visibility_group: Option<i64>,
+        unknown_sender: &str,
     ) -> Result<Option<Vec<SummaryMessage>>, Error> {
         let Some(scope) = self.narrow.scope(transaction, viewer, realm, &[]).await? else {
             return Ok(None);
@@ -319,7 +321,7 @@ impl SummarySelection {
         static SQL: LazyLock<String> = LazyLock::new(|| {
             format!(
                 "{VISIBLE_MESSAGES}
-             SELECT sender.full_name, m.content, sender.realm_id = $2 AND m.realm_id = $2
+             SELECT sender.full_name, m.content, sender.realm_id = $2 AND m.realm_id = $2, sender.id
              FROM visible JOIN zulip.zerver_message AS m ON m.id = visible.id
              JOIN zulip.zerver_userprofile AS sender ON sender.id = m.sender_id
              ORDER BY m.id"
@@ -331,13 +333,29 @@ impl SummarySelection {
         if rows.len() != window.ids.len() {
             return Ok(None);
         }
+        let hidden = if let Some(group) = sender_visibility_group {
+            let senders: Vec<i32> = rows
+                .iter()
+                .map(|row| row.try_get(3))
+                .collect::<Result<_, _>>()?;
+            super::scheduled_permissions::inaccessible_users(transaction, viewer, group, &senders)
+                .await?
+        } else {
+            std::collections::HashSet::new()
+        };
         let mut messages = Vec::with_capacity(rows.len());
         for row in rows {
             if !row.try_get::<_, bool>(2)? {
                 return Ok(None);
             }
+            let id: i32 = row.try_get(3)?;
+            let sender = if hidden.contains(&id) {
+                unknown_sender.to_owned()
+            } else {
+                row.try_get(0)?
+            };
             messages.push(SummaryMessage {
-                sender: row.try_get(0)?,
+                sender,
                 content: row.try_get(1)?,
             });
         }
