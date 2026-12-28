@@ -1,0 +1,12 @@
+services:
+  listener:
+    environment:
+      ZULIP_RUST_NATIVE_OUTGOING_WEBHOOKS: "1"
+
+  outgoing-webhook-worker:
+    extends:
+      file: compose.scheduled-worker.yaml
+      service: scheduled-worker
+    entrypoint: ["/bin/sh", "/opt/zulip/start-scheduled-worker.sh", "--watch-outgoing-webhooks"]
+    environment:
+      ZULIP_RUST_NATIVE_OUTGOING_WEBHOOK_PROXY: "${ZULIP_NATIVE_OUTGOING_WEBHOOK_PROXY:?Set the Smokescreen proxy}"

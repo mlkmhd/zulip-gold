@@ -30,6 +30,9 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
     let mode = match args.next() {
         None => Mode::Once,
         Some(first) if first == "--watch-native" && args.next().is_none() => Mode::Native,
+        Some(first) if first == "--watch-outgoing-webhooks" && args.next().is_none() => {
+            Mode::OutgoingWebhooks
+        }
         Some(first) if first == "--watch" && args.next().as_deref() == Some(OsStr::new("--")) => {
             let executable = args
                 .next()
@@ -41,7 +44,7 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
         }
         _ => {
             return Err(
-                "Use --watch-native or --watch -- DJANGO_COMMAND to run continuously".into(),
+                "Use --watch-native, --watch-outgoing-webhooks or --watch -- DJANGO_COMMAND".into(),
             );
         }
     };
@@ -58,6 +61,7 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
         && optional_env("ZULIP_NATIVE_ENABLE_ATTACHMENTS")?.as_deref() == Some("1");
     let config = ScheduledWriteConfig {
         message_writes: false,
+        native_outgoing_webhooks: false,
         render_preview: false,
         send_cache: Some(serde_json::from_str(&env::var(
             "ZULIP_RUST_MESSAGE_SEND_CACHE",
@@ -85,6 +89,17 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
         tornado_routing_file: tornado_routing.as_deref(),
     };
     match mode {
+        Mode::OutgoingWebhooks => {
+            let proxy = env::var("ZULIP_RUST_NATIVE_OUTGOING_WEBHOOK_PROXY")?;
+            _zulip_backend::http::native_outgoing_webhooks::watch(
+                &database,
+                &config,
+                broker,
+                &proxy,
+                shutdown_signal()?,
+            )
+            .await?
+        }
         Mode::Native => {
             let subscriber_count_since_hours =
                 optional_env("ZULIP_NATIVE_SUBSCRIBER_COUNT_SINCE_HOURS")?
@@ -135,6 +150,7 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
 enum Mode {
     Once,
     Native,
+    OutgoingWebhooks,
     Django {
         executable: OsString,
         arguments: Vec<OsString>,

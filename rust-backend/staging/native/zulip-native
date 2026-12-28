@@ -544,6 +544,15 @@ if [ -x "$scheduled_worker" ]; then
     compose+=(-f "$directory/compose.scheduled-worker.yaml")
     workers+=(scheduled-worker)
 fi
+if [ -n "${ZULIP_NATIVE_OUTGOING_WEBHOOK_PROXY:-}" ]; then
+    if [ ! -x "$scheduled_worker" ]; then
+        echo "Install zulip-scheduled-worker before enabling native outgoing webhooks" >&2
+        exit 1
+    fi
+    export ZULIP_NATIVE_OUTGOING_WEBHOOK_PROXY
+    compose+=(-f "$directory/compose.outgoing-webhooks.yaml")
+    workers+=(outgoing-webhook-worker)
+fi
 if [ -n "${ZULIP_NATIVE_MAIL_CONFIG:-}" ]; then
     test -r "$ZULIP_NATIVE_MAIL_CONFIG"
     if [ ! -x "$ZULIP_NATIVE_BIN_DIR/zulip-native-email-worker" ]; then
@@ -853,6 +862,9 @@ case "$1" in
 esac
 
 runtime_capabilities=()
+if [ -n "${ZULIP_NATIVE_OUTGOING_WEBHOOK_PROXY:-}" ]; then
+    runtime_capabilities+=(outgoing-webhooks)
+fi
 if [ "${ZULIP_NATIVE_ENABLE_DIGEST_ENQUEUE:-0}" = 1 ]; then
     runtime_capabilities+=(digest-enqueue)
 fi

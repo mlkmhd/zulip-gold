@@ -58,6 +58,9 @@ for the generic and Slack formats.
 The [Rust webhook consumer](README.md#consume-outgoing-webhook-jobs-through-rust)
 can acknowledge deliveries and confirm retries while Django processes
 the bot jobs.
+The [native Compose worker](README.md#enable-outgoing-webhook-direct-messages-in-native-compose)
+dispatches one-to-one messages to configured Generic webhook bots and
+delivers the response through the native message pipeline.
 The [remaining single-job queue consumers](README.md#consume-the-other-single-job-queues-through-rust)
 cover deferred work, digests, inbound email, link previews, embedded bots,
 and thumbnails. They retain the existing Django job handlers and time limits.

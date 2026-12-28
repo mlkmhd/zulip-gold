@@ -28,9 +28,13 @@ github_provider=
 gitlab_provider=
 summary_provider=
 push_test_provider=
+webhook_proxy=
 
 cleanup() {
     local status=$?
+    if [ -n "$webhook_proxy" ]; then
+        docker rm -f "$webhook_proxy" >/dev/null || true
+    fi
     if [ -n "$relay" ]; then
         docker rm -f "$relay" >/dev/null || true
     fi
@@ -115,7 +119,7 @@ native() {
         --env ZULIP_NATIVE_BROWSER_GITHUB_POLICY --env ZULIP_NATIVE_BROWSER_GITLAB_POLICY --env ZULIP_NATIVE_BROWSER_GOOGLE_POLICY \
         --env ZULIP_NATIVE_VIDEO_CALL_CONFIG --env ZULIP_NATIVE_SUMMARY_POLICY \
         --env ZULIP_NATIVE_PUSH_TEST_POLICY --env ZULIP_NATIVE_REALM_SUBDOMAIN_POLICY \
-        --env ZULIP_NATIVE_BOT_CREATION_CONFIG \
+        --env ZULIP_NATIVE_BOT_CREATION_CONFIG --env ZULIP_NATIVE_OUTGOING_WEBHOOK_PROXY \
         --env ZULIP_NATIVE_PORT --env ZULIP_NATIVE_HTTPS_PORT --env ZULIP_NATIVE_BROWSER_ORIGIN \
         debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 \
         bash -euc '
@@ -1750,3 +1754,20 @@ COMPOSE_FILE+=:rust-backend/staging/native/compose.web-public-messages.yaml
 native start
 source rust-backend/tests/check_native_public_messages.sh
 echo 'Native installation, upgrade, restart, browser authentication, messaging, scheduled delivery, reminders, search, site backup and recovery, and password reset passed without Python.'
+
+# Exercise the proxy and standalone outgoing webhook worker with the other services still active.
+rustc --edition=2024 rust-backend/tests/fixtures/native_webhook_proxy.rs -o "$scratch/webhook-proxy"
+webhook_candidate="$COMPOSE_PROJECT_NAME-webhook-proxy"
+docker run --detach --name "$webhook_candidate" --network "${COMPOSE_PROJECT_NAME}_default" \
+    --network-alias webhook-proxy \
+    --mount "type=bind,src=$scratch/webhook-proxy,dst=/webhook-proxy,readonly" \
+    debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 \
+    /webhook-proxy >/dev/null
+webhook_proxy=$webhook_candidate
+export ZULIP_NATIVE_OUTGOING_WEBHOOK_PROXY=http://webhook-proxy:19092
+COMPOSE_FILE+=:rust-backend/staging/native/compose.outgoing-webhooks.yaml
+native start
+webhook_fixture_log() {
+    docker logs "$webhook_proxy"
+}
+source rust-backend/tests/check_native_outgoing_webhooks.sh

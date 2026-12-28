@@ -118,7 +118,7 @@ SQL
             case "$capability" in
                 scim-lifecycle | scim-profile-names | scim-profile-roles | scim-profile-emails | \
                     missed-mail | attachment-storage | scheduled-messaging | \
-                    account-creation | welcome-delivery | public-signup | invitations | message-summary | push-test | bot-creation | digest-delivery | digest-enqueue) ;;
+                    account-creation | welcome-delivery | public-signup | invitations | message-summary | push-test | bot-creation | digest-delivery | digest-enqueue | outgoing-webhooks) ;;
                 *)
                     printf 'Unknown runtime capability: %s\n' "$capability" >&2
                     exit 2
@@ -218,6 +218,24 @@ GRANT SELECT (id, app_label, model) ON zulip.django_content_type TO zulip_listen
 GRANT INSERT (object_id, date_sent, confirmation_key, content_type_id, type, realm_id),
     SELECT (object_id, confirmation_key) ON zulip.confirmation_confirmation TO zulip_listener;
 GRANT USAGE ON SEQUENCE zulip.confirmation_confirmation_id_seq TO zulip_listener;
+SQL
+        ;;
+    configure-outgoing-webhooks)
+        exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
+CREATE TABLE IF NOT EXISTS zulip.native_outgoing_webhook (
+    message_id integer NOT NULL REFERENCES zulip.zerver_message(id) ON DELETE CASCADE,
+    service_id bigint NOT NULL REFERENCES zulip.zerver_service(id) ON DELETE CASCADE,
+    payload text NOT NULL,
+    next_attempt timestamptz NOT NULL DEFAULT statement_timestamp(),
+    handled boolean NOT NULL DEFAULT false,
+    attempts smallint NOT NULL DEFAULT 0,
+    reply text,
+    PRIMARY KEY (message_id, service_id)
+);
+CREATE INDEX IF NOT EXISTS native_outgoing_webhook_pending
+    ON zulip.native_outgoing_webhook (next_attempt, message_id, service_id) WHERE NOT handled;
+GRANT SELECT, INSERT, UPDATE ON zulip.native_outgoing_webhook TO zulip_listener;
+GRANT SELECT (id,user_profile_id,base_url,interface,token) ON zulip.zerver_service TO zulip_listener;
 SQL
         ;;
     configure-digest-delivery)

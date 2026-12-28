@@ -1,0 +1,343 @@
+//! Dispatch direct-message webhooks through the configured outbound proxy.
+
+use std::{error::Error, future::Future, time::Duration};
+
+use serde_json::{Value, json};
+use tokio_postgres::{Client, Error as DatabaseError, Row, Transaction};
+
+use super::{
+    ActivityConfig, ScheduledWriteConfig,
+    activity::{ActivityPublisher, resolve_client},
+    message_send::{AttachmentUse, DirectMode, Input, prepare_send_body},
+};
+use crate::{
+    draft_text::normalize_body,
+    outbound_post::{self, PostOptions},
+    postgres_connection,
+};
+
+type WorkerError = Box<dyn Error + Send + Sync>;
+const MAX_ATTEMPTS: i16 = 3;
+const MAX_RESPONSE: usize = 1024 * 1024;
+const TIMEOUT: Duration = Duration::from_secs(10);
+const RESPONSE_CLIENT: &str = "OutgoingWebhookResponse";
+const CA_BUNDLE: &str = "/etc/ssl/certs/ca-certificates.crt";
+
+pub(super) async fn enqueue_direct(
+    tx: &Transaction<'_>,
+    message: i32,
+    bot: i32,
+    payload: &Value,
+) -> Result<(), DatabaseError> {
+    tx.execute(
+        "INSERT INTO zulip.native_outgoing_webhook (message_id,service_id,payload)
+         SELECT $1,id,$3 FROM zulip.zerver_service WHERE user_profile_id=$2 AND interface IN (1,2)
+         ON CONFLICT DO NOTHING",
+        &[&message, &bot, &payload.to_string()],
+    )
+    .await?;
+    Ok(())
+}
+
+pub async fn watch(
+    dsn: &str,
+    config: &ScheduledWriteConfig,
+    activity: ActivityConfig<'_>,
+    proxy: &str,
+    shutdown: impl Future<Output = ()>,
+) -> Result<(), WorkerError> {
+    let proxy_url =
+        validate_url(proxy).ok_or("Configure an HTTP Smokescreen proxy for outgoing webhooks")?;
+    if proxy_url.scheme() != "http" || proxy_url.path() != "/" || proxy_url.query().is_some() {
+        return Err("The outgoing webhook proxy must be a plain HTTP proxy origin".into());
+    }
+    let configuration = postgres_connection::local_config(dsn, "native outgoing webhook")
+        .map_err(|error| error.to_string())?;
+    let activity =
+        ActivityPublisher::connect(activity, true, false, false, None, None, (false, false))
+            .await
+            .map_err(|error| error.to_string())?;
+    let mut connection = postgres_connection::open(&configuration, false).await?;
+    let response_client = resolve_client(&connection, RESPONSE_CLIENT).await?;
+    tokio::pin!(shutdown);
+    loop {
+        let pause = match process(&mut connection, &activity, config, proxy, response_client).await
+        {
+            Ok(true) => Duration::ZERO,
+            Ok(false) => Duration::from_secs(1),
+            Err(error) => {
+                eprintln!("Native outgoing webhook delivery will retry: {error}");
+                Duration::from_secs(10)
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = &mut shutdown => return Ok(()),
+            () = tokio::time::sleep(pause) => {}
+        }
+    }
+}
+
+fn validate_url(value: &str) -> Option<url::Url> {
+    let url = url::Url::parse(value).ok()?;
+    (matches!(url.scheme(), "http" | "https")
+        && url.has_host()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.fragment().is_none())
+    .then_some(url)
+}
+
+async fn pending(tx: &Transaction<'_>) -> Result<Option<Row>, DatabaseError> {
+    tx.query_opt(
+        "SELECT q.message_id,q.service_id,q.payload,q.attempts,q.reply,
+                service.interface,service.base_url,service.token,
+                message.realm_id,message.sender_id,bot.id AS bot,bot.email AS bot_email,bot.full_name AS bot_name
+         FROM zulip.native_outgoing_webhook q
+         JOIN zulip.zerver_service service ON service.id=q.service_id
+         JOIN zulip.zerver_message message ON message.id=q.message_id
+         JOIN zulip.zerver_realm realm ON realm.id=message.realm_id AND NOT realm.deactivated
+         JOIN zulip.zerver_userprofile bot ON bot.id=service.user_profile_id AND bot.realm_id=realm.id
+         JOIN zulip.zerver_userprofile sender ON sender.id=message.sender_id AND sender.realm_id=realm.id
+         JOIN zulip.zerver_usermessage receipt ON receipt.message_id=message.id AND receipt.user_profile_id=bot.id
+         WHERE NOT q.handled AND q.next_attempt<=statement_timestamp() AND NOT message.is_channel_message
+           AND bot.is_active AND bot.is_bot AND bot.bot_type=3 AND NOT sender.is_bot AND sender.is_active
+         ORDER BY q.next_attempt,q.message_id,q.service_id LIMIT 1 FOR UPDATE OF q SKIP LOCKED",
+        &[],
+    ).await
+}
+
+async fn process(
+    connection: &mut Client,
+    activity: &ActivityPublisher,
+    config: &ScheduledWriteConfig,
+    proxy: &str,
+    response_client: i32,
+) -> Result<bool, WorkerError> {
+    let tx = connection.transaction().await?;
+    let Some(job) = pending(&tx).await? else {
+        return Ok(false);
+    };
+    let ids = (job.try_get("message_id")?, job.try_get("service_id")?);
+    if let Some(reply) = job.try_get::<_, Option<String>>("reply")? {
+        reply_to_message(tx, activity, config, &job, ids, &reply, response_client).await?;
+        return Ok(true);
+    }
+    let interface: i16 = job.try_get("interface")?;
+    let outcome = if interface == 2 {
+        Outcome::Reply("Failure! Slack outgoing webhooks don't support direct messages.".into())
+    } else if interface == 1 {
+        request(&job, proxy).await?
+    } else {
+        Outcome::Done
+    };
+    match outcome {
+        Outcome::Reply(content) => set_reply(&tx, ids, &content).await?,
+        Outcome::Done => finish(&tx, ids, job.try_get("bot")?).await?,
+        Outcome::Retry => {
+            if job.try_get::<_, i16>("attempts")? + 1 >= MAX_ATTEMPTS {
+                set_reply(&tx, ids, "Failure! Bot is unavailable").await?;
+            } else {
+                tx.execute(
+                    "UPDATE zulip.native_outgoing_webhook SET attempts=attempts+1,
+                     next_attempt=statement_timestamp()+interval '10 seconds'
+                     WHERE message_id=$1 AND service_id=$2",
+                    &[&ids.0, &ids.1],
+                )
+                .await?;
+            }
+        }
+    }
+    tx.commit().await?;
+    Ok(true)
+}
+
+enum Outcome {
+    Reply(String),
+    Done,
+    Retry,
+}
+
+async fn request(job: &Row, proxy: &str) -> Result<Outcome, WorkerError> {
+    let Some(url) = validate_url(job.try_get("base_url")?) else {
+        return Ok(Outcome::Reply(
+            "Failure! The outgoing webhook URL is invalid.".into(),
+        ));
+    };
+    let mut message: Value = serde_json::from_str(job.try_get("payload")?)?;
+    if let Some(fields) = message.as_object_mut() {
+        fields.retain(|name, _| {
+            matches!(
+                name.as_str(),
+                "id" | "sender_id"
+                    | "sender_full_name"
+                    | "sender_email"
+                    | "recipient_id"
+                    | "type"
+                    | "display_recipient"
+                    | "timestamp"
+                    | "client"
+                    | "content"
+                    | "rendered_content"
+                    | "reactions"
+                    | "submessages"
+            )
+        });
+        fields.insert("content_type".into(), json!("text/x-markdown"));
+    }
+    let payload = json!({
+        "data": message["content"], "message": message,
+        "bot_email": job.try_get::<_, &str>("bot_email")?,
+        "bot_full_name": job.try_get::<_, &str>("bot_name")?,
+        "token": job.try_get::<_, &str>("token")?, "trigger": "direct_message",
+    });
+    let proxy = proxy.to_owned();
+    let response = tokio::task::spawn_blocking(move || {
+        outbound_post::post(
+            url.as_str(),
+            &serde_json::to_vec(&payload).expect("webhook payload serializes"),
+            vec![
+                ("Content-Type".into(), "application/json".into()),
+                ("User-Agent".into(), "ZulipOutgoingWebhook".into()),
+            ],
+            PostOptions {
+                ca_bundle: CA_BUNDLE,
+                proxy: Some((&proxy, "webhook")),
+                connect_timeout: Some(TIMEOUT),
+                deadline: Some(TIMEOUT),
+                idle_timeout: Some(TIMEOUT),
+                response_limit: Some(MAX_RESPONSE),
+                decode_compression: true,
+            },
+            || true,
+        )
+    })
+    .await?;
+    let Ok(response) = response else {
+        return Ok(Outcome::Retry);
+    };
+    if !(200..300).contains(&response.status) {
+        return Ok(Outcome::Reply(format!(
+            "Failure! Third party responded with {}",
+            response.status
+        )));
+    }
+    let Some(result) = serde_json::from_slice::<Value>(&response.body).ok() else {
+        return Ok(Outcome::Reply("Failure! Invalid JSON in response".into()));
+    };
+    if result == "" || result["response_not_required"] == true {
+        return Ok(Outcome::Done);
+    }
+    if !result.is_object() {
+        return Ok(Outcome::Reply("Failure! Invalid response format".into()));
+    }
+    let content = result
+        .get("response_string")
+        .or_else(|| result.get("content"));
+    match content
+        .and_then(Value::as_str)
+        .filter(|content| !content.trim().is_empty())
+    {
+        Some(content) => Ok(Outcome::Reply(content.to_owned())),
+        None => Ok(Outcome::Done),
+    }
+}
+
+async fn set_reply(
+    tx: &Transaction<'_>,
+    ids: (i32, i64),
+    reply: &str,
+) -> Result<(), DatabaseError> {
+    tx.execute(
+        "UPDATE zulip.native_outgoing_webhook SET reply=$3 WHERE message_id=$1 AND service_id=$2",
+        &[&ids.0, &ids.1, &reply],
+    )
+    .await?;
+    Ok(())
+}
+
+async fn finish(tx: &Transaction<'_>, ids: (i32, i64), bot: i32) -> Result<(), DatabaseError> {
+    tx.execute(
+        "UPDATE zulip.native_outgoing_webhook SET handled=true,payload='',reply=NULL WHERE message_id=$1 AND service_id=$2",
+        &[&ids.0, &ids.1],
+    ).await?;
+    tx.execute(
+        "UPDATE zulip.zerver_usermessage SET flags=flags|1 WHERE message_id=$1 AND user_profile_id=$2
+         AND NOT EXISTS (SELECT FROM zulip.native_outgoing_webhook pending
+            JOIN zulip.zerver_service service ON service.id=pending.service_id
+            WHERE pending.message_id=$1 AND service.user_profile_id=$2 AND NOT pending.handled)",
+        &[&ids.0, &bot],
+    ).await?;
+    Ok(())
+}
+
+async fn reply_to_message(
+    tx: Transaction<'_>,
+    activity: &ActivityPublisher,
+    config: &ScheduledWriteConfig,
+    job: &Row,
+    ids: (i32, i64),
+    reply: &str,
+    response_client: i32,
+) -> Result<(), WorkerError> {
+    let bot: i32 = job.try_get("bot")?;
+    let realm: i32 = job.try_get("realm_id")?;
+    let recipient: i32 = job.try_get("sender_id")?;
+    let Some(origin) = config.realm_urls.get(&realm) else {
+        return Err("Missing realm URL for outgoing webhook reply".into());
+    };
+    let normalized = normalize_body(reply, config.max_message_length).ok();
+    let mut content = normalized
+        .as_deref()
+        .unwrap_or("Failure! Invalid message content in response");
+    let mut rendered = prepare_send_body(
+        &tx,
+        config,
+        realm,
+        bot,
+        content,
+        origin,
+        AttachmentUse::Disabled,
+    )
+    .await?;
+    if rendered.is_none() {
+        content = "Failure! Invalid message content in response";
+        rendered = prepare_send_body(
+            &tx,
+            config,
+            realm,
+            bot,
+            content,
+            origin,
+            AttachmentUse::Disabled,
+        )
+        .await?;
+    }
+    let rendered = rendered.ok_or("Could not render the outgoing webhook response")?;
+    finish(&tx, ids, bot).await?;
+    let input = Input::internal_direct(content.to_owned(), recipient);
+    let prepared = input
+        .prepare_direct(
+            tx,
+            config,
+            bot,
+            realm,
+            &[recipient],
+            DirectMode::BotMessage(rendered.body),
+        )
+        .await?;
+    let prepared =
+        prepared.ok_or("Outgoing webhook response lost access to the direct conversation")?;
+    prepared
+        .send(
+            &input,
+            (response_client, RESPONSE_CLIENT),
+            config
+                .send_cache
+                .as_ref()
+                .expect("message cache configured"),
+            activity,
+        )
+        .await?;
+    Ok(())
+}

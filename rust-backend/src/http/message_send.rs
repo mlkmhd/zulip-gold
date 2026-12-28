@@ -12,6 +12,7 @@ use super::{
     form::Form,
     message_alert_words,
     message_render::Snapshot,
+    native_outgoing_webhooks,
     persisted_send::{MessageWrite, write_receipts},
     scheduled_body::{Body, external_image_link, video_path},
     scheduled_permissions::{self, Decision, DirectPolicy},
@@ -289,7 +290,7 @@ impl Input {
             .query(
                 "SELECT u.id, u.email, u.full_name, u.delivery_email, u.realm_id, r.string_id,
                         u.avatar_source, u.avatar_version, u.email_address_visibility,
-                        u.is_mirror_dummy, u.is_bot,
+                        u.is_mirror_dummy, u.is_bot, u.bot_type,
                         u.enable_online_push_notifications AS online,
                         u.enable_offline_email_notifications AS email_notify,
                         u.enable_offline_push_notifications AS push,
@@ -301,16 +302,31 @@ impl Input {
                  FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id = u.realm_id
                  WHERE u.id = ANY($1::integer[]) AND u.is_active AND NOT r.deactivated
                    AND NOT u.is_mirror_dummy AND (u.role <> 600 OR u.id = $5)
-                   AND ((r.id = $2 AND (NOT u.is_bot OR (NOT $4::boolean AND u.bot_type = 1)))
+                   AND ((r.id = $2 AND (NOT u.is_bot OR (NOT $4::boolean
+                       AND (u.bot_type = 1 OR ($6::boolean AND u.bot_type = 3 AND u.id <> $3)))))
                         OR ($4::boolean AND u.id = $3 AND u.is_bot))
                  ORDER BY u.id",
-                &[&members, &realm, &sender, &internal, &guest_recipient],
+                &[&members, &realm, &sender, &internal, &guest_recipient, &config.native_outgoing_webhooks],
             )
             .await?;
         if profiles.len() != members.len() {
             return Ok(None);
         }
-        if !internal && members.len() > 1 {
+        let sender_index = members.binary_search(&sender).expect("sender in DM");
+        let mut outgoing_webhook = None;
+        if config.native_outgoing_webhooks && !internal {
+            for profile in &profiles {
+                if profile.try_get::<_, bool>("is_bot")?
+                    && profile.try_get::<_, Option<i16>>("bot_type")? == Some(3)
+                {
+                    if members.len() != 2 || profiles[sender_index].try_get::<_, bool>("is_bot")? {
+                        return Ok(None);
+                    }
+                    outgoing_webhook = Some(profile.try_get("id")?);
+                }
+            }
+        }
+        if !internal && members.len() > 1 && outgoing_webhook.is_none() {
             let result = scheduled_permissions::check(
                 &transaction,
                 sender,
@@ -379,7 +395,8 @@ impl Input {
             body: rendered.body,
             attachments: rendered.attachments,
             thumbnails: rendered.thumbnails,
-            sender_index: members.binary_search(&sender).expect("sender in DM"),
+            sender_index,
+            outgoing_webhook,
             members,
             profiles,
             scheduled_job: None,
@@ -655,6 +672,7 @@ pub(super) struct PreparedDirect<'a> {
     members: Vec<i32>,
     profiles: Vec<Row>,
     sender_index: usize,
+    outgoing_webhook: Option<i32>,
     scheduled_job: Option<super::scheduled_delivery::Completion>,
 }
 
@@ -942,6 +960,15 @@ impl<'a> PreparedDirect<'a> {
             "disable_external_notifications": self.disable_external_notifications,
         });
         input.add_local_fields(&mut event);
+        if let Some(bot) = self.outgoing_webhook {
+            native_outgoing_webhooks::enqueue_direct(
+                &self.transaction,
+                id,
+                bot,
+                &event["message_dict"],
+            )
+            .await?;
+        }
         Ok(WrittenDirect {
             id,
             bytes,

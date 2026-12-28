@@ -131,6 +131,7 @@ mod invite_create;
 pub mod invite_resend;
 pub mod local_images;
 mod local_storage;
+pub mod native_outgoing_webhooks;
 pub mod oauth_video_call;
 pub mod onboarding_write;
 pub mod password_api_key;
@@ -363,6 +364,7 @@ pub struct UserReadConfig<'a> {
 
 #[derive(Clone)]
 pub struct ScheduledWriteConfig {
+    pub native_outgoing_webhooks: bool,
     pub message_writes: bool,
     pub render_preview: bool,
     pub send_cache: Option<MessageSendCache>,
