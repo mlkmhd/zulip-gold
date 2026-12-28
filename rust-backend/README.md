@@ -11174,6 +11174,12 @@ The configured Host header must match exactly, including its port. The proxy
 selects GET and HEAD for literal slugs on the API and browser aliases. Remove
 the proxy flag to return those checks to Django.
 
+For native Compose, set `ZULIP_NATIVE_REALM_SUBDOMAIN_POLICY` to an existing
+export and restart with `scripts/setup/install --native start`. The two
+HTTPS aliases use that reservation policy and check the current database
+for occupied subdomains. The host comes from the configured browser
+origin, including an explicit port.
+
 `/json/antispam_challenge` uses the native ALTCHA v1 generator when
 `ZULIP_RUST_ANTISPAM_CHALLENGE=1` and the installed extension exports the
 generator. Unset the switch and restart Django to roll back.

@@ -109,7 +109,7 @@ native() {
         --env ZULIP_NATIVE_BROWSER_HANDOFF_POLICY --env ZULIP_NATIVE_BROWSER_OIDC_POLICY \
         --env ZULIP_NATIVE_BROWSER_GITHUB_POLICY \
         --env ZULIP_NATIVE_VIDEO_CALL_CONFIG --env ZULIP_NATIVE_SUMMARY_POLICY \
-        --env ZULIP_NATIVE_PUSH_TEST_POLICY \
+        --env ZULIP_NATIVE_PUSH_TEST_POLICY --env ZULIP_NATIVE_REALM_SUBDOMAIN_POLICY \
         --env ZULIP_NATIVE_PORT --env ZULIP_NATIVE_HTTPS_PORT --env ZULIP_NATIVE_BROWSER_ORIGIN \
         debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 \
         bash -euc '
@@ -150,6 +150,9 @@ export ZULIP_NATIVE_SUMMARY_POLICY="$scratch/summary-policy.json"
 cp rust-backend/tests/fixtures/native_summary_provider.json "$ZULIP_NATIVE_SUMMARY_POLICY"
 chmod 600 "$ZULIP_NATIVE_SUMMARY_POLICY"
 COMPOSE_FILE+=:rust-backend/staging/native/compose.message-summary.yaml
+export ZULIP_NATIVE_REALM_SUBDOMAIN_POLICY="$scratch/realm-subdomain-policy.json"
+cp rust-backend/tests/fixtures/native_realm_subdomain_policy.json "$ZULIP_NATIVE_REALM_SUBDOMAIN_POLICY"
+COMPOSE_FILE+=:rust-backend/staging/native/compose.realm-subdomain.yaml
 native install 'Native Compose fixture' "$owner" 'Fixture Owner' - <"$password"
 curl --fail --silent --show-error --max-time 10 --noproxy '*' \
     --cacert "$certificate" --resolve "example.test:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \
@@ -186,6 +189,7 @@ SQL
 test_arguments=("$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$password")
 permalink_transport=(--silent --show-error --max-time 30 --noproxy '*' --cacert "$certificate"
     --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1")
+source rust-backend/tests/check_native_subdomain_availability.sh
 permalink_headers="$scratch/permalink-headers"
 permalink_body="$scratch/permalink-body"
 permalink_location=$(jq -er '."why-service"' zerver/lib/doc_permalinks.json)

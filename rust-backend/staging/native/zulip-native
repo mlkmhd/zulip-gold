@@ -41,6 +41,7 @@ Set ZULIP_NATIVE_ENABLE_API_JWT=1 to enable JWT API-key exchange with the same p
 Set ZULIP_NATIVE_BROWSER_HANDOFF_POLICY to enable one-time browser sign-in handoffs.
 Set ZULIP_NATIVE_BROWSER_OIDC_POLICY to enable OpenID Connect browser sign-in.
 Set ZULIP_NATIVE_BROWSER_GITHUB_POLICY to enable GitHub browser sign-in.
+Set ZULIP_NATIVE_REALM_SUBDOMAIN_POLICY to enable organization subdomain checks.
 Set ZULIP_NATIVE_VIDEO_CALL_CONFIG to a private configuration for Nextcloud Talk or Constructor Groups.
 Set ZULIP_NATIVE_SUMMARY_POLICY to enable a configured message summary provider.
 Set ZULIP_NATIVE_PUSH_TEST_POLICY to enable test notifications through a remote push bouncer.
@@ -394,6 +395,13 @@ for sign_in in jwt handoff oidc github; do
     export "$policy_var=$browser_policy"
     compose+=(-f "$directory/compose.browser-$sign_in.yaml")
 done
+if [ -n "${ZULIP_NATIVE_REALM_SUBDOMAIN_POLICY:-}" ]; then
+    ZULIP_NATIVE_REALM_SUBDOMAIN_POLICY=$(realpath -e -- "$ZULIP_NATIVE_REALM_SUBDOMAIN_POLICY")
+    test -f "$ZULIP_NATIVE_REALM_SUBDOMAIN_POLICY"
+    test -r "$ZULIP_NATIVE_REALM_SUBDOMAIN_POLICY"
+    export ZULIP_NATIVE_REALM_SUBDOMAIN_POLICY
+    compose+=(-f "$directory/compose.realm-subdomain.yaml")
+fi
 if [ "${ZULIP_NATIVE_ENABLE_API_JWT:-0}" = 1 ]; then
     if [ -z "${ZULIP_NATIVE_BROWSER_JWT_POLICY:-}" ]; then
         echo "Configure the browser JWT policy before enabling JWT API-key exchange" >&2

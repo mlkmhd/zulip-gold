@@ -1,0 +1,11 @@
+services:
+  gateway:
+    volumes:
+      - ./nginx-realm-subdomain.conf:/etc/nginx/zulip-native/tls/realm-subdomain.conf:ro
+
+  listener:
+    environment:
+      ZULIP_NATIVE_REALM_SUBDOMAIN_ORIGIN: "${ZULIP_NATIVE_BROWSER_ORIGIN:?Set ZULIP_NATIVE_BROWSER_ORIGIN}"
+      ZULIP_RUST_REALM_SUBDOMAIN_POLICY: /run/zulip-realm-subdomain-policy.json
+    volumes:
+      - ${ZULIP_NATIVE_REALM_SUBDOMAIN_POLICY:?Set ZULIP_NATIVE_REALM_SUBDOMAIN_POLICY}:/run/secrets/realm-subdomain-policy:ro

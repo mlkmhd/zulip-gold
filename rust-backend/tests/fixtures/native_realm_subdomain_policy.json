@@ -1,0 +1,9 @@
+{
+    "format": 1,
+    "root_landing_page": false,
+    "social_auth_name": null,
+    "self_hosting_management_name": null,
+    "corporate": false,
+    "zulip_names": ["stream"],
+    "generic_names": ["www"]
+}
