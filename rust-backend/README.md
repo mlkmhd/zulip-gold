@@ -2176,6 +2176,9 @@ receive the same `Invalid attachment` error.
 The profile serves stored variants at
 `/user_uploads/thumbnail/{path_id}/{format}` after checking the browser
 session and the original attachment's access rules.
+For an unsupported format or size, the listener selects the closest
+registered variant using animation, format, the client's Accept header,
+width and byte size.
 
 The native listener consumes thumbnail jobs for PNG, JPEG, GIF, WebP, TIFF, AVIF and HEIC uploads.
 It uses libvips to fit a WebP thumbnail inside 840 by 560 pixels, writes

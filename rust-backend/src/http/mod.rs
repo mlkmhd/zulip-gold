@@ -16,6 +16,7 @@ pub use doc_permalinks::deployment_redirect_router;
 pub use rate_limit::ClientIpSource;
 pub use remote_sso_start::localized_router as localized_remote_sso_start_router;
 
+mod accept;
 mod activity;
 pub mod alert_words;
 pub mod api_jwt;

@@ -3,7 +3,7 @@ use std::{borrow::Cow, io, sync::Arc, time::SystemTime};
 use axum::{
     Router,
     extract::{Path, State},
-    http::{HeaderMap, Method, StatusCode, Uri},
+    http::{HeaderMap, Method, StatusCode, Uri, header},
     response::Response,
     routing::get,
 };
@@ -99,10 +99,15 @@ async fn respond(
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let mut metadata = attachment(&tx, &selection, user, state.realm_id).await?;
     let path = if let Some(variant) = variant {
-        let content_type = thumbnail_read::stored_content_type(&tx, &selection, &variant)
-            .await
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-            .ok_or(StatusCode::NOT_FOUND)?;
+        let accept = headers
+            .get(header::ACCEPT)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("*/*");
+        let (variant, content_type) =
+            thumbnail_read::select_stored_variant(&tx, &selection, variant, accept)
+                .await
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+                .ok_or(StatusCode::NOT_FOUND)?;
         let filename = variant.filename();
         let path = format!("thumbnail/{}/{filename}", selection.path_id());
         metadata = Metadata {

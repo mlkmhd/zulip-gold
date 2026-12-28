@@ -134,8 +134,12 @@ if [ -n "$stored_thumbnail" ]; then
     grep -qi '^cache-control: private, no-store' "$scratch/headers"
     cmp "$image_fixture" "$scratch/body"
     expect_status "$(request --head "$origin$stored_thumbnail")" 200
-    expect_status "$(request "$origin${stored_thumbnail%/*}/1680x1120.webp")" 404
-    echo 'Native HTTPS served the stored thumbnail to its authenticated owner.'
+    [[ "${stored_thumbnail##*/}" =~ ^([0-9]+)x([0-9]+)(-anim)?\.([a-z]+)$ ]]
+    fallback="${BASH_REMATCH[1]}x$((10#${BASH_REMATCH[2]} + 1))${BASH_REMATCH[3]}.${BASH_REMATCH[4]}"
+    expect_status "$(request "$origin${stored_thumbnail%/*}/$fallback")" 200
+    cmp "$image_fixture" "$scratch/body"
+    echo 'Native HTTPS served the stored thumbnail and chose it for an unsupported size.'
+
 fi
 if [ -n "$message_fixture" ]; then
     bash "$(dirname -- "$0")/check_native_messaging_read.sh" \

@@ -269,7 +269,7 @@ bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" 
 stored_thumbnail_file="$scratch/stored-thumbnail.webp"
 docker compose exec -T --user nobody listener sh -euc '
     directory="/opt/zulip/native-uploads/files/thumbnail/$1"
-    cp -- "$directory/840x560.webp" "$directory/1680x1120.webp"
+    printf "%s\n" "unregistered thumbnail data" >"$directory/840x561.webp"
     cat -- "$directory/840x560.webp"
 ' sh "$thumbnail_path" >"$stored_thumbnail_file"
 test "$(stat -c '%s' "$stored_thumbnail_file")" = "$thumbnail_size"

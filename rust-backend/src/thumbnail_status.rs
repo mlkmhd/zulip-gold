@@ -195,27 +195,47 @@ pub fn complete_from_metadata(
 }
 
 #[cfg(feature = "http")]
-pub(crate) fn stored_formats(metadata: &serde_json::Value) -> Option<HashSet<FormatKey>> {
-    let rows = metadata.as_array()?;
-    rows.iter()
+pub(crate) struct StoredFormat<'a> {
+    pub key: FormatKey,
+    pub content_type: &'a str,
+    pub byte_size: i64,
+}
+
+#[cfg(feature = "http")]
+pub(crate) fn stored_variants(metadata: &serde_json::Value) -> Option<Vec<StoredFormat<'_>>> {
+    metadata
+        .as_array()?
+        .iter()
         .map(|row| {
             let row = row.as_object()?;
             if row.len() != 8 {
                 return None;
             }
-            // Physical dimensions, size and MIME are validated but are not variant keys.
-            for field in ["width", "height", "byte_size"] {
-                row.get(field)?.as_i64()?;
-            }
-            row.get("content_type")?.as_str()?;
-            Some(FormatKey {
-                extension: row.get("extension")?.as_str()?.to_owned(),
-                width: row.get("max_width")?.as_i64()?,
-                height: row.get("max_height")?.as_i64()?,
-                animated: row.get("animated")?.as_bool()?,
+            // Physical dimensions are validated but are not variant keys.
+            row.get("width")?.as_i64()?;
+            row.get("height")?.as_i64()?;
+            Some(StoredFormat {
+                key: FormatKey {
+                    extension: row.get("extension")?.as_str()?.to_owned(),
+                    width: row.get("max_width")?.as_i64()?,
+                    height: row.get("max_height")?.as_i64()?,
+                    animated: row.get("animated")?.as_bool()?,
+                },
+                content_type: row.get("content_type")?.as_str()?,
+                byte_size: row.get("byte_size")?.as_i64()?,
             })
         })
         .collect()
+}
+
+#[cfg(feature = "http")]
+pub(crate) fn stored_formats(metadata: &serde_json::Value) -> Option<HashSet<FormatKey>> {
+    Some(
+        stored_variants(metadata)?
+            .into_iter()
+            .map(|row| row.key)
+            .collect(),
+    )
 }
 
 #[cfg(test)]

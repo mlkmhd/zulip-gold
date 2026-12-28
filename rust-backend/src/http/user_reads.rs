@@ -3011,8 +3011,6 @@ impl ApiError {
     }
 }
 
-// Django chooses the most specific accepted range for each response type,
-// then compares their quality, specificity, and order in the Accept header.
 fn prefers_html(headers: &HeaderMap) -> bool {
     let Some(accept) = headers
         .get(header::ACCEPT)
@@ -3020,36 +3018,8 @@ fn prefers_html(headers: &HeaderMap) -> bool {
     else {
         return false;
     };
-    let score = |media_type, wildcard| {
-        accept
-            .split(',')
-            .enumerate()
-            .filter_map(|(index, range)| {
-                let mut parts = range.split(';');
-                let specificity = match parts.next()?.trim() {
-                    range if range == media_type => 2,
-                    range if range == wildcard => 1,
-                    "*/*" => 0,
-                    _ => return None,
-                };
-                let mut quality = 1.0;
-                for parameter in parts {
-                    if let Some((name, value)) = parameter.trim().split_once('=') {
-                        if !name.trim().eq_ignore_ascii_case("q") {
-                            return None;
-                        }
-                        quality = value.trim().trim_matches('"').parse::<f32>().unwrap_or(1.0);
-                    }
-                }
-                if !(0.0..=1.0).contains(&quality) {
-                    quality = 1.0;
-                }
-                (quality > 0.0).then_some((specificity, quality, std::cmp::Reverse(index)))
-            })
-            .max_by(|a, b| a.partial_cmp(b).expect("quality is finite"))
-            .map(|(specificity, quality, index)| (quality, specificity, index))
-    };
-    score("text/html", "text/*") > score("application/json", "application/*")
+    super::accept::preference(accept, "text/html")
+        > super::accept::preference(accept, "application/json")
 }
 
 pub(super) async fn get(

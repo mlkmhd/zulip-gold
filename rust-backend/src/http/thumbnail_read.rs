@@ -4,7 +4,7 @@ use axum::{
 };
 use tokio_postgres::{Error, Transaction};
 
-use crate::thumbnail_status::{FormatKey, ThumbnailReadinessConfig};
+use crate::thumbnail_status::{FormatKey, StoredFormat, ThumbnailReadinessConfig, stored_variants};
 
 use super::attachment_url::{Access, Selection};
 
@@ -91,6 +91,68 @@ pub(super) async fn stored_content_type(
     row.try_get(0)
 }
 
+fn closest_variant<'a>(
+    variants: Vec<StoredFormat<'a>>,
+    requested: &FormatKey,
+    accept: &str,
+) -> Option<StoredFormat<'a>> {
+    variants
+        .into_iter()
+        .filter(|variant| FormatKey::from_name(&variant.key.filename()).is_some())
+        .map(|variant| {
+            let grade = (
+                variant.key.animated != requested.animated,
+                variant.key.extension != requested.extension,
+                std::cmp::Reverse(
+                    super::accept::preference(accept, variant.content_type)
+                        .map_or(0, |(quality, _, _)| quality),
+                ),
+                requested.width.abs_diff(variant.key.width),
+                variant.byte_size,
+            );
+            (grade, variant)
+        })
+        .min_by_key(|(grade, _)| *grade)
+        .map(|(_, variant)| variant)
+}
+
+pub(super) async fn select_stored_variant(
+    tx: &Transaction<'_>,
+    attachment: &Selection,
+    requested: FormatKey,
+    accept: &str,
+) -> Result<Option<(FormatKey, String)>, Error> {
+    if let Some(content_type) = stored_content_type(tx, attachment, &requested).await? {
+        return Ok(Some((requested, content_type)));
+    }
+    let Some(row) = tx
+        .query_opt(
+            "SELECT frames,thumbnail_metadata::text FROM zulip.zerver_imageattachment WHERE path_id=$1",
+            &[&attachment.path_id()],
+        )
+        .await?
+    else {
+        return Ok(None);
+    };
+    let frames: i32 = row.try_get(0)?;
+    if requested.extension == "webp"
+        && requested.width == 840
+        && requested.height == 560
+        && (!requested.animated || frames > 1)
+    {
+        // This is a supported output which has not been generated yet.
+        return Ok(None);
+    }
+    let Ok(metadata) = serde_json::from_str(row.try_get(1)?) else {
+        return Ok(None);
+    };
+    let Some(variants) = stored_variants(&metadata) else {
+        return Ok(None);
+    };
+    Ok(closest_variant(variants, &requested, accept)
+        .map(|variant| (variant.key, variant.content_type.to_owned())))
+}
+
 pub(super) fn django_fallback(browser: bool) -> Response {
     let target = if browser {
         "@zulip_django_thumbnail_status_web"
@@ -98,4 +160,51 @@ pub(super) fn django_fallback(browser: bool) -> Response {
         "@zulip_django_thumbnail_status_api"
     };
     (StatusCode::NOT_IMPLEMENTED, [("x-accel-redirect", target)]).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stored(name: &str, content_type: &'static str, byte_size: i64) -> StoredFormat<'static> {
+        StoredFormat {
+            key: FormatKey::from_name(name).unwrap(),
+            content_type,
+            byte_size,
+        }
+    }
+
+    #[test]
+    fn closest_variant_uses_animation_extension_accept_width_then_bytes() {
+        let variants = || {
+            vec![
+                stored("710x560-anim.webp", "image/webp", 25),
+                stored("730x560.jpeg", "image/jpeg", 50),
+                stored("600x560.webp", "image/webp", 50),
+                stored("680x560.png", "image/png", 100),
+                stored("720x560.png", "image/png", 80),
+            ]
+        };
+        let choose = |name, accept| {
+            closest_variant(variants(), &FormatKey::from_name(name).unwrap(), accept)
+                .unwrap()
+                .key
+                .filename()
+        };
+        assert_eq!(choose("700x560-anim.png", "*/*"), "710x560-anim.webp");
+        assert_eq!(choose("700x560.webp", "image/jpeg"), "600x560.webp");
+        assert_eq!(
+            choose(
+                "700x560.avif",
+                "image/*;q=0.3,image/webp;q=0.2,image/jpeg;q=0.8"
+            ),
+            "730x560.jpeg"
+        );
+        assert_eq!(
+            choose("700x560.avif", "IMAGE/JPEG, image/png;q=0.9994"),
+            "730x560.jpeg"
+        );
+        assert_eq!(choose("700x560.png", "*/*"), "720x560.png");
+        assert_eq!(choose("685x560.png", "*/*"), "680x560.png");
+    }
 }
