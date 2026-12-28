@@ -12327,7 +12327,8 @@ the organization's shared signing key.
 
 Set `ZULIP_NATIVE_ENABLE_API_JWT=1` to also exchange a token for the existing
 account's API key at `POST /api/v1/jwt/fetch_api_key`. The endpoint uses the
-same realm signing policy and accepts the `token` form field.
+same realm signing policy and accepts the `token` form field. Pass
+`include_profile=true` to include the authenticated account’s profile.
 
 ### Stage browser JWT sign-in
 

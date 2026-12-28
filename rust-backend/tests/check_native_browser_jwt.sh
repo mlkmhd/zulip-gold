@@ -67,5 +67,14 @@ if [ "$exercise_api" = yes ]; then
     test "$(request --data-urlencode "token@$scratch/token" "$api")" = 200
     jq -e --arg email "$owner" '.result == "success" and .email == $email and (.api_key | test("^[A-Za-z0-9]{32}$"))' \
         "$scratch/body" >/dev/null
-    echo 'Native HTTPS exchanged a valid JWT for the account API key.'
+    jq -e 'has("user") | not' "$scratch/body" >/dev/null
+    cp "$scratch/body" "$scratch/exchange"
+    test "$(request --data-urlencode "token@$scratch/token" --data-urlencode include_profile=true "$api")" = 200
+    grep -qi '^cache-control: no-store' "$scratch/headers"
+    jq -e --slurpfile exchange "$scratch/exchange" --arg email "$owner" '
+        .result == "success" and .email == $email and .api_key == $exchange[0].api_key
+        and (.user | .delivery_email == $email and .is_active and .is_owner
+            and (.user_id | type == "number") and (.avatar_url | type == "string")
+            and (has("profile_data") | not))' "$scratch/body" >/dev/null
+    echo 'Native HTTPS exchanged a valid JWT and returned its optional account profile.'
 fi

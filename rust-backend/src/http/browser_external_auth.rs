@@ -125,6 +125,7 @@ pub fn native_api_jwt_policy(path: &Path) -> std::io::Result<super::api_jwt::Pol
     };
     Ok(super::api_jwt::Policy::native(
         policy.realm_subdomain,
+        policy.realm_id,
         key,
         policy.send_login_emails,
     ))

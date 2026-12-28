@@ -3552,13 +3552,9 @@ pub(super) async fn fetch_jwt_key(State(state): State<UserReads>, request: Reque
     let Ok(form) = Form::parse(request).await else {
         return policy.reject(api_jwt::Rejection::InvalidRequest, language);
     };
-    let Some(token) = api_jwt::token(&form) else {
-        let rejection = if form.value("token").is_none_or(str::is_empty) {
-            api_jwt::Rejection::MissingToken
-        } else {
-            api_jwt::Rejection::Unsupported
-        };
-        return policy.reject(rejection, language);
+    let (token, include_profile) = match policy.parse(&form) {
+        Ok(input) => input,
+        Err(rejection) => return policy.reject(rejection, language),
     };
     let Some(realm) = subdomain(&headers, &state.external_host) else {
         return policy.reject(api_jwt::Rejection::InvalidOrganization, language);
@@ -3572,6 +3568,38 @@ pub(super) async fn fetch_jwt_key(State(state): State<UserReads>, request: Reque
             return policy.reject(rejection, language);
         }
         Err(_) => return policy.reject(api_jwt::Rejection::Unavailable, language),
+    };
+    let profile = if include_profile {
+        let Some(directory) = &state.directory_rehearsal else {
+            return policy.reject(api_jwt::Rejection::Unsupported, language);
+        };
+        let profiles = user_directory::read_directory(
+            db.as_ref(),
+            DirectorySelection {
+                actor: Some(account.id),
+                realm: account.realm,
+                ids: Some(&[account.id]),
+                partial: directory.partial,
+                server_public_streams: false,
+                include_fields: false,
+                client_gravatar: false,
+            },
+            &directory.presentation,
+        )
+        .await;
+        match profiles {
+            Ok(Some(mut profiles)) if profiles.len() == 1 => {
+                let profile = profiles.remove(0);
+                format!(
+                    ",\"user\":{}",
+                    serde_json::to_string(&profile).expect("profile serializes")
+                )
+            }
+            Ok(_) => return policy.reject(api_jwt::Rejection::AccountUnavailable, language),
+            Err(_) => return policy.reject(api_jwt::Rejection::Unavailable, language),
+        }
+    } else {
+        String::new()
     };
     let name = client_name(form.value("client"), uri.query(), &headers);
     let activity = state
@@ -3595,8 +3623,8 @@ pub(super) async fn fetch_jwt_key(State(state): State<UserReads>, request: Reque
     (
         StatusCode::OK,
         [(header::CONTENT_TYPE,"application/json"), (header::CONTENT_LANGUAGE,language),
-            (header::VARY,"Accept-Language, Cookie")],
-        format!("{{\"result\":\"success\",\"msg\":\"\",\"api_key\":{api_key},\"email\":{email}{extra}}}\n"),
+            (header::VARY,"Accept-Language, Cookie"), (header::CACHE_CONTROL, "no-store")],
+        format!("{{\"result\":\"success\",\"msg\":\"\",\"api_key\":{api_key},\"email\":{email}{profile}{extra}}}\n"),
     ).into_response()
 }
 
