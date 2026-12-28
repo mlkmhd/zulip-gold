@@ -1318,6 +1318,9 @@ SQL
     createdb --template=upgrade_0716 upgrade_0709
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0709 \
         -f "$(dirname "$0")/seed_native_upgrade_0709.sql"
+    createdb --template=upgrade_0709 upgrade_0701
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0701 \
+        -f "$(dirname "$0")/seed_native_upgrade_0701.sql"
     createdb --template=upgrade_0716 upgrade_0714
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0714 <<'SQL'
 BEGIN;
@@ -1920,6 +1923,52 @@ AND substring(name FROM '^[0-9]{4}') BETWEEN '0710' AND '0716';
 SQL
     PGDATABASE=upgrade_0709 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0709-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0709-status.json"
+
+    if PGDATABASE=upgrade_0701 "$zulip_db" upgrade; then
+        echo "Expected the 0701 upgrade to require the local avatar directory" >&2
+        exit 1
+    fi
+    legacy_avatars="$scratch/upgrade-0701-avatars"
+    mkdir "$legacy_avatars"
+    if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
+        realm_id=$(psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0701 \
+            -c "SELECT realm_id FROM zulip.zerver_realmemoji WHERE name = 'active-owner-0771'")
+        legacy_images="$legacy_avatars/$realm_id/emoji/images"
+        mkdir -p "$legacy_images"
+        cp "$scratch/avatar-source/21/emoji/images/animated.gif" "$legacy_images/recovered.gif"
+    fi
+    ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false PGDATABASE=upgrade_0701 "$zulip_db" upgrade "$legacy_avatars"
+    PGDATABASE=upgrade_0701 "$zulip_db" upgrade
+    if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
+        test "$(od -An -tx1 -j16 -N8 "$legacy_images/still/recovered.png" | tr -d ' \n')" = 0000004000000040
+    fi
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0701 <<'SQL' | diff -u <(printf '%s\n' t t t t t t t) -
+SELECT count(*) = 1 AND bool_and(client.name = 'ZulipDataImport')
+FROM zulip.zerver_message message JOIN zulip.zerver_client client ON client.id = message.sending_client_id
+WHERE message.content = 'Preserve channel topic';
+SELECT (SELECT count(*) > 0 AND bool_and(resolved_topic_notice_auto_read_policy = 2)
+    FROM zulip.zerver_realmuserdefault) AND
+    (SELECT count(*) > 0 AND bool_and(resolved_topic_notice_auto_read_policy = 2)
+    FROM zulip.zerver_userprofile);
+SELECT bool_or(subscriber_count > 0) AND bool_and(subscriber_count = (
+    SELECT count(*) FROM zulip.zerver_subscription subscription
+    WHERE subscription.recipient_id = stream.recipient_id AND subscription.active AND subscription.is_user_active
+)) FROM zulip.zerver_stream stream;
+SELECT (SELECT count(*) = 0 FROM zulip.zerver_channelfolder)
+    AND (SELECT count(*) = 0 FROM zulip.zerver_navigationview)
+    AND NOT EXISTS (SELECT FROM zulip.zerver_stream WHERE folder_id IS NOT NULL)
+    AND NOT EXISTS (SELECT FROM zulip.zerver_realmauditlog WHERE modified_channel_folder_id IS NOT NULL);
+SELECT count(*) = 8 AND bool_and(permission.name LIKE 'Can %')
+FROM zulip.auth_permission permission JOIN zulip.django_content_type content_type
+    ON permission.content_type_id = content_type.id
+WHERE content_type.app_label = 'zerver' AND content_type.model IN ('channelfolder', 'navigationview');
+SELECT count(*) = 8 FROM zulip.django_migrations WHERE app = 'zerver'
+AND substring(name FROM '^[0-9]{4}') BETWEEN '0702' AND '0709';
+SELECT count(*) = 1 AND bool_and(is_animated AND file_name = 'recovered.gif')
+FROM zulip.zerver_realmemoji WHERE id = 769001 AND name = 'recovered-0769';
+SQL
+    PGDATABASE=upgrade_0701 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0701-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0701-status.json"
 
     ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false PGDATABASE=upgrade_0714 "$zulip_db" upgrade "$avatars"
     psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0714 <<'SQL' | diff -u <(printf '%s\n' t) -
