@@ -4212,7 +4212,8 @@ The installer prepares the message assets when their directory is absent.
 It initializes an empty database, creates the root organization and grants
 the native services their database permissions. Repeating installation for
 the same owner resumes setup with the existing organization. Use
-`zulip-native start` to start the services on the current schema.
+`zulip-native stop` to stop the services and `zulip-native start` to
+bring them back online with the existing database and attachment volumes.
 
 When renewing the server certificate, publish the certificate chain and its
 private key together with `zulip-native install-tls FULLCHAIN KEY`. Then run

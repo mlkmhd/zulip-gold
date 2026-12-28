@@ -9,6 +9,7 @@ Usage:
   zulip-native prepare-bundle BUNDLER ARCHIVE COMMIT SHA256 HUNSPELL_DIR TLS_CERTIFICATE TLS_KEY
   zulip-native install REALM_NAME OWNER_EMAIL OWNER_NAME PASSWORD_FILE
   zulip-native start
+  zulip-native stop
   zulip-native upgrade
   zulip-native backup FILE_NAME
   zulip-native restore FILE_NAME
@@ -220,7 +221,7 @@ case "${1:-}" in
         fi
         password_file=$4
         ;;
-    start | upgrade)
+    start | stop | upgrade)
         if [ "$#" -ne 1 ]; then
             usage >&2
             exit 2
@@ -459,6 +460,10 @@ if [ "$1" = upgrade ]; then
     if [ "${#avatar_upgrade[@]}" -ne 0 ]; then
         "${compose[@]}" "${avatar_upgrade[@]}" config --quiet </dev/null
     fi
+fi
+
+if [ "$1" = stop ]; then
+    exec "${compose[@]}" stop </dev/null
 fi
 
 admin_with_input() {

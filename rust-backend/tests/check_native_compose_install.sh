@@ -472,6 +472,10 @@ unknown_avatar="$ZULIP_NATIVE_FILES/message-profile/static/images/unknown-user-a
 rm -- "$unknown_avatar"
 native install-binaries "$binaries"
 native upgrade
+native stop
+running_services=$(docker compose ps --status running --services)
+test -z "$running_services"
+native stop
 native start
 test -r "$unknown_avatar"
 test "$(query -c "$owner_query")" = "$installed_owner"
