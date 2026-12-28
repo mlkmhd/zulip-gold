@@ -3372,6 +3372,18 @@ response, quota and activity for both API and web aliases.
 Enable `video-call-create-map.conf` and `video-call-create-routes.conf` together
 and run `check_realm_domain_writes.py --video-call-create` in the private fixture.
 
+### Enable Nextcloud Talk and Constructor Groups in native Compose
+
+Set `ZULIP_NATIVE_VIDEO_CALL_CONFIG` to an owner-only file with the provider
+settings above and run `zulip-native start`. Include either provider or both.
+The native installer mounts the credentials for the listener and adds the
+HTTPS routes for API keys and browser sessions.
+
+Select a configured provider in the organization's video call settings.
+The same setting is available through `PATCH /api/v1/realm` using
+`video_chat_provider`. Event registration advertises the configured
+providers, and existing event queues receive provider changes.
+
 ## Create Google Meet, Webex and Zoom calls through Rust
 
 Set `ZULIP_RUST_OAUTH_VIDEO_CALL_CONFIG` to a private JSON file with

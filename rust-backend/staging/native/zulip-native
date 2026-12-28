@@ -38,6 +38,7 @@ Set ZULIP_NATIVE_BROWSER_REALM to select an existing subdomain organization for 
 Set ZULIP_NATIVE_BROWSER_JWT_POLICY to enable JWT sign-in with a private policy file.
 Set ZULIP_NATIVE_ENABLE_API_JWT=1 to enable JWT API-key exchange with the same policy.
 Set ZULIP_NATIVE_BROWSER_HANDOFF_POLICY to enable one-time browser sign-in handoffs.
+Set ZULIP_NATIVE_VIDEO_CALL_CONFIG to a private configuration for Nextcloud Talk or Constructor Groups.
 For a site backup, enable local attachments and supply the name of a settings
 subdirectory in the prepared backups directory.
 Set ZULIP_NATIVE_LOCAL_AVATARS_DIR for a legacy upgrade that needs local emoji files.
@@ -393,6 +394,18 @@ if [ "${ZULIP_NATIVE_ENABLE_API_JWT:-0}" = 1 ]; then
         exit 1
     fi
     compose+=(-f "$directory/compose.api-jwt.yaml")
+fi
+if [ -n "${ZULIP_NATIVE_VIDEO_CALL_CONFIG:-}" ]; then
+    ZULIP_NATIVE_VIDEO_CALL_CONFIG=$(realpath -e -- "$ZULIP_NATIVE_VIDEO_CALL_CONFIG")
+    test -f "$ZULIP_NATIVE_VIDEO_CALL_CONFIG"
+    test -r "$ZULIP_NATIVE_VIDEO_CALL_CONFIG"
+    policy_mode=$(stat -c '%a' -- "$ZULIP_NATIVE_VIDEO_CALL_CONFIG")
+    if (( (8#$policy_mode & 077) != 0 )); then
+        echo 'Use a private file for the native video call configuration' >&2
+        exit 1
+    fi
+    export ZULIP_NATIVE_VIDEO_CALL_CONFIG
+    compose+=(-f "$directory/compose.video-calls.yaml")
 fi
 export ZULIP_NATIVE_WEB_PACKAGE=
 web_app=${ZULIP_NATIVE_ENABLE_WEB_APP:-auto}

@@ -2872,6 +2872,7 @@ fn credentials(headers: &HeaderMap) -> Result<Credentials, ApiError> {
 }
 
 enum ApiError {
+    InvalidVideoProvider(i16),
     VideoCall(video_call_create::Provider, video_call_create::Failure),
     OAuthVideoCall(oauth_video_call::Provider, oauth_video_call::Failure),
     PushTest(push_test::Failure),
@@ -2955,6 +2956,16 @@ enum ApiError {
     ScheduledChannel(ChannelError),
     ScheduledDeliveryTimeNotInFuture,
     RateLimited(f64),
+}
+
+impl From<realm_settings_write::Error> for ApiError {
+    fn from(error: realm_settings_write::Error) -> Self {
+        match error {
+            realm_settings_write::Error::Database(error) => Self::from(error),
+            realm_settings_write::Error::AdministratorRequired => Self::AdministratorRequired,
+            realm_settings_write::Error::InvalidVideoProvider(id) => Self::InvalidVideoProvider(id),
+        }
+    }
 }
 
 impl From<tokio_postgres::Error> for ApiError {
@@ -5190,7 +5201,7 @@ pub(super) async fn update_realm_settings(
     let Ok(form) = Form::parse(request).await else {
         return realm_settings_write::django_fallback(browser);
     };
-    let Some(change) = RealmSettingsChange::from_form(&form) else {
+    let Some(change) = RealmSettingsChange::from_form(&form, state.native_events.is_some()) else {
         return realm_settings_write::django_fallback(browser);
     };
     respond(
@@ -7376,7 +7387,9 @@ async fn respond_with_target(
             } else if let Some(WriteOperation::WriteRealmSettings(change)) = write {
                 let manifest = state.realm_settings_cache.as_ref().expect("realm settings cache is configured");
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
-                prepared_realm_settings = change.prepare(writer.transaction().await?, user.id, user.realm_id, manifest).await?;
+                prepared_realm_settings = change.prepare(
+                    writer.transaction().await?, user.id, user.realm_id, manifest, state.video_call_policy.as_deref(),
+                ).await?;
                 if prepared_realm_settings.is_none() {
                     delegate = true;
                     return Ok(String::new());
@@ -7976,7 +7989,9 @@ async fn respond_with_target(
             } else if let Some(WriteOperation::WriteRealmSettings(change)) = write {
                 let manifest = state.realm_settings_cache.as_ref().expect("realm settings cache is configured");
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
-                prepared_realm_settings = change.prepare(writer.transaction().await?, user.id, user.realm_id, manifest).await?;
+                prepared_realm_settings = change.prepare(
+                    writer.transaction().await?, user.id, user.realm_id, manifest, state.video_call_policy.as_deref(),
+                ).await?;
                 if prepared_realm_settings.is_none() {
                     delegate = true;
                     return Ok(String::new());
@@ -10892,6 +10907,11 @@ fn error_response(
             .into_response();
     }
     let (status, code, message) = match error {
+        ApiError::InvalidVideoProvider(_) => (
+            StatusCode::BAD_REQUEST,
+            "BAD_REQUEST",
+            "Invalid video_chat_provider {video_chat_provider}",
+        ),
         ApiError::VideoCall(_, ref why) => (StatusCode::BAD_REQUEST, "BAD_REQUEST", why.message()),
         ApiError::PushTest(ref why) => (why.status(), why.code(), why.message()),
         ApiError::E2eePushTest(ref why) => why.details(),
@@ -11307,6 +11327,9 @@ fn error_response(
     };
     let translated = locales.gettext(language, message);
     let message = match &error {
+        ApiError::InvalidVideoProvider(id) => {
+            translated.replace("{video_chat_provider}", &id.to_string())
+        }
         ApiError::VideoCall(provider, why) => why.render(translated, *provider),
         ApiError::PushTest(why) => why.render(translated),
         ApiError::E2eePushTest(push_e2ee_test::Failure::Client(message)) => message.clone(),
@@ -11475,6 +11498,7 @@ fn error_response(
         | ApiError::RealmDomainMissing(_)
         | ApiError::RealmPlaygroundDuplicate
         | ApiError::RealmSettingError(_)
+        | ApiError::InvalidVideoProvider(_)
         | ApiError::MissingProfileField(_)
         | ApiError::LinkifierDuplicatePattern
         | ApiError::PublicSubscribersUnavailable

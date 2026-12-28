@@ -22,7 +22,7 @@ use super::super::{
     own_profile::ProfileReadRehearsal,
     realm_presence,
     unicode_lowercase::UnicodeLowercase,
-    user_status_read, user_topics,
+    user_status_read, user_topics, video_call_create,
 };
 use super::{
     ApiError, Form, Locales, NEVER_CACHE, PresenceWritePolicy, SessionLookup, UserReads,
@@ -1177,6 +1177,7 @@ async fn register_queue(
             locales: &runtime.locales,
             realm,
             onboarding: runtime.onboarding_write_policy.as_deref(),
+            video_calls: runtime.video_call_policy.as_deref(),
             emoji_url_base: runtime
                 .emoji_url_base
                 .as_deref()
@@ -1255,6 +1256,7 @@ struct SnapshotConfig<'a> {
     realm: Option<(&'a str, usize)>,
     onboarding: Option<&'a super::onboarding_write::Policy>,
     emoji_url_base: &'a str,
+    video_calls: Option<&'a video_call_create::Policy>,
 }
 
 async fn initial_snapshot(
@@ -1275,6 +1277,7 @@ async fn initial_snapshot(
         realm,
         onboarding,
         emoji_url_base,
+        video_calls,
     } = runtime;
     if let Some((origin, max_message_length)) = realm {
         realm_registration_snapshot::add(
@@ -1285,6 +1288,13 @@ async fn initial_snapshot(
             max_message_length,
         )
         .await?;
+        if let Some(policy) = video_calls {
+            for provider in policy.configured_providers() {
+                let (key, id) = provider.registration();
+                state["realm_available_video_chat_providers"][key] =
+                    json!({"name":provider.name(), "id":id});
+            }
+        }
     }
     browser_registration_state::add(
         &mut state,

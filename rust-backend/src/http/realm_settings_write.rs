@@ -3,11 +3,11 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::{Map, Value, json};
-use tokio_postgres::{Error, Transaction};
+use tokio_postgres::Transaction;
 
 use super::{
     api_key_write::CacheManifest, form::Form, realm_write::RealmWrite,
-    user_settings_write::UserCache,
+    user_settings_write::UserCache, video_call_create,
 };
 
 pub(super) const PATH: &str = "/api/v1/realm";
@@ -19,6 +19,7 @@ enum Kind {
     Text(usize),
     Avatar,
     SmallInt(&'static [i16]),
+    VideoProvider,
 }
 
 const SETTINGS: &[(&str, Kind)] = &[
@@ -49,6 +50,7 @@ const SETTINGS: &[(&str, Kind)] = &[
     ("require_unique_names", Kind::Bool),
     ("send_channel_events_messages", Kind::Bool),
     ("send_welcome_emails", Kind::Bool),
+    ("video_chat_provider", Kind::VideoProvider),
     ("want_advertise_in_communities_directory", Kind::Bool),
     ("welcome_message_custom_text", Kind::Text(8000)),
 ];
@@ -61,6 +63,18 @@ enum SettingValue {
 
 pub(super) struct Change(Vec<(&'static str, SettingValue)>);
 
+pub(super) enum Error {
+    Database(tokio_postgres::Error),
+    AdministratorRequired,
+    InvalidVideoProvider(i16),
+}
+
+impl From<tokio_postgres::Error> for Error {
+    fn from(error: tokio_postgres::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
 pub(super) struct Prepared<'a> {
     pub transaction: Transaction<'a>,
     pub cache: UserCache,
@@ -70,8 +84,11 @@ pub(super) struct Prepared<'a> {
 }
 
 impl Change {
-    pub fn from_form(form: &Form) -> Option<Self> {
+    pub fn from_form(form: &Form, native: bool) -> Option<Self> {
         let mut accepted = SETTINGS.iter().map(|&(name, _)| name).collect::<Vec<_>>();
+        if !native && form.value("video_chat_provider").is_some() {
+            return None;
+        }
         accepted.push("client");
         if !form.ignored_parameters(&accepted).is_empty() {
             return None;
@@ -102,6 +119,7 @@ impl Change {
                     }
                     SettingValue::SmallInt(value)
                 }
+                Kind::VideoProvider => SettingValue::SmallInt(serde_json::from_str(raw).ok()?),
             };
             values.push((name, value));
         }
@@ -114,10 +132,29 @@ impl Change {
         actor: i32,
         realm: i32,
         manifest: &CacheManifest,
+        video_calls: Option<&video_call_create::Policy>,
     ) -> Result<Option<Prepared<'tx>>, Error> {
         let write = RealmWrite::lock(transaction, actor, realm).await?;
+        let selected_provider = self.0.iter().find_map(|(name, value)| match (name, value) {
+            (&"video_chat_provider", SettingValue::SmallInt(id)) => Some(*id),
+            _ => None,
+        });
         if !write.is_administrator() {
-            return Ok(None);
+            return if selected_provider.is_some() {
+                Err(Error::AdministratorRequired)
+            } else {
+                Ok(None)
+            };
+        }
+        if let Some(id) = selected_provider
+            && !matches!(id, 0 | 1)
+            && !video_calls.is_some_and(|policy| {
+                policy
+                    .configured_providers()
+                    .any(|provider| provider.registration().1 == id)
+            })
+        {
+            return Err(Error::InvalidVideoProvider(id));
         }
         let tx = &write.transaction;
         let fields = self

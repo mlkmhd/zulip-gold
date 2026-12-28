@@ -379,7 +379,8 @@ GRANT UPDATE (
     enable_read_receipts, enable_reaction_notifications, enable_spectator_access, expire_saved_messages,
     gif_rating_policy, media_preview_size, inline_image_preview, inline_url_embed_preview, invite_required,
     message_content_allowed_in_email_notifications, name, name_changes_disabled, require_e2ee_push_notifications,
-    require_unique_names, send_channel_events_messages, send_welcome_emails, want_advertise_in_communities_directory,
+    require_unique_names, send_channel_events_messages, send_welcome_emails, video_chat_provider,
+    want_advertise_in_communities_directory,
     welcome_message_custom_text
 ) ON zulip.zerver_realm TO zulip_listener;
 GRANT INSERT (modified_channel_folder_id) ON zulip.zerver_realmauditlog TO zulip_listener;

@@ -22,11 +22,15 @@ COMPOSE_FILE+=:rust-backend/staging/native/compose.scheduled-worker.yaml
 COMPOSE_FILE+=:rust-backend/staging/native/compose.attachments.yaml
 docker_socket=${ZULIP_NATIVE_TEST_DOCKER_SOCKET:-/var/run/docker.sock}
 relay=
+video_provider=
 
 cleanup() {
     local status=$?
     if [ -n "$relay" ]; then
         docker rm -f "$relay" >/dev/null || true
+    fi
+    if [ -n "$video_provider" ]; then
+        docker rm -f "$video_provider" >/dev/null || true
     fi
     if [ -d "$ZULIP_NATIVE_FILES" ]; then
         export ZULIP_NATIVE_MESSAGE_REALM_URLS='{}'
@@ -86,7 +90,7 @@ native() {
         --env ZULIP_NATIVE_ENABLE_MISSED_EMAIL \
         --env ZULIP_NATIVE_INVITATION_CONFIG --env ZULIP_NATIVE_INVITATION_BRANDING_CONFIG \
         --env ZULIP_NATIVE_BROWSER_JWT_POLICY --env ZULIP_NATIVE_ENABLE_API_JWT \
-        --env ZULIP_NATIVE_BROWSER_HANDOFF_POLICY \
+        --env ZULIP_NATIVE_BROWSER_HANDOFF_POLICY --env ZULIP_NATIVE_VIDEO_CALL_CONFIG \
         --env ZULIP_NATIVE_PORT --env ZULIP_NATIVE_HTTPS_PORT --env ZULIP_NATIVE_BROWSER_ORIGIN \
         debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 \
         bash -euc '
@@ -119,6 +123,10 @@ printf '<!doctype html>native classic app fixture\n' > "$web_package/templates/a
 printf 'console.log("Native browser assets");\n' > "$web_package/static/webpack-bundles/native-fixture.js"
 native install-web-assets "$web_package"
 COMPOSE_FILE+=:rust-backend/staging/native/compose.web-assets.yaml
+export ZULIP_NATIVE_VIDEO_CALL_CONFIG="$scratch/video-call-config.json"
+cp rust-backend/tests/fixtures/native_video_provider.json "$ZULIP_NATIVE_VIDEO_CALL_CONFIG"
+chmod 600 "$ZULIP_NATIVE_VIDEO_CALL_CONFIG"
+COMPOSE_FILE+=:rust-backend/staging/native/compose.video-calls.yaml
 native install 'Native Compose fixture' "$owner" 'Fixture Owner' - <"$password"
 curl --fail --silent --show-error --max-time 10 --noproxy '*' \
     --cacert "$certificate" --resolve "example.test:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \
@@ -139,6 +147,14 @@ native install 'Native Compose fixture' "$owner" 'Fixture Owner' -
 test "$(query -c "$owner_query")" = "$installed_owner"
 
 test_arguments=("$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$password")
+video_candidate="$COMPOSE_PROJECT_NAME-video"
+docker run --detach --name "$video_candidate" --network "${COMPOSE_PROJECT_NAME}_default" \
+    --network-alias video-provider \
+    --mount "type=bind,src=$repository/rust-backend/tests/fixtures/native_video_provider.conf,dst=/etc/nginx/conf.d/default.conf,readonly" \
+    nginx:1.28-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236 >/dev/null
+video_provider=$video_candidate
+bash rust-backend/tests/check_native_video_calls.sh "${test_arguments[@]}"
+
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" avatar_fallback
 
 query <rust-backend/tests/seed_native_messaging_read.sql >/dev/null

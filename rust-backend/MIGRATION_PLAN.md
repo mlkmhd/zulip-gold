@@ -183,6 +183,9 @@ without a Python interpreter, Python libraries or fallbacks.
   creates a browser session for existing accounts after claiming the login token.
   Provider handshakes and specialized authentication use the documented
   Django and extension paths.
+- The native Compose profile supports
+  [Nextcloud Talk and Constructor Groups](README.md#enable-nextcloud-talk-and-constructor-groups-in-native-compose)
+  room creation over HTTPS, including organization provider settings.
 - Signup stages [confirmation forms](README.md#stage-anonymous-signup-confirmation-forms),
   [confirmation and invitation writes](README.md#stage-signup-confirmation-writes),
   and the [subdomain and anti-spam checks](README.md#stage-registration-and-self-hosted-billing).

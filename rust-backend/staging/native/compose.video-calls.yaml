@@ -1,0 +1,10 @@
+services:
+  gateway:
+    volumes:
+      - ./nginx-video-calls.conf:/etc/nginx/zulip-native/tls/video-calls.conf:ro
+
+  listener:
+    environment:
+      ZULIP_RUST_VIDEO_CALL_CONFIG: /run/zulip-video-call-config.json
+    volumes:
+      - ${ZULIP_NATIVE_VIDEO_CALL_CONFIG:?Set ZULIP_NATIVE_VIDEO_CALL_CONFIG}:/run/secrets/video-call-config:ro

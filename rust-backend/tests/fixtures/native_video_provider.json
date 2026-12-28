@@ -1,0 +1,12 @@
+{
+  "nextcloud": {
+    "server": "http://video-provider:19092",
+    "username": "fixture",
+    "password": "talk"
+  },
+  "constructor_groups": {
+    "server": "http://video-provider:19092",
+    "access_key": "fixture",
+    "secret_key": "groups"
+  }
+}

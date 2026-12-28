@@ -29,6 +29,13 @@ impl Provider {
         }
     }
 
+    pub(super) fn registration(self) -> (&'static str, i16) {
+        match self {
+            Self::ConstructorGroups => ("constructor_groups", 6),
+            Self::Nextcloud => ("nextcloud_talk", 7),
+        }
+    }
+
     pub(super) fn activity_name(self) -> &'static str {
         match self {
             Self::Nextcloud => "create_nextcloud_talk_url",
@@ -116,6 +123,17 @@ impl Policy {
             ));
         }
         Ok(config)
+    }
+
+    pub(super) fn configured_providers(&self) -> impl Iterator<Item = Provider> {
+        [
+            self.constructor_groups
+                .as_ref()
+                .map(|_| Provider::ConstructorGroups),
+            self.nextcloud.as_ref().map(|_| Provider::Nextcloud),
+        ]
+        .into_iter()
+        .flatten()
     }
 
     pub(super) fn call(
