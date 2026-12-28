@@ -3260,14 +3260,15 @@ and use `check_realm_domain_writes.py --realm-emoji-upload` to compare both
 aliases, name normalization, permission errors, image files and events.
 Django handles remaining formats and nonadministrator uploads.
 
-## Upload PNG channel icons through Rust
+## Upload channel icons through Rust
 
 Set `ZULIP_RUST_CHANNEL_ICON_UPLOAD_CONFIG` to a JSON file with
 `local_root` pointing at the files directory under Django's local uploads
-directory and `max_file_bytes` matching Django's icon size limit. Rust verifies
-permission to change the channel, renders the 100px image with libvips,
-writes a versioned file, and records the URL change in the audit and
-channel event. Django handles other formats and storage backends.
+directory and `max_file_bytes` matching Django's icon size limit. Set
+`allow_jpeg` to `true` to accept JPEG uploads alongside PNG. Rust verifies
+permission to change the channel, renders a 100px PNG with libvips, writes a
+versioned file, and records the URL change in the audit and channel event.
+Django handles other formats and storage backends in staged deployments.
 
 Enable `channel-icon-upload-map.conf` with `channel-icon-upload-routes.conf`.
 Run `check_realm_domain_writes.py --channel-icon-upload` in the private
@@ -4225,10 +4226,11 @@ browser downloads and deletion of supported unclaimed files. The same volume
 stores PNG profile avatars, their original uploads and the data used to keep
 their URLs stable after site recovery. The gateway also serves organization
 branding and local custom emoji, including still images of animated emoji.
-Channel administrators can upload or remove PNG channel icons through the
-API and browser, and users who can see the channel metadata can fetch its
-current icon. Keep the same setting for later `zulip-native` commands and
-include the volume when backing up the deployment. The site archive utility
+Channel administrators can upload PNG or JPEG channel icons and remove them
+through the API and browser. Users who can see the channel metadata can
+fetch the current icon as a PNG. Keep the same setting for later
+`zulip-native` commands and include the volume when backing up the
+deployment. The site archive utility
 accepts `/opt/zulip/native-uploads` as the upload directory with
 `compose.attachments.yaml` enabled.
 The same profile runs the pinned `tusd` service for resumable browser

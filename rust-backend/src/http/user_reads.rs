@@ -5077,7 +5077,7 @@ pub(super) async fn upload_channel_icon(
         .expect("channel icon uploads configured");
     let (Ok(id), Some((data, form))) = (
         id.parse(),
-        local_images::read_png(request, config.max_file_bytes, &[]).await,
+        local_images::read_image(request, config.max_file_bytes, &[], config.allow_jpeg).await,
     ) else {
         return channel_mutation_write::upload_fallback(browser);
     };

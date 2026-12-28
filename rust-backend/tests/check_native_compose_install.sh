@@ -242,7 +242,8 @@ bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" 
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" organization_settings
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" attachments
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" channel_icon \
-    "$repository/static/images/default-avatar.png" "$directory_guest_auth"
+    "$repository/static/images/default-avatar.png" "$directory_guest_auth" \
+    "$repository/zerver/tests/images/orientation.jpg"
 bash rust-backend/tests/check_native_tus_requests.sh "${test_arguments[@]}" "$directory_guest_auth"
 for attachment_name in native-attachment.txt native-attachment.png; do
     attachment_id=$(query -c "SELECT id FROM zulip.zerver_attachment WHERE file_name = '$attachment_name'")
