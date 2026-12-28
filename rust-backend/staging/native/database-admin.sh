@@ -162,6 +162,7 @@ GRANT INSERT (realm_id, name, author_id, is_animated, deactivated), UPDATE (file
 GRANT USAGE ON SEQUENCE zulip.zerver_realmemoji_id_seq TO zulip_listener;
 GRANT UPDATE (icon_source, icon_version, logo_source, logo_version, night_logo_source, night_logo_version)
     ON zulip.zerver_realm TO zulip_listener;
+GRANT UPDATE (icon_key) ON zulip.zerver_stream TO zulip_listener;
 SQL
         ;;
     configure-welcome-delivery)

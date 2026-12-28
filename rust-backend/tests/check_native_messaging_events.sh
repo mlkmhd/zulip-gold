@@ -310,6 +310,52 @@ if [ "$check_mode" = channel_lifecycle ]; then
     exit 0
 fi
 
+if [ "$check_mode" = channel_icon ]; then
+    image=${6:?Pass a PNG file}
+    member_auth=${7:?Pass the disposable member auth file}
+    expect_status "$(request icon_channel /api/v1/channels/create "${auth[@]}" \
+        --data-urlencode 'name=Native icon fixture' --data-urlencode invite_only=true \
+        --data-urlencode 'subscribers=[]')" 200
+    channel=$(jq -er '.id | numbers' "$scratch/icon_channel.json")
+    path="/api/v1/streams/$channel/icon"
+    expect_status "$(request icon_queue /api/v1/register "${auth[@]}" \
+        --data-urlencode 'event_types=["stream"]' --data-urlencode 'fetch_event_types=[]')" 200
+    queue=$(jq -er '.queue_id | strings' "$scratch/icon_queue.json")
+    poll=(/api/v1/events "${auth[@]}" --get --data-urlencode "queue_id=$queue")
+
+    expect_status "$(request icon_uploaded "$path" "${auth[@]}" \
+        --form "file=@$image;type=image/png")" 200
+    icon=$(jq -er --arg channel "$channel" '
+        .icon_url | select(startswith("/json/streams/" + $channel + "/icon?v="))
+    ' "$scratch/icon_uploaded.json")
+    api_icon="/api/v1${icon#/json}"
+    expect_status "$(request icon_event "${poll[@]}" --data-urlencode last_event_id=-1)" 200
+    jq -e --arg icon "$icon" --argjson channel "$channel" '
+        .events[0] | .id == 0 and .type == "stream" and .op == "update"
+        and .stream_id == $channel and .property == "icon_url" and .value == $icon
+    ' "$scratch/icon_event.json" >/dev/null
+    expect_status "$(request found_icon "$api_icon" "${auth[@]}")" 200
+    grep -qi '^content-type: image/png' "$scratch/headers"
+    file -b "$scratch/found_icon.json" | grep -q '100 x 100'
+    expect_status "$(request hidden_icon "$api_icon" --config "$member_auth")" 400
+    expect_status "$(request unversioned_icon "$path" "${auth[@]}")" 200
+    cmp "$scratch/found_icon.json" "$scratch/unversioned_icon.json"
+    expect_status "$(request icon_details "/api/v1/streams/$channel" "${auth[@]}")" 200
+    jq -e --arg icon "$icon" '.stream.icon_url == $icon' "$scratch/icon_details.json" >/dev/null
+
+    expect_status "$(request icon_deleted "$path" "${auth[@]}" --request DELETE)" 200
+    expect_status "$(request icon_deleted_event "${poll[@]}" --data-urlencode last_event_id=0)" 200
+    jq -e --argjson channel "$channel" '
+        .events[0] | .id == 1 and .type == "stream" and .op == "update"
+        and .stream_id == $channel and .property == "icon_url" and .value == null
+    ' "$scratch/icon_deleted_event.json" >/dev/null
+    expect_status "$(request deleted_icon "$api_icon" "${auth[@]}")" 404
+    expect_status "$(request icon_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+        --data-urlencode "queue_id=$queue")" 200
+    echo 'Native HTTPS stored and removed the private channel icon and synchronized both changes.'
+    exit 0
+fi
+
 if [ "$check_mode" = channel_edit ]; then
     channel=${6:?Pass a disposable public channel ID}
     expect_status "$(request edit_queue /api/v1/register "${auth[@]}" \

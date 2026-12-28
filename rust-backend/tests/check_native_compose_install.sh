@@ -140,7 +140,8 @@ CROSS JOIN (VALUES ('Event fixture folder', false, 1), ('Archived fixture folder
     AS fixture(name, archived, position)
 WHERE r.string_id = '' AND u.role = 100;
 SQL
-bash rust-backend/tests/check_native_browser_auth.sh "${test_arguments[@]}" '' events
+bash rust-backend/tests/check_native_browser_auth.sh "${test_arguments[@]}" '' events \
+    "$repository/static/images/default-avatar.png"
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}"
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" interactions
 
@@ -240,6 +241,8 @@ bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" 
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" realm_bootstrap
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" organization_settings
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" attachments
+bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" channel_icon \
+    "$repository/static/images/default-avatar.png" "$directory_guest_auth"
 bash rust-backend/tests/check_native_tus_requests.sh "${test_arguments[@]}" "$directory_guest_auth"
 for attachment_name in native-attachment.txt native-attachment.png; do
     attachment_id=$(query -c "SELECT id FROM zulip.zerver_attachment WHERE file_name = '$attachment_name'")

@@ -1,0 +1,4 @@
+{
+  "local_root": "/opt/zulip/native-uploads/files",
+  "max_file_bytes": 5242880
+}

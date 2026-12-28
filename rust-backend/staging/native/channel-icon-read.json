@@ -1,0 +1,6 @@
+{
+  "format": 1,
+  "local_uploads": "/opt/zulip/native-uploads",
+  "max_bytes": 5242880,
+  "server_public_streams": false
+}

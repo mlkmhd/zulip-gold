@@ -4224,10 +4224,13 @@ volume and supports multipart API uploads, temporary download links, signed-in
 browser downloads and deletion of supported unclaimed files. The same volume
 stores PNG profile avatars, their original uploads and the data used to keep
 their URLs stable after site recovery. The gateway also serves organization
-branding and local custom emoji, including still images of animated emoji. Keep the same
-setting for later `zulip-native` commands. Include the volume when backing
-up the deployment. The site archive utility accepts `/opt/zulip/native-uploads`
-as the upload directory with `compose.attachments.yaml` enabled.
+branding and local custom emoji, including still images of animated emoji.
+Channel administrators can upload or remove PNG channel icons through the
+API and browser, and users who can see the channel metadata can fetch its
+current icon. Keep the same setting for later `zulip-native` commands and
+include the volume when backing up the deployment. The site archive utility
+accepts `/opt/zulip/native-uploads` as the upload directory with
+`compose.attachments.yaml` enabled.
 The same profile runs the pinned `tusd` service for resumable browser
 uploads, with Rust handling upload authorization and attachment records.
 Message sends in channels that require sign-in and in direct messages can
