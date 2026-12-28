@@ -7,6 +7,7 @@ origin=${1:?Pass the HTTPS organization origin}
 certificate=${2:?Pass the disposable TLS certificate}
 owner=${3:?Pass the disposable owner email}
 key=${4:?Pass the disposable signing key file}
+exercise_api=${5:-no}
 if [[ ! $origin =~ ^https://([a-z0-9.-]+)(:([0-9]+))?$ ]]; then
     echo 'Expected a canonical HTTPS origin' >&2
     exit 1
@@ -54,3 +55,17 @@ test "$(request --cookie "$scratch/cookies" --header "Origin: $origin" \
 grep -qi '^set-cookie: __Host-zulip-session=.*max-age=0.*secure' "$scratch/headers"
 test "$(request "${browser_request[@]}" "$origin/json/users/me/alert_words")" = 401
 echo 'Native HTTPS verified JWT expiry, issued a browser session and revoked it on logout.'
+
+if [ "$exercise_api" = yes ]; then
+    api="$origin/api/v1/jwt/fetch_api_key"
+    test "$(request --data-urlencode token= "$api")" = 400
+    jq -e '.result == "error" and .msg == "No JSON web token passed in request"' "$scratch/body" >/dev/null
+    sign_token "$(($(date +%s) - 60))"
+    test "$(request --data-urlencode "token@$scratch/token" "$api")" = 400
+    jq -e '.result == "error" and .msg == "Bad JSON web token"' "$scratch/body" >/dev/null
+    sign_token "$(($(date +%s) + 60))"
+    test "$(request --data-urlencode "token@$scratch/token" "$api")" = 200
+    jq -e --arg email "$owner" '.result == "success" and .email == $email and (.api_key | test("^[A-Za-z0-9]{32}$"))' \
+        "$scratch/body" >/dev/null
+    echo 'Native HTTPS exchanged a valid JWT for the account API key.'
+fi

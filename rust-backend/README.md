@@ -12312,6 +12312,10 @@ Set `session_cache` to `null` to store sessions in PostgreSQL,
 `send_login_emails` to `false` for this sign-in mode, and `jwt_key` to
 the organization's shared signing key.
 
+Set `ZULIP_NATIVE_ENABLE_API_JWT=1` to also exchange a token for the existing
+account's API key at `POST /api/v1/jwt/fetch_api_key`. The endpoint uses the
+same realm signing policy and accepts the `token` form field.
+
 ### Stage browser JWT sign-in
 
 Run `./manage.py export_rust_browser_login PATH REALM CACHE_MANIFEST --jwt`

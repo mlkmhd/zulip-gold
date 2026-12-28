@@ -3544,31 +3544,40 @@ pub(super) async fn fetch_password_key(
 
 pub(super) async fn fetch_jwt_key(State(state): State<UserReads>, request: Request) -> Response {
     let (uri, headers) = (request.uri().clone(), request.headers().clone());
-    let Ok(form) = Form::parse(request).await else {
-        return api_jwt::django_fallback();
-    };
-    let Some(token) = api_jwt::token(&form) else {
-        return api_jwt::django_fallback();
-    };
-    let Some(realm) = subdomain(&headers, &state.external_host) else {
-        return api_jwt::django_fallback();
-    };
-    let Ok(db) = state.database.client().await else {
-        return api_jwt::django_fallback();
-    };
+    let language = Locales::for_request(&headers);
     let policy = state
         .api_jwt_policy
         .as_ref()
         .expect("JWT API-key exchange configured");
-    let Ok(Some(account)) = policy.authenticate(&db, &realm, token).await else {
-        return api_jwt::django_fallback();
+    let Ok(form) = Form::parse(request).await else {
+        return policy.reject(api_jwt::Rejection::InvalidRequest, language);
+    };
+    let Some(token) = api_jwt::token(&form) else {
+        let rejection = if form.value("token").is_none_or(str::is_empty) {
+            api_jwt::Rejection::MissingToken
+        } else {
+            api_jwt::Rejection::Unsupported
+        };
+        return policy.reject(rejection, language);
+    };
+    let Some(realm) = subdomain(&headers, &state.external_host) else {
+        return policy.reject(api_jwt::Rejection::InvalidOrganization, language);
+    };
+    let Ok(db) = state.database.client().await else {
+        return policy.reject(api_jwt::Rejection::Unavailable, language);
+    };
+    let account = match policy.authenticate(&db, &realm, token).await {
+        Ok(api_jwt::Authentication::Account(account)) => account,
+        Ok(api_jwt::Authentication::Rejected(rejection)) => {
+            return policy.reject(rejection, language);
+        }
+        Err(_) => return policy.reject(api_jwt::Rejection::Unavailable, language),
     };
     let name = client_name(form.value("client"), uri.query(), &headers);
     let activity = state
         .activity
         .as_ref()
         .expect("JWT API-key exchange requires RabbitMQ");
-    let language = Locales::for_request(&headers);
     if activity
         .record(&db, account.id, api_jwt::PATH, &name)
         .await

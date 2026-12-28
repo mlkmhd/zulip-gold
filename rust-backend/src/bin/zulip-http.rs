@@ -1652,9 +1652,27 @@ async fn user_read_router(
                     _zulip_backend::http::password_api_key::Policy::from_file(Path::new(&path))
                 })
                 .transpose()?,
-            api_jwt_policy: env::var_os("ZULIP_RUST_API_JWT_CONFIG")
-                .map(|path| _zulip_backend::http::api_jwt::Policy::from_file(Path::new(&path)))
-                .transpose()?,
+            api_jwt_policy: match (
+                env::var_os("ZULIP_RUST_API_JWT_CONFIG"),
+                enabled("ZULIP_RUST_NATIVE_API_JWT")?,
+            ) {
+                (Some(_), true) => {
+                    return Err("Configure only one JWT API-key exchange policy".into());
+                }
+                (Some(path), false) => Some(_zulip_backend::http::api_jwt::Policy::from_file(
+                    Path::new(&path),
+                )?),
+                (None, true) => {
+                    let path = env::var_os("ZULIP_RUST_BROWSER_JWT_POLICY")
+                        .ok_or("Native JWT API-key exchange requires the browser JWT policy")?;
+                    Some(
+                        _zulip_backend::http::browser_external_auth::native_api_jwt_policy(
+                            Path::new(&path),
+                        )?,
+                    )
+                }
+                (None, false) => None,
+            },
             push_e2ee_test_policy: env::var_os("ZULIP_RUST_E2EE_PUSH_TEST_CONFIG")
                 .map(|path| {
                     _zulip_backend::http::push_e2ee_test::Policy::from_file(Path::new(&path))

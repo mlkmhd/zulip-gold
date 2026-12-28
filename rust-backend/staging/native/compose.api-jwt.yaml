@@ -1,0 +1,8 @@
+services:
+  gateway:
+    volumes:
+      - ./nginx-api-jwt.conf:/etc/nginx/zulip-native/tls/api-jwt.conf:ro
+
+  listener:
+    environment:
+      ZULIP_RUST_NATIVE_API_JWT: "1"

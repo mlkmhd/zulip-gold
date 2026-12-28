@@ -36,6 +36,7 @@ Set ZULIP_NATIVE_ENABLE_SCIM_PROFILE_FIELDS=1 to enable mapped SCIM custom profi
 Use an empty SUBDOMAIN for the root organization.
 Set ZULIP_NATIVE_BROWSER_REALM to select an existing subdomain organization for browser sign-in.
 Set ZULIP_NATIVE_BROWSER_JWT_POLICY to enable JWT sign-in with a private policy file.
+Set ZULIP_NATIVE_ENABLE_API_JWT=1 to enable JWT API-key exchange with the same policy.
 For a site backup, enable local attachments and supply the name of a settings
 subdirectory in the prepared backups directory.
 Set ZULIP_NATIVE_LOCAL_AVATARS_DIR for a legacy upgrade that needs local emoji files.
@@ -380,6 +381,13 @@ if [ -n "${ZULIP_NATIVE_BROWSER_JWT_POLICY:-}" ]; then
     fi
     export ZULIP_NATIVE_BROWSER_JWT_POLICY
     compose+=(-f "$directory/compose.browser-jwt.yaml")
+fi
+if [ "${ZULIP_NATIVE_ENABLE_API_JWT:-0}" = 1 ]; then
+    if [ -z "${ZULIP_NATIVE_BROWSER_JWT_POLICY:-}" ]; then
+        echo "Configure the browser JWT policy before enabling JWT API-key exchange" >&2
+        exit 1
+    fi
+    compose+=(-f "$directory/compose.api-jwt.yaml")
 fi
 export ZULIP_NATIVE_WEB_PACKAGE=
 web_app=${ZULIP_NATIVE_ENABLE_WEB_APP:-auto}

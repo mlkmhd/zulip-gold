@@ -178,7 +178,7 @@ without a Python interpreter, Python libraries or fallbacks.
   [JWT login](README.md#stage-browser-jwt-sign-in), and
   [one-time external sign-in handoffs](README.md#stage-one-time-browser-sign-in-handoff).
   The native Compose profile supports
-  [browser JWT sign-in for active accounts](README.md#enable-jwt-browser-sign-in-in-native-compose).
+  [browser JWT sign-in and API-key exchange for active accounts](README.md#enable-jwt-browser-sign-in-in-native-compose).
   Provider handshakes and specialized authentication use the documented
   Django and extension paths.
 - Signup stages [confirmation forms](README.md#stage-anonymous-signup-confirmation-forms),

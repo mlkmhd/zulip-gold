@@ -113,6 +113,23 @@ pub async fn native_jwt_router(
     .await
 }
 
+pub fn native_api_jwt_policy(path: &Path) -> std::io::Result<super::api_jwt::Policy> {
+    let policy: Policy = serde_json::from_slice(&fs::read(path)?)?;
+    let Some(key) = policy
+        .jwt_key
+        .filter(|key| !key.is_empty() && !policy.handoff)
+    else {
+        return Err(std::io::Error::other(
+            "Native JWT API-key exchange requires a browser JWT policy",
+        ));
+    };
+    Ok(super::api_jwt::Policy::native(
+        policy.realm_subdomain,
+        key,
+        policy.send_login_emails,
+    ))
+}
+
 async fn jwt_router_with_browser(
     database: &str,
     session: SessionConfig<'_>,
