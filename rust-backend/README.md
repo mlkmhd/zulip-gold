@@ -12814,6 +12814,12 @@ Custom session stores, routers, session initialization hooks and other
 databases use the Django iterator. Unset the switch and restart Django
 to roll back. The single-session delete switch remains independent.
 
+### Clear expired sessions on a native deployment
+
+Run `PGDATABASE=zulip zulip-db clear-expired-sessions` with the deployment's
+PostgreSQL connection settings. The command deletes sessions whose expiry
+is earlier than the current database time.
+
 ### Stage expired session cleanup
 
 Set `ZULIP_RUST_SESSION_EXPIRED_CLEANUP=1` on Django with the `python`

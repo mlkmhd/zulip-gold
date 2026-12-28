@@ -102,6 +102,7 @@ const USAGE: &str = "Usage:
   PGDATABASE=NAME zulip-db import-private-realm DESTINATION_SUBDOMAIN EXPORT_DIRECTORY [LOCAL_FILES_DIR [LOCAL_AVATARS_DIR AVATAR_SALT_FILE]]
   PGDATABASE=NAME zulip-db import-public-realm-s3 DESTINATION_SUBDOMAIN EXPORT_DIRECTORY UPLOADS_BUCKET AVATARS_BUCKET AVATAR_SALT_FILE
   PGDATABASE=NAME zulip-db import-private-realm-s3 DESTINATION_SUBDOMAIN EXPORT_DIRECTORY UPLOADS_BUCKET AVATARS_BUCKET AVATAR_SALT_FILE
+  PGDATABASE=NAME zulip-db clear-expired-sessions
   PGDATABASE=NAME zulip-db process-search-batch
   PGDATABASE=NAME zulip-db upgrade [LOCAL_AVATARS_DIR]
   PGDATABASE=NAME zulip-db upgrade-s3 AVATAR_BUCKET
@@ -187,6 +188,7 @@ const RECORD_SQUASHED_MIGRATIONS_SQL: &[u8] =
     include_bytes!("../../sql/record_applied_squashed_migrations.sql");
 const CHECK_EMPTY_DATABASE_SQL: &[u8] = include_bytes!("../../sql/check_empty_database.sql");
 const BOOTSTRAP_SQL: &[u8] = include_bytes!("../../sql/bootstrap_postgresql.sql");
+const CLEAR_EXPIRED_SESSIONS_SQL: &[u8] = include_bytes!("../../sql/clear_expired_sessions.sql");
 const PROCESS_SEARCH_BATCH_SQL: &[u8] = include_bytes!("../../sql/process_search_batch.sql");
 
 fn database_name() -> Result<String> {
@@ -395,6 +397,9 @@ fn main() -> Result<()> {
             &[CHECK_EMPTY_DATABASE_SQL, BOOTSTRAP_SQL],
         ),
         [action] if action == "initialize-server" => initialize::server(&database_name()?),
+        [action] if action == "clear-expired-sessions" => {
+            run_sql(&database_name()?, &[CLEAR_EXPIRED_SESSIONS_SQL])
+        }
         [action, host, realm_name, email, owner_name, password_file]
             if action == "create-first-realm" =>
         {

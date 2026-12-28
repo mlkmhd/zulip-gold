@@ -474,6 +474,16 @@ SELECT EXISTS (
 );
 SQL
 
+    psql -X -v ON_ERROR_STOP=1 -d initialized <<'SQL'
+INSERT INTO zulip.django_session (session_key, session_data, expire_date)
+VALUES ('test-expired', 'fixture', statement_timestamp() - interval '1 day'),
+       ('test-active', 'fixture', statement_timestamp() + interval '1 day');
+SQL
+    PGDATABASE=initialized "$zulip_db" clear-expired-sessions
+    PGDATABASE=initialized "$zulip_db" clear-expired-sessions
+    test "$(psql -XAt -v ON_ERROR_STOP=1 -d initialized -c 'SELECT session_key FROM zulip.django_session')" = test-active
+    psql -X -v ON_ERROR_STOP=1 -d initialized -c "DELETE FROM zulip.django_session WHERE session_key = 'test-active'"
+
     PGDATABASE=initialized "$zulip_db" export-realm-migration-status >"$scratch/native-status.json"
     grep -Fq '"[X] 0822_userprofile_web_left_sidebar_show_avatars"' "$scratch/native-status.json"
     if PGDATABASE=source "$zulip_db" export-realm-migration-status; then
