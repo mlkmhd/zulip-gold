@@ -11113,11 +11113,23 @@ scripts/setup/install --native start
 With the same bearer token at the organization's HTTPS origin, the profile
 supports individual and paginated user and group reads and user search under
 `/scim/v2/`. It uses the same filters and response shapes as the staged SCIM
-reads below. Native account and group provisioning require the SCIM write
-features described in the staging sections.
+reads below.
 
 To replace the token, export to a new policy file and start with its path.
 Unset `ZULIP_NATIVE_SCIM_READS_POLICY` and start to disable the routes.
+
+### Provision accounts through SCIM in native Compose
+
+Configure the native SMTP worker, export the SCIM organization policy with
+`--user-creation` after the token file, and set
+`ZULIP_NATIVE_ENABLE_SCIM_PROVISIONING=1` before starting the profile.
+The installer uses the existing native account policy. Creating an
+account with `POST /scim/v2/Users` records it in the authorized
+organization and sends its registration email through the native mail worker.
+The profile uses local attachment storage for generated avatars. For an
+organization that excludes disposable email addresses, configure
+`ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG` or install a web asset package that
+includes the disposable domain policy.
 
 ### Stage individual SCIM reads
 

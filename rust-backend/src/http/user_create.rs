@@ -120,6 +120,10 @@ impl Policy {
         })
     }
 
+    pub(super) fn uses_native_mail(&self) -> bool {
+        self.use_native_mail
+    }
+
     pub fn with_native_mail(mut self, enabled: bool) -> Self {
         self.use_native_mail = enabled;
         self

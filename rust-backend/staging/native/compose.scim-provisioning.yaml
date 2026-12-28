@@ -1,0 +1,4 @@
+services:
+  listener:
+    environment:
+      ZULIP_RUST_SCIM_USER_CREATE_CONFIG: /run/zulip-user-create.json

@@ -17,6 +17,7 @@ pub(super) fn export_read_policy(
     realm: &str,
     client_name: &str,
     name_formatted: bool,
+    user_creation: bool,
     token_path: &Path,
 ) -> Result<()> {
     let base = Url::parse(base_origin)?;
@@ -94,6 +95,7 @@ pub(super) fn export_read_policy(
             "client_name": client_name,
             "authorization_digest": authorization_digest,
             "name_formatted": name_formatted,
+            "user_creation": user_creation,
         }),
     )?;
     writeln!(stdout)?;

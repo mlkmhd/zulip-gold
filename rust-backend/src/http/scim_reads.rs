@@ -237,16 +237,11 @@ pub async fn router(database: &str, policy_path: &Path) -> Result<Router, Box<dy
     .await
 }
 
-pub async fn native_read_router(
-    database: &str,
-    policy_path: &Path,
-) -> Result<Router, Box<dyn Error>> {
-    Ok(router(database, policy_path)
-        .await?
-        .route_layer(middleware::from_fn_with_state(
-            policy_path.to_owned(),
-            authenticate_native,
-        )))
+pub fn with_native_auth(routes: Router, policy_path: &Path) -> Router {
+    routes.route_layer(middleware::from_fn_with_state(
+        policy_path.to_owned(),
+        authenticate_native,
+    ))
 }
 
 async fn authenticate_native(
@@ -349,6 +344,26 @@ impl UserCreation {
             messages,
             disposable_domains: None,
         })
+    }
+
+    pub fn with_native_mail(mut self, welcome_delivery: bool) -> Self {
+        self.policy = self
+            .policy
+            .with_native_mail(true)
+            .with_welcome_delivery(welcome_delivery);
+        self
+    }
+
+    pub fn with_native_avatar_storage(
+        mut self,
+        upload: &super::local_images::Config,
+        profiles: &super::own_profile::ProfileReadRehearsal,
+    ) -> Self {
+        let avatars =
+            super::generated_avatar::GeneratedAvatars::for_local_storage(upload, profiles)
+                .map(Arc::new);
+        self.policy = self.policy.with_generated_avatars(avatars);
+        self
     }
 
     pub fn with_disposable_domains(mut self, path: Option<&Path>) -> io::Result<Self> {
@@ -464,7 +479,13 @@ pub async fn router_with_account_writes(
         false,
         None,
         None,
-        (false, users.creation.is_some()),
+        (
+            false,
+            users
+                .creation
+                .as_ref()
+                .is_some_and(|creation| !creation.policy.uses_native_mail()),
+        ),
     )
     .await?;
     router_with_activity(database, policy_path, Some(activity), group_writes, users).await

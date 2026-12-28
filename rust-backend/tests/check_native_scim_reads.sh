@@ -7,6 +7,7 @@ origin=${1:?Pass the HTTPS organization origin}
 certificate=${2:?Pass the disposable TLS certificate}
 owner=${3:?Pass the disposable owner email}
 token_file=${4:?Pass the disposable SCIM token file}
+provision_email=${5:-}
 authority=${origin#https://}
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
@@ -50,8 +51,10 @@ expect_status "$(request --config "$scratch/auth" -H 'Content-Type: application/
 jq -e --arg owner "$owner" '.totalResults == 1 and .Resources[0].userName == $owner' \
     "$scratch/body" >/dev/null
 
-expect_status "$(request --config "$scratch/auth" -H 'Content-Type: application/scim+json' \
-    --data '{}' "$users")" 405
+if [ -z "$provision_email" ]; then
+    expect_status "$(request --config "$scratch/auth" -H 'Content-Type: application/scim+json' \
+        --data '{}' "$users")" 405
+fi
 expect_status "$(request --config "$scratch/auth" -X OPTIONS "$users")" 405
 grep -qi '^allow: GET, POST, PUT, PATCH, DELETE' "$scratch/headers"
 expect_status "$(request --config "$scratch/auth" "$origin/scim/v2/ServiceProviderConfig")" 501
@@ -60,3 +63,22 @@ if grep -qi '^x-accel-redirect:' "$scratch/headers"; then
     exit 1
 fi
 echo 'Native HTTPS served SCIM user and group reads and enforced the organization and bearer token.'
+
+if [ -n "$provision_email" ]; then
+    account=$(jq -cn --arg email "$provision_email" '{
+        schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"],
+        userName: $email,
+        name: {givenName: "SCIM", familyName: "Fixture"},
+        active: true
+    }')
+    account_form=(-H 'Content-Type: application/scim+json' --data "$account" "$users")
+    expect_status "$(request "${account_form[@]}")" 401
+    expect_status "$(request --config "$scratch/auth" "${account_form[@]}")" 201
+    provisioned_id=$(jq -er --arg email "$provision_email" '
+        select(.userName == $email and .displayName == "SCIM Fixture" and .active) | .id
+    ' "$scratch/body")
+    expect_status "$(request --config "$scratch/auth" "${account_form[@]}")" 409
+    expect_status "$(request --config "$scratch/auth" "$users/$provisioned_id")" 200
+    jq -e --arg email "$provision_email" '.userName == $email and .active' "$scratch/body" >/dev/null
+    printf 'Native SCIM created the requested account and rejected duplicate provisioning.\n'
+fi

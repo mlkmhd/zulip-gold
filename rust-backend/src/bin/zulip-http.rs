@@ -90,7 +90,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let scim_custom_fields = enabled("ZULIP_RUST_SCIM_CUSTOM_PROFILE_FIELD_WRITES")?;
     let scim_user_role_cache = env::var_os("ZULIP_RUST_SCIM_USER_ROLE_CACHE_MANIFEST");
     let scim_user_email_cache = env::var_os("ZULIP_RUST_SCIM_USER_EMAIL_CACHE_MANIFEST");
-    let scim_disposable_domains = env::var_os("ZULIP_RUST_SCIM_DISPOSABLE_EMAIL_DOMAINS");
+    let scim_disposable_domains =
+        env::var_os("ZULIP_RUST_SCIM_DISPOSABLE_EMAIL_DOMAINS").or_else(|| {
+            if native_scim_reads && scim_user_create_config.is_some() {
+                env::var_os("ZULIP_RUST_NATIVE_SIGNUP_DISPOSABLE_DOMAINS")
+            } else {
+                None
+            }
+        });
     let scim_user_reactivation_cache =
         env::var_os("ZULIP_RUST_SCIM_USER_REACTIVATION_CACHE_MANIFEST");
     let scim_user_deactivation_cache =
@@ -105,8 +112,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         || scim_user_email_cache.is_some()
         || scim_user_reactivation_cache.is_some()
         || scim_user_deactivation_cache.is_some();
-    if native_scim_reads && (scim_reads_policy.is_none() || scim_writes) {
-        return Err("Native SCIM reads require a policy and a read-only configuration".into());
+    if native_scim_reads && scim_reads_policy.is_none() {
+        return Err("Native SCIM requires an organization policy".into());
     }
     if scim_writes && scim_reads_policy.is_none() {
         return Err("SCIM writes require ZULIP_RUST_SCIM_READS_POLICY".into());
@@ -208,10 +215,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 #[cfg(unix)]
                 {
                     let path = Path::new(&path);
-                    let scim = if native_scim_reads {
-                        _zulip_backend::http::scim_reads::native_read_router(&database, path)
-                            .await?
-                    } else if scim_writes {
+                    let scim = if scim_writes {
                         scim_write_router(
                             &database,
                             path,
@@ -242,12 +246,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
                                 deactivation: None,
                             },
                             scim_user_deactivation_cache.as_deref().map(Path::new),
-                            scim_user_create_config.as_deref().map(Path::new),
+                            scim_user_create_config
+                                .as_deref()
+                                .map(|path| (Path::new(path), native_scim_reads)),
                             scim_disposable_domains.as_deref().map(Path::new),
                         )
                         .await?
                     } else {
                         _zulip_backend::http::scim_reads::router(&database, path).await?
+                    };
+                    let scim = if native_scim_reads {
+                        _zulip_backend::http::scim_reads::with_native_auth(scim, path)
+                    } else {
+                        scim
                     };
                     app.merge(scim)
                 }
@@ -1049,7 +1060,7 @@ async fn scim_write_router(
     writes: _zulip_backend::http::scim_reads::GroupWrites,
     user_writes: _zulip_backend::http::scim_reads::UserWrites<'_>,
     user_deactivation_cache: Option<&Path>,
-    user_creation_config: Option<&Path>,
+    user_creation_config: Option<(&Path, bool)>,
     disposable_domains: Option<&Path>,
 ) -> Result<Router, Box<dyn Error>> {
     use _zulip_backend::http::scim_reads;
@@ -1059,14 +1070,27 @@ async fn scim_write_router(
         optional_env("ZULIP_RUST_USER_ACTIVITY_SHARDS")?.map_or(Ok(1), |value| value.parse())?;
     let tornado_routing_file = env::var_os("ZULIP_RUST_TORNADO_ROUTING_FILE").map(PathBuf::from);
     let mut users = scim_reads::UserWrites { ..user_writes };
-    if let Some(path) = user_creation_config {
+    if let Some((path, native_mail)) = user_creation_config {
         let emoji_url_base = optional_env("ZULIP_RUST_EMOJI_URL_BASE")?;
         let messages = scheduled_write_config(emoji_url_base.as_deref())?
             .ok_or("SCIM user creation requires the welcome-message settings")?;
-        users.creation = Some(
-            scim_reads::UserCreation::from_file(path, messages)?
-                .with_disposable_domains(disposable_domains)?,
-        );
+        let mut creation = scim_reads::UserCreation::from_file(path, messages)?
+            .with_disposable_domains(disposable_domains)?;
+        if native_mail {
+            creation = creation.with_native_mail(enabled("ZULIP_RUST_NATIVE_WELCOME_DELIVERY")?);
+            if let Some((avatar_upload, own_profiles)) =
+                env::var_os("ZULIP_RUST_AVATAR_UPLOAD_CONFIG")
+                    .zip(env::var_os("ZULIP_RUST_OWN_PROFILE_PILOT_DIR"))
+            {
+                let storage = _zulip_backend::http::local_images::Config::from_file(Path::new(
+                    &avatar_upload,
+                ))?;
+                let profiles =
+                    ProfileReadRehearsal::from_pilot_directory(Path::new(&own_profiles))?;
+                creation = creation.with_native_avatar_storage(&storage, &profiles);
+            }
+        }
+        users.creation = Some(creation);
     }
     let (secret, backends, cookie_name, csrf_cookie_name);
     if let Some(cache) = user_deactivation_cache {

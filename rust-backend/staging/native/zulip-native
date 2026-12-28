@@ -16,7 +16,7 @@ Usage:
   zulip-native backup-site FILE_NAME SETTINGS_DIRECTORY
   zulip-native restore-site FILE_NAME
   zulip-native set-user-password SUBDOMAIN EMAIL PASSWORD_FILE
-  zulip-native export-scim-reads-policy SUBDOMAIN CLIENT_NAME NAME_FORMATTED TOKEN_FILE
+  zulip-native export-scim-reads-policy SUBDOMAIN CLIENT_NAME NAME_FORMATTED TOKEN_FILE [--user-creation]
   zulip-native install-web-assets PACKAGE_DIR
   zulip-native install-tls TLS_CERTIFICATE TLS_KEY
   zulip-native install-binaries BINARY_DIR
@@ -25,7 +25,8 @@ Usage:
 Set ZULIP_NATIVE_FILES to a new directory for prepare or prepare-bundle.
 For the other commands, also set ZULIP_NATIVE_HOST and ZULIP_NATIVE_BROWSER_ORIGIN.
 Use - as PASSWORD_FILE or TOKEN_FILE to read the secret from standard input.
-Set ZULIP_NATIVE_SCIM_READS_POLICY to enable the SCIM read overlay.
+Set ZULIP_NATIVE_SCIM_READS_POLICY to enable SCIM reads.
+Set ZULIP_NATIVE_ENABLE_SCIM_PROVISIONING=1 to enable SCIM account creation with SMTP.
 Use an empty SUBDOMAIN for the root organization.
 Set ZULIP_NATIVE_BROWSER_REALM to select an existing subdomain organization for browser sign-in.
 For a site backup, enable local attachments and supply the name of a settings
@@ -224,7 +225,7 @@ case "${1:-}" in
         password_file=$4
         ;;
     export-scim-reads-policy)
-        if [ "$#" -ne 5 ]; then
+        if [ "$#" -ne 5 ] && { [ "$#" -ne 6 ] || [ "$6" != --user-creation ]; }; then
             usage >&2
             exit 2
         fi
@@ -399,9 +400,15 @@ if [ "${ZULIP_NATIVE_ENABLE_MISSED_EMAIL:-0}" = 1 ]; then
     fi
     compose+=(-f "$directory/compose.missed-mail.yaml")
 fi
-if [ "${ZULIP_NATIVE_ENABLE_SIGNUP:-0}" = 1 ] && [ -z "${ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG:-}" ]; then
+scim_provisioning=${ZULIP_NATIVE_ENABLE_SCIM_PROVISIONING:-0}
+if [ "$scim_provisioning" = 1 ] && [ -z "${ZULIP_NATIVE_SCIM_READS_POLICY:-}" ]; then
+    echo "Configure a native SCIM policy before enabling account provisioning" >&2
+    exit 1
+fi
+if { [ "${ZULIP_NATIVE_ENABLE_SIGNUP:-0}" = 1 ] || [ "$scim_provisioning" = 1 ]; } &&
+        [ -z "${ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG:-}" ]; then
     if [ -z "${ZULIP_NATIVE_MAIL_CONFIG:-}" ]; then
-        echo "Configure the native mail worker before enabling browser signup" >&2
+        echo "Configure the native mail worker before enabling browser signup or SCIM provisioning" >&2
         exit 1
     fi
     ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG=$(default_account_creation_policy)
@@ -415,6 +422,10 @@ if [ -n "${ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG:-}" ]; then
     export ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG
     ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG=$(realpath -- "$ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG")
     compose+=(-f "$directory/compose.account-creation.yaml")
+fi
+if [ "$scim_provisioning" = 1 ]; then
+    export ZULIP_NATIVE_ENABLE_WELCOME_EMAILS=${ZULIP_NATIVE_ENABLE_WELCOME_EMAILS:-1}
+    compose+=(-f "$directory/compose.scim-provisioning.yaml")
 fi
 if [ "${ZULIP_NATIVE_ENABLE_WELCOME_EMAILS:-0}" = 1 ]; then
     if [ -z "${ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG:-}" ] || [ -z "${ZULIP_NATIVE_MAIL_CONFIG:-}" ]; then
@@ -432,14 +443,16 @@ if [ "${ZULIP_NATIVE_ENABLE_PASSWORD_RECOVERY:-0}" = 1 ]; then
 fi
 if [ "${ZULIP_NATIVE_ENABLE_SIGNUP:-0}" = 1 ]; then
     compose+=(-f "$directory/compose.signup.yaml")
+fi
+if [ "${ZULIP_NATIVE_ENABLE_SIGNUP:-0}" = 1 ] || [ "$scim_provisioning" = 1 ]; then
     packaged_signup_policy="$ZULIP_NATIVE_FILES/web-assets/current/policies/signup-domains.json"
     if [ -z "${ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG:-}" ] && [ -f "$packaged_signup_policy" ]; then
         ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG="$packaged_signup_policy"
     fi
 fi
 if [ -n "${ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG:-}" ]; then
-    if [ "${ZULIP_NATIVE_ENABLE_SIGNUP:-0}" != 1 ]; then
-        echo "Enable browser signup before configuring its disposable email domains" >&2
+    if [ "${ZULIP_NATIVE_ENABLE_SIGNUP:-0}" != 1 ] && [ "$scim_provisioning" != 1 ]; then
+        echo "Enable browser signup or SCIM provisioning before configuring disposable email domains" >&2
         exit 1
     fi
     test -r "$ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG"
@@ -546,7 +559,7 @@ if [ "$1" = set-user-password ]; then
     exit 0
 fi
 if [ "$1" = export-scim-reads-policy ]; then
-    admin_with_secret "$secret_file" export-scim-reads-policy "$ZULIP_NATIVE_BROWSER_ORIGIN" "$2" "$3" "$4"
+    admin_with_secret "$secret_file" export-scim-reads-policy "$ZULIP_NATIVE_BROWSER_ORIGIN" "$2" "$3" "$4" "${@:6}"
     exit 0
 fi
 
