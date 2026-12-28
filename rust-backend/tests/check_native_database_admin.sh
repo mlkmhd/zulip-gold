@@ -1463,6 +1463,19 @@ DELETE FROM zulip.django_migrations WHERE app = 'zerver' AND name = '0553_copy_e
 DELETE FROM zulip.zerver_realmemoji;
 DELETE FROM zulip.zerver_realmauditlog WHERE event_type = 226;
 SQL
+    createdb --template=upgrade_0552_empty upgrade_0546
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0546 <<'SQL'
+DELETE FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0547' AND '0552';
+ALTER TABLE zulip.zerver_realm
+    DROP COLUMN direct_message_initiator_group_id,
+    DROP COLUMN direct_message_permission_group_id,
+    ADD COLUMN private_message_policy smallint NOT NULL DEFAULT 1;
+ALTER TABLE zulip.zerver_realm ALTER COLUMN private_message_policy DROP DEFAULT;
+UPDATE zulip.zerver_realm SET private_message_policy = 2 WHERE string_id = 'upgrade-0792-peer';
+ALTER TABLE zulip.zerver_realmuserdefault DROP COLUMN web_navigate_to_sent_message, DROP COLUMN web_channel_default_view;
+ALTER TABLE zulip.zerver_userprofile DROP COLUMN web_navigate_to_sent_message, DROP COLUMN web_channel_default_view;
+SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         createdb --template=upgrade_0552_empty upgrade_0552
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0552 <<'SQL'
@@ -2748,6 +2761,28 @@ SQL
         "$zulip_db" upgrade
     PGDATABASE=upgrade_0552_empty "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0552-empty-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0552-empty-status.json"
+
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0546 \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0546 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0546 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0546-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0546-status.json"
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0546 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+SELECT count(*) FILTER (WHERE realm.string_id = 'upgrade-0792-peer') = 1
+    AND bool_and(initiator.name = 'role:everyone' AND initiator.is_system_group AND initiator.realm_id = realm.id
+        AND permitted.is_system_group AND permitted.realm_id = realm.id
+        AND permitted.name = CASE WHEN realm.string_id = 'upgrade-0792-peer' THEN 'role:nobody' ELSE 'role:everyone' END)
+FROM zulip.zerver_realm AS realm
+JOIN zulip.zerver_namedusergroup AS initiator ON initiator.usergroup_ptr_id = realm.direct_message_initiator_group_id
+JOIN zulip.zerver_namedusergroup AS permitted ON permitted.usergroup_ptr_id = realm.direct_message_permission_group_id;
+SELECT count(*) > 0 AND bool_and(web_navigate_to_sent_message AND web_channel_default_view = 1)
+FROM zulip.zerver_realmuserdefault;
+SELECT count(*) > 0 AND bool_and(web_navigate_to_sent_message AND web_channel_default_view = 1)
+FROM zulip.zerver_userprofile;
+SELECT NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'zulip'
+    AND table_name = 'zerver_realm' AND column_name = 'private_message_policy');
+SQL
 
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         old_avatars="$scratch/upgrade-0552-avatars"
