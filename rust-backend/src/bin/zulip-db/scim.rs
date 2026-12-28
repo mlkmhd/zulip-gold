@@ -1,4 +1,5 @@
 use std::{
+    collections::{BTreeMap, HashSet},
     env,
     fs::File,
     io::{self, Read, Write},
@@ -19,6 +20,7 @@ pub(super) struct Capabilities {
     pub user_name_notifications: bool,
     pub user_role_changes: bool,
     pub user_email_changes: bool,
+    pub custom_profile_fields: Option<Vec<[String; 2]>>,
 }
 
 pub(super) fn export_read_policy(
@@ -53,6 +55,40 @@ pub(super) fn export_read_policy(
         || client_name.chars().any(char::is_control)
     {
         return Err("Expected a printable SCIM client name".into());
+    }
+
+    let mut fields = BTreeMap::new();
+    let mut field_order = Vec::new();
+    let mut attributes = HashSet::from(
+        [
+            "schemas",
+            "id",
+            "username",
+            "name",
+            "displayname",
+            "active",
+            "role",
+            "meta",
+        ]
+        .map(str::to_owned),
+    );
+    if let Some(mapping) = capabilities.custom_profile_fields {
+        if mapping.is_empty() {
+            return Err("Expected at least one SCIM custom profile field".into());
+        }
+        for [field, attribute] in mapping {
+            let field = field.to_lowercase().replace(' ', "_");
+            if field.is_empty()
+                || attribute.is_empty()
+                || !attributes.insert(attribute.to_lowercase())
+                || fields.insert(field, attribute.clone()).is_some()
+            {
+                return Err(
+                    "Expected distinct SCIM custom profile fields and attribute names".into(),
+                );
+            }
+            field_order.push(attribute);
+        }
     }
 
     let mut token = String::new();
@@ -113,6 +149,9 @@ pub(super) fn export_read_policy(
             "user_email_avatar": capabilities.user_email_changes.then(|| json!({
                 "kind": "default", "url": "/static/images/default-avatar.png",
             })),
+            "custom_profile_fields": fields,
+            "custom_profile_field_order": (!field_order.is_empty()).then_some(field_order),
+            "custom_profile_notification_bot": (!fields.is_empty()).then_some("notification-bot@zulip.com"),
             "user_creation": capabilities.user_creation,
             "user_reactivation": capabilities.user_lifecycle,
             "user_deactivation": capabilities.user_lifecycle.then(|| json!({"session_cache_key_prefix": null})),

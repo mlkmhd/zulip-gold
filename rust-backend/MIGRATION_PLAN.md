@@ -195,8 +195,9 @@ without a Python interpreter, Python libraries or fallbacks.
   [account activation](README.md#manage-scim-account-activation-in-native-compose),
   [group management](README.md#manage-scim-groups-in-native-compose),
   [profile names](README.md#manage-scim-profile-names-in-native-compose),
-  [account roles](README.md#manage-scim-roles-in-native-compose), and
-  [email addresses](README.md#manage-scim-email-addresses-in-native-compose).
+  [account roles](README.md#manage-scim-roles-in-native-compose),
+  [email addresses](README.md#manage-scim-email-addresses-in-native-compose), and
+  [custom profile fields](README.md#manage-scim-custom-profile-fields-in-native-compose).
 - [Anonymous public pages](README.md#stage-anonymous-documentation-pages),
   [deployment redirects](README.md#stage-deployment-specific-landing-redirects),
   [self-hosted billing](README.md#stage-registration-and-self-hosted-billing),

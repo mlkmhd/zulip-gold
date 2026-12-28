@@ -13,6 +13,7 @@ exercise_groups=${7:-no}
 exercise_names=${8:-no}
 exercise_roles=${9:-no}
 exercise_emails=${10:-no}
+exercise_fields=${11:-no}
 authority=${origin#https://}
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
@@ -189,4 +190,19 @@ if [ "$exercise_emails" = yes ]; then
         jq -e --arg email "$email" '.userName == $email' "$scratch/body" >/dev/null
     done
     echo 'Native SCIM updated the account email and returned it on subsequent reads.'
+fi
+
+if [ "$exercise_fields" = yes ]; then
+    for department in 'Native Platform Fixture' 'Native Engineering Fixture'; do
+        field_change=$(jq -cn --arg department "$department" '{
+            schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            Operations: [{op: "replace", path: "department", value: $department}]
+        }')
+        expect_status "$(request --config "$scratch/auth" -H 'Content-Type: application/scim+json' \
+            --request PATCH --data "$field_change" "$users/$id")" 200
+        jq -e --arg department "$department" '.department == $department and .active' "$scratch/body" >/dev/null
+    done
+    expect_status "$(request --config "$scratch/auth" "$users/$id")" 200
+    jq -e '.department == "Native Engineering Fixture"' "$scratch/body" >/dev/null
+    echo 'Native SCIM stored and returned the mapped custom profile field.'
 fi

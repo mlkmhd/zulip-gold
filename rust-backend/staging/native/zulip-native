@@ -16,7 +16,7 @@ Usage:
   zulip-native backup-site FILE_NAME SETTINGS_DIRECTORY
   zulip-native restore-site FILE_NAME
   zulip-native set-user-password SUBDOMAIN EMAIL PASSWORD_FILE
-  zulip-native export-scim-reads-policy SUBDOMAIN CLIENT_NAME NAME_FORMATTED TOKEN_FILE [--user-creation] [--user-lifecycle] [--group-writes] [--user-name-notifications] [--user-role-changes] [--user-email-changes]
+  zulip-native export-scim-reads-policy SUBDOMAIN CLIENT_NAME NAME_FORMATTED TOKEN_FILE [--user-creation] [--user-lifecycle] [--group-writes] [--user-name-notifications] [--user-role-changes] [--user-email-changes] [--custom-profile-fields=JSON]
   zulip-native install-web-assets PACKAGE_DIR
   zulip-native install-tls TLS_CERTIFICATE TLS_KEY
   zulip-native install-binaries BINARY_DIR
@@ -32,6 +32,7 @@ Set ZULIP_NATIVE_ENABLE_SCIM_GROUP_WRITES=1 to enable SCIM group changes.
 Set ZULIP_NATIVE_ENABLE_SCIM_PROFILE_NAMES=1 to enable SCIM profile name changes.
 Set ZULIP_NATIVE_ENABLE_SCIM_PROFILE_ROLES=1 to enable SCIM role changes.
 Set ZULIP_NATIVE_ENABLE_SCIM_PROFILE_EMAILS=1 to enable SCIM email changes.
+Set ZULIP_NATIVE_ENABLE_SCIM_PROFILE_FIELDS=1 to enable mapped SCIM custom profile field changes.
 Use an empty SUBDOMAIN for the root organization.
 Set ZULIP_NATIVE_BROWSER_REALM to select an existing subdomain organization for browser sign-in.
 Set ZULIP_NATIVE_BROWSER_JWT_POLICY to enable JWT sign-in with a private policy file.
@@ -231,14 +232,14 @@ case "${1:-}" in
         password_file=$4
         ;;
     export-scim-reads-policy)
-        if [ "$#" -lt 5 ] || [ "$#" -gt 11 ]; then
+        if [ "$#" -lt 5 ] || [ "$#" -gt 12 ]; then
             usage >&2
             exit 2
         fi
         for option in "${@:6}"; do
             case "$option" in
                 --user-creation | --user-lifecycle | --group-writes | --user-name-notifications | \
-                    --user-role-changes | --user-email-changes) ;;
+                    --user-role-changes | --user-email-changes | --custom-profile-fields=*) ;;
                 *)
                     usage >&2
                     exit 2
@@ -443,6 +444,13 @@ if [ "$scim_profile_emails" = 1 ]; then
         exit 1
     fi
     compose+=(-f "$directory/compose.scim-profile-emails.yaml")
+fi
+if [ "${ZULIP_NATIVE_ENABLE_SCIM_PROFILE_FIELDS:-0}" = 1 ]; then
+    if [ -z "${ZULIP_NATIVE_SCIM_READS_POLICY:-}" ]; then
+        echo "Configure a native SCIM policy before enabling custom profile field changes" >&2
+        exit 1
+    fi
+    compose+=(-f "$directory/compose.scim-profile-fields.yaml")
 fi
 workers=(listener activity-worker activity-interval-worker event-notice-worker search-worker)
 if [ "${ZULIP_NATIVE_ENABLE_ATTACHMENTS:-0}" = 1 ]; then

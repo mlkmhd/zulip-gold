@@ -1185,7 +1185,7 @@ fn scim_profile_messages(
     let emoji_url_base = optional_env("ZULIP_RUST_EMOJI_URL_BASE")?;
     let mut settings = scheduled_write_config(emoji_url_base.as_deref())?
         .ok_or("SCIM profile notices require the message-send settings")?;
-    if native && (roles || names) {
+    if native {
         let bots = settings.cross_realm_bot_emails.get_or_insert_default();
         std::sync::Arc::make_mut(bots).insert("notification-bot@zulip.com".to_owned());
     }

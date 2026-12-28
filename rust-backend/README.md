@@ -11181,6 +11181,15 @@ field. It preserves profile email visibility, applies the organization domain
 policy, and records the change in the audit log. Organizations that reject
 disposable email domains can use the native signup domain policy.
 
+### Manage SCIM custom profile fields in native Compose
+
+Pass `--custom-profile-fields='[["Department","department"]]'` when exporting
+the policy and set `ZULIP_NATIVE_ENABLE_SCIM_PROFILE_FIELDS=1` before starting.
+Each pair contains the existing profile field name followed by its SCIM
+attribute name. For supported field types,
+SCIM reads return the mapped values and updates to an active account send a
+private notice through the native notification bot.
+
 ### Stage individual SCIM reads
 
 Run `./manage.py export_rust_scim_reads PATH REALM` for an active

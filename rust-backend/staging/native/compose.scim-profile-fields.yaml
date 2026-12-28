@@ -1,0 +1,4 @@
+services:
+  listener:
+    environment:
+      ZULIP_RUST_SCIM_CUSTOM_PROFILE_FIELD_WRITES: "1"
