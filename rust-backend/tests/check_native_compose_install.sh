@@ -98,7 +98,7 @@ native() {
         --env LD_LIBRARY_PATH=/stage-libs --env DOCKER_HOST=unix:///var/run/docker.sock \
         --env DOCKER_CONFIG=/tmp/native-docker-config \
         --env COMPOSE_PROJECT_NAME --env ZULIP_NATIVE_FILES --env ZULIP_NATIVE_HOST \
-        --env ZULIP_NATIVE_ENABLE_ATTACHMENTS --env ZULIP_NATIVE_SCIM_READS_POLICY \
+        --env ZULIP_NATIVE_ENABLE_WEB_PUBLIC_STREAMS --env ZULIP_NATIVE_ENABLE_ATTACHMENTS --env ZULIP_NATIVE_SCIM_READS_POLICY \
         --env ZULIP_NATIVE_ENABLE_SCIM_PROVISIONING --env ZULIP_NATIVE_ENABLE_SCIM_LIFECYCLE \
         --env ZULIP_NATIVE_ENABLE_SCIM_GROUP_WRITES \
         --env ZULIP_NATIVE_ENABLE_SCIM_PROFILE_NAMES --env ZULIP_NATIVE_ENABLE_SCIM_PROFILE_ROLES \
@@ -1682,4 +1682,8 @@ SELECT id, realm_id, 'gitlab-primary-fixture' FROM zulip.zerver_userprofile
 WHERE realm_id=:realm AND delivery_email=:'owner';
 SQL
 bash rust-backend/tests/check_native_browser_gitlab.sh "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate"
+export ZULIP_NATIVE_ENABLE_WEB_PUBLIC_STREAMS=1
+COMPOSE_FILE+=:rust-backend/staging/native/compose.web-public-messages.yaml
+native start
+source rust-backend/tests/check_native_public_messages.sh
 echo 'Native installation, upgrade, restart, browser authentication, messaging, scheduled delivery, reminders, search, site backup and recovery, and password reset passed without Python.'

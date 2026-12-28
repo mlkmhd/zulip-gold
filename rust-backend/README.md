@@ -8920,6 +8920,14 @@ Route both aliases to Django to roll back. The
 [summary replay](https://github.com/mlkmhd/zulip-gold/blob/main/rust-backend/tests/check_message_summary.py) uses a local provider
 and the private Django PostgreSQL fixture.
 
+### Serve web-public message history in native Compose
+
+Set `ZULIP_NATIVE_ENABLE_WEB_PUBLIC_STREAMS=1` and restart with
+`zulip-native start`. Organizations must enable spectator access and have
+a web-public channel with public history. Anonymous requests can use
+`/json/messages` and `/api/v1/messages` with `channels:web-public`, an
+optional channel or topic, and a message range or explicit message IDs.
+
 ### Enable message summaries in native Compose
 
 Create an owner-only JSON file with `api_key` and `settings`. Set `settings`

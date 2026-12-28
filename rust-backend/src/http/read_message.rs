@@ -35,8 +35,8 @@ pub(super) const PAYLOAD: &str = "
            sender.is_bot AS sender_is_bot,
            sender.avatar_source, sender.avatar_version, sender.email_address_visibility,
            sender_realm.string_id, sender_realm.message_edit_history_visibility_policy,
-           viewer.role = 600 AS viewer_guest,
-           usr.flags::bigint AS flags,
+           COALESCE(viewer.role = 600, false) AS viewer_guest,
+           CASE WHEN v.viewer_id IS NULL THEN 1 ELSE usr.flags END::bigint AS flags,
            COALESCE((
                SELECT jsonb_agg(jsonb_build_array(pattern, url_template) ORDER BY \"order\")
                FROM zulip.zerver_realmfilter WHERE realm_id = sender.realm_id
@@ -71,7 +71,7 @@ pub(super) const PAYLOAD: &str = "
     JOIN zulip.zerver_client AS c ON c.id = m.sending_client_id
     JOIN zulip.zerver_userprofile AS sender ON sender.id = m.sender_id
     JOIN zulip.zerver_realm AS sender_realm ON sender_realm.id = sender.realm_id
-    JOIN zulip.zerver_userprofile AS viewer ON viewer.id = v.viewer_id
+    LEFT JOIN zulip.zerver_userprofile AS viewer ON viewer.id = v.viewer_id
     LEFT JOIN zulip.zerver_stream AS s ON r.type = 2 AND s.id = r.type_id
     LEFT JOIN zulip.zerver_usermessage AS usr ON usr.message_id = m.id AND usr.user_profile_id = v.viewer_id";
 

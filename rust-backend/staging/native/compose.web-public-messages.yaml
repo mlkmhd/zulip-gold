@@ -1,0 +1,4 @@
+services:
+  listener:
+    volumes:
+      - ./native-directory-web-public.json:/run/secrets/native-directory:ro

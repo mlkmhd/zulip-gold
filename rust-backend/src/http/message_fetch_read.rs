@@ -90,6 +90,18 @@ const CHANNEL_HISTORY_SCOPE: &str = "
     )
 ";
 
+const WEB_PUBLIC_SCOPE: &str = "
+    WITH receipts AS NOT MATERIALIZED (
+        SELECT m.id FROM zulip.zerver_message AS m
+        JOIN zulip.zerver_stream AS s ON s.recipient_id = m.recipient_id AND s.realm_id = m.realm_id
+        WHERE $1::integer IS NULL AND m.realm_id = $2 AND m.is_channel_message
+          AND ($3::integer IS NULL OR m.recipient_id = $3)
+          AND ($4::text IS NULL OR upper(m.subject::text) = upper($4))
+          AND NOT $5::boolean
+          AND s.is_web_public AND NOT s.invite_only AND s.history_public_to_subscribers
+    )
+";
+
 enum Request {
     Ids(Vec<i32>),
     Window(RangeRequest),
@@ -117,9 +129,16 @@ struct Narrow {
 struct Scope<'a> {
     recipient: Option<i32>,
     topic: Option<&'a str>,
-    include_history: bool,
+    source: Source,
     empty: bool,
     only_direct: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Source {
+    Receipts,
+    ChannelHistory,
+    WebPublic,
 }
 
 impl Narrow {
@@ -242,7 +261,11 @@ impl Narrow {
         };
         Ok(Some(Scope {
             recipient,
-            include_history,
+            source: if include_history {
+                Source::ChannelHistory
+            } else {
+                Source::Receipts
+            },
             empty,
             topic: self.topic.as_deref(),
             only_direct: self.only_direct,
@@ -316,7 +339,7 @@ impl SummarySelection {
             after: 0,
             include_anchor: true,
         }
-        .select(transaction, viewer, realm, cutoff, &scope)
+        .select(transaction, Some(viewer), realm, cutoff, &scope)
         .await?;
         static SQL: LazyLock<String> = LazyLock::new(|| {
             format!(
@@ -429,7 +452,7 @@ impl FlagSelection {
         let cutoff = visibility_cutoff(transaction, realm).await?;
         let (window, _) = self
             .range
-            .select(transaction, viewer, realm, cutoff, &scope)
+            .select(transaction, Some(viewer), realm, cutoff, &scope)
             .await?;
         Ok(Some(window))
     }
@@ -452,6 +475,10 @@ impl Selection {
     pub fn from_query(query: Option<&str>) -> Option<Self> {
         let form = Form::from_query(query).ok()?;
         let narrow = Narrow::from_query(form.value("narrow"))?;
+        Self::from_form(&form, narrow)
+    }
+
+    fn from_form(form: &Form, narrow: Narrow) -> Option<Self> {
         let count = |key| match form.value(key) {
             Some(raw) => serde_json::from_str::<i64>(raw).ok(),
             None => Some(0),
@@ -533,24 +560,9 @@ impl Selection {
             return Ok(None);
         };
         let cutoff = visibility_cutoff(transaction, realm).await?;
-        let (mut window, anchor) = match &self.request {
-            Request::Ids(ids) => (
-                Window {
-                    ids: ids.iter().copied().filter(|id| *id >= cutoff).collect(),
-                    found_anchor: false,
-                    found_oldest: false,
-                    found_newest: false,
-                    history_limited: false,
-                },
-                None,
-            ),
-            Request::Window(range) => {
-                let (window, anchor) = range
-                    .select(transaction, viewer, realm, cutoff, &scope)
-                    .await?;
-                (window, Some(anchor))
-            }
-        };
+        let (mut window, anchor) = self
+            .window(transaction, Some(viewer), realm, cutoff, &scope)
+            .await?;
         if scope.empty {
             window.ids.clear();
         }
@@ -573,7 +585,7 @@ impl Selection {
                     &viewer,
                     &realm,
                     &window.ids,
-                    &scope.include_history,
+                    &matches!(scope.source, Source::ChannelHistory),
                     &scope.recipient,
                     &scope.topic,
                     &scope.only_direct,
@@ -589,15 +601,180 @@ impl Selection {
                 Outcome::Delegate | Outcome::Missing => return Ok(None),
             }
         }
+        Ok(Some(window.response(messages, anchor)))
+    }
+
+    async fn window(
+        &self,
+        transaction: &Transaction<'_>,
+        viewer: Option<i32>,
+        realm: i32,
+        cutoff: i32,
+        scope: &Scope<'_>,
+    ) -> Result<(Window, Option<i64>), Error> {
+        Ok(match &self.request {
+            Request::Ids(ids) => (
+                Window {
+                    ids: ids.iter().copied().filter(|id| *id >= cutoff).collect(),
+                    found_anchor: false,
+                    found_oldest: false,
+                    found_newest: false,
+                    history_limited: false,
+                },
+                None,
+            ),
+            Request::Window(range) => {
+                let (window, anchor) = range
+                    .select(transaction, viewer, realm, cutoff, scope)
+                    .await?;
+                (window, Some(anchor))
+            }
+        })
+    }
+}
+
+impl Window {
+    fn response(self, messages: Vec<Value>, anchor: Option<i64>) -> Value {
         let mut response = json!({
-            "messages": messages, "history_limited": window.history_limited,
-            "found_anchor": window.found_anchor, "found_oldest": window.found_oldest,
-            "found_newest": window.found_newest,
+            "messages": messages, "history_limited": self.history_limited,
+            "found_anchor": self.found_anchor, "found_oldest": self.found_oldest,
+            "found_newest": self.found_newest,
         });
         if let Some(anchor) = anchor {
             response["anchor"] = json!(anchor);
         }
-        Ok(Some(response))
+        response
+    }
+}
+
+pub(super) struct PublicSelection(Selection);
+
+pub(super) enum PublicPage {
+    AuthenticationRequired,
+    UnknownChannel,
+    Unsupported,
+    Present(Value),
+}
+
+impl PublicSelection {
+    pub fn from_query(query: Option<&str>) -> Option<Self> {
+        let form = Form::from_query(query).ok()?;
+        let terms: Vec<Term> = serde_json::from_str(form.value("narrow")?).ok()?;
+        let mut web_public = false;
+        let mut filters = Vec::new();
+        for term in terms {
+            let (operator, operand, negated) = term.into_parts();
+            match operator.as_str() {
+                "channels" | "streams" if !negated && operand.as_str() == Some("web-public") => {
+                    web_public = true;
+                }
+                "channel" | "stream" | "topic" => filters.push(Term::Object {
+                    operator,
+                    operand,
+                    negated,
+                }),
+                _ => return None,
+            }
+        }
+        if !web_public {
+            return None;
+        }
+        Some(Self(Selection::from_form(
+            &form,
+            Narrow::from_terms(filters)?,
+        )?))
+    }
+
+    pub async fn read(
+        &self,
+        transaction: &Transaction<'_>,
+        subdomain: &str,
+        client: &str,
+        avatars: &ProfileReadRehearsal,
+    ) -> Result<PublicPage, Error> {
+        let Some(realm) = transaction
+            .query_opt(
+                "SELECT realm.id, realm.first_visible_message_id
+             FROM zulip.zerver_realm AS realm
+             WHERE realm.string_id = $1 AND NOT realm.deactivated
+               AND realm.enable_spectator_access AND realm.plan_type <> 2
+               AND EXISTS (
+                   SELECT 1 FROM zulip.zerver_stream AS s
+                   WHERE s.realm_id = realm.id AND s.is_web_public
+                     AND NOT s.invite_only AND s.history_public_to_subscribers
+               )",
+                &[&subdomain],
+            )
+            .await?
+        else {
+            return Ok(PublicPage::AuthenticationRequired);
+        };
+        let realm_id: i32 = realm.try_get(0)?;
+        let cutoff: i32 = realm.try_get(1)?;
+        let recipient = if let Some(channel) = &self.0.narrow.channel {
+            let (id, name) = match channel {
+                Channel::Id(id) => (Some(*id), None),
+                Channel::Name(name) => (None, Some(name.trim_matches(is_python_whitespace))),
+            };
+            let Some(row) = transaction
+                .query_opt(
+                    "SELECT recipient_id FROM zulip.zerver_stream
+                 WHERE realm_id = $1 AND is_web_public AND NOT invite_only
+                   AND history_public_to_subscribers AND recipient_id IS NOT NULL
+                   AND (id = $2::bigint OR upper(name::text) = upper($3::text))",
+                    &[&realm_id, &id, &name],
+                )
+                .await?
+            else {
+                return Ok(PublicPage::UnknownChannel);
+            };
+            Some(row.try_get(0)?)
+        } else {
+            None
+        };
+        let scope = Scope {
+            recipient,
+            topic: self.0.narrow.topic.as_deref(),
+            source: Source::WebPublic,
+            empty: false,
+            only_direct: false,
+        };
+        let (window, anchor) = self
+            .0
+            .window(transaction, None, realm_id, cutoff, &scope)
+            .await?;
+        static PAYLOAD: LazyLock<String> = LazyLock::new(|| {
+            format!(
+                "{WEB_PUBLIC_SCOPE}, visible AS (
+                 SELECT id, NULL::integer AS viewer_id FROM receipts WHERE id = ANY($6::integer[])
+             ) {} ORDER BY m.id",
+                read_message::PAYLOAD,
+            )
+        });
+        let mut messages = Vec::new();
+        for row in transaction
+            .query(
+                PAYLOAD.as_str(),
+                &[
+                    &None::<i32>,
+                    &realm_id,
+                    &scope.recipient,
+                    &scope.topic,
+                    &scope.only_direct,
+                    &window.ids,
+                ],
+            )
+            .await?
+        {
+            let id: i32 = row.try_get("id")?;
+            let selection =
+                MessageSelection::for_row(i64::from(id), self.0.rendered, self.0.empty_topic);
+            match selection.format_row(&row, realm_id, client, avatars, false)? {
+                Outcome::Present(payload) => messages.push(payload.message),
+                Outcome::Delegate | Outcome::Missing => return Ok(PublicPage::Unsupported),
+            }
+        }
+        Ok(PublicPage::Present(window.response(messages, anchor)))
     }
 }
 
@@ -612,14 +789,17 @@ impl RangeRequest {
     async fn select(
         &self,
         transaction: &Transaction<'_>,
-        viewer: i32,
+        viewer: Option<i32>,
         realm: i32,
         cutoff: i32,
         scope: &Scope<'_>,
     ) -> Result<(Window, i64), Error> {
         let anchor = match self.anchor {
             Anchor::Id(id) => id,
-            Anchor::FirstUnread => first_unread(transaction, viewer, realm, scope).await?,
+            Anchor::FirstUnread => match viewer {
+                Some(viewer) => first_unread(transaction, viewer, realm, scope).await?,
+                None => NEWEST,
+            },
         };
         let window = select_window(transaction, viewer, realm, cutoff, self, anchor, scope).await?;
         Ok((window, anchor))
@@ -638,7 +818,7 @@ async fn visibility_cutoff(transaction: &Transaction<'_>, realm: i32) -> Result<
 
 async fn select_window(
     transaction: &Transaction<'_>,
-    viewer: i32,
+    viewer: Option<i32>,
     realm: i32,
     cutoff: i32,
     range: &RangeRequest,
@@ -654,10 +834,10 @@ async fn select_window(
             history_limited: false,
         });
     }
-    let source = if scope.include_history {
-        CHANNEL_HISTORY_SCOPE
-    } else {
-        RECEIPT_SCOPE
+    let source = match scope.source {
+        Source::Receipts => RECEIPT_SCOPE,
+        Source::ChannelHistory => CHANNEL_HISTORY_SCOPE,
+        Source::WebPublic => WEB_PUBLIC_SCOPE,
     };
     let before_sql = format!(
         "{source} SELECT id FROM receipts WHERE id <= $6::bigint ORDER BY id DESC LIMIT $7"

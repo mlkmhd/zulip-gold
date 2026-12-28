@@ -2119,6 +2119,47 @@ impl UserReads {
         Ok(results)
     }
 
+    async fn prepare_public_message_fetch(
+        &self,
+        subdomain: &str,
+        client: &str,
+        query: Option<&str>,
+    ) -> Result<Option<String>, ApiError> {
+        use message_fetch_read::{PublicPage, PublicSelection};
+
+        let Some(policy) = self
+            .directory_rehearsal
+            .as_ref()
+            .filter(|policy| policy.server_public_streams)
+        else {
+            return Ok(None);
+        };
+        let Some(selection) = PublicSelection::from_query(query) else {
+            return Err(ApiError::MissingAuthentication);
+        };
+        let mut reader = self
+            .database
+            .snapshot_reader(0)
+            .await
+            .map_err(ApiError::database_unavailable)?;
+        let transaction = reader
+            .build_transaction()
+            .read_only(true)
+            .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+            .start()
+            .await?;
+        let page = selection
+            .read(&transaction, subdomain, client, &policy.presentation)
+            .await?;
+        transaction.commit().await?;
+        match page {
+            PublicPage::AuthenticationRequired => Err(ApiError::MissingAuthentication),
+            PublicPage::UnknownChannel => Err(ApiError::BadRequest("Unknown web-public channel")),
+            PublicPage::Unsupported => Ok(None),
+            PublicPage::Present(page) => message_page_response(page, query).map(Some),
+        }
+    }
+
     async fn prepare_message_summary(
         &self,
         user: i32,
@@ -7331,6 +7372,13 @@ async fn respond_with_target(
                 SessionLookup::User(user, database) => (user, database),
                 SessionLookup::Anonymous { clear_cookie } => {
                     clear_session_cookie = clear_cookie;
+                    if matches!(endpoint, Endpoint::FetchMessages)
+                        && write.is_none()
+                        && !headers.contains_key(header::AUTHORIZATION)
+                        && let Some(response) = state.prepare_public_message_fetch(&subdomain, &request_client, uri.query()).await?
+                    {
+                        return Ok(response);
+                    }
                     if matches!(
                         endpoint,
                         Endpoint::ReadMessage(_)
@@ -8005,6 +8053,16 @@ async fn respond_with_target(
             }
             (database, user.id, user.realm_id, user.is_bot, client_id)
         } else {
+            if matches!(endpoint, Endpoint::FetchMessages)
+                && write.is_none()
+                && !headers.contains_key(header::AUTHORIZATION)
+                && state.directory_rehearsal.as_ref().is_some_and(|policy| policy.server_public_streams)
+            {
+                let subdomain = subdomain(&headers, &state.external_host).ok_or(ApiError::InvalidHost)?;
+                if let Some(response) = state.prepare_public_message_fetch(&subdomain, &request_client, uri.query()).await? {
+                    return Ok(response);
+                }
+            }
             let (database, user) = state.authenticate(&headers).await?;
             if let Some(WriteOperation::WriteOwnSubscription(change)) = write {
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
@@ -8636,11 +8694,7 @@ async fn respond_with_target(
             return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"email\":{email}{extra}}}\n"));
         }
         if let Some(page) = page {
-            let form = Form::from_query(uri.query()).map_err(ApiError::Form)?;
-            let extra = ignored_parameters(&form, message_fetch_read::FIELDS);
-            let page = serde_json::to_string(&page).expect("message page serializes");
-            let fields = &page[1..page.len() - 1];
-            return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",{fields}{extra}}}\n"));
+            return message_page_response(page, uri.query());
         }
         if let Some(prepared) = summary {
             let (selection, messages) = match prepared {
@@ -10848,6 +10902,16 @@ async fn directory_fields(
         ],
     );
     Ok(format!("\"members\":{body}{extra}"))
+}
+
+fn message_page_response(page: serde_json::Value, query: Option<&str>) -> Result<String, ApiError> {
+    let form = Form::from_query(query).map_err(ApiError::Form)?;
+    let extra = ignored_parameters(&form, message_fetch_read::FIELDS);
+    let page = serde_json::to_string(&page).expect("message page serializes");
+    let fields = &page[1..page.len() - 1];
+    Ok(format!(
+        "{{\"result\":\"success\",\"msg\":\"\",{fields}{extra}}}\n"
+    ))
 }
 
 pub(super) fn ignored_parameters(form: &Form, processed: &[&str]) -> String {

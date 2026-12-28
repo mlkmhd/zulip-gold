@@ -517,6 +517,9 @@ if [ "${ZULIP_NATIVE_ENABLE_SCIM_PROFILE_FIELDS:-0}" = 1 ]; then
     fi
     compose+=(-f "$directory/compose.scim-profile-fields.yaml")
 fi
+if [ "${ZULIP_NATIVE_ENABLE_WEB_PUBLIC_STREAMS:-0}" = 1 ]; then
+    compose+=(-f "$directory/compose.web-public-messages.yaml")
+fi
 workers=(listener activity-worker activity-interval-worker event-notice-worker search-worker)
 if [ "${ZULIP_NATIVE_ENABLE_ATTACHMENTS:-0}" = 1 ]; then
     workers+=(tusd)
