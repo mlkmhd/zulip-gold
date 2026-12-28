@@ -206,12 +206,12 @@ mod delivery {
             let kind: i16 = row.try_get("type")?;
             let link = match kind {
                 2 => {
-                    let channel: i32 = row.try_get("channel")?;
+                    let channel: i64 = row.try_get("channel")?;
                     let channel_name: &str = row.try_get("channel_name")?;
                     let topic: &str = row.try_get("subject")?;
                     format!(
                         "channel/{}/topic/{}",
-                        encode_channel(i64::from(channel), channel_name, false),
+                        encode_channel(channel, channel_name, false),
                         encode_hash_component(topic)
                     )
                 }

@@ -1258,6 +1258,42 @@ SQL
         schedule_request users/me/subscriptions --config "$auth_file" \
             --data-urlencode 'subscriptions=[{"name":"Native idle fixture"}]' | jq -e '.result == "success"' >/dev/null
     done
+    query --set=user_id="$idle_user" --set=channel="$idle_channel" <<'SQL' >/dev/null
+UPDATE zulip.zerver_subscription AS subscription SET email_notifications=true
+FROM zulip.zerver_stream AS channel WHERE channel.id=:'channel' AND subscription.recipient_id=channel.recipient_id
+  AND subscription.user_profile_id=:'user_id';
+UPDATE zulip.zerver_userpresence SET last_active_time=now()-interval '1 day'
+WHERE user_profile_id=:'user_id';
+SQL
+    channel_marker="Hidden channel email fixture $(openssl rand -hex 6)"
+    channel_message=$(schedule_request messages "${schedule_auth[@]}" \
+        --data-urlencode type=channel --data-urlencode "to=$idle_channel" \
+        --data-urlencode 'topic=offline channel' --data-urlencode "content=$channel_marker" | jq -er '.id | numbers')
+    for _ in {1..25}; do
+        moved=$(query --set=user_id="$idle_user" --set=message_id="$channel_message" <<'SQL'
+UPDATE zulip.zerver_scheduledmessagenotificationemail SET scheduled_timestamp=now()-interval '1 second'
+WHERE user_profile_id=:'user_id' AND message_id=:'message_id' AND trigger='stream_email_notify'
+RETURNING message_id;
+SQL
+)
+        if [ "$moved" = "$channel_message" ]; then break; fi
+        sleep 1
+    done
+    test "$moved" = "$channel_message"
+    channel_link="$ZULIP_NATIVE_BROWSER_ORIGIN/#narrow/channel/$idle_channel-Native-idle-fixture/topic/offline.20channel/near/$channel_message>"
+    for _ in {1..25}; do
+        docker logs "$relay" > "$scratch/offline-channel-mail"
+        if "$mail_checks" channel-message "$scratch/offline-channel-mail" signup@example.test \
+            "$channel_link" "$channel_marker"; then
+            touch "$scratch/offline-channel-mail-passed"
+            break
+        else
+            status=$?
+            if [ "$status" -ne 1 ]; then exit "$status"; fi
+        fi
+        sleep 1
+    done
+    test -f "$scratch/offline-channel-mail-passed"
     watermark=$(query -c 'SELECT max(id) FROM zulip.zerver_message')
     historical_message=$(schedule_request messages "${schedule_auth[@]}" \
         --data-urlencode type=channel --data-urlencode "to=$idle_channel" \

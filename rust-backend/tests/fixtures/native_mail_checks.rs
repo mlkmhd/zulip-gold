@@ -64,20 +64,19 @@ fn email_link(
     Ok(false)
 }
 
-fn private_message(
+fn hidden_notification(
     log: &str,
     recipient: &str,
-    id: &str,
+    link: &str,
     marker: &str,
 ) -> Result<bool, Box<dyn Error>> {
     let raw = fs::read(log)?;
-    let link = format!("/near/{id}>");
     let mut found = false;
     for message in matching_messages(&raw, recipient, |value| {
         value.starts_with("Unread messages in ")
     })? {
         let body = message.get_body()?;
-        if body.contains(&link) {
+        if body.contains(link) {
             if body.contains(marker) {
                 return Err("An offline notification exposed private message content".into());
             }
@@ -105,14 +104,17 @@ fn check(args: &[String]) -> Result<bool, Box<dyn Error>> {
             email_link(log, origin, recipient, subject, route)
         }
         [command, log, recipient, id, marker] if command == "private-message" => {
-            private_message(log, recipient, id, marker)
+            hidden_notification(log, recipient, &format!("/near/{id}>"), marker)
+        }
+        [command, log, recipient, link, marker] if command == "channel-message" => {
+            hidden_notification(log, recipient, link, marker)
         }
         [command, avatar, medium] if command == "avatar-sizes" => {
             png_square(avatar, 100)?;
             png_square(medium, 500)?;
             Ok(true)
         }
-        _ => Err("Expected link, private-message or avatar-sizes and its fixture arguments".into()),
+        _ => Err("Expected link, private-message, channel-message or avatar-sizes with its fixture arguments".into()),
     }
 }
 
