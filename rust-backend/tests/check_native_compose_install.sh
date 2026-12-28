@@ -311,6 +311,30 @@ SQL
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" thumbnail_message \
     "$message_thumbnail_path" "$thumbnail_message"
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" thumbnail_jpeg \
+    "$repository/zerver/tests/images/orientation.jpg" native-corrupt-preview.jpg
+corrupt_path=$(query -c "SELECT path_id FROM zulip.zerver_attachment WHERE file_name = 'native-corrupt-preview.jpg'")
+corrupt_channel="$thumbnail_channel"
+corrupt_message=$(bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" \
+    thumbnail_message_create "$corrupt_path" "$corrupt_channel")
+docker compose exec -T --user nobody listener sh -euc '
+    printf "%s\n" "Invalid image contents" >"/opt/zulip/native-uploads/files/$1"
+' sh "$corrupt_path"
+query --single-transaction --set=path_id="$corrupt_path" --set=message="$corrupt_message" --file=- <<'SQL' >/dev/null
+UPDATE zulip.zerver_imageattachment SET thumbnail_metadata = '[]'::jsonb WHERE path_id = :'path_id';
+UPDATE zulip.zerver_message SET rendered_content = format(
+    '<p><a href="/user_uploads/%1$s">Linked</a><img alt="Inline" class="inline-image image-loading-placeholder" data-original-src="/user_uploads/%1$s" src="/static/images/loading/loader-black.svg"></p>'
+    '<div class="message_inline_image"><a href="/user_uploads/%1$s" title="Linked"><img class="image-loading-placeholder" src="/static/images/loading/loader-black.svg"></a></div>',
+    :'path_id'
+) WHERE id = :'message'::integer;
+SQL
+bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" \
+    thumbnail_corrupt "$corrupt_path" "$corrupt_message"
+test "$(query --set=path_id="$corrupt_path" --file=- <<'SQL'
+SELECT EXISTS (SELECT FROM zulip.zerver_attachment WHERE path_id=:'path_id')
+    AND NOT EXISTS (SELECT FROM zulip.zerver_imageattachment WHERE path_id=:'path_id');
+SQL
+)" = t
+bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" thumbnail_jpeg \
     "$repository/zerver/tests/images/orientation.jpg" native-message-preview.jpg
 send_thumbnail_path=$(query -c "SELECT path_id FROM zulip.zerver_attachment WHERE file_name = 'native-message-preview.jpg'")
 test -n "$send_thumbnail_path"

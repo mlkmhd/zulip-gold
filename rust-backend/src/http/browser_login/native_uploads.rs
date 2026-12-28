@@ -126,7 +126,7 @@ async fn respond(
                     .as_ref()
                     .ok_or(StatusCode::NOT_FOUND)?;
                 if !renderer
-                    .render(&state.database, id)
+                    .render(&state.database, id, &variant)
                     .await
                     .map_err(|error| {
                         eprintln!("Could not generate an on-demand thumbnail: {error}");

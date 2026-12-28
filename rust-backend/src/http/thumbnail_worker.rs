@@ -32,8 +32,19 @@ struct Job {
 struct ReadyImage {
     realm: i32,
     path: Selection,
+    still: bool,
     animated: bool,
     transcode: Option<FormatKey>,
+}
+
+enum ImageUpdate {
+    Ready(ReadyImage),
+    Unrenderable { realm: i32, path: Selection },
+}
+
+struct WrittenVariant {
+    format: FormatKey,
+    metadata: Value,
 }
 
 fn variant(animated: bool) -> FormatKey {
@@ -100,10 +111,10 @@ async fn consume(
                 eprintln!("Ignoring malformed thumbnail job");
                 return Ok(());
             };
-            if let Some(ready) = process(&database, Arc::clone(config), job).await?
+            if let Some(update) = process(&database, Arc::clone(config), job).await?
                 && let Some(cache) = cache
             {
-                notify(&database, &publisher, cache, ready).await?;
+                notify(&database, &publisher, cache, update).await?;
             }
             Ok(())
         },
@@ -115,18 +126,28 @@ async fn notify(
     database: &Database,
     publisher: &ActivityPublisher,
     cache: &MessageSendCache,
-    ready: ReadyImage,
+    update: ImageUpdate,
 ) -> Result<(), Box<dyn Error>> {
-    let path = ready.path.path_id();
-    let filename = variant(ready.animated).filename();
-    let url = format!("/user_uploads/thumbnail/{path}/{filename}");
-    let transcoded = ready.transcode.as_ref().map(FormatKey::filename);
-    let preview = message_thumbnail_preview::Preview {
-        url: &url,
-        animated: ready.animated,
-        transcoded: transcoded.as_deref(),
+    let (realm, path, filename, animated, transcoded) = match update {
+        ImageUpdate::Ready(ready) => (
+            ready.realm,
+            ready.path,
+            Some(variant(ready.animated).filename()),
+            ready.animated,
+            ready.transcode.as_ref().map(FormatKey::filename),
+        ),
+        ImageUpdate::Unrenderable { realm, path } => (realm, path, None, false, None),
     };
-    message_thumbnail_preview::refresh(database, publisher, cache, ready.realm, path, &preview)
+    let path = path.path_id();
+    let url = filename.map(|filename| format!("/user_uploads/thumbnail/{path}/{filename}"));
+    let preview = url
+        .as_deref()
+        .map(|url| message_thumbnail_preview::Preview {
+            url,
+            animated,
+            transcoded: transcoded.as_deref(),
+        });
+    message_thumbnail_preview::refresh(database, publisher, cache, realm, path, preview.as_ref())
         .await
 }
 
@@ -168,19 +189,25 @@ impl OnDemand {
         &self,
         database: &Database,
         id: i64,
+        requested: &FormatKey,
     ) -> Result<bool, Box<dyn Error>> {
         let permit = self.slots.acquire().await?;
-        let ready = process(database, Arc::clone(&self.config), Job { id }).await?;
+        let update = process(database, Arc::clone(&self.config), Job { id }).await?;
         drop(permit);
-        let Some(ready) = ready else {
+        let Some(update) = update else {
             return Ok(false);
         };
+        let available = match &update {
+            ImageUpdate::Ready(ready) if requested.animated => ready.animated,
+            ImageUpdate::Ready(ready) => ready.still,
+            ImageUpdate::Unrenderable { .. } => false,
+        };
         if let Some(cache) = &self.cache
-            && let Err(error) = notify(database, &self.publisher, cache, ready).await
+            && let Err(error) = notify(database, &self.publisher, cache, update).await
         {
             eprintln!("Could not publish the on-demand thumbnail update: {error}");
         }
-        Ok(true)
+        Ok(available)
     }
 }
 
@@ -188,7 +215,7 @@ async fn process(
     database: &Database,
     config: Arc<Config>,
     job: Job,
-) -> Result<Option<ReadyImage>, Box<dyn Error>> {
+) -> Result<Option<ImageUpdate>, Box<dyn Error>> {
     let mut client = database.writer().await?;
     let tx = client.transaction().await?;
     // The attachment delete and thumbnail worker serialize through this row.
@@ -215,7 +242,7 @@ async fn process(
         row.try_get::<_, i32>("original_width_px")? >= row.try_get("original_height_px")?;
     let transcode = kind.needs_transcode().then(|| transcode_variant(landscape));
     let formats = serde_json::from_str(row.try_get("metadata")?)?;
-    let Some(stored) = stored_formats(&formats) else {
+    let Some(mut stored) = stored_formats(&formats) else {
         eprintln!(
             "Unsupported thumbnail metadata for image attachment {}",
             job.id
@@ -227,35 +254,62 @@ async fn process(
         .chain(transcode.clone())
         .filter(|candidate| !stored.contains(candidate))
         .collect();
-    let ready = ReadyImage {
-        realm: row.try_get("realm_id")?,
-        path,
-        animated,
-        transcode,
-    };
-    if missing.is_empty() {
-        // A message may have queued this job while an earlier job was generating the image.
-        return Ok(Some(ready));
-    }
-    let path_id = ready.path.path_id().to_owned();
-    let metadata =
-        tokio::task::spawn_blocking(move || write(&config, &path_id, kind, missing)).await??;
-    if let Some(metadata) = metadata {
-        tx.execute(
-            "UPDATE zulip.zerver_imageattachment
-             SET thumbnail_metadata = thumbnail_metadata || $2::text::jsonb WHERE id=$1",
-            &[&job.id, &serde_json::to_string(&metadata)?],
-        )
-        .await?;
-    } else {
-        eprintln!(
-            "Thumbnail source unavailable or invalid for image attachment {}",
-            job.id
-        );
-        return Ok(None);
+    let realm = row.try_get("realm_id")?;
+    if !missing.is_empty() {
+        let needed = missing.len();
+        let path_id = path.path_id().to_owned();
+        let Some(generated) =
+            tokio::task::spawn_blocking(move || write(&config, &path_id, kind, missing)).await??
+        else {
+            eprintln!(
+                "Thumbnail source unavailable for image attachment {}",
+                job.id
+            );
+            return Ok(None);
+        };
+        if generated.len() < needed {
+            eprintln!(
+                "Could not render all variants of image attachment {}",
+                job.id
+            );
+        }
+        if generated.is_empty() && stored.is_empty() {
+            tx.execute(
+                "DELETE FROM zulip.zerver_imageattachment WHERE id=$1",
+                &[&job.id],
+            )
+            .await?;
+            tx.commit().await?;
+            return Ok(Some(ImageUpdate::Unrenderable { realm, path }));
+        }
+        let metadata: Vec<_> = generated
+            .into_iter()
+            .map(|variant| {
+                stored.insert(variant.format);
+                variant.metadata
+            })
+            .collect();
+        if !metadata.is_empty() {
+            tx.execute(
+                "UPDATE zulip.zerver_imageattachment
+                 SET thumbnail_metadata = thumbnail_metadata || $2::text::jsonb WHERE id=$1",
+                &[&job.id, &serde_json::to_string(&metadata)?],
+            )
+            .await?;
+        }
     }
     tx.commit().await?;
-    Ok(Some(ready))
+    let still = stored.contains(&variant(false));
+    let animated = animated && stored.contains(&variant(true));
+    Ok(
+        (still || animated).then_some(ImageUpdate::Ready(ReadyImage {
+            realm,
+            path,
+            still,
+            animated,
+            transcode: transcode.filter(|variant| stored.contains(variant)),
+        })),
+    )
 }
 
 fn write(
@@ -263,7 +317,7 @@ fn write(
     path: &str,
     kind: AttachmentImage,
     missing: Vec<FormatKey>,
-) -> io::Result<Option<Vec<Value>>> {
+) -> io::Result<Option<Vec<WrittenVariant>>> {
     let storage = config.storage.root();
     let original = match storage.open_file(&format!("files/{path}")) {
         Ok(file) => file,
@@ -286,15 +340,18 @@ fn write(
             target.height as i32,
             target.animated,
         ) else {
-            return Ok(None);
+            break;
         };
         let filename = target.filename();
         storage.replace_file(&format!("files/thumbnail/{path}/{filename}"), &thumbnail)?;
-        metadata.push(json!({
-            "extension": "webp", "content_type": "image/webp", "max_width": target.width,
-            "max_height": target.height, "animated": target.animated, "width": width, "height": height,
-            "byte_size": thumbnail.len(),
-        }));
+        metadata.push(WrittenVariant {
+            metadata: json!({
+                "extension": "webp", "content_type": "image/webp", "max_width": target.width,
+                "max_height": target.height, "animated": target.animated, "width": width, "height": height,
+                "byte_size": thumbnail.len(),
+            }),
+            format: target,
+        });
     }
     Ok(Some(metadata))
 }

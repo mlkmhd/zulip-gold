@@ -2199,6 +2199,9 @@ previews when the message is sent.
 The worker replaces loading placeholders in linked messages and delivers
 a rendering-only update to recipients. It also refreshes stored previews in
 archived messages.
+If an original cannot be decoded and the image has no stored variants, the
+worker removes its image metadata and preview placeholders. The original
+attachment stays available under its existing access rules.
 
 ## Issue temporary attachment URLs through Rust
 

@@ -37,41 +37,41 @@ pub(super) struct Preview<'a> {
     pub transcoded: Option<&'a str>,
 }
 
-fn replace(html: &str, path: &str, preview: &Preview<'_>) -> Option<String> {
-    let Preview {
-        url,
-        animated,
-        transcoded,
-    } = *preview;
-    let motion = if animated {
+fn replace(html: &str, path: &str, preview: Option<&Preview<'_>>) -> Option<String> {
+    let motion = if preview.is_some_and(|preview| preview.animated) {
         r#" data-animated="true""#
     } else {
         ""
     };
-    let transcode = transcoded.map_or_else(String::new, |name| {
-        format!(r#" data-transcoded-image="{name}""#)
-    });
+    let transcode = preview
+        .and_then(|preview| preview.transcoded)
+        .map_or_else(String::new, |name| {
+            format!(r#" data-transcoded-image="{name}""#)
+        });
     let mut changed = false;
     let linked = LINKED.replace_all(html, |entry: &Captures<'_>| {
-        let original = &entry[0];
         if &entry[2] != path {
-            return original.to_owned();
+            return entry[0].to_owned();
         }
         changed = true;
-        format!(
-            r#"{}<img{motion}{}{transcode} src="{url}"></a></div>"#,
-            &entry[1], &entry[3]
-        )
+        preview.map_or_else(String::new, |preview| {
+            format!(
+                r#"{}<img{motion}{}{transcode} src="{}"></a></div>"#,
+                &entry[1], &entry[3], preview.url
+            )
+        })
     });
     let updated = INLINE.replace_all(&linked, |entry: &Captures<'_>| {
         if &entry[3] != path {
             return entry[0].to_owned();
         }
         changed = true;
-        format!(
-            r#"{} class="inline-image"{motion}{}{transcode} src="{url}">"#,
-            &entry[1], &entry[2]
-        )
+        preview.map_or_else(String::new, |preview| {
+            format!(
+                r#"{} class="inline-image"{motion}{}{transcode} src="{}">"#,
+                &entry[1], &entry[2], preview.url
+            )
+        })
     });
     changed.then(|| updated.into_owned())
 }
@@ -82,7 +82,7 @@ pub(super) async fn refresh(
     cache: &MessageSendCache,
     realm: i32,
     path: &str,
-    preview: &Preview<'_>,
+    preview: Option<&Preview<'_>>,
 ) -> Result<(), Box<dyn Error>> {
     let mut client = database.writer().await?;
     let tx = client.transaction().await?;
@@ -170,4 +170,26 @@ pub(super) async fn refresh(
             .map_err(|error| error.to_string())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn removes_only_the_failed_image_placeholders() {
+        let path = "1/xy/token/corrupt.png";
+        let link = format!(r#"<p><a href="/user_uploads/{path}">attachment</a></p>"#);
+        let linked = format!(
+            r#"<div class="message_inline_image"><a href="/user_uploads/{path}"><img class="image-loading-placeholder" data-original-dimensions="12x10" src="/static/images/loading/loader-black.svg"></a></div>"#,
+        );
+        let explicit = format!(
+            r#"<img alt="example" class="inline-image image-loading-placeholder" data-original-src="/user_uploads/{path}" src="/static/images/loading/loader-black.svg">"#,
+        );
+        let unrelated = r#"<img alt="" class="inline-image image-loading-placeholder" data-original-src="/user_uploads/1/xy/token/other.png" src="/static/images/loading/loader-black.svg">"#;
+        let html = format!("{link}{linked}<p>{explicit}{unrelated}</p>");
+        let expected = format!("{link}<p>{unrelated}</p>");
+        assert_eq!(replace(&html, path, None), Some(expected.clone()));
+        assert_eq!(replace(&expected, path, None), None);
+    }
 }
