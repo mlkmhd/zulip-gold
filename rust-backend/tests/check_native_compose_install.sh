@@ -1479,7 +1479,7 @@ INSERT INTO zulip.zerver_pushdevicetoken (user_id, token, kind, last_updated)
 SELECT id, token, 1, now() FROM targets;
 SQL
 bash rust-backend/tests/check_native_push_test.sh "${test_arguments[@]}"
-test "$(docker logs "$push_test_provider" 2>&1 | rg -c 'POST /api/v1/remotes/push/test_notification')" = 2
+test "$(docker logs "$push_test_provider" 2>&1 | grep -Fc 'POST /api/v1/remotes/push/test_notification')" = 2
 
 gateway=$(docker compose ps -q gateway)
 summary_guest=$(query <rust-backend/tests/seed_native_summary_guest.sql)
