@@ -39,6 +39,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
+if [ -x "$binaries/zulip-native-email-worker" ]; then
+    rustc --edition=2024 rust-backend/tests/fixtures/native_smtp.rs -o "$scratch/smtp-fixture"
+fi
+
 docker_client=$(command -v docker)
 compose_plugin=$(docker info --format '{{range .ClientInfo.Plugins}}{{if eq .Name "compose"}}{{.Path}}{{end}}{{end}}')
 test -x "$compose_plugin"
@@ -653,7 +657,6 @@ JSON
   "from_address": "account-service@example.test"
 }
 JSON
-    rustc --edition=2024 rust-backend/tests/fixtures/native_smtp.rs -o "$scratch/smtp-fixture"
     relay_candidate="$COMPOSE_PROJECT_NAME-smtp"
     docker run --detach --name "$relay_candidate" --network "${COMPOSE_PROJECT_NAME}_default" \
         --network-alias smtp-fixture \
