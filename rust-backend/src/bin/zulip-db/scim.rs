@@ -16,6 +16,8 @@ pub(super) struct Capabilities {
     pub user_creation: bool,
     pub user_lifecycle: bool,
     pub group_writes: bool,
+    pub user_name_notifications: bool,
+    pub user_role_changes: bool,
 }
 
 pub(super) fn export_read_policy(
@@ -103,6 +105,9 @@ pub(super) fn export_read_policy(
             "authorization_digest": authorization_digest,
             "name_formatted": name_formatted,
             "group_writes": capabilities.group_writes,
+            "name_notification_bot": capabilities.user_name_notifications.then_some("notification-bot@zulip.com"),
+            "user_role_changes": capabilities.user_role_changes,
+            "role_notification_bot": capabilities.user_role_changes.then_some("notification-bot@zulip.com"),
             "user_creation": capabilities.user_creation,
             "user_reactivation": capabilities.user_lifecycle,
             "user_deactivation": capabilities.user_lifecycle.then(|| json!({"session_cache_key_prefix": null})),

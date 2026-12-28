@@ -10,6 +10,8 @@ token_file=${4:?Pass the disposable SCIM token file}
 provision_email=${5:-}
 exercise_lifecycle=${6:-no}
 exercise_groups=${7:-no}
+exercise_names=${8:-no}
+exercise_roles=${9:-no}
 authority=${origin#https://}
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
@@ -133,4 +135,33 @@ if [ "$exercise_groups" = yes ]; then
         .displayName == "Replaced SCIM Fixture Group" and [.members[].value] == [$owner_id]
     ' "$scratch/body" >/dev/null
     echo 'Native SCIM created, renamed and replaced a group and updated its membership.'
+fi
+
+if [ "$exercise_names" = yes ]; then
+    name_target=${provisioned_id:-$id}
+    rename=$(jq -cn '{
+        schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+        Operations: [{op: "replace", path: "name.formatted", value: "Native SCIM Renamed Fixture"}]
+    }')
+    expect_status "$(request --config "$scratch/auth" -H 'Content-Type: application/scim+json' \
+        --request PATCH --data "$rename" "$users/$name_target")" 200
+    jq -e '.displayName == "Native SCIM Renamed Fixture" and .active' "$scratch/body" >/dev/null
+    expect_status "$(request --config "$scratch/auth" "$users/$name_target")" 200
+    jq -e '.displayName == "Native SCIM Renamed Fixture"' "$scratch/body" >/dev/null
+    echo 'Native SCIM updated the account name and returned it on subsequent reads.'
+fi
+
+if [ "$exercise_roles" = yes ]; then
+    for role in administrator owner; do
+        change_role=$(jq -cn --arg role "$role" '{
+            schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            Operations: [{op: "replace", path: "role", value: $role}]
+        }')
+        expect_status "$(request --config "$scratch/auth" -H 'Content-Type: application/scim+json' \
+            --request PATCH --data "$change_role" "$users/$id")" 200
+        jq -e --arg role "$role" '.role == $role and .active' "$scratch/body" >/dev/null
+        expect_status "$(request --config "$scratch/auth" "$users/$id")" 200
+        jq -e --arg role "$role" '.role == $role' "$scratch/body" >/dev/null
+    done
+    echo 'Native SCIM updated the account role and returned it on subsequent reads.'
 fi

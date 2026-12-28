@@ -226,10 +226,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
                             },
                             _zulip_backend::http::scim_reads::UserWrites {
                                 name_cache: scim_user_name_cache.as_deref().map(Path::new),
+                                require_name_policy: native_scim_reads
+                                    && scim_user_name_cache.is_some(),
                                 role_cache: scim_user_role_cache.as_deref().map(Path::new),
                                 profile_messages: scim_profile_messages(
                                     &locale_dir,
                                     scim_custom_fields,
+                                    native_scim_reads,
                                 )?,
                                 email: scim_user_email_cache.as_deref().map(|cache| {
                                     _zulip_backend::http::scim_reads::UserEmailFiles {
@@ -1129,6 +1132,7 @@ async fn scim_write_router(
 fn scim_profile_messages(
     locale_dir: &Path,
     custom_fields: bool,
+    native: bool,
 ) -> Result<Option<_zulip_backend::http::scim_reads::ProfileMessages>, Box<dyn Error>> {
     let roles = enabled("ZULIP_RUST_SCIM_USER_ROLE_NOTIFICATIONS")?;
     let names = enabled("ZULIP_RUST_SCIM_USER_NAME_NOTIFICATIONS")?;
@@ -1136,8 +1140,12 @@ fn scim_profile_messages(
         return Ok(None);
     }
     let emoji_url_base = optional_env("ZULIP_RUST_EMOJI_URL_BASE")?;
-    let settings = scheduled_write_config(emoji_url_base.as_deref())?
+    let mut settings = scheduled_write_config(emoji_url_base.as_deref())?
         .ok_or("SCIM profile notices require the message-send settings")?;
+    if native && (roles || names) {
+        let bots = settings.cross_realm_bot_emails.get_or_insert_default();
+        std::sync::Arc::make_mut(bots).insert("notification-bot@zulip.com".to_owned());
+    }
     _zulip_backend::http::scim_reads::ProfileMessages::load(
         settings,
         locale_dir,

@@ -11156,6 +11156,22 @@ profile creates supported groups, renames them and updates direct
 membership through SCIM `POST`, `PATCH` and `PUT`. It records the audit
 entries and publishes the group events through the native broker.
 
+### Manage SCIM profile names in native Compose
+
+Export the organization policy with `--user-name-notifications` after the
+token file and set `ZULIP_NATIVE_ENABLE_SCIM_PROFILE_NAMES=1` before starting.
+The listener writes supported account name changes using the native user
+profile cache and records them in the audit log. When the account is active,
+the native notification bot sends a private message about the change.
+
+### Manage SCIM roles in native Compose
+
+Export the organization policy with `--user-role-changes` after the token
+file and set `ZULIP_NATIVE_ENABLE_SCIM_PROFILE_ROLES=1` before starting.
+Supported SCIM role changes update system group memberships and record the
+changes in the audit log. Active accounts receive a private message from
+the native notification bot.
+
 ### Stage individual SCIM reads
 
 Run `./manage.py export_rust_scim_reads PATH REALM` for an active

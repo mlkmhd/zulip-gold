@@ -1,0 +1,5 @@
+services:
+  listener:
+    environment:
+      ZULIP_RUST_SCIM_USER_ROLE_CACHE_MANIFEST: /run/zulip-realm-settings-cache.json
+      ZULIP_RUST_SCIM_USER_ROLE_NOTIFICATIONS: "1"

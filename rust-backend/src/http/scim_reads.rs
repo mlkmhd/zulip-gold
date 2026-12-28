@@ -191,6 +191,7 @@ struct Reads {
 struct UserWriteState {
     creation: Option<UserCreation>,
     name_cache: Option<CacheManifest>,
+    require_name_policy: bool,
     role_cache: Option<CacheManifest>,
     profile_messages: Option<ProfileMessages>,
     email: Option<user_email::EmailWrites>,
@@ -287,6 +288,7 @@ pub struct GroupWrites {
 pub struct UserWrites<'a> {
     pub creation: Option<UserCreation>,
     pub name_cache: Option<&'a Path>,
+    pub require_name_policy: bool,
     pub role_cache: Option<&'a Path>,
     pub profile_messages: Option<ProfileMessages>,
     pub email: Option<UserEmailFiles<'a>>,
@@ -435,6 +437,7 @@ pub async fn router_with_user_writes(
         UserWrites {
             creation: None,
             name_cache: user_name_cache_path,
+            require_name_policy: false,
             role_cache: None,
             profile_messages: None,
             email: None,
@@ -455,6 +458,7 @@ pub async fn router_with_account_writes(
     let users = UserWriteState {
         creation: users.creation,
         name_cache: users.name_cache.map(CacheManifest::load).transpose()?,
+        require_name_policy: users.require_name_policy,
         role_cache: users.role_cache.map(CacheManifest::load).transpose()?,
         profile_messages: users.profile_messages,
         email: users
@@ -504,6 +508,11 @@ async fn router_with_activity(
     let policy = Policy::load(policy_path)?;
     if writes.require_policy && !policy.group_writes {
         return Err("Export the SCIM group writes policy before enabling group changes".into());
+    }
+    if users.require_name_policy && policy.name_notification_bot.is_none() {
+        return Err(
+            "Export the SCIM name notification policy before enabling profile name changes".into(),
+        );
     }
     if users.creation.is_some() && !policy.user_creation {
         return Err("Export the SCIM user creation policy before enabling account writes".into());

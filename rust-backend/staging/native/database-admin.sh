@@ -116,7 +116,7 @@ SQL
         shift
         for capability in "$@"; do
             case "$capability" in
-                scim-lifecycle | missed-mail | attachment-storage | scheduled-messaging | \
+                scim-lifecycle | scim-profile-names | scim-profile-roles | missed-mail | attachment-storage | scheduled-messaging | \
                     account-creation | welcome-delivery | public-signup | invitations) ;;
                 *)
                     printf 'Unknown runtime capability: %s\n' "$capability" >&2
@@ -212,6 +212,16 @@ GRANT SELECT (id), UPDATE (scheduled_timestamp), DELETE
     ON zulip.zerver_scheduledemail TO zulip_listener;
 GRANT SELECT (scheduledemail_id, userprofile_id), DELETE
     ON zulip.zerver_scheduledemail_users TO zulip_listener;
+SQL
+        ;;
+    configure-scim-profile-names)
+        exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
+GRANT UPDATE (full_name) ON zulip.zerver_userprofile TO zulip_listener;
+SQL
+        ;;
+    configure-scim-profile-roles)
+        exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
+GRANT UPDATE (role) ON zulip.zerver_userprofile TO zulip_listener;
 SQL
         ;;
     configure-account-creation)

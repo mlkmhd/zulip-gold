@@ -393,7 +393,11 @@ pub(super) async fn update(
                 if name == old_name {
                     continue;
                 }
-                let Some(cache) = name_cache.filter(|_| !unique_names) else {
+                let Some(cache) = name_cache.filter(|_| {
+                    !unique_names
+                        && (!state.users.require_name_policy
+                            || policy.name_notification_bot.is_some())
+                }) else {
                     return rollback(tx).await;
                 };
                 let notice = if active {
