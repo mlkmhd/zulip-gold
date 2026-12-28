@@ -76,6 +76,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Test the Rust web asset exporter
+        run: |
+          cargo build --manifest-path rust-backend/Cargo.toml --locked --no-default-features \
+            --features web-assets-export --bin zulip-web-assets
+          bash rust-backend/tests/check_native_web_asset_export.sh rust-backend/target/debug/zulip-web-assets
       - name: Validate the native Compose profile
         env:
           ZULIP_NATIVE_HOST: example.test

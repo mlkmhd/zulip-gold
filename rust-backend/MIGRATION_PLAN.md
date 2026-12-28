@@ -218,6 +218,8 @@ route families.
   [runtime bundle](README.md#install-the-combined-native-compose-profile) with
   all seven native Compose executables, verify the archive digest and checkout
   commit, and install the executables as one directory.
+  The [Rust web asset exporter](README.md#install-the-production-web-assets)
+  packages the production Webpack assets and renders the native app templates.
 - [The Rust database utility](README.md#back-up-and-restore-the-postgresql-database)
   runs a logical database dump and transactional restore with PostgreSQL's
   client tools. [Local site archives](README.md#back-up-and-recover-a-local-site)
