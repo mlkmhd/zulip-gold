@@ -568,7 +568,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             {
                 return Err("Self-hosted billing requires ZULIP_RUST_DATABASE_URL".into());
             }
-            if env::var_os("ZULIP_RUST_SUMMARY_CONFIG").is_some() {
+            if env::var_os("ZULIP_RUST_SUMMARY_CONFIG").is_some()
+                || env::var_os("ZULIP_RUST_NATIVE_SUMMARY_POLICY").is_some()
+            {
                 return Err("Message summary requires ZULIP_RUST_DATABASE_URL".into());
             }
             if enabled("ZULIP_RUST_MESSAGE_NARROW_MATCHES")? {
@@ -1098,6 +1100,25 @@ enum BrowserExternalAuth {
     Jwt,
     Handoff,
     Oidc,
+}
+
+fn message_summary_policy()
+-> Result<Option<_zulip_backend::http::message_summary::Policy>, Box<dyn Error>> {
+    use _zulip_backend::http::message_summary::Policy;
+
+    let staged = optional_env("ZULIP_RUST_SUMMARY_CONFIG")?;
+    let native = env::var_os("ZULIP_RUST_NATIVE_SUMMARY_POLICY");
+    match (staged, native) {
+        (Some(_), Some(_)) => Err("Configure only one message summary policy".into()),
+        (Some(config), None) => {
+            let settings = serde_json::from_str(&config)?;
+            let api_key = optional_env("ZULIP_RUST_SUMMARY_API_KEY")?
+                .ok_or("Missing ZULIP_RUST_SUMMARY_API_KEY")?;
+            Ok(Some(Policy::new(settings, api_key)?))
+        }
+        (None, Some(path)) => Ok(Some(Policy::native_from_file(Path::new(&path))?)),
+        (None, None) => Ok(None),
+    }
 }
 
 async fn browser_external_auth_router(
@@ -1670,16 +1691,7 @@ async fn user_read_router(
                 .transpose()?,
             message_narrow_matches: enabled("ZULIP_RUST_MESSAGE_NARROW_MATCHES")?,
             message_fetch_read: enabled("ZULIP_RUST_MESSAGE_FETCH_READ")?,
-            message_summary: optional_env("ZULIP_RUST_SUMMARY_CONFIG")?
-                .map(|config| -> Result<_, Box<dyn std::error::Error>> {
-                    let settings = serde_json::from_str(&config)?;
-                    let api_key = optional_env("ZULIP_RUST_SUMMARY_API_KEY")?
-                        .ok_or("Missing ZULIP_RUST_SUMMARY_API_KEY")?;
-                    Ok(_zulip_backend::http::message_summary::Policy::new(
-                        settings, api_key,
-                    )?)
-                })
-                .transpose()?,
+            message_summary: message_summary_policy()?,
             self_hosted_billing_without_bouncer: enabled(
                 "ZULIP_RUST_SELF_HOSTED_BILLING_WITHOUT_BOUNCER",
             )?,

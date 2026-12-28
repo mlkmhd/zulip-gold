@@ -8890,6 +8890,18 @@ Route both aliases to Django to roll back. The
 [summary replay](https://github.com/mlkmhd/zulip-gold/blob/main/rust-backend/tests/check_message_summary.py) uses a local provider
 and the private Django PostgreSQL fixture.
 
+### Enable message summaries in native Compose
+
+Create an owner-only JSON file with `api_key` and `settings`. Set `settings`
+to the provider and accounting options above. Set `ZULIP_NATIVE_SUMMARY_POLICY`
+to the file and run `zulip-native start`.
+
+The HTTPS listener checks the organization's summary permission and the
+viewer's access to the selected messages before sending a provider request.
+It supports non-guest viewers, channel topics and direct conversations.
+The listener tracks the configured usage cost and renders summaries with
+the built-in Rust Markdown renderer.
+
 ## Send outgoing webhooks through Rust
 
 Build the Python extension with the `outgoing-webhook` feature and set

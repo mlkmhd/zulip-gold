@@ -1,4 +1,4 @@
-use std::{process::Stdio, sync::Arc, time::Duration};
+use std::{fs, io, path::Path, process::Stdio, sync::Arc, time::Duration};
 
 use axum::{
     http::{StatusCode, Uri},
@@ -36,14 +36,27 @@ pub struct Settings {
     pub input_cost: i64,
     pub output_cost: i64,
     pub monthly_cost: Option<f64>,
+    #[serde(default)]
     pub render_command: Vec<String>,
+}
+
+enum Renderer {
+    Native,
+    Process(Box<Mutex<Option<Child>>>),
 }
 
 pub struct Policy {
     settings: Settings,
     endpoint: String,
     authorization: String,
-    renderer: Mutex<Option<Child>>,
+    renderer: Renderer,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NativePolicy {
+    settings: Settings,
+    api_key: String,
 }
 
 pub(super) enum Access {
@@ -88,6 +101,31 @@ struct ChoiceMessage {
 
 impl Policy {
     pub fn new(settings: Settings, api_key: String) -> Result<Self, &'static str> {
+        if settings.render_command.first().is_none_or(String::is_empty) {
+            return Err("Missing summary renderer command");
+        }
+        Self::configure(settings, api_key, Renderer::Process(Box::new(Mutex::new(None))))
+    }
+
+    pub fn native_from_file(path: &Path) -> io::Result<Self> {
+        let NativePolicy { settings, api_key } = serde_json::from_slice(&fs::read(path)?)?;
+        if !settings.render_command.is_empty() {
+            return Err(io::Error::other(
+                "Native message summaries use the built-in renderer",
+            ));
+        }
+        Self::configure(settings, api_key, Renderer::Native).map_err(io::Error::other)
+    }
+
+    pub(super) fn uses_native_renderer(&self) -> bool {
+        matches!(self.renderer, Renderer::Native)
+    }
+
+    fn configure(
+        settings: Settings,
+        api_key: String,
+        renderer: Renderer,
+    ) -> Result<Self, &'static str> {
         let url: Uri = settings
             .base_url
             .parse()
@@ -107,7 +145,6 @@ impl Policy {
             || api_key.bytes().any(|byte| !byte.is_ascii_graphic())
             || settings.model.is_empty()
             || settings.ca_bundle.is_empty()
-            || settings.render_command.first().is_none_or(String::is_empty)
             || settings.input_cost < 0
             || settings.output_cost < 0
             || settings
@@ -129,7 +166,7 @@ impl Policy {
             ),
             authorization: format!("Bearer {api_key}"),
             settings,
-            renderer: Mutex::new(None),
+            renderer,
         })
     }
 
@@ -312,7 +349,10 @@ impl Policy {
         let policy = Arc::clone(self);
         tokio::spawn(async move {
             // Finish reading the reply even if the HTTP client disconnects.
-            let mut worker = tokio::time::timeout(Duration::from_secs(30), policy.renderer.lock())
+            let Renderer::Process(renderer) = &policy.renderer else {
+                return None;
+            };
+            let mut worker = tokio::time::timeout(Duration::from_secs(30), renderer.lock())
                 .await
                 .ok()?;
             if worker

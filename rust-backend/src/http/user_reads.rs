@@ -2126,13 +2126,20 @@ impl UserReads {
         query: Option<&str>,
     ) -> Result<message_summary::Preparation, ApiError> {
         use message_summary::{Access, Preparation};
-        let Some(selection) = message_fetch_read::SummarySelection::from_query(query) else {
-            return Ok(Preparation::Delegate);
-        };
         let policy = self
             .message_summary
             .as_ref()
             .expect("message summary configured");
+        let unsupported = || {
+            if policy.uses_native_renderer() {
+                Preparation::Reject("Unsupported message summary request")
+            } else {
+                Preparation::Delegate
+            }
+        };
+        let Some(selection) = message_fetch_read::SummarySelection::from_query(query) else {
+            return Ok(unsupported());
+        };
         let mut reader = self
             .database
             .snapshot_reader(user)
@@ -2145,11 +2152,14 @@ impl UserReads {
             .start()
             .await?;
         let prepared = match policy.access(&transaction, user, realm).await? {
+            Access::Delegate if policy.uses_native_renderer() => {
+                Preparation::Reject("Insufficient permission")
+            }
             Access::Delegate => Preparation::Delegate,
             Access::Denied => Preparation::Reject("Insufficient permission"),
             Access::LimitReached => Preparation::Reject("Reached monthly limit for AI credits."),
             Access::Allowed => match selection.read(&transaction, user, realm).await? {
-                None => Preparation::Delegate,
+                None => unsupported(),
                 Some(messages) if messages.is_empty() => {
                     Preparation::Reject("No messages in conversation to summarize")
                 }
@@ -2158,6 +2168,47 @@ impl UserReads {
         };
         transaction.commit().await?;
         Ok(prepared)
+    }
+
+    async fn render_native_summary(
+        &self,
+        user: i32,
+        realm: i32,
+        content: &str,
+    ) -> Result<String, ApiError> {
+        let config = self
+            .scheduled_writes
+            .as_ref()
+            .expect("native summary requires the message renderer");
+        let content: String = content
+            .trim()
+            .chars()
+            .take(config.max_message_length)
+            .collect();
+        let fallback = || {
+            format!(
+                "<p>{}</p>",
+                crate::markdown_code::escape_code(&content).replace('\n', "<br>\n")
+            )
+        };
+        let mut reader = self
+            .database
+            .snapshot_reader(user)
+            .await
+            .map_err(ApiError::database_unavailable)?;
+        let transaction = reader.build_transaction().read_only(true).start().await?;
+        let rendered = if let Some(snapshot) =
+            message_render::Snapshot::load(&transaction, config, realm, user, &content).await?
+        {
+            let origin = config.realm_urls.get(&realm).map(String::as_str);
+            snapshot
+                .render(content.clone(), origin, &snapshot.rules()?)
+                .map(|body| body.html)
+        } else {
+            None
+        };
+        transaction.commit().await?;
+        Ok(rendered.unwrap_or_else(fallback))
     }
 
     async fn prepare_message_flags_narrow(
@@ -4006,7 +4057,16 @@ pub(super) async fn get_message_page(
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     uri: Uri,
     headers: HeaderMap,
+    method: axum::http::Method,
 ) -> Response {
+    if method == axum::http::Method::HEAD
+        && state
+            .message_summary
+            .as_ref()
+            .is_some_and(|policy| policy.uses_native_renderer())
+    {
+        return (StatusCode::METHOD_NOT_ALLOWED, [(header::ALLOW, "GET")]).into_response();
+    }
     respond(
         state,
         peer,
@@ -8560,7 +8620,11 @@ async fn respond_with_target(
                     completion.content.ok_or(ApiError::MessageSummaryFailed)
                 }
             }).await.map_err(|_| ApiError::MessageSummaryFailed)??;
-            let rendered = policy.render(realm_id, content).await.ok_or(ApiError::MessageSummaryFailed)?;
+            let rendered = if policy.uses_native_renderer() {
+                state.render_native_summary(user_id, realm_id, &content).await?
+            } else {
+                policy.render(realm_id, content).await.ok_or(ApiError::MessageSummaryFailed)?
+            };
             let form = Form::from_query(uri.query()).map_err(ApiError::Form)?;
             let extra = ignored_parameters(&form, message_summary::FIELDS);
             let rendered = serde_json::to_string(&rendered).expect("message summary serializes");

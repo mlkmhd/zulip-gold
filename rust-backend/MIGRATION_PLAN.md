@@ -47,7 +47,9 @@ queues while Django applies notification policy.
 Both message summarization routes can use the
 [Rust HTTP listener](README.md#serve-message-summaries-through-rust-http).
 It checks access and limits, reads the messages, calls the provider and
-records token usage. A Django child renders the returned Markdown.
+records token usage. A Django child renders the returned Markdown in staging.
+The [native Compose profile](README.md#enable-message-summaries-in-native-compose)
+renders the provider response with the built-in Rust Markdown renderer.
 Requests routed to Django can also use its
 [Rust provider transport](README.md#send-message-summary-requests-through-rust).
 The outgoing webhook worker can use

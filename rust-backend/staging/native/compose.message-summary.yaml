@@ -1,0 +1,10 @@
+services:
+  gateway:
+    volumes:
+      - ./nginx-message-summary.conf:/etc/nginx/zulip-native/tls/message-summary.conf:ro
+
+  listener:
+    environment:
+      ZULIP_RUST_NATIVE_SUMMARY_POLICY: /run/zulip-message-summary.json
+    volumes:
+      - ${ZULIP_NATIVE_SUMMARY_POLICY:?Set ZULIP_NATIVE_SUMMARY_POLICY}:/run/secrets/message-summary:ro

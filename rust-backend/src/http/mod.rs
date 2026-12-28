@@ -756,6 +756,14 @@ pub async fn router_with_user_reads(
     let message_narrow_matches = config.message_narrow_matches;
     let message_fetch_read = config.message_fetch_read;
     let message_summary_enabled = config.message_summary.is_some();
+    if config
+        .message_summary
+        .as_ref()
+        .is_some_and(message_summary::Policy::uses_native_renderer)
+        && config.scheduled_writes.is_none()
+    {
+        return Err("Native message summaries require the message renderer".into());
+    }
     let bot_read_pilot = config.bot_read_pilot;
     let bot_creates = config.bot_create_policy.is_some();
     let reminder_writes = config

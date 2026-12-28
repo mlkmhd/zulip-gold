@@ -41,6 +41,7 @@ Set ZULIP_NATIVE_ENABLE_API_JWT=1 to enable JWT API-key exchange with the same p
 Set ZULIP_NATIVE_BROWSER_HANDOFF_POLICY to enable one-time browser sign-in handoffs.
 Set ZULIP_NATIVE_BROWSER_OIDC_POLICY to enable OpenID Connect browser sign-in.
 Set ZULIP_NATIVE_VIDEO_CALL_CONFIG to a private configuration for Nextcloud Talk or Constructor Groups.
+Set ZULIP_NATIVE_SUMMARY_POLICY to enable a configured message summary provider.
 For a site backup, enable local attachments and supply the name of a settings
 subdirectory in the prepared backups directory.
 Set ZULIP_NATIVE_LOCAL_AVATARS_DIR for a legacy upgrade that needs local emoji files.
@@ -410,6 +411,18 @@ if [ -n "${ZULIP_NATIVE_VIDEO_CALL_CONFIG:-}" ]; then
     export ZULIP_NATIVE_VIDEO_CALL_CONFIG
     compose+=(-f "$directory/compose.video-calls.yaml")
 fi
+if [ -n "${ZULIP_NATIVE_SUMMARY_POLICY:-}" ]; then
+    ZULIP_NATIVE_SUMMARY_POLICY=$(realpath -e -- "$ZULIP_NATIVE_SUMMARY_POLICY")
+    test -f "$ZULIP_NATIVE_SUMMARY_POLICY"
+    test -r "$ZULIP_NATIVE_SUMMARY_POLICY"
+    policy_mode=$(stat -c '%a' -- "$ZULIP_NATIVE_SUMMARY_POLICY")
+    if (( (8#$policy_mode & 077) != 0 )); then
+        echo 'Use a private file for the native message summary policy' >&2
+        exit 1
+    fi
+    export ZULIP_NATIVE_SUMMARY_POLICY
+    compose+=(-f "$directory/compose.message-summary.yaml")
+fi
 export ZULIP_NATIVE_WEB_PACKAGE=
 web_app=${ZULIP_NATIVE_ENABLE_WEB_APP:-auto}
 templates="$ZULIP_NATIVE_FILES/web-assets/current/templates"
@@ -778,6 +791,9 @@ case "$1" in
 esac
 
 runtime_capabilities=()
+if [ -n "${ZULIP_NATIVE_SUMMARY_POLICY:-}" ]; then
+    runtime_capabilities+=(message-summary)
+fi
 if [ "$scim_lifecycle" = 1 ]; then
     runtime_capabilities+=(scim-lifecycle)
 fi

@@ -118,7 +118,7 @@ SQL
             case "$capability" in
                 scim-lifecycle | scim-profile-names | scim-profile-roles | scim-profile-emails | \
                     missed-mail | attachment-storage | scheduled-messaging | \
-                    account-creation | welcome-delivery | public-signup | invitations) ;;
+                    account-creation | welcome-delivery | public-signup | invitations | message-summary) ;;
                 *)
                     printf 'Unknown runtime capability: %s\n' "$capability" >&2
                     exit 2
@@ -155,6 +155,14 @@ GRANT SELECT (id, path_id, owner_id, realm_id, is_realm_public, is_web_public, f
 GRANT SELECT (path_id) ON zulip.zerver_imageattachment TO zulip_listener;
 GRANT INSERT (attachment_id, message_id) ON zulip.zerver_attachment_messages TO zulip_listener;
 GRANT SELECT (value, end_time, realm_id, property, subgroup) ON zulip.analytics_realmcount TO zulip_listener;
+SQL
+        ;;
+    configure-message-summary)
+        exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
+GRANT SELECT (user_id, property, subgroup, end_time, value),
+    INSERT (user_id, realm_id, property, subgroup, end_time, value), UPDATE (value)
+    ON zulip.analytics_usercount TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.analytics_usercount_id_seq TO zulip_listener;
 SQL
         ;;
     configure-attachment-storage)

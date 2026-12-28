@@ -1,0 +1,12 @@
+{
+  "api_key": "native-summary-fixture",
+  "settings": {
+    "base_url": "http://127.0.0.1:19094/v1",
+    "model": "fixture",
+    "parameters": {},
+    "ca_bundle": "/etc/ssl/certs/ca-certificates.crt",
+    "input_cost": 2,
+    "output_cost": 7,
+    "monthly_cost": 0.5
+  }
+}

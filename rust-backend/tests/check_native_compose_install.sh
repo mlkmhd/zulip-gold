@@ -24,6 +24,7 @@ docker_socket=${ZULIP_NATIVE_TEST_DOCKER_SOCKET:-/var/run/docker.sock}
 relay=
 video_provider=
 oidc_provider=
+summary_provider=
 
 cleanup() {
     local status=$?
@@ -35,6 +36,9 @@ cleanup() {
     fi
     if [ -n "$oidc_provider" ]; then
         docker rm -f "$oidc_provider" >/dev/null || true
+    fi
+    if [ -n "$summary_provider" ]; then
+        docker rm -f "$summary_provider" >/dev/null || true
     fi
     if [ -d "$ZULIP_NATIVE_FILES" ]; then
         export ZULIP_NATIVE_MESSAGE_REALM_URLS='{}'
@@ -95,7 +99,7 @@ native() {
         --env ZULIP_NATIVE_INVITATION_CONFIG --env ZULIP_NATIVE_INVITATION_BRANDING_CONFIG \
         --env ZULIP_NATIVE_BROWSER_JWT_POLICY --env ZULIP_NATIVE_ENABLE_API_JWT \
         --env ZULIP_NATIVE_BROWSER_HANDOFF_POLICY --env ZULIP_NATIVE_BROWSER_OIDC_POLICY \
-        --env ZULIP_NATIVE_VIDEO_CALL_CONFIG \
+        --env ZULIP_NATIVE_VIDEO_CALL_CONFIG --env ZULIP_NATIVE_SUMMARY_POLICY \
         --env ZULIP_NATIVE_PORT --env ZULIP_NATIVE_HTTPS_PORT --env ZULIP_NATIVE_BROWSER_ORIGIN \
         debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 \
         bash -euc '
@@ -132,6 +136,10 @@ export ZULIP_NATIVE_VIDEO_CALL_CONFIG="$scratch/video-call-config.json"
 cp rust-backend/tests/fixtures/native_video_provider.json "$ZULIP_NATIVE_VIDEO_CALL_CONFIG"
 chmod 600 "$ZULIP_NATIVE_VIDEO_CALL_CONFIG"
 COMPOSE_FILE+=:rust-backend/staging/native/compose.video-calls.yaml
+export ZULIP_NATIVE_SUMMARY_POLICY="$scratch/summary-policy.json"
+cp rust-backend/tests/fixtures/native_summary_provider.json "$ZULIP_NATIVE_SUMMARY_POLICY"
+chmod 600 "$ZULIP_NATIVE_SUMMARY_POLICY"
+COMPOSE_FILE+=:rust-backend/staging/native/compose.message-summary.yaml
 native install 'Native Compose fixture' "$owner" 'Fixture Owner' - <"$password"
 curl --fail --silent --show-error --max-time 10 --noproxy '*' \
     --cacert "$certificate" --resolve "example.test:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \
@@ -173,6 +181,31 @@ docker run --detach --name "$video_candidate" --network "${COMPOSE_PROJECT_NAME}
     nginx:1.28-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236 >/dev/null
 video_provider=$video_candidate
 bash rust-backend/tests/check_native_video_calls.sh "${test_arguments[@]}"
+
+summary_candidate="$COMPOSE_PROJECT_NAME-summary"
+gateway=$(docker compose ps -q gateway)
+docker run --detach --name "$summary_candidate" --network "container:$gateway" \
+    --mount "type=bind,src=$repository/rust-backend/tests/fixtures/native_summary_provider.conf,dst=/etc/nginx/conf.d/default.conf,readonly" \
+    nginx:1.28-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236 >/dev/null
+summary_provider=$summary_candidate
+docker exec "$summary_provider" sh -ec '
+    for attempt in $(seq 1 30); do
+        if test -s /var/run/nginx.pid; then exit 0; fi
+        sleep 1
+    done
+    exit 1
+'
+bash rust-backend/tests/check_native_message_summary.sh "${test_arguments[@]}"
+test "$(query --set=email="$owner" <<'SQL'
+SELECT sum(counts.value)
+FROM zulip.analytics_usercount AS counts
+JOIN zulip.zerver_userprofile AS account ON account.id = counts.user_id
+JOIN zulip.zerver_realm AS realm ON realm.id = account.realm_id
+WHERE account.delivery_email = :'email' AND realm.string_id = '' AND counts.property = 'ai_credit_usage::day';
+SQL
+)" = 35
+docker rm -f "$summary_provider" >/dev/null
+summary_provider=
 
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" avatar_fallback
 
