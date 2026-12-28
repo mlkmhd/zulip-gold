@@ -39,6 +39,7 @@ In isolated tests of read-only routes including saved snippets and user groups, 
 ## Getting started
 
 - **Use this fork**. Start with the [fork’s releases](https://github.com/mlkmhd/zulip-gold/releases).
+- **Run the Rust backend with Docker Compose**. Follow the [native installation and upgrade guide](rust-backend/README.md#install-the-combined-native-compose-profile).
 - **Develop locally**. Follow Zulip’s [development setup guide](https://zulip.readthedocs.io/en/latest/development/overview.html) from a checkout of this fork.
 - **Learn about upstream Zulip**. See the [official repository](https://github.com/zulip/zulip) and [self-hosting documentation](https://zulip.com/self-hosting/).
 
