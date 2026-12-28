@@ -113,9 +113,23 @@ WHERE NOT deactivated AND string_id <> :'system_realm'
 SQL
         ;;
     configure-runtime)
+        shift
+        for capability in "$@"; do
+            case "$capability" in
+                scim-lifecycle | missed-mail | attachment-storage | scheduled-messaging | \
+                    account-creation | welcome-delivery | public-signup | invitations) ;;
+                *)
+                    printf 'Unknown runtime capability: %s\n' "$capability" >&2
+                    exit 2
+                    ;;
+            esac
+        done
         for operation in configure-listener configure-password-auth configure-browser-auth \
             configure-messaging-read configure-messaging-write configure-search-worker; do
             "$0" "$operation"
+        done
+        for capability in "$@"; do
+            "$0" "configure-$capability"
         done
         ;;
     configure-missed-mail)

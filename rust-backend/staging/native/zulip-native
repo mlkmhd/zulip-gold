@@ -662,31 +662,32 @@ case "$1" in
         ;;
 esac
 
-admin configure-runtime
+runtime_capabilities=()
 if [ "$scim_lifecycle" = 1 ]; then
-    admin configure-scim-lifecycle
+    runtime_capabilities+=(scim-lifecycle)
 fi
 if [ "${ZULIP_NATIVE_ENABLE_MISSED_EMAIL:-0}" = 1 ]; then
-    admin configure-missed-mail
+    runtime_capabilities+=(missed-mail)
 fi
 if [ "${ZULIP_NATIVE_ENABLE_ATTACHMENTS:-0}" = 1 ]; then
-    admin configure-attachment-storage
+    runtime_capabilities+=(attachment-storage)
 fi
 if [ -x "$scheduled_worker" ]; then
-    admin configure-scheduled-messaging
+    runtime_capabilities+=(scheduled-messaging)
 fi
 if [ -n "${ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG:-}" ]; then
-    admin configure-account-creation
+    runtime_capabilities+=(account-creation)
 fi
 if [ "${ZULIP_NATIVE_ENABLE_WELCOME_EMAILS:-0}" = 1 ]; then
-    admin configure-welcome-delivery
+    runtime_capabilities+=(welcome-delivery)
 fi
 if [ "${ZULIP_NATIVE_ENABLE_SIGNUP:-0}" = 1 ]; then
-    admin configure-public-signup
+    runtime_capabilities+=(public-signup)
 fi
 if [ -n "${ZULIP_NATIVE_INVITATION_CONFIG:-}" ]; then
-    admin configure-invitations
+    runtime_capabilities+=(invitations)
 fi
+admin configure-runtime "${runtime_capabilities[@]}"
 ZULIP_NATIVE_ROOT_BROWSER_AUTH=$(admin root-browser-enabled "$browser_realm")
 if [ -n "$browser_realm" ] && [ "$ZULIP_NATIVE_ROOT_BROWSER_AUTH" != 1 ]; then
     echo "The selected native browser organization must exist and be active" >&2
