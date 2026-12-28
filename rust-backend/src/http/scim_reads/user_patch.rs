@@ -294,7 +294,11 @@ pub(super) async fn update(
         .as_ref()
         .zip(policy.user_deactivation.as_ref());
     let name_cache = state.users.name_cache.as_ref();
-    let email_writes = state.users.email.as_ref();
+    let email_writes = state
+        .users
+        .email
+        .as_ref()
+        .filter(|_| !state.users.require_email_policy || policy.user_email_changes);
     let lifecycle_cache = match change.active {
         Some(true) if policy.user_reactivation => state.users.reactivation_cache.as_ref(),
         Some(false) => deactivation.map(|(config, _)| &config.cache),

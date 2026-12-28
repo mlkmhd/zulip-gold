@@ -1,0 +1,4 @@
+services:
+  listener:
+    environment:
+      ZULIP_RUST_SCIM_USER_EMAIL_CACHE_MANIFEST: /run/zulip-realm-settings-cache.json

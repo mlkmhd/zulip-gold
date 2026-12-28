@@ -112,6 +112,8 @@ struct Policy {
     user_deactivation: Option<UserDeactivationPolicy>,
     #[serde(default)]
     user_email_avatar: Option<user_email::AvatarPolicy>,
+    #[serde(default)]
+    user_email_changes: bool,
 }
 
 #[derive(Deserialize)]
@@ -195,6 +197,7 @@ struct UserWriteState {
     role_cache: Option<CacheManifest>,
     profile_messages: Option<ProfileMessages>,
     email: Option<user_email::EmailWrites>,
+    require_email_policy: bool,
     reactivation_cache: Option<CacheManifest>,
     deactivation: Option<UserDeactivation>,
 }
@@ -292,6 +295,7 @@ pub struct UserWrites<'a> {
     pub role_cache: Option<&'a Path>,
     pub profile_messages: Option<ProfileMessages>,
     pub email: Option<UserEmailFiles<'a>>,
+    pub require_email_policy: bool,
     pub reactivation_cache: Option<&'a Path>,
     pub deactivation: Option<(&'a Path, SessionConfig<'a>)>,
 }
@@ -441,6 +445,7 @@ pub async fn router_with_user_writes(
             role_cache: None,
             profile_messages: None,
             email: None,
+            require_email_policy: false,
             reactivation_cache: user_reactivation_cache_path,
             deactivation: None,
         },
@@ -465,6 +470,7 @@ pub async fn router_with_account_writes(
             .email
             .map(|config| user_email::EmailWrites::load(config.cache, config.disposable_domains))
             .transpose()?,
+        require_email_policy: users.require_email_policy,
         reactivation_cache: users
             .reactivation_cache
             .map(CacheManifest::load)
@@ -513,6 +519,9 @@ async fn router_with_activity(
         return Err(
             "Export the SCIM name notification policy before enabling profile name changes".into(),
         );
+    }
+    if users.require_email_policy && !policy.user_email_changes {
+        return Err("Export the SCIM email policy before enabling account email changes".into());
     }
     if users.creation.is_some() && !policy.user_creation {
         return Err("Export the SCIM user creation policy before enabling account writes".into());
@@ -1947,6 +1956,7 @@ mod tests {
             custom_profile_notification_bot: None,
             user_deactivation: None,
             user_email_avatar: None,
+            user_email_changes: false,
         }
     }
 

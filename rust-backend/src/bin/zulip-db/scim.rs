@@ -18,6 +18,7 @@ pub(super) struct Capabilities {
     pub group_writes: bool,
     pub user_name_notifications: bool,
     pub user_role_changes: bool,
+    pub user_email_changes: bool,
 }
 
 pub(super) fn export_read_policy(
@@ -108,6 +109,10 @@ pub(super) fn export_read_policy(
             "name_notification_bot": capabilities.user_name_notifications.then_some("notification-bot@zulip.com"),
             "user_role_changes": capabilities.user_role_changes,
             "role_notification_bot": capabilities.user_role_changes.then_some("notification-bot@zulip.com"),
+            "user_email_changes": capabilities.user_email_changes,
+            "user_email_avatar": capabilities.user_email_changes.then(|| json!({
+                "kind": "default", "url": "/static/images/default-avatar.png",
+            })),
             "user_creation": capabilities.user_creation,
             "user_reactivation": capabilities.user_lifecycle,
             "user_deactivation": capabilities.user_lifecycle.then(|| json!({"session_cache_key_prefix": null})),

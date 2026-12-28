@@ -78,6 +78,7 @@ native() {
         --env ZULIP_NATIVE_ENABLE_SCIM_PROVISIONING --env ZULIP_NATIVE_ENABLE_SCIM_LIFECYCLE \
         --env ZULIP_NATIVE_ENABLE_SCIM_GROUP_WRITES \
         --env ZULIP_NATIVE_ENABLE_SCIM_PROFILE_NAMES --env ZULIP_NATIVE_ENABLE_SCIM_PROFILE_ROLES \
+        --env ZULIP_NATIVE_ENABLE_SCIM_PROFILE_EMAILS \
         --env ZULIP_NATIVE_MAIL_CONFIG --env ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG \
         --env ZULIP_NATIVE_ENABLE_PASSWORD_RECOVERY --env ZULIP_NATIVE_ENABLE_SIGNUP \
         --env ZULIP_NATIVE_ENABLE_WELCOME_EMAILS --env ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG \
@@ -1066,7 +1067,7 @@ fi
 
 scim_token="$scratch/scim-token"
 openssl rand -hex 32 >"$scim_token"
-scim_options=(--group-writes --user-name-notifications --user-role-changes)
+scim_options=(--group-writes --user-name-notifications --user-role-changes --user-email-changes)
 scim_account=
 scim_lifecycle=no
 if [ -n "$relay" ]; then
@@ -1080,7 +1081,7 @@ export ZULIP_NATIVE_SCIM_READS_POLICY="$scratch/scim-policy.json"
 (
     unset ZULIP_NATIVE_SCIM_READS_POLICY ZULIP_NATIVE_ENABLE_SCIM_PROVISIONING \
         ZULIP_NATIVE_ENABLE_SCIM_LIFECYCLE ZULIP_NATIVE_ENABLE_SCIM_GROUP_WRITES \
-        ZULIP_NATIVE_ENABLE_SCIM_PROFILE_NAMES ZULIP_NATIVE_ENABLE_SCIM_PROFILE_ROLES
+        ZULIP_NATIVE_ENABLE_SCIM_PROFILE_NAMES ZULIP_NATIVE_ENABLE_SCIM_PROFILE_ROLES ZULIP_NATIVE_ENABLE_SCIM_PROFILE_EMAILS
     native export-scim-reads-policy '' fixture-client false "$scim_token" "${scim_options[@]}"
 ) >"$ZULIP_NATIVE_SCIM_READS_POLICY"
 jq -e --arg origin "$ZULIP_NATIVE_BROWSER_ORIGIN" '
@@ -1089,16 +1090,18 @@ jq -e --arg origin "$ZULIP_NATIVE_BROWSER_ORIGIN" '
 ' "$ZULIP_NATIVE_SCIM_READS_POLICY" >/dev/null
 export ZULIP_NATIVE_ENABLE_SCIM_GROUP_WRITES=1
 export ZULIP_NATIVE_ENABLE_SCIM_PROFILE_NAMES=1 ZULIP_NATIVE_ENABLE_SCIM_PROFILE_ROLES=1
+export ZULIP_NATIVE_ENABLE_SCIM_PROFILE_EMAILS=1
 COMPOSE_FILE+=:rust-backend/staging/native/compose.scim-reads.yaml:rust-backend/staging/native/compose.scim-group-writes.yaml
 COMPOSE_FILE+=:rust-backend/staging/native/compose.scim-profile-names.yaml
 COMPOSE_FILE+=:rust-backend/staging/native/compose.scim-profile-roles.yaml
+COMPOSE_FILE+=:rust-backend/staging/native/compose.scim-profile-emails.yaml
 if [ -n "$scim_account" ]; then
     COMPOSE_FILE+=:rust-backend/staging/native/compose.scim-provisioning.yaml
     COMPOSE_FILE+=:rust-backend/staging/native/compose.scim-lifecycle.yaml
 fi
 native start
 bash rust-backend/tests/check_native_scim_reads.sh \
-    "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$scim_token" "$scim_account" "$scim_lifecycle" yes yes yes
+    "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$scim_token" "$scim_account" "$scim_lifecycle" yes yes yes yes
 test "$(query --file=- <<'SQL'
 SELECT string_agg(a.event_type::text, ',' ORDER BY a.id)
 FROM zulip.zerver_realmauditlog a JOIN zulip.zerver_namedusergroup g ON g.usergroup_ptr_id=a.modified_user_group_id
@@ -1137,6 +1140,13 @@ WHERE u.delivery_email=:'email' AND bot.delivery_email='notification-bot@zulip.c
     AND position('Organization administrator' in m.content) > 0;
 SQL
 )" = $'t\nt\nt'
+test "$(query --set=email="$owner" --file=- <<'SQL'
+SELECT count(*) = 2 AND array_agg(a.extra_data->>'2' ORDER BY a.id) = ARRAY['scim-renamed-email@example.test', :'email']
+FROM zulip.zerver_userprofile u
+JOIN zulip.zerver_realmauditlog a ON a.modified_user_id=u.id AND a.event_type=125
+WHERE u.delivery_email=:'email' AND 'scim-renamed-email@example.test' IN (a.extra_data->>'1', a.extra_data->>'2');
+SQL
+)" = t
 if [ -n "$scim_account" ]; then
     for _ in {1..25}; do
         docker logs "$relay" >"$scratch/scim-mail" 2>&1

@@ -12,6 +12,7 @@ exercise_lifecycle=${6:-no}
 exercise_groups=${7:-no}
 exercise_names=${8:-no}
 exercise_roles=${9:-no}
+exercise_emails=${10:-no}
 authority=${origin#https://}
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
@@ -164,4 +165,28 @@ if [ "$exercise_roles" = yes ]; then
         jq -e --arg role "$role" '.role == $role' "$scratch/body" >/dev/null
     done
     echo 'Native SCIM updated the account role and returned it on subsequent reads.'
+fi
+
+if [ "$exercise_emails" = yes ]; then
+    email_payload() {
+        jq -cn --arg email "$1" '{
+            schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            Operations: [{op: "replace", path: "userName", value: $email}]
+        }'
+    }
+    email_patch=(--request PATCH -H 'Content-Type: application/scim+json' "$users/$id")
+    replacement=scim-renamed-email@example.test
+    expect_status "$(request "${email_patch[@]}" --data "$(email_payload "$replacement")")" 401
+    if [ -n "$provision_email" ]; then
+        expect_status "$(request --config "$scratch/auth" "${email_patch[@]}" \
+            --data "$(email_payload "$provision_email")")" 409
+        jq -e '.scimType == "uniqueness"' "$scratch/body" >/dev/null
+    fi
+    for email in "$replacement" "$owner"; do
+        expect_status "$(request --config "$scratch/auth" "${email_patch[@]}" --data "$(email_payload "$email")")" 200
+        jq -e --arg email "$email" '.userName == $email and .active' "$scratch/body" >/dev/null
+        expect_status "$(request --config "$scratch/auth" "$users/$id")" 200
+        jq -e --arg email "$email" '.userName == $email' "$scratch/body" >/dev/null
+    done
+    echo 'Native SCIM updated the account email and returned it on subsequent reads.'
 fi

@@ -11172,6 +11172,15 @@ Supported SCIM role changes update system group memberships and record the
 changes in the audit log. Active accounts receive a private message from
 the native notification bot.
 
+### Manage SCIM email addresses in native Compose
+
+Export the organization policy with `--user-email-changes` after the token
+file and set `ZULIP_NATIVE_ENABLE_SCIM_PROFILE_EMAILS=1` before starting.
+The listener changes supported delivery addresses through the SCIM `userName`
+field. It preserves profile email visibility, applies the organization domain
+policy, and records the change in the audit log. Organizations that reject
+disposable email domains can use the native signup domain policy.
+
 ### Stage individual SCIM reads
 
 Run `./manage.py export_rust_scim_reads PATH REALM` for an active

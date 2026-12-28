@@ -93,7 +93,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let scim_user_email_cache = env::var_os("ZULIP_RUST_SCIM_USER_EMAIL_CACHE_MANIFEST");
     let scim_disposable_domains =
         env::var_os("ZULIP_RUST_SCIM_DISPOSABLE_EMAIL_DOMAINS").or_else(|| {
-            if native_scim_reads && scim_user_create_config.is_some() {
+            if native_scim_reads
+                && (scim_user_create_config.is_some() || scim_user_email_cache.is_some())
+            {
                 env::var_os("ZULIP_RUST_NATIVE_SIGNUP_DISPOSABLE_DOMAINS")
             } else {
                 None
@@ -242,6 +244,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
                                             .map(Path::new),
                                     }
                                 }),
+                                require_email_policy: native_scim_reads
+                                    && scim_user_email_cache.is_some(),
                                 reactivation_cache: scim_user_reactivation_cache
                                     .as_deref()
                                     .map(Path::new),
