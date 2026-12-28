@@ -142,6 +142,7 @@ impl Command {
             change: Some(Change {
                 target: Target::General,
                 values: vec![(field, value)],
+                audit_unchanged: false,
             }),
             changed,
             unchanged,
@@ -177,6 +178,7 @@ pub(super) fn command_fallback(browser: bool) -> Response {
 pub(super) struct Change {
     target: Target,
     values: Vec<(&'static str, Setting)>,
+    audit_unchanged: bool,
 }
 
 #[derive(Deserialize)]
@@ -274,7 +276,11 @@ impl Change {
                 values.push(("web_ui_version", Setting::Text(version.to_owned())));
             }
         }
-        Some(Self { target, values })
+        Some(Self {
+            target,
+            values,
+            audit_unchanged: false,
+        })
     }
 
     pub fn activity_name(&self) -> &'static str {
@@ -300,6 +306,14 @@ impl Change {
             processed.push("client");
         }
         processed
+    }
+
+    pub fn email_opt_out(field: &'static str) -> Self {
+        Self {
+            target: Target::General,
+            values: vec![(field, Setting::Boolean(false))],
+            audit_unchanged: true,
+        }
     }
 
     pub fn is_general(&self) -> bool {
@@ -341,7 +355,7 @@ impl Change {
             Setting::SmallInteger(value) => json!(value),
             Setting::Text(value) => json!(value),
         };
-        if self.is_general() && result == previous {
+        if self.is_general() && !self.audit_unchanged && result == previous {
             return Ok(None);
         }
         let query = format!("UPDATE zulip.zerver_userprofile SET {field} = $1 WHERE id = $2");

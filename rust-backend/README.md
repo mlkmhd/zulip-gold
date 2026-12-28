@@ -4659,6 +4659,11 @@ bots, including unread welcome messages that the account may see.
 Senders can edit supported channel message text through the API and the
 packaged app. The edit appears in subscribed browser sessions.
 
+With native events enabled, the HTTPS gateway also serves existing
+missed-message, digest, login and marketing email unsubscribe links.
+The link selects the account and notification preference. Unsubscribing
+from digests clears queued digest deliveries for that account.
+
 The overlay also exposes saved snippets over `/api/v1/saved_snippets` and
 `/json/saved_snippets`. Authenticated clients can list and create snippets
 or edit and delete them by ID. The event overlay delivers those changes

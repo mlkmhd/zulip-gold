@@ -1197,6 +1197,7 @@ pub(super) async fn ready(State(state): State<UserReads>) -> Response {
 
 mod additional_registration_state;
 mod browser_registration_state;
+pub(super) mod native_email_unsubscribe;
 pub(super) mod native_events;
 mod native_password_change;
 pub(super) mod native_signup;

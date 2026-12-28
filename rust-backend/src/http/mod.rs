@@ -1379,6 +1379,13 @@ pub async fn router_with_user_reads(
     if native_signup {
         routes = user_reads::native_signup::routes(routes);
     }
+    if native_events && user_settings_writes {
+        let unsubscribe = user_reads::native_email_unsubscribe::unsubscribe;
+        routes = routes.route(
+            "/accounts/unsubscribe/{category}/{key}",
+            get(unsubscribe).post(unsubscribe),
+        );
+    }
     if native_welcome_mail {
         let unsubscribe = user_reads::native_welcome_email::unsubscribe;
         routes = routes.route(

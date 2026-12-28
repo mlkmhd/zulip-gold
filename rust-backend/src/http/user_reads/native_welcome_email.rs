@@ -180,12 +180,23 @@ async fn clear(state: &UserReads, key: &str) -> Result<bool, Error> {
     };
     let user: i32 = row.try_get(0)?;
     let realm: i32 = row.try_get(1)?;
+    clear_scheduled(&tx, user, realm, 1).await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+pub(super) async fn clear_scheduled(
+    tx: &Transaction<'_>,
+    user: i32,
+    realm: i32,
+    email_type: i16,
+) -> Result<(), Error> {
     let ids = tx.query(
         "SELECT e.id FROM zulip.zerver_scheduledemail e
-         WHERE e.realm_id=$1 AND e.type=1 AND EXISTS (SELECT 1 FROM zulip.zerver_scheduledemail_users m
+         WHERE e.realm_id=$1 AND e.type=$3 AND EXISTS (SELECT 1 FROM zulip.zerver_scheduledemail_users m
             WHERE m.scheduledemail_id=e.id AND m.userprofile_id=$2)
          ORDER BY e.id FOR UPDATE OF e",
-        &[&realm, &user],
+        &[&realm, &user, &email_type],
     ).await?.iter().map(|row| row.try_get::<_, i64>(0)).collect::<Result<Vec<_>, _>>()?;
     tx.execute(
         "DELETE FROM zulip.zerver_scheduledemail_users WHERE scheduledemail_id=ANY($1) AND userprofile_id=$2",
@@ -196,6 +207,5 @@ async fn clear(state: &UserReads, key: &str) -> Result<bool, Error> {
            AND NOT EXISTS (SELECT 1 FROM zulip.zerver_scheduledemail_users m WHERE m.scheduledemail_id=e.id)",
         &[&ids],
     ).await?;
-    tx.commit().await?;
-    Ok(true)
+    Ok(())
 }

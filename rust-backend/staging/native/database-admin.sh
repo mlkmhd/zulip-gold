@@ -341,6 +341,13 @@ GRANT SELECT ON
     zulip.zerver_pushdevicetoken, zulip.zerver_usergroup, zulip.zerver_userpresence
 TO zulip_listener;
 GRANT DELETE ON zulip.zerver_device, zulip.zerver_pushdevicetoken TO zulip_listener;
+GRANT SELECT (id, app_label, model) ON zulip.django_content_type TO zulip_listener;
+GRANT SELECT (object_id, content_type_id, type, realm_id, confirmation_key, expiry_date)
+    ON zulip.confirmation_confirmation TO zulip_listener;
+GRANT SELECT (id, realm_id, type), UPDATE (scheduled_timestamp), DELETE
+    ON zulip.zerver_scheduledemail TO zulip_listener;
+GRANT SELECT (scheduledemail_id, userprofile_id), DELETE
+    ON zulip.zerver_scheduledemail_users TO zulip_listener;
 GRANT UPDATE (api_key) ON zulip.zerver_userprofile TO zulip_listener;
 GRANT INSERT (realm_id, user_profile_id, last_active_time, last_connected_time, last_update_id),
     UPDATE (last_active_time, last_connected_time, last_update_id)
@@ -375,7 +382,7 @@ GRANT USAGE ON SEQUENCE zulip.zerver_userstatus_id_seq TO zulip_listener;
 GRANT UPDATE (
     automatically_follow_topics_where_mentioned, color_scheme, default_language,
     display_emoji_reaction_users,
-    enable_desktop_notifications, enable_followed_topic_audible_notifications,
+    enable_desktop_notifications, enable_digest_emails, enable_followed_topic_audible_notifications,
     enable_followed_topic_desktop_notifications, enable_followed_topic_email_notifications,
     enable_followed_topic_push_notifications, enable_followed_topic_wildcard_mentions_notify,
     enable_login_emails, enable_marketing_emails, enable_offline_email_notifications,
