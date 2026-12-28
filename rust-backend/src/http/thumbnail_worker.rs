@@ -130,7 +130,7 @@ async fn process(
                     thumbnail_metadata @> $2::text::jsonb AS still_ready,
                     thumbnail_metadata @> $3::text::jsonb AS animated_ready
              FROM zulip.zerver_imageattachment
-             WHERE id=$1 AND frames>0 AND content_type IN ('image/png','image/jpeg','image/gif')
+             WHERE id=$1 AND frames>0 AND content_type IN ('image/png','image/jpeg','image/gif','image/webp')
              FOR UPDATE",
             &[&job.id, &metadata_key(false), &metadata_key(true)],
         )

@@ -2124,8 +2124,8 @@ root, Memcached address and prefixes, and the deployment's file size limit
 in bytes. POST `/api/v1/user_uploads` and `/json/user_uploads` accept a
 single multipart file with a simple filename in self-hosted realms.
 Supported types include octet-stream, PDF, common audio and video, text
-in ASCII or with a standard Unicode byte order mark, and PNG, JPEG and
-GIF images. The listener checks the realm storage quota, saves the
+in ASCII or with a standard Unicode byte order mark, and PNG,
+JPEG, GIF and WebP images. The listener checks the realm storage quota, saves the
 original bytes and attachment, refreshes the storage usage cache and
 sends the owner an attachment event. For images it reads the dimensions
 with libvips, applies the orientation, records the image metadata and
@@ -2147,7 +2147,7 @@ companion metadata, updates storage usage, invalidates the usage cache
 and publishes an owner event. Django handles completed thumbnails, claimed
 files, remote storage and unsupported paths.
 
-In the native Compose profile, deleting an unclaimed PNG, JPEG or GIF also
+In the native Compose profile, deleting an unclaimed PNG, JPEG, GIF or WebP also
 removes the files in its local thumbnail directory.
 
 Use `attachment-delete-map.conf` and `attachment-delete-routes.conf` in
@@ -2177,10 +2177,10 @@ The profile serves stored variants at
 `/user_uploads/thumbnail/{path_id}/{format}` after checking the browser
 session and the original attachment's access rules.
 
-The native listener consumes thumbnail jobs for PNG, JPEG and GIF uploads.
+The native listener consumes thumbnail jobs for PNG, JPEG, GIF and WebP uploads.
 It uses libvips to fit a WebP thumbnail inside 840 by 560 pixels, writes
 it to the attachment volume and records the dimensions and size in
-PostgreSQL. Animated GIFs get still and animated WebP variants.
+PostgreSQL. Animated GIF and WebP uploads get still and animated WebP variants.
 The browser and API readiness endpoints can report the variant
 as ready once the file and its metadata are present.
 Native message sends render supported uploaded images as inline images and
@@ -4253,7 +4253,7 @@ matches the certificate before selecting the new files.
 Set `ZULIP_NATIVE_ENABLE_ATTACHMENTS=1` to enable local attachments in the
 native profile. The profile stores original files on the Compose `attachments`
 volume and supports multipart API uploads, temporary download links, signed-in
-browser downloads, WebP thumbnails for PNG, JPEG and GIF uploads, and deletion
+browser downloads, WebP thumbnails for PNG, JPEG, GIF and WebP uploads, and deletion
 of supported unclaimed files. The same volume
 stores PNG profile avatars, their original uploads and the data used to keep
 their URLs stable after site recovery. The gateway also serves organization

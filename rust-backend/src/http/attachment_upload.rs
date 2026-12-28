@@ -36,6 +36,7 @@ const UPLOAD_TYPES: &[&str] = &[
     "image/gif",
     "image/jpeg",
     "image/png",
+    "image/webp",
     "text/plain",
     "video/mp4",
     "video/quicktime",

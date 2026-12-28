@@ -452,22 +452,23 @@ if [ "$check_mode" = attachments ]; then
     exit 0
 fi
 
-if [ "$check_mode" = thumbnail_gif ]; then
-    gif=${6:?Pass an animated GIF fixture}
-    filename=${7:-native-animated.gif}
-    expect_status "$(request gif_uploaded /api/v1/user_uploads "${auth[@]}" \
-        --form "file=@$gif;filename=$filename;type=image/gif")" 200
-    path=$(jq -er '.url | select(startswith("/user_uploads/"))' "$scratch/gif_uploaded.json")
+if [[ "$check_mode" = thumbnail_gif || "$check_mode" = thumbnail_webp ]]; then
+    source=${6:?Pass an animated image fixture}
+    extension=${check_mode#thumbnail_}
+    filename=${7:-native-animated.$extension}
+    expect_status "$(request animation_uploaded /api/v1/user_uploads "${auth[@]}" \
+        --form "file=@$source;filename=$filename;type=image/$extension")" 200
+    path=$(jq -er '.url | select(startswith("/user_uploads/"))' "$scratch/animation_uploaded.json")
     for _ in {1..30}; do
-        expect_status "$(request gif_thumbnail "/api/v1/thumbnail/status/${path#/user_uploads/}" \
+        expect_status "$(request animation_thumbnail "/api/v1/thumbnail/status/${path#/user_uploads/}" \
             "${auth[@]}")" 200
-        if jq -e '.has_thumbnail == true' "$scratch/gif_thumbnail.json" >/dev/null; then
+        if jq -e '.has_thumbnail == true' "$scratch/animation_thumbnail.json" >/dev/null; then
             printf '%s\n' "${path#/user_uploads/}"
             exit 0
         fi
         sleep 1
     done
-    echo 'Animated GIF thumbnails did not become ready.' >&2
+    echo 'Animated image thumbnails did not become ready.' >&2
     exit 1
 fi
 

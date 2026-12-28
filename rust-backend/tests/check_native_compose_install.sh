@@ -353,11 +353,19 @@ SQL
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" \
     thumbnail_message_native "$animated_message_path" "$thumbnail_channel" -anim >/dev/null
 printf 'Native message previews used the animated WebP after GIF processing.\n'
+webp_path=$(bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" \
+    thumbnail_webp "$scratch/animated-thumbnail.webp" native-reuploaded.webp)
+test "$(query --set=path_id="$webp_path" --file=- <<'SQL'
+SELECT frames>1 AND jsonb_array_length(thumbnail_metadata)=2
+FROM zulip.zerver_imageattachment WHERE path_id=:'path_id';
+SQL
+)" = t
+printf 'Native uploads generated still and animated thumbnails for WebP.\n'
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" channel_icon \
     "$repository/static/images/default-avatar.png" "$directory_guest_auth" \
     "$repository/zerver/tests/images/orientation.jpg"
 bash rust-backend/tests/check_native_tus_requests.sh "${test_arguments[@]}" "$directory_guest_auth"
-for attachment_name in native-attachment.txt native-attachment.png native-animated.gif; do
+for attachment_name in native-attachment.txt native-attachment.png native-animated.gif native-reuploaded.webp; do
     attachment_id=$(query -c "SELECT id FROM zulip.zerver_attachment WHERE file_name = '$attachment_name'")
     test -n "$attachment_id"
     bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" delete_attachment "$attachment_id"
@@ -369,7 +377,8 @@ docker compose exec -T listener sh -euc '
     test ! -e "$root/$1.info"
     test ! -e "$root/thumbnail/$1"
     test ! -e "$root/thumbnail/$2"
-' sh "$thumbnail_path" "$animated_path"
+    test ! -e "$root/thumbnail/$3"
+' sh "$thumbnail_path" "$animated_path" "$webp_path"
 default_fixture_channel=$(query -c "SELECT id FROM zulip.zerver_stream
     WHERE realm_id = (SELECT id FROM zulip.zerver_realm WHERE string_id = '') AND name = 'general'")
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" default_channels \

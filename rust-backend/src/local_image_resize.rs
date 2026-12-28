@@ -15,6 +15,8 @@ pub enum AttachmentImage {
     Jpeg,
     #[cfg(feature = "http")]
     Gif,
+    #[cfg(feature = "http")]
+    Webp,
 }
 
 #[cfg(feature = "http")]
@@ -24,6 +26,7 @@ impl AttachmentImage {
             "image/png" => Some(Self::Png),
             "image/jpeg" => Some(Self::Jpeg),
             "image/gif" => Some(Self::Gif),
+            "image/webp" => Some(Self::Webp),
             _ => None,
         }
     }
@@ -33,6 +36,7 @@ impl AttachmentImage {
             Self::Png => data.starts_with(b"\x89PNG\r\n\x1a\n"),
             Self::Jpeg => data.starts_with(b"\xff\xd8\xff"),
             Self::Gif => data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a"),
+            Self::Webp => data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP"),
         }
     }
 }
@@ -68,6 +72,8 @@ mod linux {
         load_jpeg: LoadImage,
         #[cfg(feature = "http")]
         load_gif: LoadImage,
+        #[cfg(feature = "http")]
+        load_webp: LoadImage,
         thumbnail: Thumbnail,
         save_png: SaveBuffer,
         #[cfg(feature = "http")]
@@ -118,6 +124,8 @@ mod linux {
                 load_jpeg: symbol!(c"vips_jpegload_buffer", LoadImage),
                 #[cfg(feature = "http")]
                 load_gif: symbol!(c"vips_gifload_buffer", LoadImage),
+                #[cfg(feature = "http")]
+                load_webp: symbol!(c"vips_webpload_buffer", LoadImage),
                 thumbnail: symbol!(c"vips_thumbnail_buffer", Thumbnail),
                 save_png: symbol!(c"vips_pngsave_buffer", SaveBuffer),
                 #[cfg(feature = "http")]
@@ -283,6 +291,8 @@ mod linux {
             AttachmentImage::Jpeg => vips.load_jpeg,
             #[cfg(feature = "http")]
             AttachmentImage::Gif => vips.load_gif,
+            #[cfg(feature = "http")]
+            AttachmentImage::Webp => vips.load_webp,
         };
         // Select a specific loader and keep the borrowed buffer alive for the image.
         let result = unsafe {
