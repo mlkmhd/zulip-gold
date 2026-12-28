@@ -509,7 +509,7 @@ for path in abcdef12.gif still/abcdef12.png; do
     else
         bytes="$scratch/recovery-emoji.gif"
     fi
-    docker compose exec -T listener sh -euc '
+    docker compose exec -T --user 65534:65534 listener sh -euc '
         destination="/opt/zulip/native-uploads/user_avatars/$1/emoji/images/$2"
         install -d -m 755 "$(dirname -- "$destination")"
         cat > "$destination"
