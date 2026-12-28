@@ -17,6 +17,12 @@ pub enum AttachmentImage {
     Gif,
     #[cfg(feature = "http")]
     Webp,
+    #[cfg(feature = "http")]
+    Tiff,
+    #[cfg(feature = "http")]
+    Avif,
+    #[cfg(feature = "http")]
+    Heic,
 }
 
 #[cfg(feature = "http")]
@@ -27,8 +33,15 @@ impl AttachmentImage {
             "image/jpeg" => Some(Self::Jpeg),
             "image/gif" => Some(Self::Gif),
             "image/webp" => Some(Self::Webp),
+            "image/tiff" => Some(Self::Tiff),
+            "image/avif" => Some(Self::Avif),
+            "image/heic" => Some(Self::Heic),
             _ => None,
         }
+    }
+
+    pub(crate) fn needs_transcode(self) -> bool {
+        matches!(self, Self::Tiff | Self::Heic)
     }
 
     pub(crate) fn matches(self, data: &[u8]) -> bool {
@@ -37,8 +50,36 @@ impl AttachmentImage {
             Self::Jpeg => data.starts_with(b"\xff\xd8\xff"),
             Self::Gif => data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a"),
             Self::Webp => data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP"),
+            Self::Avif => has_heif_brand(data, &[*b"avif", *b"avis"]),
+            Self::Heic => has_heif_brand(
+                data,
+                &[
+                    *b"heic", *b"heix", *b"hevc", *b"hevx", *b"heim", *b"heis", *b"hevm", *b"hevs",
+                ],
+            ),
+            Self::Tiff => [b"II*\0", b"MM\0*", b"II+\0", b"MM\0+"]
+                .into_iter()
+                .any(|signature| data.starts_with(signature)),
         }
     }
+}
+
+#[cfg(feature = "http")]
+fn has_heif_brand(data: &[u8], brands: &[[u8; 4]]) -> bool {
+    let Some(header) = data.first_chunk::<16>() else {
+        return false;
+    };
+    if &header[4..8] != b"ftyp" {
+        return false;
+    }
+    let size = u32::from_be_bytes(header[..4].try_into().expect("four-byte box size")) as usize;
+    let Some(compatible) = data.get(16..size) else {
+        return false;
+    };
+    let (compatible, _) = compatible.as_chunks::<4>();
+    brands
+        .iter()
+        .any(|brand| &header[8..12] == brand || compatible.contains(brand))
 }
 
 pub(crate) struct AttachmentMetadata {
@@ -74,6 +115,10 @@ mod linux {
         load_gif: LoadImage,
         #[cfg(feature = "http")]
         load_webp: LoadImage,
+        #[cfg(feature = "http")]
+        load_tiff: LoadImage,
+        #[cfg(feature = "http")]
+        load_heif: LoadImage,
         thumbnail: Thumbnail,
         save_png: SaveBuffer,
         #[cfg(feature = "http")]
@@ -126,6 +171,10 @@ mod linux {
                 load_gif: symbol!(c"vips_gifload_buffer", LoadImage),
                 #[cfg(feature = "http")]
                 load_webp: symbol!(c"vips_webpload_buffer", LoadImage),
+                #[cfg(feature = "http")]
+                load_tiff: symbol!(c"vips_tiffload_buffer", LoadImage),
+                #[cfg(feature = "http")]
+                load_heif: symbol!(c"vips_heifload_buffer", LoadImage),
                 thumbnail: symbol!(c"vips_thumbnail_buffer", Thumbnail),
                 save_png: symbol!(c"vips_pngsave_buffer", SaveBuffer),
                 #[cfg(feature = "http")]
@@ -293,6 +342,10 @@ mod linux {
             AttachmentImage::Gif => vips.load_gif,
             #[cfg(feature = "http")]
             AttachmentImage::Webp => vips.load_webp,
+            #[cfg(feature = "http")]
+            AttachmentImage::Tiff => vips.load_tiff,
+            #[cfg(feature = "http")]
+            AttachmentImage::Avif | AttachmentImage::Heic => vips.load_heif,
         };
         // Select a specific loader and keep the borrowed buffer alive for the image.
         let result = unsafe {

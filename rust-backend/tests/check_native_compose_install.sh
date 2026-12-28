@@ -361,11 +361,67 @@ FROM zulip.zerver_imageattachment WHERE path_id=:'path_id';
 SQL
 )" = t
 printf 'Native uploads generated still and animated thumbnails for WebP.\n'
+tiff_path=$(bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" \
+    thumbnail_tiff "$repository/zerver/tests/images/img.tif" native-transcode.tiff)
+test "$(query --set=path_id="$tiff_path" --file=- <<'SQL'
+SELECT frames=1 AND jsonb_array_length(thumbnail_metadata)=2
+    AND thumbnail_metadata @> '[{"extension":"webp","max_width":4032,"max_height":3024,"animated":false}]'::jsonb
+FROM zulip.zerver_imageattachment WHERE path_id=:'path_id';
+SQL
+)" = t
+docker compose exec -T --user nobody listener cat \
+    "/opt/zulip/native-uploads/files/thumbnail/$tiff_path/4032x3024.webp" >"$scratch/transcoded-tiff.webp"
+file --brief --mime-type "$scratch/transcoded-tiff.webp" | grep -Fxq 'image/webp'
+bash rust-backend/tests/check_native_browser_auth.sh "${test_arguments[@]}" '' read \
+    "$scratch/transcoded-tiff.webp" "/user_uploads/thumbnail/$tiff_path/4032x3024.webp"
+tiff_message_path=$(bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" \
+    thumbnail_tiff "$repository/zerver/tests/images/img.tif" native-transcode-message.tiff)
+query --set=path_id="$tiff_message_path" --file=- <<'SQL' >/dev/null
+UPDATE zulip.zerver_imageattachment SET thumbnail_metadata = '[]'::jsonb WHERE path_id = :'path_id';
+SQL
+bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" thumbnail_message_native \
+    "$tiff_message_path" "$thumbnail_channel" '' 4032x3024.webp >/dev/null
+printf 'Native TIFF uploads created a WebP preview and supplied a transcoded image in messages.\n'
+base64 --decode >"$scratch/source.avif" <<'IMAGE'
+AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUEAAAD5bWV0YQAAAAAAAAAvaGRscgAAAAAA
+AAAAcGljdAAAAAAAAAAAAAAAAFBpY3R1cmVIYW5kbGVyAAAAAA5waXRtAAAAAAABAAAAHmlsb2MA
+AAAARAAAAQABAAAAAQAAASEAAACOAAAAKGlpbmYAAAAAAAEAAAAaaW5mZQIAAAAAAQAAYXYwMUNv
+bG9yAAAAAGppcHJwAAAAS2lwY28AAAAUaXNwZQAAAAAAAAAQAAAAEAAAABBwaXhpAAAAAAMICAgA
+AAAMYXYxQ4EgAAAAAAATY29scm5jbHgAAgACAACAAAAAF2lwbWEAAAAAAAAAAQABBAECgwQAAACW
+bWRhdAoIOAz/20BDQAgygQEYAAAAUFvgAPPOuMXJe/wJrMfhqmreyCt3zPrd+/tGNZC9L8SIpeT/
+qNqxA1VhqptfSKavibd8sxEV31jp0fgaYZE2tA/g71gzMOk5Vgz3DaTyGw9D+SJuNiuS6+xpwO1o
++C0FtEq8T272Zr2T91JbtiRobBogdf4JTgoc6G9UBRA=
+IMAGE
+base64 --decode >"$scratch/source.heic" <<'IMAGE'
+AAAAHGZ0eXBoZWljAAAAAG1pZjFoZWljbWlhZgAAAXxtZXRhAAAAAAAAACFoZGxyAAAAAAAAAABw
+aWN0AAAAAAAAAAAAAAAAAAAAACJpbG9jAAAAAERAAAEAAQAAAAABoAABAAAAAAAAADIAAAAjaWlu
+ZgAAAAAAAQAAABVpbmZlAgAAAAABAABodmMxAAAAAA5waXRtAAAAAAABAAAA/GlwcnAAAADcaXBj
+bwAAAHVodmNDAQNwAAAAkAAAAAAAHvAA/P34+AAADwNgAAEAGEABDAH//wNwAAADAJAAAAMAAAMA
+HroCQGEAAQApQgEBA3AAAAMAkAAAAwAAAwAeoCCBBZbqrprm4CGgwIAAAAyAAAADAIRiAAEABkQB
+wXPBiQAAABNjb2xybmNseAABAA0ABoAAAAAUaXNwZQAAAAAAAABAAAAAQAAAAChjbGFwAAAAEAAA
+AAEAAAAQAAAAAf///9AAAAAC////0AAAAAIAAAAQcGl4aQAAAAADCAgIAAAAGGlwbWEAAAAAAAAA
+AQABBYECAwWEAAAAOm1kYXQAAAAuKAGvEyFiY0D4EPdn/xFLB1HiP77senOyEdDA0iCAm0BIk11Q
+CxYQgId2pVbc+A==
+IMAGE
+avif_path=$(bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" \
+    thumbnail_avif "$scratch/source.avif" native-test.avif)
+heic_path=$(bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" \
+    thumbnail_heic "$scratch/source.heic" native-test.heic)
+test "$(query --set=avif_path="$avif_path" --set=heic_path="$heic_path" --file=- <<'SQL'
+SELECT count(*) FROM zulip.zerver_imageattachment
+WHERE frames=1 AND (
+    (path_id=:'avif_path' AND jsonb_array_length(thumbnail_metadata)=1)
+    OR (path_id=:'heic_path' AND jsonb_array_length(thumbnail_metadata)=2
+        AND thumbnail_metadata @> '[{"extension":"webp","max_width":4032,"max_height":3024,"animated":false}]'::jsonb)
+);
+SQL
+)" = 2
+printf 'Native uploads generated a WebP preview for AVIF and a transcoded image for HEIC.\n'
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" channel_icon \
     "$repository/static/images/default-avatar.png" "$directory_guest_auth" \
     "$repository/zerver/tests/images/orientation.jpg"
 bash rust-backend/tests/check_native_tus_requests.sh "${test_arguments[@]}" "$directory_guest_auth"
-for attachment_name in native-attachment.txt native-attachment.png native-animated.gif native-reuploaded.webp; do
+for attachment_name in native-attachment.txt native-attachment.png native-animated.gif native-reuploaded.webp native-transcode.tiff native-test.avif native-test.heic; do
     attachment_id=$(query -c "SELECT id FROM zulip.zerver_attachment WHERE file_name = '$attachment_name'")
     test -n "$attachment_id"
     bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" delete_attachment "$attachment_id"
@@ -378,7 +434,8 @@ docker compose exec -T listener sh -euc '
     test ! -e "$root/thumbnail/$1"
     test ! -e "$root/thumbnail/$2"
     test ! -e "$root/thumbnail/$3"
-' sh "$thumbnail_path" "$animated_path" "$webp_path"
+    test ! -e "$root/thumbnail/$4"
+' sh "$thumbnail_path" "$animated_path" "$webp_path" "$tiff_path"
 default_fixture_channel=$(query -c "SELECT id FROM zulip.zerver_stream
     WHERE realm_id = (SELECT id FROM zulip.zerver_realm WHERE string_id = '') AND name = 'general'")
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" default_channels \

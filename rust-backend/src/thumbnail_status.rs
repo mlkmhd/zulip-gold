@@ -184,9 +184,20 @@ pub fn complete_from_metadata(
     original_width: i64,
     original_height: i64,
 ) -> Option<bool> {
+    let variants = stored_formats(metadata)?;
+    Some(complete(
+        &variants,
+        normal,
+        transcode,
+        frames,
+        original_width >= original_height,
+    ))
+}
+
+#[cfg(feature = "http")]
+pub(crate) fn stored_formats(metadata: &serde_json::Value) -> Option<HashSet<FormatKey>> {
     let rows = metadata.as_array()?;
-    let variants = rows
-        .iter()
+    rows.iter()
         .map(|row| {
             let row = row.as_object()?;
             if row.len() != 8 {
@@ -204,14 +215,7 @@ pub fn complete_from_metadata(
                 animated: row.get("animated")?.as_bool()?,
             })
         })
-        .collect::<Option<HashSet<_>>>()?;
-    Some(complete(
-        &variants,
-        normal,
-        transcode,
-        frames,
-        original_width >= original_height,
-    ))
+        .collect()
 }
 
 #[cfg(test)]

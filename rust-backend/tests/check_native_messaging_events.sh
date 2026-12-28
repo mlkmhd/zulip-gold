@@ -452,8 +452,9 @@ if [ "$check_mode" = attachments ]; then
     exit 0
 fi
 
-if [[ "$check_mode" = thumbnail_gif || "$check_mode" = thumbnail_webp ]]; then
-    source=${6:?Pass an animated image fixture}
+if [[ "$check_mode" = thumbnail_gif || "$check_mode" = thumbnail_webp || "$check_mode" = thumbnail_tiff
+      || "$check_mode" = thumbnail_avif || "$check_mode" = thumbnail_heic ]]; then
+    source=${6:?Pass an image fixture}
     extension=${check_mode#thumbnail_}
     filename=${7:-native-animated.$extension}
     expect_status "$(request animation_uploaded /api/v1/user_uploads "${auth[@]}" \
@@ -468,7 +469,7 @@ if [[ "$check_mode" = thumbnail_gif || "$check_mode" = thumbnail_webp ]]; then
         fi
         sleep 1
     done
-    echo 'Animated image thumbnails did not become ready.' >&2
+    echo 'Image thumbnails did not become ready.' >&2
     exit 1
 fi
 
@@ -550,6 +551,7 @@ if [ "$check_mode" = thumbnail_message_native ]; then
         --data-urlencode 'topic=Native image attachment' --data-urlencode "content=$content")" 200
     message=$(jq -er '.id | numbers' "$scratch/native_preview_sent.json")
     suffix=${8:-}
+    transcoded=${9:-}
     variant="/user_uploads/thumbnail/$path/840x560$suffix.webp"
     event_received=
     for _ in {1..30}; do
@@ -568,10 +570,11 @@ if [ "$check_mode" = thumbnail_message_native ]; then
     done
     test "$event_received" = 1
     expect_status "$(request native_preview_fetch "/api/v1/messages/$message" "${auth[@]}")" 200
-    jq -e --arg variant "$variant" --arg suffix "$suffix" '
+    jq -e --arg variant "$variant" --arg suffix "$suffix" --arg transcoded "$transcoded" '
         .message.content | (split($variant) | length == 3)
         and (contains("image-loading-placeholder") | not)
         and ($suffix != "-anim" or (split("data-animated=\"true\"") | length == 3))
+        and ($transcoded == "" or (split("data-transcoded-image=\"" + $transcoded + "\"") | length == 3))
     ' "$scratch/native_preview_fetch.json" >/dev/null
     expect_status "$(request native_preview_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
         --data-urlencode "queue_id=$queue")" 200

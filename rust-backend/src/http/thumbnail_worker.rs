@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::{
     local_image_resize::{self, AttachmentImage},
     queue_worker,
-    thumbnail_status::FormatKey,
+    thumbnail_status::{FormatKey, stored_formats},
 };
 
 use super::{
@@ -33,6 +33,7 @@ struct ReadyImage {
     realm: i32,
     path: Selection,
     animated: bool,
+    transcode: Option<FormatKey>,
 }
 
 fn variant(animated: bool) -> FormatKey {
@@ -44,11 +45,18 @@ fn variant(animated: bool) -> FormatKey {
     }
 }
 
-fn metadata_key(animated: bool) -> String {
-    json!([{
-        "extension": "webp", "max_width": MAX_WIDTH, "max_height": MAX_HEIGHT, "animated": animated,
-    }])
-    .to_string()
+fn transcode_variant(landscape: bool) -> FormatKey {
+    let (width, height) = if landscape {
+        (4032, 3024)
+    } else {
+        (3024, 4032)
+    };
+    FormatKey {
+        extension: "webp".into(),
+        width,
+        height,
+        animated: false,
+    }
 }
 
 pub async fn run(
@@ -96,6 +104,7 @@ async fn consume(
                 realm,
                 path,
                 animated,
+                transcode,
             }) = process(&database, Arc::clone(config), job).await?
             else {
                 return Ok(());
@@ -104,8 +113,14 @@ async fn consume(
                 let path = path.path_id();
                 let filename = variant(animated).filename();
                 let url = format!("/user_uploads/thumbnail/{path}/{filename}");
+                let transcoded = transcode.as_ref().map(FormatKey::filename);
+                let preview = message_thumbnail_preview::Preview {
+                    url: &url,
+                    animated,
+                    transcoded: transcoded.as_deref(),
+                };
                 message_thumbnail_preview::refresh(
-                    &database, &publisher, cache, realm, path, &url, animated,
+                    &database, &publisher, cache, realm, path, &preview,
                 )
                 .await?;
             }
@@ -126,13 +141,10 @@ async fn process(
     // Replayed jobs will skip a deleted image or a previously committed variant.
     let Some(row) = tx
         .query_opt(
-            "SELECT path_id, realm_id, content_type, frames,
-                    thumbnail_metadata @> $2::text::jsonb AS still_ready,
-                    thumbnail_metadata @> $3::text::jsonb AS animated_ready
-             FROM zulip.zerver_imageattachment
-             WHERE id=$1 AND frames>0 AND content_type IN ('image/png','image/jpeg','image/gif','image/webp')
-             FOR UPDATE",
-            &[&job.id, &metadata_key(false), &metadata_key(true)],
+            "SELECT path_id, realm_id, content_type, frames, original_width_px, original_height_px,
+                    thumbnail_metadata::text AS metadata
+             FROM zulip.zerver_imageattachment WHERE id=$1 AND frames>0 FOR UPDATE",
+            &[&job.id],
         )
         .await?
     else {
@@ -141,26 +153,36 @@ async fn process(
     let Some(path) = Selection::from_path_id(row.try_get("path_id")?) else {
         return Ok(None);
     };
+    let Some(kind) = AttachmentImage::from_mime(row.try_get("content_type")?) else {
+        return Ok(None);
+    };
     let animated = row.try_get::<_, i32>("frames")? > 1;
+    let landscape =
+        row.try_get::<_, i32>("original_width_px")? >= row.try_get("original_height_px")?;
+    let transcode = kind.needs_transcode().then(|| transcode_variant(landscape));
+    let formats = serde_json::from_str(row.try_get("metadata")?)?;
+    let Some(stored) = stored_formats(&formats) else {
+        eprintln!(
+            "Unsupported thumbnail metadata for image attachment {}",
+            job.id
+        );
+        return Ok(None);
+    };
+    let missing: Vec<_> = std::iter::once(variant(false))
+        .chain(animated.then(|| variant(true)))
+        .chain(transcode.clone())
+        .filter(|candidate| !stored.contains(candidate))
+        .collect();
     let ready = ReadyImage {
         realm: row.try_get("realm_id")?,
         path,
         animated,
+        transcode,
     };
-    let missing: Vec<_> = [
-        (false, !row.try_get::<_, bool>("still_ready")?),
-        (true, animated && !row.try_get::<_, bool>("animated_ready")?),
-    ]
-    .into_iter()
-    .filter_map(|(animated, missing)| missing.then_some(animated))
-    .collect();
     if missing.is_empty() {
         // A message may have queued this job while an earlier job was generating the image.
         return Ok(Some(ready));
     }
-    let Some(kind) = AttachmentImage::from_mime(row.try_get("content_type")?) else {
-        return Ok(None);
-    };
     let path_id = ready.path.path_id().to_owned();
     let metadata =
         tokio::task::spawn_blocking(move || write(&config, &path_id, kind, missing)).await??;
@@ -186,7 +208,7 @@ fn write(
     config: &Config,
     path: &str,
     kind: AttachmentImage,
-    missing: Vec<bool>,
+    missing: Vec<FormatKey>,
 ) -> io::Result<Option<Vec<Value>>> {
     let storage = config.storage.root();
     let original = match storage.open_file(&format!("files/{path}")) {
@@ -202,17 +224,21 @@ fn write(
         return Ok(None);
     }
     let mut metadata = Vec::new();
-    for animated in missing {
-        let Some((thumbnail, [width, height])) =
-            local_image_resize::attachment_webp(&bytes, kind, MAX_WIDTH, MAX_HEIGHT, animated)
-        else {
+    for target in missing {
+        let Some((thumbnail, [width, height])) = local_image_resize::attachment_webp(
+            &bytes,
+            kind,
+            target.width as i32,
+            target.height as i32,
+            target.animated,
+        ) else {
             return Ok(None);
         };
-        let filename = variant(animated).filename();
+        let filename = target.filename();
         storage.replace_file(&format!("files/thumbnail/{path}/{filename}"), &thumbnail)?;
         metadata.push(json!({
-            "extension": "webp", "content_type": "image/webp", "max_width": MAX_WIDTH,
-            "max_height": MAX_HEIGHT, "animated": animated, "width": width, "height": height,
+            "extension": "webp", "content_type": "image/webp", "max_width": target.width,
+            "max_height": target.height, "animated": target.animated, "width": width, "height": height,
             "byte_size": thumbnail.len(),
         }));
     }

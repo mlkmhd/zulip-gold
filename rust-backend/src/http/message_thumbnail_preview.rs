@@ -31,12 +31,26 @@ static INLINE: LazyLock<Regex> = LazyLock::new(|| {
     .expect("valid inline image placeholder pattern")
 });
 
-fn replace(html: &str, path: &str, thumbnail_url: &str, animated: bool) -> Option<String> {
+pub(super) struct Preview<'a> {
+    pub url: &'a str,
+    pub animated: bool,
+    pub transcoded: Option<&'a str>,
+}
+
+fn replace(html: &str, path: &str, preview: &Preview<'_>) -> Option<String> {
+    let Preview {
+        url,
+        animated,
+        transcoded,
+    } = *preview;
     let motion = if animated {
         r#" data-animated="true""#
     } else {
         ""
     };
+    let transcode = transcoded.map_or_else(String::new, |name| {
+        format!(r#" data-transcoded-image="{name}""#)
+    });
     let mut changed = false;
     let linked = LINKED.replace_all(html, |entry: &Captures<'_>| {
         let original = &entry[0];
@@ -45,7 +59,7 @@ fn replace(html: &str, path: &str, thumbnail_url: &str, animated: bool) -> Optio
         }
         changed = true;
         format!(
-            r#"{}<img{motion}{} src="{thumbnail_url}"></a></div>"#,
+            r#"{}<img{motion}{}{transcode} src="{url}"></a></div>"#,
             &entry[1], &entry[3]
         )
     });
@@ -55,7 +69,7 @@ fn replace(html: &str, path: &str, thumbnail_url: &str, animated: bool) -> Optio
         }
         changed = true;
         format!(
-            r#"{} class="inline-image"{motion}{} src="{thumbnail_url}">"#,
+            r#"{} class="inline-image"{motion}{}{transcode} src="{url}">"#,
             &entry[1], &entry[2]
         )
     });
@@ -68,8 +82,7 @@ pub(super) async fn refresh(
     cache: &MessageSendCache,
     realm: i32,
     path: &str,
-    thumbnail_url: &str,
-    animated: bool,
+    preview: &Preview<'_>,
 ) -> Result<(), Box<dyn Error>> {
     let mut client = database.writer().await?;
     let tx = client.transaction().await?;
@@ -88,12 +101,7 @@ pub(super) async fn refresh(
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs_f64();
     let mut notices: Vec<(i32, Vec<i32>, Value)> = Vec::new();
     for row in rows {
-        let Some(rendered) = replace(
-            row.try_get("rendered_content")?,
-            path,
-            thumbnail_url,
-            animated,
-        ) else {
+        let Some(rendered) = replace(row.try_get("rendered_content")?, path, preview) else {
             continue;
         };
         let id = row.try_get("id")?;
@@ -143,12 +151,7 @@ pub(super) async fn refresh(
         )
         .await?;
     for row in archived {
-        if let Some(rendered) = replace(
-            row.try_get("rendered_content")?,
-            path,
-            thumbnail_url,
-            animated,
-        ) {
+        if let Some(rendered) = replace(row.try_get("rendered_content")?, path, preview) {
             let id: i32 = row.try_get("id")?;
             tx.execute(
                 "UPDATE zulip.zerver_archivedmessage SET rendered_content=$2 WHERE id=$1",
