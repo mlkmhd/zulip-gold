@@ -189,7 +189,7 @@ impl Bucket {
     }
 
     pub(super) fn write_still(&self, key: &str, source: &Object, bytes: &[u8]) -> Result<()> {
-        self.write_emoji(key, bytes, source.metadata.clone(), "image/png")
+        self.write_immutable_image(key, bytes, source.metadata.clone(), "image/png")
     }
 
     pub(super) fn write_migrated_emoji(
@@ -213,10 +213,51 @@ impl Bucket {
         if let Some(author_id) = author_id {
             metadata.push(format!("x-amz-meta-user_profile_id: {author_id}"));
         }
-        self.write_emoji(key, bytes, metadata, content_type)
+        self.write_immutable_image(key, bytes, metadata, content_type)
     }
 
-    fn write_emoji(
+    pub(super) fn avatar_exists(&self, key: &str) -> Result<bool> {
+        let headers = NamedTempFile::new()?;
+        let body = NamedTempFile::new()?;
+        match self.request("HEAD", &self.object_url(key)?, &headers, &body, &[], None)? {
+            200 => Ok(true),
+            403 | 404 => Ok(false),
+            status => Err(format!("S3 could not inspect {key:?} (HTTP {status})").into()),
+        }
+    }
+
+    pub(super) fn write_migrated_avatar(
+        &self,
+        key: &str,
+        bytes: &[u8],
+        source: &Download,
+        version: i16,
+        original: bool,
+    ) -> Result<()> {
+        let mut metadata: Vec<_> = source
+            .metadata()
+            .filter(|(name, _)| *name != "avatar_version")
+            .map(|(name, value)| format!("x-amz-meta-{name}: {value}"))
+            .collect();
+        metadata.push(format!("x-amz-meta-avatar_version: {version}"));
+        let content_type = if original {
+            source
+                .headers
+                .get("content-type")
+                .map_or("application/octet-stream", String::as_str)
+        } else {
+            "image/png"
+        };
+        if !matches!(
+            content_type,
+            "image/apng" | "image/avif" | "image/gif" | "image/jpeg" | "image/png" | "image/webp"
+        ) {
+            metadata.push("Content-Disposition: attachment".into());
+        }
+        self.write_immutable_image(key, bytes, metadata, content_type)
+    }
+
+    fn write_immutable_image(
         &self,
         key: &str,
         bytes: &[u8],

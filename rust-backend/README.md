@@ -4097,14 +4097,17 @@ method and a configured listener for the destination host.
 
 <a id="upgrade-a-database-from-zerver-migration-0552"></a>
 
-## Upgrade a database from zerver migration 0546
+<a id="upgrade-a-database-from-zerver-migration-0546"></a>
+
+## Upgrade a database from zerver migration 0543
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0546_rename_huddle_directmessagegroup_and_more` or later applied.
-For a database at 0552 or earlier with custom emoji, install libvips 42 and point the
-upgrade at the original avatar storage. Set
+`0543_preregistrationuser_notify_referrer_on_join` or later applied.
+For a database at 0552 or earlier with custom emoji or at 0543 with
+uploaded user avatars, install libvips 42 and point the upgrade at the
+original avatar storage. Set
 `ZULIP_NATIVE_LEGACY_AVATAR_SALT_FILE` to a protected file containing the exact
 legacy `AVATAR_SALT`, without a trailing newline. For local storage, the
 upgrade also accepts the existing `.avatar-salt` file in the avatar directory.
@@ -4131,7 +4134,7 @@ For a database before zerver 0743, set
 PGDATABASE=zulip zulip-db upgrade
 ```
 
-The command applies pending zerver migrations from 0547 through 0822 and records
+The command applies pending zerver migrations from 0544 through 0822 and records
 them in the existing migration ledger. For a database with pending migration
 0622 and legacy image attachments, set `ZULIP_NATIVE_LOCAL_FILES_DIR` to the
 original attachment directory or `ZULIP_NATIVE_S3_UPLOADS_BUCKET` to the

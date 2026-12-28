@@ -1476,7 +1476,34 @@ UPDATE zulip.zerver_realm SET private_message_policy = 2 WHERE string_id = 'upgr
 ALTER TABLE zulip.zerver_realmuserdefault DROP COLUMN web_navigate_to_sent_message, DROP COLUMN web_channel_default_view;
 ALTER TABLE zulip.zerver_userprofile DROP COLUMN web_navigate_to_sent_message, DROP COLUMN web_channel_default_view;
 SQL
+    createdb --template=upgrade_0546 upgrade_0543_empty
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0543_empty <<'SQL'
+DELETE FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0544' AND '0546';
+ALTER TABLE zulip.zerver_attachment DROP COLUMN content_type;
+ALTER TABLE zulip.zerver_archivedattachment DROP COLUMN content_type;
+UPDATE zulip.zerver_userprofile SET avatar_source = 'G' WHERE avatar_source = 'U';
+WITH old_model AS (
+    UPDATE zulip.django_content_type SET model = 'huddle'
+    WHERE (app_label, model) = ('zerver', 'directmessagegroup') RETURNING id
+)
+UPDATE zulip.auth_permission AS permission
+SET name = replace(permission.name, 'direct message group', 'huddle'),
+    codename = replace(permission.codename, 'directmessagegroup', 'huddle')
+FROM old_model WHERE content_type_id = old_model.id;
+SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
+        createdb --template=upgrade_0543_empty upgrade_0543
+        psql -X -v ON_ERROR_STOP=1 -d upgrade_0543 <<'SQL'
+WITH accounts AS (
+    SELECT DISTINCT ON (realm.id) profile.id FROM zulip.zerver_userprofile AS profile
+    JOIN zulip.zerver_realm AS realm ON realm.id = profile.realm_id
+    WHERE realm.string_id IN ('', 'upgrade-0792-peer') AND profile.role = 100 AND NOT profile.is_bot
+    ORDER BY realm.id, profile.id
+)
+UPDATE zulip.zerver_userprofile SET avatar_source = 'U', avatar_version = 6
+WHERE id IN (SELECT id FROM accounts);
+SQL
         createdb --template=upgrade_0552_empty upgrade_0552
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0552 <<'SQL'
 INSERT INTO zulip.zerver_realmemoji (id, name, file_name, is_animated, deactivated, realm_id, author_id)
@@ -2768,6 +2795,52 @@ SQL
     PGDATABASE=upgrade_0546 "$zulip_db" upgrade
     PGDATABASE=upgrade_0546 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0546-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0546-status.json"
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0543_empty \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0543_empty "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0543-empty-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0543-empty-status.json"
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0543_empty <<'SQL' | diff -u <(printf '%s\n' t t) -
+SELECT count(*) = 2 AND bool_and(is_nullable = 'YES' AND data_type = 'text')
+FROM information_schema.columns WHERE table_schema = 'zulip' AND column_name = 'content_type'
+AND table_name IN ('zerver_attachment', 'zerver_archivedattachment');
+SELECT count(*) = 4 AND bool_and(right(permission.codename, length('directmessagegroup')) = 'directmessagegroup')
+FROM zulip.auth_permission AS permission JOIN zulip.django_content_type AS kind ON kind.id = permission.content_type_id
+WHERE (kind.app_label, kind.model) = ('zerver', 'directmessagegroup');
+SQL
+    if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
+        upgrade_avatars="$scratch/upgrade-0543-avatars"
+        read -r avatar_realm avatar_user <<<"$(psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0543 -c \
+            "SELECT realm.id || ' ' || profile.id FROM zulip.zerver_realm AS realm
+             JOIN zulip.zerver_userprofile AS profile ON profile.realm_id = realm.id
+             WHERE realm.string_id='' AND profile.avatar_source='U'")"
+        avatar_missing=$(psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0543 -c \
+            "SELECT profile.id FROM zulip.zerver_realm AS realm JOIN zulip.zerver_userprofile AS profile
+               ON profile.realm_id = realm.id WHERE realm.string_id='upgrade-0792-peer' AND profile.avatar_source='U'")
+        test -n "$avatar_missing"
+        mkdir -p "$upgrade_avatars/$avatar_realm"
+        printf %s 'legacy-avatar-salt-0543' >"$upgrade_avatars/.avatar-salt"
+        old_digest=$(printf '%slegacy-avatar-salt-0543' "$avatar_user" | sha1sum)
+        new_digest=$(printf '%s:6:legacy-avatar-salt-0543' "$avatar_user" | sha256sum)
+        old_base="$upgrade_avatars/$avatar_realm/${old_digest:0:40}"
+        new_base="$upgrade_avatars/$avatar_realm/${new_digest:0:40}"
+        cp "$scratch/avatar-source/21/realm/icon.png" "$old_base.original"
+        ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+            ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0543 \
+            "$zulip_db" upgrade "$upgrade_avatars"
+        PGDATABASE=upgrade_0543 "$zulip_db" upgrade
+        PGDATABASE=upgrade_0543 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0543-status.json"
+        cmp "$scratch/native-status.json" "$scratch/upgrade-0543-status.json"
+        cmp "$old_base.original" "$new_base.original"
+        test "$(od -An -tx1 -j16 -N8 "$new_base.png" | tr -d ' \n')" = 0000006400000064
+        test "$(od -An -tx1 -j16 -N8 "$new_base-medium.png" | tr -d ' \n')" = 000001f4000001f4
+        psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0543 -v valid="$avatar_user" -v missing="$avatar_missing" <<'SQL' | grep -Fx t
+SELECT EXISTS (SELECT FROM zulip.zerver_userprofile WHERE id = :valid AND avatar_source = 'U' AND avatar_version = 6)
+    AND EXISTS (SELECT FROM zulip.zerver_userprofile WHERE id = :missing AND avatar_source = 'G' AND avatar_version = 7)
+    AND EXISTS (SELECT FROM zulip.zerver_realmauditlog WHERE modified_user_id = :missing AND event_type = 123
+        AND acting_user_id IS NULL AND extra_data = '{"avatar_source":"G"}');
+SQL
+    fi
     psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0546 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
 SELECT count(*) FILTER (WHERE realm.string_id = 'upgrade-0792-peer') = 1
     AND bool_and(initiator.name = 'role:everyone' AND initiator.is_system_group AND initiator.realm_id = realm.id

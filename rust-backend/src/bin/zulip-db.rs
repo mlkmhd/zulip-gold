@@ -60,6 +60,8 @@ mod subscriber_counts;
 mod table_export;
 #[path = "zulip-db/upgrade_attachment_images.rs"]
 mod upgrade_attachment_images;
+#[path = "zulip-db/upgrade_avatar_copy.rs"]
+mod upgrade_avatar_copy;
 #[path = "zulip-db/upgrade_emoji.rs"]
 mod upgrade_emoji;
 #[path = "zulip-db/upgrade_emoji_copy.rs"]
@@ -118,10 +120,12 @@ Set libpq connection parameters via PGHOST, PGPORT, PGUSER and other PG variable
 Initialize installs the staged PostgreSQL baseline in an empty database.
 Initialize-server also creates the internal organization and system bots.
 Restore into a separately provisioned database using a trusted PostgreSQL archive.
-Upgrade applies zerver migrations 0547 through 0822 to an existing database.";
+Upgrade applies zerver migrations 0544 through 0822 to an existing database.";
 
 const EARLY_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0803_to_0812.sql");
 const DATA_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0800_to_0803.sql");
+const EARLY_ATTACHMENT_UPGRADE_SQL: &[u8] =
+    include_bytes!("../../sql/upgrade_zerver_0543_to_0546.sql");
 const EARLY_MESSAGE_POLICY_UPGRADE_SQL: &[u8] =
     include_bytes!("../../sql/upgrade_zerver_0546_to_0552.sql");
 const IMAGE_SETUP_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0553_to_0558.sql");
@@ -373,7 +377,14 @@ fn upgrade_database(location: upgrade_emoji::Location<'_>) -> Result<()> {
         "SET LOCAL zulip.realm_creation_link_validity_days = '{link_validity_days}';\n\
          SET LOCAL zulip.legacy_push_notification_redact_content = '{redact_push}';\n"
     );
-    run_sql(&database, &[EARLY_MESSAGE_POLICY_UPGRADE_SQL])?;
+    upgrade_avatar_copy::migrate(&database, &location)?;
+    run_sql(
+        &database,
+        &[
+            EARLY_ATTACHMENT_UPGRADE_SQL,
+            EARLY_MESSAGE_POLICY_UPGRADE_SQL,
+        ],
+    )?;
     upgrade_emoji_copy::migrate(&database, &location)?;
     let attachment_images = upgrade_attachment_images::prepare(&database)?;
     let emoji = upgrade_emoji::prepare(&database, location)?;

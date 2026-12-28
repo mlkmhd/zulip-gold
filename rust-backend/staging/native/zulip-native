@@ -51,7 +51,7 @@ Set ZULIP_NATIVE_BOT_CREATION_CONFIG to allow generic bot creation.
 For a site backup, enable local attachments and supply the name of a settings
 subdirectory in the prepared backups directory.
 Set ZULIP_NATIVE_LOCAL_AVATARS_DIR for a legacy upgrade that needs local emoji files.
-Set ZULIP_NATIVE_LEGACY_AVATAR_SALT_FILE to the old avatar salt file when upgrading from 0552.
+Set ZULIP_NATIVE_LEGACY_AVATAR_SALT_FILE to the old avatar salt file for legacy avatar and emoji upgrades.
 Set ZULIP_NATIVE_S3_AVATAR_BUCKET for a legacy upgrade that needs S3 emoji files.
 USAGE
 }

@@ -118,7 +118,7 @@ impl Storage {
     }
 }
 
-fn read_bounded(file: &File) -> Result<Vec<u8>> {
+pub(super) fn read_bounded(file: &File) -> Result<Vec<u8>> {
     if file.metadata()?.len() > MAX_IMAGE_BYTES {
         return Ok(Vec::new());
     }
@@ -127,14 +127,14 @@ fn read_bounded(file: &File) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-fn salt(location: &upgrade_emoji::Location<'_>) -> Result<String> {
+pub(super) fn legacy_salt(location: &upgrade_emoji::Location<'_>) -> Result<String> {
     if let Some(path) = env::var_os("ZULIP_NATIVE_LEGACY_AVATAR_SALT_FILE") {
         return realm_media::read_salt(Path::new(&path));
     }
     if let upgrade_emoji::Location::Local(Some(root)) = location {
         return realm_media::read_salt(&root.join(".avatar-salt"));
     }
-    Err("Set ZULIP_NATIVE_LEGACY_AVATAR_SALT_FILE to copy legacy S3 emoji".into())
+    Err("Set ZULIP_NATIVE_LEGACY_AVATAR_SALT_FILE to copy legacy S3 media".into())
 }
 
 fn file_name(salt: &str, id: i64, format: LegacyEmojiFormat) -> String {
@@ -254,7 +254,7 @@ pub(super) fn migrate(database: &str, location: &upgrade_emoji::Location<'_>) ->
                 return Err("Copying legacy emoji requires libvips 42".into());
             }
             let storage = Storage::open(location)?;
-            let salt = salt(location)?;
+            let salt = legacy_salt(location)?;
             for row in lines {
                 let fixed = convert(serde_json::from_str(&row?)?, &storage, &salt)?;
                 write_copy_line(&mut updates, "emoji", &serde_json::to_string(&fixed)?)?;
