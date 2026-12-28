@@ -86,11 +86,16 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
     };
     match mode {
         Mode::Native => {
+            let subscriber_count_since_hours =
+                optional_env("ZULIP_NATIVE_SUBSCRIBER_COUNT_SINCE_HOURS")?
+                    .filter(|value| !value.is_empty())
+                    .map_or(Ok(0), |value| value.parse())?;
             watch_native(
                 &database,
                 &config,
                 broker,
                 notification_bot.as_deref(),
+                subscriber_count_since_hours,
                 shutdown_signal()?,
             )
             .await?

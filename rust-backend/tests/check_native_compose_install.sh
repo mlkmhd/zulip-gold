@@ -747,16 +747,22 @@ INSERT INTO zulip.django_session (session_key, session_data, expire_date)
 VALUES ('native-worker-expired', 'fixture', now() - interval '1 minute'),
     ('native-worker-live', 'fixture', now() + interval '1 hour');
 SQL
+expected_subscribers=$(query -c "SELECT count(*) FROM zulip.zerver_subscription AS subscription
+    JOIN zulip.zerver_stream AS channel ON channel.recipient_id = subscription.recipient_id
+    WHERE channel.id = $channel AND subscription.active AND subscription.is_user_active")
+query -c "UPDATE zulip.zerver_stream SET subscriber_count = $expected_subscribers + 10 WHERE id = $channel" >/dev/null
 docker compose restart scheduled-worker
 for attempt in $(seq 1 30); do
     sessions=$(query -c "SELECT session_key FROM zulip.django_session
         WHERE session_key IN ('native-worker-expired', 'native-worker-live') ORDER BY session_key")
-    if [[ "$sessions" == native-worker-live ]]; then
+    subscribers=$(query -c "SELECT subscriber_count FROM zulip.zerver_stream WHERE id = $channel")
+    if [[ "$sessions" == native-worker-live && "$subscribers" == "$expected_subscribers" ]]; then
         break
     fi
     sleep 1
 done
 test "$sessions" = native-worker-live
+test "$subscribers" = "$expected_subscribers"
 
 query <<'SQL' >/dev/null
 INSERT INTO zulip.zerver_scheduledmessage

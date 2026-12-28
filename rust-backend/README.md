@@ -4312,8 +4312,11 @@ When supplied, `prepare` also installs `zulip-scheduled-worker`. The combined
 profile exposes the authenticated scheduled-message API to create, list,
 reschedule, and cancel supported channel and direct messages. The worker
 delivers due messages and publishes their events to RabbitMQ. It also removes
-expired browser sessions on startup and once a day. The same profile
-supports reminders for eligible messages in English-language
+expired browser sessions and reconciles channel subscriber counts on startup
+and once a day. Large deployments can set
+`ZULIP_NATIVE_SUBSCRIBER_COUNT_SINCE_HOURS` to a lookback of at least 25 hours
+to reconcile channels affected by recent changes. The default of zero
+reconciles all channels. The same profile supports reminders in English-language
 organizations and accounts. The worker sends them from the built-in
 Notification Bot.
 Jobs that require unsupported delivery behavior remain pending and are reported by ID

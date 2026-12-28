@@ -1,10 +1,10 @@
 -- Each channel is locked and counted in its own transaction. The count takes
 -- its snapshot after the lock is acquired so it sees committed subscriptions.
 WITH scope AS (
-    SELECT NULLIF(:'realm_id', '')::integer AS realm_id,
-        CASE WHEN :'since_hours'::integer <> 0
-            THEN statement_timestamp() - make_interval(hours => :'since_hours'::integer)
-        END AS cutoff
+    SELECT NULLIF(current_setting('zulip.subscriber_count_realm', true), '')::integer AS realm_id,
+        statement_timestamp() - make_interval(
+            hours => NULLIF(current_setting('zulip.subscriber_count_since_hours', true), '0')::integer
+        ) AS cutoff
 ), changed_users AS (
     SELECT DISTINCT audit.modified_user_id AS id
     FROM zulip.zerver_realmauditlog AS audit CROSS JOIN scope
@@ -42,4 +42,3 @@ FROM zulip.zerver_stream AS channel CROSS JOIN scope
 WHERE (scope.realm_id IS NULL OR channel.realm_id = scope.realm_id)
     AND (scope.cutoff IS NULL OR channel.id IN (SELECT id FROM changed_channels))
 ORDER BY channel.id
-\gexec

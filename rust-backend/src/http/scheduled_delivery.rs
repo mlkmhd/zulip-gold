@@ -1,6 +1,7 @@
 use std::{
     error::Error,
     future::{Future, ready},
+    io,
     time::{Duration, SystemTime},
 };
 
@@ -135,35 +136,65 @@ pub async fn watch_native(
     config: &ScheduledWriteConfig,
     broker: ActivityConfig<'_>,
     notification_bot: Option<&str>,
+    subscriber_count_since_hours: i32,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), DeliveryError> {
     let cleanup = postgres_connection::local_config(dsn, "zulip-scheduled-worker")
         .map_err(|error| error.to_string())?;
     tokio::select! {
         result = watch_jobs(dsn, config, broker, notification_bot, None, shutdown) => result,
-        () = clear_expired_sessions(&cleanup) => Ok(()),
+        () = daily_maintenance(&cleanup, "Expired session cleanup", async |database| {
+            database.execute(include_str!("../../sql/clear_expired_sessions.sql"), &[]).await?;
+            Ok(())
+        }) => Ok(()),
+        () = daily_maintenance(&cleanup, "Channel subscriber count reconciliation", async |database| {
+            reconcile_subscriber_counts(database, subscriber_count_since_hours).await
+        }) => Ok(()),
     }
 }
 
-async fn clear_expired_sessions(connection: &tokio_postgres::Config) {
+async fn daily_maintenance(
+    connection: &tokio_postgres::Config,
+    job_name: &str,
+    run: impl AsyncFn(&Client) -> Result<(), DatabaseError>,
+) {
     loop {
         let result = async {
             let database = postgres_connection::open(connection, false).await?;
-            database
-                .execute(include_str!("../../sql/clear_expired_sessions.sql"), &[])
-                .await
-                .map_err(std::io::Error::other)
+            run(&database).await.map_err(io::Error::other)
         }
         .await;
         let delay = match result {
             Ok(_) => Duration::from_secs(24 * 60 * 60),
             Err(error) => {
-                eprintln!("Expired session cleanup failed: {error}");
+                eprintln!("{job_name} failed: {error}");
                 Duration::from_secs(60)
             }
         };
         tokio::time::sleep(delay).await;
     }
+}
+
+async fn reconcile_subscriber_counts(
+    database: &Client,
+    since_hours: i32,
+) -> Result<(), DatabaseError> {
+    database
+        .query_one(
+            "SELECT set_config('zulip.subscriber_count_since_hours', $1::integer::text, false)",
+            &[&since_hours],
+        )
+        .await?;
+    let channels = database
+        .query(
+            include_str!("../../sql/reconcile_subscriber_counts.sql"),
+            &[],
+        )
+        .await?;
+    for channel in channels {
+        database.batch_execute(channel.try_get(0)?).await?;
+    }
+    Ok(())
 }
 
 async fn watch_jobs(

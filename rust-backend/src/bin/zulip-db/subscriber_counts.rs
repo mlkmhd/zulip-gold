@@ -6,6 +6,11 @@ use std::{
 use super::{Result, check_status, psql_command, table_export};
 
 const SQL: &[u8] = include_bytes!("../../../sql/reconcile_subscriber_counts.sql");
+const SCOPE: &[u8] =
+    br"SELECT set_config('zulip.subscriber_count_realm', :'realm_id', false) AS realm,
+    set_config('zulip.subscriber_count_since_hours', :'since_hours', false) AS since_hours
+\gset
+";
 const REALM_BY_ID: &[u8] = b"SELECT id FROM zulip.zerver_realm WHERE id = :'realm'::integer;";
 const REALM_BY_SUBDOMAIN: &[u8] = b"SELECT id FROM zulip.zerver_realm WHERE string_id = :'realm';";
 
@@ -55,7 +60,9 @@ pub(super) fn reconcile(database: &str, options: &[OsString]) -> Result<()> {
         None => String::new(),
     };
     let mut input = tempfile::tempfile()?;
+    input.write_all(SCOPE)?;
     input.write_all(SQL)?;
+    input.write_all(b"\n\\gexec\n")?;
     input.rewind()?;
     let mut command = psql_command(database);
     let status = command

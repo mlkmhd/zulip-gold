@@ -528,7 +528,8 @@ GRANT INSERT (recipient_id, user_profile_id, active, is_user_active, is_muted, c
     UPDATE (active, pin_to_top, color, is_muted, audible_notifications, desktop_notifications,
         email_notifications, push_notifications, wildcard_mentions_notify)
     ON zulip.zerver_subscription TO zulip_listener;
-GRANT INSERT (event_last_message_id), SELECT (event_type, modified_user_id, modified_stream_id, event_last_message_id)
+GRANT INSERT (event_last_message_id),
+    SELECT (realm_id, event_type, event_time, modified_user_id, modified_stream_id, event_last_message_id)
     ON zulip.zerver_realmauditlog TO zulip_listener;
 GRANT UPDATE (long_term_idle, last_active_message_id) ON zulip.zerver_userprofile TO zulip_listener;
 GRANT UPDATE (subscriber_count) ON zulip.zerver_stream TO zulip_listener;
