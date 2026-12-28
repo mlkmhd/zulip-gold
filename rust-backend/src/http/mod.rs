@@ -207,6 +207,7 @@ pub mod scim_reads;
 mod self_hosted_billing;
 mod session;
 pub mod single_presence;
+mod soft_deactivation;
 mod subscribed_channels;
 mod subscription_status;
 mod subscription_write;

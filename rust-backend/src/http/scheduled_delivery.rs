@@ -1,6 +1,7 @@
 use std::{
     error::Error,
-    future::{Future, ready},
+    future::{Future, pending, ready},
+    path::Path,
     time::{Duration, SystemTime},
 };
 
@@ -15,6 +16,7 @@ use super::{
     message_send::{DirectMode, Input, Prepared, Target},
     reminder_write::{format_reminder, reminder_target},
     scheduled_messages::JobKind,
+    soft_deactivation,
 };
 use crate::{
     draft_recipients::is_cross_realm_bot, draft_text::normalize_body, postgres_connection,
@@ -136,6 +138,7 @@ pub async fn watch_native(
     broker: ActivityConfig<'_>,
     notification_bot: Option<&str>,
     subscriber_count_since_hours: i32,
+    soft_deactivation_cache: Option<&Path>,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), DeliveryError> {
     let cleanup = postgres_connection::local_config(dsn, "zulip-scheduled-worker")
@@ -154,6 +157,15 @@ pub async fn watch_native(
         () = periodic_maintenance(&cleanup, 7 * day, "Channel inactivity cleanup", async |database| {
             channel_inactivity::reconcile(database, broker).await
         }) => Ok(()),
+        () = async {
+            if let Some(path) = soft_deactivation_cache {
+                periodic_maintenance(&cleanup, day, "Soft deactivation", async |database| {
+                    soft_deactivation::reconcile(database, path).await
+                }).await;
+            } else {
+                pending::<()>().await;
+            }
+        } => Ok(()),
     }
 }
 

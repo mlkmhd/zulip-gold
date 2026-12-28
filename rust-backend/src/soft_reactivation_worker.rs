@@ -5,7 +5,7 @@ use std::{future::Future, path::Path};
 use futures_lite::StreamExt;
 #[cfg(feature = "activity-worker")]
 use serde::Deserialize;
-use tokio_postgres::{Client, IsolationLevel, types::ToSql};
+use tokio_postgres::{Client, GenericClient, IsolationLevel, types::ToSql};
 
 use crate::user_profile_cache::{Manifest, profile_keys};
 #[cfg(feature = "activity-worker")]
@@ -157,9 +157,12 @@ async fn missing_messages(
     Ok(Some(missing))
 }
 
-async fn reactivate(database: &mut Client, user: i32) -> Result<(), ReactivationError> {
+pub(crate) async fn replay_missing(
+    database: &mut Client,
+    user: i32,
+) -> Result<bool, ReactivationError> {
     let Some(missing) = missing_messages(database, user).await? else {
-        return Ok(());
+        return Ok(false);
     };
     for batch in missing.chunks(BATCH_SIZE) {
         let tx = database.transaction().await?;
@@ -171,7 +174,7 @@ async fn reactivate(database: &mut Client, user: i32) -> Result<(), Reactivation
             )
             .await?
         else {
-            return Ok(());
+            return Ok(false);
         };
         let checkpoint: i32 = profile.try_get(0)?;
         let batch = &batch[batch.partition_point(|&message| message <= checkpoint)..];
@@ -190,6 +193,13 @@ async fn reactivate(database: &mut Client, user: i32) -> Result<(), Reactivation
             .await?;
         }
         tx.commit().await?;
+    }
+    Ok(true)
+}
+
+async fn reactivate(database: &mut Client, user: i32) -> Result<(), ReactivationError> {
+    if !replay_missing(database, user).await? {
+        return Ok(());
     }
     let tx = database.transaction().await?;
     if let Some(profile) = tx
@@ -213,8 +223,8 @@ async fn reactivate(database: &mut Client, user: i32) -> Result<(), Reactivation
     Ok(())
 }
 
-async fn invalidate_profile(
-    database: &Client,
+pub(crate) async fn invalidate_profile(
+    database: &(impl GenericClient + Sync),
     cache: &Manifest,
     user: i32,
 ) -> Result<(), ReactivationError> {

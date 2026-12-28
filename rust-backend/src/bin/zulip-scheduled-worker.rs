@@ -90,12 +90,15 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
                 optional_env("ZULIP_NATIVE_SUBSCRIBER_COUNT_SINCE_HOURS")?
                     .filter(|value| !value.is_empty())
                     .map_or(Ok(0), |value| value.parse())?;
+            let soft_deactivation_cache =
+                env::var_os("ZULIP_RUST_SOFT_DEACTIVATION_CACHE_MANIFEST").map(PathBuf::from);
             watch_native(
                 &database,
                 &config,
                 broker,
                 notification_bot.as_deref(),
                 subscriber_count_since_hours,
+                soft_deactivation_cache.as_deref(),
                 shutdown_signal()?,
             )
             .await?

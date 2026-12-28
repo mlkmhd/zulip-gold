@@ -5,4 +5,7 @@ set -eu
 . /opt/zulip/runtime-connections.sh
 configure_database_url zulip_listener /run/secrets/listener_password
 configure_activity_broker
+if [ -n "${ZULIP_RUST_SOFT_DEACTIVATION_CACHE_MANIFEST:-}" ]; then
+    install -m 400 -o nobody -g nogroup /run/secrets/realm-settings-cache "$ZULIP_RUST_SOFT_DEACTIVATION_CACHE_MANIFEST"
+fi
 exec setpriv --reuid=nobody --regid=nogroup --clear-groups /opt/zulip/zulip-scheduled-worker --watch-native

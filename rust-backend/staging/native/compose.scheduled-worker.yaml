@@ -25,6 +25,7 @@ services:
       ZULIP_RUST_SCHEDULED_REALM_URLS: "${ZULIP_NATIVE_MESSAGE_REALM_URLS:?Set ZULIP_NATIVE_MESSAGE_REALM_URLS}"
       ZULIP_RUST_REMINDER_NOTE_LIMIT: "1000"
       ZULIP_RUST_NOTIFICATION_BOT: notification-bot@zulip.com
+      ZULIP_RUST_SOFT_DEACTIVATION_CACHE_MANIFEST: /run/zulip-realm-settings-cache.json
       ZULIP_RUST_CROSS_REALM_BOT_EMAILS: '["notification-bot@zulip.com"]'
     secrets:
       - listener_password
@@ -32,6 +33,7 @@ services:
     volumes:
       - database-socket:/var/run/postgresql:ro
       - ./start-scheduled-worker.sh:/opt/zulip/start-scheduled-worker.sh:ro
+      - ./realm-settings-cache.json:/run/secrets/realm-settings-cache:ro
       - ${ZULIP_NATIVE_BIN_DIR:-${ZULIP_NATIVE_FILES}/bin}/zulip-scheduled-worker:/opt/zulip/zulip-scheduled-worker:ro
     depends_on:
       listener:

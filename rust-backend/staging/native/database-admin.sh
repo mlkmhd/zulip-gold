@@ -155,6 +155,7 @@ GRANT SELECT (id, path_id, owner_id, realm_id, is_realm_public, is_web_public, f
 GRANT SELECT (path_id) ON zulip.zerver_imageattachment TO zulip_listener;
 GRANT INSERT (attachment_id, message_id) ON zulip.zerver_attachment_messages TO zulip_listener;
 GRANT SELECT (value, end_time, realm_id, property, subgroup) ON zulip.analytics_realmcount TO zulip_listener;
+GRANT SELECT (user_profile_id, last_visit) ON zulip.zerver_useractivity TO zulip_listener;
 SQL
         ;;
     configure-message-summary)

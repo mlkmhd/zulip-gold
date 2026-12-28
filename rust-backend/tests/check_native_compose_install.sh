@@ -1522,6 +1522,8 @@ summary_provider=
 printf 'Native guest summaries redact inaccessible sender names before calling the provider.\n'
 query <rust-backend/tests/seed_native_bot_key_rotation.sql >"$scratch/bot-rotation-fixtures"
 bash rust-backend/tests/check_native_bot_key_rotation.sh "${test_arguments[@]}" "$scratch/bot-rotation-fixtures"
+
+source rust-backend/tests/check_native_soft_deactivation.sh
 test "$(query <<'SQL'
 SELECT NOT EXISTS (SELECT FROM zulip.zerver_pushdevicetoken WHERE token = 'rotation-bot')
     AND EXISTS (SELECT FROM zulip.zerver_pushdevicetoken WHERE token = 'rotation-member')
