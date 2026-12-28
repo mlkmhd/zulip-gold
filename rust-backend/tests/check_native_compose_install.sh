@@ -201,6 +201,21 @@ done
 permalink_status=$(native_test_request "$permalink_headers" "$permalink_body" \
     "${permalink_transport[@]}" "$ZULIP_NATIVE_BROWSER_ORIGIN/doc-permalinks/unknown-fixture")
 test "$permalink_status" = 404
+csp_headers="$scratch/csp-headers"
+csp_body="$scratch/csp-body"
+csp_endpoint="$ZULIP_NATIVE_BROWSER_ORIGIN/report/csp_violations"
+csp_status=$(native_test_request "$csp_headers" "$csp_body" "${permalink_transport[@]}" \
+    --header 'Content-Type: application/csp-report' --cookie 'public-page-fixture=1' \
+    --data-binary '{"document-uri":"https://example.test/native-csp-fixture","blocked-uri":"line\nbreak"}' "$csp_endpoint")
+test "$csp_status" = 200
+jq -e '.result == "success"' "$csp_body" >/dev/null
+csp_status=$(native_test_request "$csp_headers" "$csp_body" "${permalink_transport[@]}" \
+    --header 'Content-Type: application/csp-report' --data-binary '[]' "$csp_endpoint")
+test "$csp_status" = 400
+csp_status=$(native_test_request "$csp_headers" "$csp_body" "${permalink_transport[@]}" "$csp_endpoint")
+test "$csp_status" = 405
+grep -iq '^allow: POST' "$csp_headers"
+docker compose logs --no-color listener | grep -F 'native-csp-fixture' | grep -Fq "blocked URI('line break')"
 query --set=owner="$owner" <<'SQL' >/dev/null
 WITH targets AS (
     SELECT id, 'rotation-owner' AS token FROM zulip.zerver_userprofile WHERE delivery_email = :'owner'

@@ -13392,6 +13392,10 @@ limit and replaces non-printable characters before logging. It delegates
 unrecognized or oversized reports to Django. Remove both includes and
 unset the switch to roll back.
 
+The native Compose HTTPS gateway accepts these reports at the deployment's
+configured browser origin. Rust applies the same field limits and logs the
+reports to the listener log.
+
 ### Stage Sentry envelope rewriting
 
 Set `ZULIP_RUST_SENTRY_ENVELOPE=1` on Django with the `python` extension
