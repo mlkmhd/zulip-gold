@@ -4330,7 +4330,9 @@ and once a day. Large deployments can set
 to reconcile channels affected by recent changes. The default of zero
 reconciles all channels. On startup and once a week, the worker marks
 channels without messages in the past 180 days as inactive and notifies
-viewers who can see those channels. Each day the worker also marks eligible
+viewers who can see those channels. Every hour the worker updates full
+membership for organizations with a waiting period and notifies clients
+when channel access changes. Each day the worker also marks eligible
 accounts idle based on their most recent recorded visit and catches up missed
 channel history for idle accounts. The same profile supports reminders in
 English-language organizations and accounts. The worker sends them from the built-in

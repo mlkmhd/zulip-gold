@@ -70,6 +70,7 @@ mod email_domain_policy;
 mod emoji_request;
 mod export_consents;
 mod form;
+mod full_member_maintenance;
 mod group_create_write;
 mod group_deactivate_write;
 #[doc(hidden)]

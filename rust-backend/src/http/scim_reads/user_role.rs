@@ -224,7 +224,7 @@ async fn gained_channel_events(
     realm: i32,
     channel: i64,
 ) -> Result<Option<[Value; 2]>, Error> {
-    let Some(stream) = load_channel_access_event(tx, realm, channel).await? else {
+    let Some(stream) = load_channel_access_event(tx, realm, channel, true).await? else {
         return Ok(None);
     };
     let mut subscribers = Vec::new();

@@ -11,7 +11,7 @@ use tokio_postgres::{Client, Error as DatabaseError, Row, Transaction};
 use super::{
     ActivityConfig, ScheduledWriteConfig,
     activity::ActivityPublisher,
-    channel_inactivity, channel_send,
+    channel_inactivity, channel_send, full_member_maintenance,
     message_render::Snapshot,
     message_send::{DirectMode, Input, Prepared, Target},
     reminder_write::{format_reminder, reminder_target},
@@ -156,6 +156,9 @@ pub async fn watch_native(
         }) => Ok(()),
         () = periodic_maintenance(&cleanup, 7 * day, "Channel inactivity cleanup", async |database| {
             channel_inactivity::reconcile(database, broker).await
+        }) => Ok(()),
+        () = periodic_maintenance(&cleanup, Duration::from_secs(60 * 60), "Full member reconciliation", async |database| {
+            full_member_maintenance::reconcile(database, broker).await
         }) => Ok(()),
         () = async {
             if let Some(path) = soft_deactivation_cache {

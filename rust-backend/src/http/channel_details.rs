@@ -114,6 +114,7 @@ pub(super) async fn load_channel_access_event(
     db: &impl tokio_postgres::GenericClient,
     realm: i32,
     id: i64,
+    stable_groups_only: bool,
 ) -> Result<Option<Value>, tokio_postgres::Error> {
     let Some(row) = db.query_opt(CREATED_CHANNEL_SQL, &[&realm, &id]).await? else {
         return Ok(None);
@@ -122,12 +123,13 @@ pub(super) async fn load_channel_access_event(
         return Ok(None);
     };
     // Django gets anonymous permission group members from an unordered union.
-    if channel
-        .fields
-        .values()
-        .filter_map(Value::as_object)
-        .flat_map(Map::values)
-        .any(|members| members.as_array().is_some_and(|ids| ids.len() > 1))
+    if stable_groups_only
+        && channel
+            .fields
+            .values()
+            .filter_map(Value::as_object)
+            .flat_map(Map::values)
+            .any(|members| members.as_array().is_some_and(|ids| ids.len() > 1))
     {
         return Ok(None);
     }

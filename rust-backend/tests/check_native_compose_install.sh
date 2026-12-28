@@ -1612,6 +1612,7 @@ query <rust-backend/tests/seed_native_bot_key_rotation.sql >"$scratch/bot-rotati
 bash rust-backend/tests/check_native_bot_key_rotation.sh "${test_arguments[@]}" "$scratch/bot-rotation-fixtures"
 
 source rust-backend/tests/check_native_soft_deactivation.sh
+source rust-backend/tests/check_native_full_members.sh
 test "$(query <<'SQL'
 SELECT NOT EXISTS (SELECT FROM zulip.zerver_pushdevicetoken WHERE token = 'rotation-bot')
     AND EXISTS (SELECT FROM zulip.zerver_pushdevicetoken WHERE token = 'rotation-member')
