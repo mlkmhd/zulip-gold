@@ -289,7 +289,7 @@ impl Input {
             .query(
                 "SELECT u.id, u.email, u.full_name, u.delivery_email, u.realm_id, r.string_id,
                         u.avatar_source, u.avatar_version, u.email_address_visibility,
-                        u.is_mirror_dummy,
+                        u.is_mirror_dummy, u.is_bot,
                         u.enable_online_push_notifications AS online,
                         u.enable_offline_email_notifications AS email_notify,
                         u.enable_offline_push_notifications AS push,
@@ -301,7 +301,8 @@ impl Input {
                  FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id = u.realm_id
                  WHERE u.id = ANY($1::integer[]) AND u.is_active AND NOT r.deactivated
                    AND NOT u.is_mirror_dummy AND (u.role <> 600 OR u.id = $5)
-                   AND ((r.id = $2 AND NOT u.is_bot) OR ($4::boolean AND u.id = $3 AND u.is_bot))
+                   AND ((r.id = $2 AND (NOT u.is_bot OR (NOT $4::boolean AND u.bot_type = 1)))
+                        OR ($4::boolean AND u.id = $3 AND u.is_bot))
                  ORDER BY u.id",
                 &[&members, &realm, &sender, &internal, &guest_recipient],
             )
@@ -417,12 +418,14 @@ async fn direct_email_ids(
     realm: i32,
     emails: &[String],
 ) -> Result<Option<Vec<i32>>, Error> {
-    let Some(bots) = config.cross_realm_bot_emails.as_deref() else {
-        return Ok(None);
-    };
-    if emails
-        .iter()
-        .any(|email| crate::draft_recipients::is_cross_realm_bot(email, bots))
+    if config
+        .cross_realm_bot_emails
+        .as_deref()
+        .is_some_and(|bots| {
+            emails
+                .iter()
+                .any(|email| crate::draft_recipients::is_cross_realm_bot(email, bots))
+        })
     {
         return Ok(None);
     }
@@ -934,7 +937,7 @@ impl<'a> PreparedDirect<'a> {
             "topic_wildcard_mention_in_followed_topic_user_ids": [],
             "stream_wildcard_mention_in_followed_topic_user_ids": [],
             "muted_sender_user_ids": set_order(&muted).collect::<Vec<_>>(),
-            "all_bot_user_ids": if self.internal {vec![user]} else {vec![]},
+            "all_bot_user_ids": selected("is_bot", true)?,
             "push_device_registered_user_ids": selected("device", true)?,
             "disable_external_notifications": self.disable_external_notifications,
         });
@@ -961,6 +964,7 @@ impl<'a> PreparedDirect<'a> {
         for (&member, profile) in self.members.iter().zip(&self.profiles) {
             if member != sender
                 && !muted.contains(&member)
+                && !profile.try_get::<_, bool>("is_bot")?
                 && (profile.try_get::<_, bool>("email_notify")?
                     || (profile.try_get::<_, bool>("push")?
                         && profile.try_get::<_, bool>("device")?))

@@ -1624,6 +1624,7 @@ docker rm -f "$summary_provider" >/dev/null
 summary_provider=
 printf 'Native guest summaries redact inaccessible sender names before calling the provider.\n'
 query <rust-backend/tests/seed_native_bot_key_rotation.sql >"$scratch/bot-rotation-fixtures"
+source rust-backend/tests/check_native_generic_bot_direct.sh
 bash rust-backend/tests/check_native_bot_key_rotation.sh "${test_arguments[@]}" "$scratch/bot-rotation-fixtures"
 
 source rust-backend/tests/check_native_soft_deactivation.sh

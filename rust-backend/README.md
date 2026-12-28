@@ -4661,6 +4661,9 @@ outside this profile. For a disposable organization, pass `send` as the
 sixth argument to `check_native_browser_auth.sh` after the fixture path.
 That check writes test messages. The event consumer and packaged web app
 described below deliver the messages live in browser sessions.
+Active generic bots can send and receive supported direct messages in
+their own organization. Their direct messages use the regular API key and
+delivery receipts, and bots are excluded from email and push notifications.
 Native message history also opens conversations with the provisioned system
 bots, including unread welcome messages that the account may see.
 Senders can edit supported channel message text through the API and the
