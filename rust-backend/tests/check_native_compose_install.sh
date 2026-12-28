@@ -179,6 +179,23 @@ SQL
 )" = t
 
 test_arguments=("$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$password")
+permalink_transport=(--silent --show-error --max-time 30 --noproxy '*' --cacert "$certificate"
+    --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1")
+permalink_headers="$scratch/permalink-headers"
+permalink_body="$scratch/permalink-body"
+permalink_location=$(jq -er '."why-service"' zerver/lib/doc_permalinks.json)
+for permalink_method in GET HEAD; do
+    permalink_args=()
+    if [ "$permalink_method" = HEAD ]; then permalink_args+=(--head); fi
+    permalink_status=$(native_test_request "$permalink_headers" "$permalink_body" \
+        "${permalink_transport[@]}" "${permalink_args[@]}" --cookie 'public-page-fixture=1' \
+        "$ZULIP_NATIVE_BROWSER_ORIGIN/doc-permalinks/why-service")
+    test "$permalink_status" = 302
+    test "$(tr -d '\r' <"$permalink_headers" | sed -n 's/^[Ll]ocation: //p')" = "$permalink_location"
+done
+permalink_status=$(native_test_request "$permalink_headers" "$permalink_body" \
+    "${permalink_transport[@]}" "$ZULIP_NATIVE_BROWSER_ORIGIN/doc-permalinks/unknown-fixture")
+test "$permalink_status" = 404
 query --set=owner="$owner" <<'SQL' >/dev/null
 WITH targets AS (
     SELECT id, 'rotation-owner' AS token FROM zulip.zerver_userprofile WHERE delivery_email = :'owner'

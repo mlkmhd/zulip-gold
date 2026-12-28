@@ -11944,6 +11944,10 @@ Unknown IDs use Django's HTML 404 page. Cookie-bearing requests, other HTTP
 methods, and normalized paths follow Django routing. Remove the two nginx
 includes to roll back.
 
+The native Compose gateway serves `/doc-permalinks/` through the Rust listener.
+It uses the shared permalink catalog for anonymous and signed-in visitors
+and returns HTTP 404 for unknown IDs.
+
 ### Stage anonymous documentation pages
 
 Export the pages from the Django deployment after building its frontend
