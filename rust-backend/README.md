@@ -2182,6 +2182,9 @@ It uses libvips to fit a WebP thumbnail inside 840 by 560 pixels, writes
 it to the attachment volume and records the dimensions and size in
 PostgreSQL. The browser and API readiness endpoints can report the variant
 as ready once the file and its metadata are present.
+The worker replaces loading placeholders in linked messages and delivers
+a rendering-only update to recipients. It also refreshes stored previews in
+archived messages.
 
 ## Issue temporary attachment URLs through Rust
 

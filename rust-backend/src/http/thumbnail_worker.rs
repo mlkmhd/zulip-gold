@@ -13,7 +13,11 @@ use crate::{
     queue_worker,
 };
 
-use super::{attachment_upload::Config, attachment_url::Selection, database::Database};
+use super::{
+    ActivityConfig, activity::ActivityPublisher, attachment_upload::Config,
+    attachment_url::Selection, database::Database, message_send::MessageSendCache,
+    message_thumbnail_preview,
+};
 
 pub(super) const QUEUE: &str = "thumbnail";
 const MAX_WIDTH: i32 = 840;
@@ -24,32 +28,67 @@ struct Job {
     id: i64,
 }
 
-pub async fn run(dsn: &str, broker: &str, config: Config) -> Result<(), Box<dyn Error>> {
+pub async fn run(
+    dsn: &str,
+    activity: ActivityConfig<'_>,
+    config: Config,
+    cache: Option<MessageSendCache>,
+) -> Result<(), Box<dyn Error>> {
     if !local_image_resize::available() {
         return Err("The native thumbnail worker requires libvips".into());
     }
+    if let Some(cache) = &cache {
+        cache.validate()?;
+    }
     let config = Arc::new(config);
     loop {
-        if let Err(error) = consume(dsn, broker, &config).await {
+        if let Err(error) = consume(dsn, activity, &config, cache.as_ref()).await {
             eprintln!("Native thumbnail worker disconnected: {error}");
         }
         tokio::time::sleep(Duration::from_secs(5)).await;
     }
 }
 
-async fn consume(dsn: &str, broker: &str, config: &Arc<Config>) -> Result<(), Box<dyn Error>> {
+async fn consume(
+    dsn: &str,
+    activity: ActivityConfig<'_>,
+    config: &Arc<Config>,
+    cache: Option<&MessageSendCache>,
+) -> Result<(), Box<dyn Error>> {
     let database = Database::connect(dsn, false).await?;
-    queue_worker::consume(broker, QUEUE, 1, std::future::pending(), async |batch| {
-        let Ok(job) = serde_json::from_slice::<Job>(&batch[0].data) else {
-            eprintln!("Ignoring malformed thumbnail job");
-            return Ok(());
-        };
-        process(&database, Arc::clone(config), job).await
-    })
+    let publisher =
+        ActivityPublisher::connect(activity, true, false, false, None, None, (false, false))
+            .await?;
+    queue_worker::consume(
+        activity.url,
+        QUEUE,
+        1,
+        std::future::pending(),
+        async |batch| {
+            let Ok(job) = serde_json::from_slice::<Job>(&batch[0].data) else {
+                eprintln!("Ignoring malformed thumbnail job");
+                return Ok(());
+            };
+            let Some((realm, path)) = process(&database, Arc::clone(config), job).await? else {
+                return Ok(());
+            };
+            if let Some(cache) = cache {
+                let path = path.path_id();
+                let url = format!("/user_uploads/thumbnail/{path}/{MAX_WIDTH}x{MAX_HEIGHT}.webp");
+                message_thumbnail_preview::refresh(&database, &publisher, cache, realm, path, &url)
+                    .await?;
+            }
+            Ok(())
+        },
+    )
     .await
 }
 
-async fn process(database: &Database, config: Arc<Config>, job: Job) -> Result<(), Box<dyn Error>> {
+async fn process(
+    database: &Database,
+    config: Arc<Config>,
+    job: Job,
+) -> Result<Option<(i32, Selection)>, Box<dyn Error>> {
     let mut client = database.writer().await?;
     let tx = client.transaction().await?;
     // The attachment delete and thumbnail worker serialize through this row.
@@ -60,25 +99,32 @@ async fn process(database: &Database, config: Arc<Config>, job: Job) -> Result<(
     .to_string();
     let Some(row) = tx
         .query_opt(
-            "SELECT path_id, content_type FROM zulip.zerver_imageattachment
+            "SELECT path_id, realm_id, content_type,
+                    thumbnail_metadata @> $2::text::jsonb AS ready
+             FROM zulip.zerver_imageattachment
              WHERE id=$1 AND frames=1 AND content_type IN ('image/png','image/jpeg')
-               AND NOT (thumbnail_metadata @> $2::text::jsonb)
              FOR UPDATE",
             &[&job.id, &key],
         )
         .await?
     else {
-        return Ok(());
+        return Ok(None);
     };
     let Some(path) = Selection::from_path_id(row.try_get("path_id")?) else {
-        return Ok(());
+        return Ok(None);
     };
+    let realm = row.try_get("realm_id")?;
+    if row.try_get::<_, bool>("ready")? {
+        // A message may have queued this job while an earlier job was generating the image.
+        return Ok(Some((realm, path)));
+    }
     let kind = match row.try_get("content_type")? {
         "image/png" => AttachmentImage::Png,
         "image/jpeg" => AttachmentImage::Jpeg,
-        _ => return Ok(()),
+        _ => return Ok(None),
     };
-    let metadata = tokio::task::spawn_blocking(move || write(&config, &path, kind)).await??;
+    let path_id = path.path_id().to_owned();
+    let metadata = tokio::task::spawn_blocking(move || write(&config, &path_id, kind)).await??;
     if let Some(metadata) = metadata {
         tx.execute(
             "UPDATE zulip.zerver_imageattachment
@@ -91,14 +137,14 @@ async fn process(database: &Database, config: Arc<Config>, job: Job) -> Result<(
             "Thumbnail source unavailable or invalid for image attachment {}",
             job.id
         );
+        return Ok(None);
     }
     tx.commit().await?;
-    Ok(())
+    Ok(Some((realm, path)))
 }
 
-fn write(config: &Config, path: &Selection, kind: AttachmentImage) -> io::Result<Option<Value>> {
+fn write(config: &Config, path: &str, kind: AttachmentImage) -> io::Result<Option<Value>> {
     let storage = config.storage.root();
-    let path = path.path_id();
     let original = match storage.open_file(&format!("files/{path}")) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),

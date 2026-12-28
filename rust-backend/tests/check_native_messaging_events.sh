@@ -470,6 +470,53 @@ if [ "$check_mode" = thumbnail_jpeg ]; then
     exit 1
 fi
 
+if [ "$check_mode" = thumbnail_message_create ]; then
+    path=${6:?Pass a disposable image attachment path}
+    channel=${7:?Pass a channel ID}
+    content=$(printf '![Inline](/user_uploads/%s)\n\n[Linked](/user_uploads/%s)' "$path" "$path")
+    expect_status "$(request thumbnail_message /api/v1/messages "${auth[@]}" \
+        --data-urlencode type=channel --data-urlencode "to=$channel" \
+        --data-urlencode 'topic=Native thumbnail preview' --data-urlencode "content=$content")" 200
+    jq -er '.id | numbers' "$scratch/thumbnail_message.json"
+    exit 0
+fi
+
+if [ "$check_mode" = thumbnail_message ]; then
+    path=${6:?Pass a disposable pending thumbnail path}
+    message=${7:?Pass the message containing the placeholders}
+    content=$(printf '![Inline](/user_uploads/%s)\n\n[Linked](/user_uploads/%s)' "$path" "$path")
+    expect_status "$(request thumbnail_registration /api/v1/register "${auth[@]}" \
+        --data-urlencode 'event_types=["update_message"]' --data-urlencode 'fetch_event_types=[]')" 200
+    queue=$(jq -er '.queue_id | strings' "$scratch/thumbnail_registration.json")
+    expect_status "$(request thumbnail_preview /api/v1/messages/render "${auth[@]}" \
+        --data-urlencode "content=$content")" 200
+    jq -e '.rendered | contains("image-loading-placeholder")' "$scratch/thumbnail_preview.json" >/dev/null
+    variant="/user_uploads/thumbnail/$path/840x560.webp"
+    event_received=
+    for _ in {1..30}; do
+        expect_status "$(request thumbnail_event /api/v1/events "${auth[@]}" --get \
+            --data-urlencode "queue_id=$queue" --data-urlencode last_event_id=-1 \
+            --data-urlencode dont_block=true)" 200
+        if jq -e --argjson message "$message" --arg content "$content" --arg variant "$variant" '
+            any(.events[]; .type == "update_message" and .message_id == $message
+                and .rendering_only == true and .user_id == null and .content == $content
+                and (.rendered_content | contains($variant))
+                and (.rendered_content | contains("image-loading-placeholder") | not))
+        ' "$scratch/thumbnail_event.json" >/dev/null; then
+            event_received=1
+            break
+        fi
+        sleep 1
+    done
+    test "$event_received" = 1
+    expect_status "$(request thumbnail_message_fetch "/api/v1/messages/$message" "${auth[@]}")" 200
+    jq -e --arg variant "$variant" '
+        .message.content | contains($variant) and (contains("image-loading-placeholder") | not)
+    ' "$scratch/thumbnail_message_fetch.json" >/dev/null
+    echo 'Native worker replaced message placeholders and delivered a rendering-only event.'
+    exit 0
+fi
+
 if [ "$check_mode" = thumbnail_ready ]; then
     path="/api/v1/thumbnail/status/${6:?Pass a disposable image attachment path}"
     member_auth=${7:?Pass the disposable member auth file}

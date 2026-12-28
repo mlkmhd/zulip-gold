@@ -278,6 +278,23 @@ bash rust-backend/tests/check_native_browser_auth.sh "${test_arguments[@]}" '' r
     "$stored_thumbnail_file" "/user_uploads/thumbnail/$thumbnail_path/840x560.webp"
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" thumbnail_jpeg \
     "$repository/zerver/tests/images/orientation.jpg"
+message_thumbnail_path=$(query -c "SELECT path_id FROM zulip.zerver_attachment WHERE file_name = 'orientation.jpg'")
+test -n "$message_thumbnail_path"
+thumbnail_channel=$(query -c "SELECT id FROM zulip.zerver_stream
+    WHERE realm_id = (SELECT id FROM zulip.zerver_realm WHERE string_id='') AND name = 'general'")
+thumbnail_message=$(bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" \
+    thumbnail_message_create "$message_thumbnail_path" "$thumbnail_channel")
+# Model a message restored with placeholders for an image whose metadata predates the worker.
+query --single-transaction --set=path_id="$message_thumbnail_path" --set=message="$thumbnail_message" --file=- <<'SQL' >/dev/null
+UPDATE zulip.zerver_imageattachment SET thumbnail_metadata = '[]'::jsonb WHERE path_id = :'path_id';
+UPDATE zulip.zerver_message SET rendered_content = format(
+    '<p><img alt="Inline" class="inline-image image-loading-placeholder" data-original-src="/user_uploads/%1$s" src="/static/images/loading/loader-black.svg"></p>'
+    '<div class="message_inline_image"><a href="/user_uploads/%1$s" title="Linked"><img class="image-loading-placeholder" src="/static/images/loading/loader-black.svg"></a></div>',
+    :'path_id'
+) WHERE id = :'message'::integer;
+SQL
+bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" thumbnail_message \
+    "$message_thumbnail_path" "$thumbnail_message"
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" channel_icon \
     "$repository/static/images/default-avatar.png" "$directory_guest_auth" \
     "$repository/zerver/tests/images/orientation.jpg"

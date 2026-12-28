@@ -100,6 +100,7 @@ mod message_render;
 mod message_report;
 mod message_send;
 pub mod message_summary;
+mod message_thumbnail_preview;
 mod multiuse_invite_write;
 mod welcome_message;
 pub use message_send::MessageSendCache;

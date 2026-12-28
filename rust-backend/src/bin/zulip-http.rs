@@ -756,7 +756,23 @@ async fn native_thumbnail_worker() -> Result<(), Box<dyn Error>> {
     let manifest = env::var_os("ZULIP_RUST_ATTACHMENT_UPLOAD_CONFIG")
         .ok_or("The native thumbnail worker requires ZULIP_RUST_ATTACHMENT_UPLOAD_CONFIG")?;
     let config = _zulip_backend::http::attachment_upload::Config::from_file(Path::new(&manifest))?;
-    _zulip_backend::http::thumbnail_worker::run(&database, &broker, config).await
+    let shards =
+        optional_env("ZULIP_RUST_USER_ACTIVITY_SHARDS")?.map_or(Ok(1), |value| value.parse())?;
+    let routing_file = env::var_os("ZULIP_RUST_TORNADO_ROUTING_FILE").map(PathBuf::from);
+    let send_cache = optional_env("ZULIP_RUST_MESSAGE_SEND_CACHE")?
+        .map(|value| serde_json::from_str::<_zulip_backend::http::MessageSendCache>(&value))
+        .transpose()?;
+    _zulip_backend::http::thumbnail_worker::run(
+        &database,
+        ActivityConfig {
+            url: &broker,
+            shards,
+            tornado_routing_file: routing_file.as_deref(),
+        },
+        config,
+        send_cache,
+    )
+    .await
 }
 
 async fn logout_router(
