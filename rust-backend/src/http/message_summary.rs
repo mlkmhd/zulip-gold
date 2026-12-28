@@ -104,7 +104,11 @@ impl Policy {
         if settings.render_command.first().is_none_or(String::is_empty) {
             return Err("Missing summary renderer command");
         }
-        Self::configure(settings, api_key, Renderer::Process(Box::new(Mutex::new(None))))
+        Self::configure(
+            settings,
+            api_key,
+            Renderer::Process(Box::new(Mutex::new(None))),
+        )
     }
 
     pub fn native_from_file(path: &Path) -> io::Result<Self> {
