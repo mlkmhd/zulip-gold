@@ -181,8 +181,10 @@ without a Python interpreter, Python libraries or fallbacks.
   [browser JWT sign-in and API-key exchange for active accounts](README.md#enable-jwt-browser-sign-in-in-native-compose).
   The [native one-time handoff](README.md#enable-one-time-browser-sign-in-handoff-in-native-compose)
   creates a browser session for existing accounts after claiming the login token.
-  Provider handshakes and specialized authentication use the documented
-  Django and extension paths.
+  The [native OpenID Connect profile](README.md#enable-openid-connect-browser-sign-in-in-native-compose)
+  signs existing accounts in through a configured HTTPS identity provider.
+  Other provider handshakes and specialized authentication use the
+  documented Django and extension paths.
 - The native Compose profile supports
   [Nextcloud Talk and Constructor Groups](README.md#enable-nextcloud-talk-and-constructor-groups-in-native-compose)
   room creation over HTTPS, including organization provider settings.

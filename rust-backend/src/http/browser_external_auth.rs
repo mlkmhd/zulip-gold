@@ -32,6 +32,11 @@ use super::{
     video_call_create::origin,
 };
 
+mod oidc;
+mod oidc_provider;
+
+pub use oidc::{login_path as native_oidc_login_path, router as native_oidc_router};
+
 const JWT_PATH: &str = "/accounts/login/jwt/";
 const HANDOFF_PATH: &str = "/accounts/login/subdomain/{token}";
 const HANDOFF_PREFIX: &str = "/accounts/login/subdomain/";
@@ -84,6 +89,7 @@ struct HandoffSignIn {
 enum Credential<'a> {
     Jwt(&'a str),
     Handoff(HandoffClaim),
+    Oidc(&'a str),
 }
 
 pub async fn jwt_router(
@@ -340,6 +346,7 @@ async fn complete(
 ) -> Response {
     let (email, query, fallback_location) = match &credential {
         Credential::Jwt(email) => (*email, "remote_user_jwt", JWT_FALLBACK),
+        Credential::Oidc(email) => (*email, "log_into_subdomain", HANDOFF_FALLBACK),
         Credential::Handoff(claim) => {
             (claim.email.as_str(), "log_into_subdomain", HANDOFF_FALLBACK)
         }
@@ -367,6 +374,7 @@ async fn complete(
             let message = match credential {
                 Credential::Jwt(_) => "An active account is required for JWT sign-in.",
                 Credential::Handoff(_) => "An active account is required for browser sign-in.",
+                Credential::Oidc(_) => "An active account is required for OpenID Connect sign-in.",
             };
             return native_sign_in_error(StatusCode::FORBIDDEN, message);
         }

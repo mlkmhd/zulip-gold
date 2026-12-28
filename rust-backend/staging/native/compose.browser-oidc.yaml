@@ -1,0 +1,11 @@
+services:
+  gateway:
+    volumes:
+      - ./nginx-browser-oidc.conf:/etc/nginx/zulip-native/tls/browser-oidc.conf:ro
+
+  listener:
+    environment:
+      ZULIP_RUST_BROWSER_OIDC_POLICY: /run/zulip-browser-oidc-policy.json
+      ZULIP_RUST_DJANGO_AUTH_BACKENDS: '["zproject.backends.EmailAuthBackend","zproject.backends.ZulipDummyBackend"]'
+    volumes:
+      - ${ZULIP_NATIVE_BROWSER_OIDC_POLICY:?Set ZULIP_NATIVE_BROWSER_OIDC_POLICY}:/run/secrets/browser-oidc-policy:ro

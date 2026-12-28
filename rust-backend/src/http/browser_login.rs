@@ -59,6 +59,7 @@ pub struct NativeAssets<'a> {
     pub signup_disposable_domains: bool,
     pub signup_generated_avatars: bool,
     pub signup_welcome_delivery: bool,
+    pub oidc_login: Option<String>,
 }
 
 const LOGIN: &str = "/accounts/login/";
@@ -103,6 +104,7 @@ struct Login {
     signup_disposable_domains: bool,
     signup_generated_avatars: bool,
     signup_welcome_delivery: bool,
+    oidc_login: Option<String>,
     native_uploads: Option<Arc<LocalStorage>>,
     thumbnail_renderer: Option<super::thumbnail_worker::OnDemand>,
 }
@@ -158,6 +160,7 @@ pub async fn router(
         signup_disposable_domains: false,
         signup_generated_avatars: false,
         signup_welcome_delivery: false,
+        oidc_login: None,
         native_uploads: None,
         thumbnail_renderer: None,
     });
@@ -307,6 +310,7 @@ pub async fn native_router(
         signup_disposable_domains: assets.signup_disposable_domains,
         signup_generated_avatars: assets.signup_generated_avatars,
         signup_welcome_delivery: assets.signup_welcome_delivery,
+        oidc_login: assets.oidc_login,
         native_uploads,
         thumbnail_renderer: assets.thumbnail_renderer,
     })))
@@ -879,6 +883,12 @@ fn native_login_form(
     } else {
         ""
     };
+    let oidc = state
+        .oidc_login
+        .as_deref()
+        .map_or_else(String::new, |path| {
+            format!(r#"<p><a href="{path}">Sign in with OpenID Connect</a></p>"#)
+        });
     native_page(
         status,
         "Sign in",
@@ -887,7 +897,7 @@ fn native_login_form(
         <input type="hidden" name="csrfmiddlewaretoken" value="{token}">
         <label>Email <input type="email" name="username" autocomplete="username" required></label>
         <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
-        <button type="submit">Sign in</button></form>{reset}{signup}"#
+        <button type="submit">Sign in</button></form>{oidc}{reset}{signup}"#
         ),
         cookie,
     )

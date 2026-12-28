@@ -23,6 +23,7 @@ COMPOSE_FILE+=:rust-backend/staging/native/compose.attachments.yaml
 docker_socket=${ZULIP_NATIVE_TEST_DOCKER_SOCKET:-/var/run/docker.sock}
 relay=
 video_provider=
+oidc_provider=
 
 cleanup() {
     local status=$?
@@ -31,6 +32,9 @@ cleanup() {
     fi
     if [ -n "$video_provider" ]; then
         docker rm -f "$video_provider" >/dev/null || true
+    fi
+    if [ -n "$oidc_provider" ]; then
+        docker rm -f "$oidc_provider" >/dev/null || true
     fi
     if [ -d "$ZULIP_NATIVE_FILES" ]; then
         export ZULIP_NATIVE_MESSAGE_REALM_URLS='{}'
@@ -90,7 +94,8 @@ native() {
         --env ZULIP_NATIVE_ENABLE_MISSED_EMAIL \
         --env ZULIP_NATIVE_INVITATION_CONFIG --env ZULIP_NATIVE_INVITATION_BRANDING_CONFIG \
         --env ZULIP_NATIVE_BROWSER_JWT_POLICY --env ZULIP_NATIVE_ENABLE_API_JWT \
-        --env ZULIP_NATIVE_BROWSER_HANDOFF_POLICY --env ZULIP_NATIVE_VIDEO_CALL_CONFIG \
+        --env ZULIP_NATIVE_BROWSER_HANDOFF_POLICY --env ZULIP_NATIVE_BROWSER_OIDC_POLICY \
+        --env ZULIP_NATIVE_VIDEO_CALL_CONFIG \
         --env ZULIP_NATIVE_PORT --env ZULIP_NATIVE_HTTPS_PORT --env ZULIP_NATIVE_BROWSER_ORIGIN \
         debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 \
         bash -euc '
@@ -1234,4 +1239,19 @@ fi
 
 bash rust-backend/tests/check_native_browser_jwt.sh "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$jwt_key" yes
 bash rust-backend/tests/check_native_browser_handoff.sh "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" ''
+
+export ZULIP_NATIVE_BROWSER_OIDC_POLICY="$scratch/browser-oidc-policy.json"
+oidc_fixture="$scratch/oidc-provider"
+bash rust-backend/tests/prepare_native_oidc_provider.sh "$oidc_fixture" "$ZULIP_NATIVE_BROWSER_OIDC_POLICY" \
+    "$ZULIP_NATIVE_BROWSER_ORIGIN" "$jwt_realm_id"
+oidc_candidate="$COMPOSE_PROJECT_NAME-oidc"
+docker run --detach --name "$oidc_candidate" --network "${COMPOSE_PROJECT_NAME}_default" \
+    --network-alias oidc-provider \
+    --mount "type=bind,src=$repository/rust-backend/tests/fixtures/native_oidc_provider.conf,dst=/etc/nginx/conf.d/default.conf,readonly" \
+    --mount "type=bind,src=$oidc_fixture,dst=/fixtures,readonly" \
+    nginx:1.28-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236 >/dev/null
+oidc_provider=$oidc_candidate
+COMPOSE_FILE+=:rust-backend/staging/native/compose.browser-oidc.yaml
+native start
+bash rust-backend/tests/check_native_browser_oidc.sh "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$oidc_fixture"
 echo 'Native installation, upgrade, restart, browser authentication, messaging, scheduled delivery, reminders, search, site backup and recovery, and password reset passed without Python.'

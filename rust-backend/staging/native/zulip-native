@@ -38,6 +38,7 @@ Set ZULIP_NATIVE_BROWSER_REALM to select an existing subdomain organization for 
 Set ZULIP_NATIVE_BROWSER_JWT_POLICY to enable JWT sign-in with a private policy file.
 Set ZULIP_NATIVE_ENABLE_API_JWT=1 to enable JWT API-key exchange with the same policy.
 Set ZULIP_NATIVE_BROWSER_HANDOFF_POLICY to enable one-time browser sign-in handoffs.
+Set ZULIP_NATIVE_BROWSER_OIDC_POLICY to enable OpenID Connect browser sign-in.
 Set ZULIP_NATIVE_VIDEO_CALL_CONFIG to a private configuration for Nextcloud Talk or Constructor Groups.
 For a site backup, enable local attachments and supply the name of a settings
 subdirectory in the prepared backups directory.
@@ -368,7 +369,7 @@ compose=(docker compose
     -f "$directory/compose.messaging-write.yaml"
     -f "$directory/compose.messaging-events.yaml"
     -f "$directory/compose.search-worker.yaml")
-for sign_in in jwt handoff; do
+for sign_in in jwt handoff oidc; do
     policy_var="ZULIP_NATIVE_BROWSER_${sign_in^^}_POLICY"
     if [ -z "${!policy_var:-}" ]; then
         continue

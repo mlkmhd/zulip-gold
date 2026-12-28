@@ -12392,6 +12392,32 @@ the browser to the realm. Django handles unsupported claims, account
 registration, existing sessions and requests that require sign-in email.
 Remove the JWT routing and unset the policy to roll back.
 
+### Enable OpenID Connect browser sign-in in native Compose
+
+Register `https://your-zulip-host/complete/oidc/` as the callback at your
+OpenID Connect provider. Include the deployment's public HTTPS port in
+the callback when it differs from 443.
+
+Set `ZULIP_NATIVE_BROWSER_OIDC_POLICY` to an owner-only JSON file and run
+`zulip-native start`. The policy binds one provider to the active
+organization selected for native browser sign-in.
+
+- Set `idp` to the provider name used in the existing Zulip login URL.
+- In `provider`, set `issuer`, `client_id` and `client_secret`. Provide
+  `provider_ca_pem` when the provider uses a private HTTPS certificate
+  authority.
+- In `session`, set `origin`, `realm_id`, `realm_subdomain` and
+  `session_age`. Use the session cookie names, cache manifest and
+  `session_cache` settings from the browser JWT policy above. Set
+  `send_login_emails` to `false`.
+
+The browser login page links to `/accounts/login/social/oidc/<idp>`.
+The listener discovers the provider over HTTPS and uses its verified ID
+token and account email to sign active users into the configured
+organization. This profile covers existing browser accounts with the
+email-based identity policy. Account provisioning and profile
+synchronization are available through the native SCIM overlays.
+
 ### Enable one-time browser sign-in handoff in native Compose
 
 Provide a private policy JSON file in `ZULIP_NATIVE_BROWSER_HANDOFF_POLICY`.
