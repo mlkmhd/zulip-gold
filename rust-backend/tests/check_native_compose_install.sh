@@ -258,6 +258,10 @@ SQL
 )" = "$thumbnail_path"
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" thumbnail_ready \
     "$thumbnail_path" "$directory_guest_auth"
+# The deletion check uses a pending image attachment.
+query --set=path_id="$thumbnail_path" <<'SQL'
+UPDATE zulip.zerver_imageattachment SET thumbnail_metadata = '[]' WHERE path_id = :'path_id';
+SQL
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" channel_icon \
     "$repository/static/images/default-avatar.png" "$directory_guest_auth" \
     "$repository/zerver/tests/images/orientation.jpg"
