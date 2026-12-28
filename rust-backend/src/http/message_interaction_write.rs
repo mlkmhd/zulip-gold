@@ -83,6 +83,13 @@ enum Resolved {
     },
 }
 
+pub(super) enum Preparation<T> {
+    Ready(T),
+    ReactionAlreadyExists,
+    ReactionDoesNotExist,
+    Delegate,
+}
+
 pub(super) struct Prepared<'a> {
     transaction: Transaction<'a>,
     input: Resolved,
@@ -192,19 +199,20 @@ impl Change {
         realm: i32,
         catalog: Option<&ScheduledEmoji>,
         push_configured: bool,
-    ) -> Result<Option<Prepared<'a>>, Error> {
+        native: bool,
+    ) -> Result<Preparation<Prepared<'a>>, Error> {
         static SQL: LazyLock<String> = LazyLock::new(|| format!("{VISIBLE_MESSAGE}{LOCK_MESSAGE}"));
         let Some(row) = transaction
             .query_opt(SQL.as_str(), &[&actor, &realm, &i64::from(self.message)])
             .await?
         else {
-            return Ok(None);
+            return Ok(Preparation::Delegate);
         };
         let sender: i32 = row.try_get("sender_id")?;
         let notify_sender: bool = row.try_get("notify_sender")?;
         let push: bool = row.try_get("sender_push")?;
         if row.try_get::<_, bool>("long_term_idle")? {
-            return Ok(None);
+            return Ok(Preparation::Delegate);
         }
         let input = match &self.input {
             Interaction::Reaction(reaction) => {
@@ -213,21 +221,27 @@ impl Change {
                         && (row.try_get::<_, bool>("changes_topic_visibility")?
                             || (notify_sender && push && !push_configured)))
                 {
-                    return Ok(None);
+                    return Ok(Preparation::Delegate);
                 }
-                let Some(reaction) = reaction
+                match reaction
                     .resolve(&transaction, self.message, actor, realm, catalog)
                     .await?
-                else {
-                    return Ok(None);
-                };
-                reaction
+                {
+                    Preparation::Ready(reaction) => reaction,
+                    Preparation::ReactionAlreadyExists if native => {
+                        return Ok(Preparation::ReactionAlreadyExists);
+                    }
+                    Preparation::ReactionDoesNotExist if native => {
+                        return Ok(Preparation::ReactionDoesNotExist);
+                    }
+                    _ => return Ok(Preparation::Delegate),
+                }
             }
             Interaction::Submessage { kind, content } => {
                 if row.try_get::<_, bool>("changes_topic_visibility")?
                     || !can_add_submessage(&transaction, self.message, sender, actor).await?
                 {
-                    return Ok(None);
+                    return Ok(Preparation::Delegate);
                 }
                 Resolved::Submessage {
                     kind: kind.clone(),
@@ -235,7 +249,7 @@ impl Change {
                 }
             }
         };
-        Ok(Some(Prepared {
+        Ok(Preparation::Ready(Prepared {
             transaction,
             input,
             message: self.message,
@@ -258,17 +272,17 @@ impl EmojiChange {
         actor: i32,
         realm: i32,
         catalog: Option<&ScheduledEmoji>,
-    ) -> Result<Option<Resolved>, Error> {
+    ) -> Result<Preparation<Resolved>, Error> {
         let name = self.name.as_deref();
         let code = self.code.as_deref();
         let kind = self.kind.as_deref();
         let add = self.add;
         let default = if code.is_none() || (add && kind.is_none()) {
             let (Some(name), Some(catalog)) = (name, catalog) else {
-                return Ok(None);
+                return Ok(Preparation::Delegate);
             };
             let Ok(value) = EmojiRequest::defaults(tx, realm, catalog, name).await? else {
-                return Ok(None);
+                return Ok(Preparation::Delegate);
             };
             Some(value)
         } else {
@@ -295,9 +309,9 @@ impl EmojiChange {
         for row in &matching {
             if row.try_get::<_, i32>("user_profile_id")? == actor {
                 return if add {
-                    Ok(None)
+                    Ok(Preparation::ReactionAlreadyExists)
                 } else {
-                    Ok(Some(Resolved::Reaction {
+                    Ok(Preparation::Ready(Resolved::Reaction {
                         name: row.try_get("emoji_name")?,
                         code: code.to_owned(),
                         kind: kind.to_owned(),
@@ -310,7 +324,7 @@ impl EmojiChange {
             }
         }
         if !add {
-            return Ok(None);
+            return Ok(Preparation::ReactionDoesNotExist);
         }
         // A vote takes the name from the first reaction, including emoji
         // deactivated since the earlier vote.
@@ -318,7 +332,7 @@ impl EmojiChange {
             name
         } else {
             let (Some(name), Some(catalog)) = (name, catalog) else {
-                return Ok(None);
+                return Ok(Preparation::Delegate);
             };
             let request = EmojiRequest {
                 name,
@@ -326,11 +340,11 @@ impl EmojiChange {
                 reaction_type: Some(kind),
             };
             if request.resolve(tx, realm, catalog).await?.is_err() {
-                return Ok(None);
+                return Ok(Preparation::Delegate);
             }
             name
         };
-        Ok(Some(Resolved::Reaction {
+        Ok(Preparation::Ready(Resolved::Reaction {
             name: name.to_owned(),
             code: code.to_owned(),
             kind: kind.to_owned(),

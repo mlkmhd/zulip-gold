@@ -2908,6 +2908,8 @@ enum ApiError {
     UserSettingsCacheUnavailable,
     MutedUserCacheUnavailable,
     MessageCacheUnavailable,
+    ReactionAlreadyExists,
+    ReactionDoesNotExist,
     CannotMuteSelf,
     UserAlreadyMuted,
     UserNotMuted,
@@ -7144,7 +7146,7 @@ async fn respond_with_target(
         let mut default_channel_writer = None;
         let mut prepared_defaults = None;
         let mut interaction_writer = None;
-        let mut prepared_interaction = None;
+        let mut prepared_interaction = message_interaction_write::Preparation::Delegate;
         let mut exports = None;
         let mut message_preview = None;
         let mut send_writer = None;
@@ -7480,8 +7482,9 @@ async fn respond_with_target(
                 prepared_interaction = change.prepare(
                     writer.transaction().await?, user.id, user.realm_id,
                     state.user_status_emoji.as_deref(), state.message_read_mobile_shards.is_some(),
+                    state.native_events.is_some(),
                 ).await?;
-                if prepared_interaction.is_none() {
+                if matches!(prepared_interaction, message_interaction_write::Preparation::Delegate) {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -8073,8 +8076,9 @@ async fn respond_with_target(
                 prepared_interaction = change.prepare(
                     writer.transaction().await?, user.id, user.realm_id,
                     state.user_status_emoji.as_deref(), state.message_read_mobile_shards.is_some(),
+                    state.native_events.is_some(),
                 ).await?;
-                if prepared_interaction.is_none() {
+                if matches!(prepared_interaction, message_interaction_write::Preparation::Delegate) {
                     delegate = true;
                     return Ok(String::new());
                 }
@@ -9233,7 +9237,19 @@ async fn respond_with_target(
                 let extra = ignored_parameters(&form, input.fields());
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",{fields}{extra}}}\n"));
             }
-            if let (WriteOperation::WriteMessageInteraction(change), Some(prepared)) = (write, prepared_interaction) {
+            if let WriteOperation::WriteMessageInteraction(change) = write {
+                let prepared = match prepared_interaction {
+                    message_interaction_write::Preparation::Ready(prepared) => prepared,
+                    message_interaction_write::Preparation::ReactionAlreadyExists => {
+                        return Err(ApiError::ReactionAlreadyExists);
+                    }
+                    message_interaction_write::Preparation::ReactionDoesNotExist => {
+                        return Err(ApiError::ReactionDoesNotExist);
+                    }
+                    message_interaction_write::Preparation::Delegate => {
+                        unreachable!("delegation precedes recording activity");
+                    }
+                };
                 let effects = prepared.apply().await?;
                 let publisher = state.activity.as_ref().expect("message interaction activity configured");
                 let queues = publisher.notification_queues(realm_id, &effects.recipients)
@@ -10864,6 +10880,16 @@ fn error_response(
             "BAD_REQUEST",
             "Message cache unavailable",
         ),
+        ApiError::ReactionAlreadyExists => (
+            StatusCode::BAD_REQUEST,
+            "REACTION_ALREADY_EXISTS",
+            "Reaction already exists.",
+        ),
+        ApiError::ReactionDoesNotExist => (
+            StatusCode::BAD_REQUEST,
+            "REACTION_DOES_NOT_EXIST",
+            "Reaction doesn't exist.",
+        ),
         ApiError::MutedUserCacheUnavailable => (
             StatusCode::SERVICE_UNAVAILABLE,
             "BAD_REQUEST",
@@ -11383,6 +11409,8 @@ fn error_response(
         | ApiError::MissingReadTopic(_)
         | ApiError::ChannelListMissingBotOwner
         | ApiError::InvalidMessage
+        | ApiError::ReactionAlreadyExists
+        | ApiError::ReactionDoesNotExist
         | ApiError::CannotMuteSelf
         | ApiError::UserAlreadyMuted
         | ApiError::UserNotMuted

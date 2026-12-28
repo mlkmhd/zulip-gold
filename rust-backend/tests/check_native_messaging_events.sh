@@ -80,6 +80,9 @@ if [ "$check_mode" = interactions ]; then
     expect_status "$(request unauthenticated "$path/reactions" --data-urlencode emoji_name=smile)" 401
     expect_status "$(request reaction_added "$path/reactions" "${auth[@]}" \
         --data-urlencode emoji_name=smile)" 200
+    expect_status "$(request duplicate_reaction "$path/reactions" "${auth[@]}" \
+        --data-urlencode emoji_name=smile)" 400
+    jq -e '.code == "REACTION_ALREADY_EXISTS"' "$scratch/duplicate_reaction.json" >/dev/null
     expect_status "$(request reaction_event "${poll[@]}" --data-urlencode last_event_id=-1)" 200
     cursor=$(jq -er --argjson message "$message" --argjson user "$owner_id" '
         .events[] | select(.type == "reaction" and .op == "add" and .message_id == $message
@@ -92,6 +95,9 @@ if [ "$check_mode" = interactions ]; then
 
     expect_status "$(request reaction_removed "$path/reactions" "${auth[@]}" --request DELETE \
         --data-urlencode emoji_name=smile)" 200
+    expect_status "$(request missing_reaction "$path/reactions" "${auth[@]}" --request DELETE \
+        --data-urlencode emoji_name=smile)" 400
+    jq -e '.code == "REACTION_DOES_NOT_EXIST"' "$scratch/missing_reaction.json" >/dev/null
     expect_status "$(request removal_event "${poll[@]}" --data-urlencode "last_event_id=$cursor")" 200
     cursor=$(jq -er --argjson message "$message" '
         .events[] | select(.type == "reaction" and .op == "remove" and .message_id == $message) | .id
