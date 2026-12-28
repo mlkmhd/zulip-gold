@@ -172,13 +172,13 @@ fn same_origin(headers: &HeaderMap, host: &str) -> bool {
         return origins.next().is_none() && origin.as_bytes() == expected.as_bytes();
     }
     // Some same-origin requests supply a Referer without a separate Origin.
-    let referer = headers.get_all(header::REFERER);
-    let mut referers = referer.iter();
-    let Some(referer) = referers.next().and_then(|value| value.to_str().ok()) else {
+    let referrers = headers.get_all(header::REFERER);
+    let mut referrers = referrers.iter();
+    let Some(referrer) = referrers.next().and_then(|value| value.to_str().ok()) else {
         return false;
     };
-    referers.next().is_none()
-        && referer
+    referrers.next().is_none()
+        && referrer
             .strip_prefix(&expected)
             .is_some_and(|path| path.starts_with('/'))
 }
