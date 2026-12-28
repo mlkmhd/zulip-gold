@@ -41,6 +41,10 @@ trap cleanup EXIT
 
 if [ -x "$binaries/zulip-native-email-worker" ]; then
     rustc --edition=2024 rust-backend/tests/fixtures/native_smtp.rs -o "$scratch/smtp-fixture"
+    mail_checks=$(cargo build --locked --manifest-path rust-backend/Cargo.toml \
+        --features native-markdown --example native_mail_checks --message-format json \
+        | jq -r 'select(.reason == "compiler-artifact" and .target.name == "native_mail_checks") | .executable')
+    test -x "$mail_checks"
 fi
 
 docker_client=$(command -v docker)
@@ -939,7 +943,7 @@ UPDATE zulip.zerver_realmuserdefault SET email_address_visibility=3
 FROM signup_realm WHERE realm_id=signup_realm.id;
 SQL
     bash rust-backend/tests/check_native_email_signup.sh \
-        "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$relay" signup@example.test generated-avatar
+        "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$relay" signup@example.test generated-avatar "$mail_checks"
 
     idle_user=$(query -c "SELECT id FROM zulip.zerver_userprofile WHERE delivery_email='signup@example.test'")
     query --set=user_id="$idle_user" <<'SQL' | jq -er '"user = \"" + .email + ":" + .key + "\""' > "$scratch/idle-auth"
@@ -972,31 +976,13 @@ SQL
     test "$moved" = "$offline_message"
     for _ in {1..25}; do
         docker logs "$relay" > "$scratch/offline-mail"
-        if python3 - "$scratch/offline-mail" "$offline_message" "$offline_marker" <<'PYTHON'
-import re
-import sys
-from email import policy
-from email.parser import BytesParser
-from pathlib import Path
-
-mail, message_id, marker = sys.argv[1:]
-for chunk in re.split(br"(?m)^(?=From: )", Path(mail).read_bytes()):
-    if not chunk:
-        continue
-    message = BytesParser(policy=policy.default).parsebytes(chunk)
-    if message["To"].addresses[0].addr_spec != "signup@example.test":
-        continue
-    if not message["Subject"].startswith("Unread messages in "):
-        continue
-    body = message.get_content()
-    if f"/near/{message_id}>" in body:
-        assert marker not in body
-        raise SystemExit(0)
-raise SystemExit(1)
-PYTHON
-        then
+        if "$mail_checks" private-message "$scratch/offline-mail" signup@example.test \
+            "$offline_message" "$offline_marker"; then
             touch "$scratch/offline-mail-passed"
             break
+        else
+            status=$?
+            if [ "$status" -ne 1 ]; then exit "$status"; fi
         fi
         sleep 1
     done

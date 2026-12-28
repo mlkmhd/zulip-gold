@@ -167,6 +167,11 @@ required-features = ["native-markdown"]
 name = "tex_preflight"
 required-features = ["native-markdown"]
 
+[[example]]
+name = "native_mail_checks"
+path = "tests/fixtures/native_mail_checks.rs"
+required-features = ["native-markdown"]
+
 [dependencies]
 aho-corasick = { version = "1.1", optional = true }
 argon2 = { version = "0.5.3", default-features = false, features = ["alloc", "password-hash"], optional = true }
@@ -207,3 +212,6 @@ tokio-postgres = { version = "0.7", optional = true }
 unicode-properties = { version = "0.1", default-features = false, features = ["general-category"], optional = true }
 url = { version = "2.5", optional = true }
 zxcvbn = { version = "3.1.2", default-features = false, optional = true }
+
+[dev-dependencies]
+mailparse = "0.19"

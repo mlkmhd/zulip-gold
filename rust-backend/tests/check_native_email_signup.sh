@@ -10,6 +10,13 @@ certificate=${2:?Pass the trusted server certificate}
 relay=${3:?Pass the disposable SMTP relay container}
 email=${4:?Pass a new test account email}
 profile=${5:-}
+if [ -n "${6:-}" ]; then
+    mail_checks=("$6")
+else
+    manifest=$(dirname -- "${BASH_SOURCE[0]}")/../Cargo.toml
+    mail_checks=(cargo run --quiet --locked --manifest-path "$manifest" \
+        --features native-markdown --example native_mail_checks --)
+fi
 if [[ ! $origin =~ ^https://([a-z0-9.-]+)(:([0-9]+))?$ ]]; then
     echo 'Expected a canonical HTTPS origin' >&2
     exit 1
@@ -41,32 +48,14 @@ csrf() {
 }
 
 read_email_link() {
-    local subject=$1 route=$2 result=$3
+    local subject=$1 route=$2 result=$3 status
     for _ in {1..30}; do
         docker logs "$relay" > "$scratch/mail"
-        if python3 - "$scratch/mail" "$origin" "$email" "$subject" "$route" "$result" <<'PYTHON'
-import re
-import sys
-from email import policy
-from email.parser import BytesParser
-from pathlib import Path
-
-mail, origin, recipient, subject, route, output = sys.argv[1:]
-for chunk in reversed(re.split(br"(?m)^(?=From: )", Path(mail).read_bytes())):
-    if not chunk:
-        continue
-    message = BytesParser(policy=policy.default).parsebytes(chunk)
-    if message["Subject"] != subject or message["To"].addresses[0].addr_spec != recipient:
-        continue
-    links = re.findall(re.escape(origin + route) + r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)?/?",
-                       message.get_content())
-    if len(links) == 1:
-        Path(output).write_text(f'url = "{links[0]}"\n')
-        sys.exit(0)
-sys.exit(1)
-PYTHON
-        then
+        if "${mail_checks[@]}" link "$scratch/mail" "$origin" "$email" "$subject" "$route" > "$result"; then
             return 0
+        else
+            status=$?
+            if [ "$status" -ne 1 ]; then return "$status"; fi
         fi
         sleep 1
     done
@@ -112,15 +101,7 @@ if [ "$profile" = generated-avatar ]; then
     cp "$scratch/body" "$scratch/avatar.png"
     request 200 "$origin${avatar%.png}-medium.png"
     cp "$scratch/body" "$scratch/avatar-medium.png"
-    python3 - "$scratch/avatar.png" "$scratch/avatar-medium.png" <<'PYTHON'
-import sys
-from pathlib import Path
-
-for size, filename in zip((100, 500), sys.argv[1:]):
-    png = Path(filename).read_bytes()
-    assert png[:8] == b"\x89PNG\r\n\x1a\n" and png[12:16] == b"IHDR"
-    assert (int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")) == (size, size)
-PYTHON
+    "${mail_checks[@]}" avatar-sizes "$scratch/avatar.png" "$scratch/avatar-medium.png"
     request 200 --data-urlencode "username=$email" --data-urlencode "password@$scratch/password" \
         "$origin/api/v1/fetch_api_key"
     jq -er '"user = \"" + .email + ":" + .api_key + "\""' "$scratch/body" > "$scratch/avatar-auth"
