@@ -91,6 +91,8 @@ struct Policy {
     authorization_digest: [u8; 32],
     name_formatted: bool,
     #[serde(default)]
+    group_writes: bool,
+    #[serde(default)]
     custom_profile_fields: BTreeMap<String, String>,
     custom_profile_field_order: Option<Vec<String>>,
     #[serde(default)]
@@ -278,6 +280,7 @@ pub struct GroupWrites {
     pub create: bool,
     pub rename: bool,
     pub membership: bool,
+    pub require_policy: bool,
 }
 
 #[derive(Default)]
@@ -499,6 +502,9 @@ async fn router_with_activity(
     users: UserWriteState,
 ) -> Result<Router, Box<dyn Error>> {
     let policy = Policy::load(policy_path)?;
+    if writes.require_policy && !policy.group_writes {
+        return Err("Export the SCIM group writes policy before enabling group changes".into());
+    }
     if users.creation.is_some() && !policy.user_creation {
         return Err("Export the SCIM user creation policy before enabling account writes".into());
     }
@@ -1919,6 +1925,7 @@ mod tests {
             client_name: "fixture".to_owned(),
             authorization_digest: Sha256::digest(b"Bearer fixture-secret").into(),
             name_formatted: false,
+            group_writes: false,
             custom_profile_fields: BTreeMap::new(),
             custom_profile_field_order: None,
             user_creation: false,

@@ -16,7 +16,7 @@ Usage:
   zulip-native backup-site FILE_NAME SETTINGS_DIRECTORY
   zulip-native restore-site FILE_NAME
   zulip-native set-user-password SUBDOMAIN EMAIL PASSWORD_FILE
-  zulip-native export-scim-reads-policy SUBDOMAIN CLIENT_NAME NAME_FORMATTED TOKEN_FILE [--user-creation] [--user-lifecycle]
+  zulip-native export-scim-reads-policy SUBDOMAIN CLIENT_NAME NAME_FORMATTED TOKEN_FILE [--user-creation] [--user-lifecycle] [--group-writes]
   zulip-native install-web-assets PACKAGE_DIR
   zulip-native install-tls TLS_CERTIFICATE TLS_KEY
   zulip-native install-binaries BINARY_DIR
@@ -28,6 +28,7 @@ Use - as PASSWORD_FILE or TOKEN_FILE to read the secret from standard input.
 Set ZULIP_NATIVE_SCIM_READS_POLICY to enable SCIM reads.
 Set ZULIP_NATIVE_ENABLE_SCIM_PROVISIONING=1 to enable SCIM account creation with SMTP.
 Set ZULIP_NATIVE_ENABLE_SCIM_LIFECYCLE=1 to enable SCIM account activation changes.
+Set ZULIP_NATIVE_ENABLE_SCIM_GROUP_WRITES=1 to enable SCIM group changes.
 Use an empty SUBDOMAIN for the root organization.
 Set ZULIP_NATIVE_BROWSER_REALM to select an existing subdomain organization for browser sign-in.
 For a site backup, enable local attachments and supply the name of a settings
@@ -226,13 +227,13 @@ case "${1:-}" in
         password_file=$4
         ;;
     export-scim-reads-policy)
-        if [ "$#" -lt 5 ] || [ "$#" -gt 7 ]; then
+        if [ "$#" -lt 5 ] || [ "$#" -gt 8 ]; then
             usage >&2
             exit 2
         fi
         for option in "${@:6}"; do
             case "$option" in
-                --user-creation | --user-lifecycle) ;;
+                --user-creation | --user-lifecycle | --group-writes) ;;
                 *)
                     usage >&2
                     exit 2
@@ -382,6 +383,13 @@ if [ -n "${ZULIP_NATIVE_SCIM_READS_POLICY:-}" ]; then
     ZULIP_NATIVE_SCIM_READS_POLICY=$(realpath -e -- "$ZULIP_NATIVE_SCIM_READS_POLICY")
     export ZULIP_NATIVE_SCIM_READS_POLICY
     compose+=(-f "$directory/compose.scim-reads.yaml")
+fi
+if [ "${ZULIP_NATIVE_ENABLE_SCIM_GROUP_WRITES:-0}" = 1 ]; then
+    if [ -z "${ZULIP_NATIVE_SCIM_READS_POLICY:-}" ]; then
+        echo "Configure a native SCIM policy before enabling group changes" >&2
+        exit 1
+    fi
+    compose+=(-f "$directory/compose.scim-group-writes.yaml")
 fi
 scim_lifecycle=${ZULIP_NATIVE_ENABLE_SCIM_LIFECYCLE:-0}
 if [ "$scim_lifecycle" = 1 ]; then

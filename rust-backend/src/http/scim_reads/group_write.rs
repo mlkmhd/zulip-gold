@@ -176,6 +176,9 @@ async fn write(state: Arc<Reads>, request: Request, id: Option<i64>) -> Response
     let Some(policy) = state.authorized_policy(&parts.headers).await else {
         return fallback();
     };
+    if state.group_writes.require_policy && !policy.group_writes {
+        return fallback();
+    }
     let Ok(body) = to_bytes(body, MAX_BODY_BYTES).await else {
         return fallback();
     };

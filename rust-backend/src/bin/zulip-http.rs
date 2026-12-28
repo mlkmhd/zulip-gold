@@ -85,6 +85,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let scim_group_create = enabled("ZULIP_RUST_SCIM_GROUP_CREATE")?;
     let scim_group_rename = enabled("ZULIP_RUST_SCIM_GROUP_RENAME")?;
     let scim_group_membership = enabled("ZULIP_RUST_SCIM_GROUP_MEMBERSHIP")?;
+    let scim_group_writes = scim_group_create || scim_group_rename || scim_group_membership;
     let scim_user_create_config = env::var_os("ZULIP_RUST_SCIM_USER_CREATE_CONFIG");
     let scim_user_name_cache = env::var_os("ZULIP_RUST_SCIM_USER_NAME_CACHE_MANIFEST");
     let scim_custom_fields = enabled("ZULIP_RUST_SCIM_CUSTOM_PROFILE_FIELD_WRITES")?;
@@ -102,9 +103,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         env::var_os("ZULIP_RUST_SCIM_USER_REACTIVATION_CACHE_MANIFEST");
     let scim_user_deactivation_cache =
         env::var_os("ZULIP_RUST_SCIM_USER_DEACTIVATION_CACHE_MANIFEST");
-    let scim_writes = scim_group_create
-        || scim_group_rename
-        || scim_group_membership
+    let scim_writes = scim_group_writes
         || scim_user_create_config.is_some()
         || scim_user_name_cache.is_some()
         || scim_custom_fields
@@ -223,6 +222,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                                 create: scim_group_create,
                                 rename: scim_group_rename,
                                 membership: scim_group_membership,
+                                require_policy: native_scim_reads && scim_group_writes,
                             },
                             _zulip_backend::http::scim_reads::UserWrites {
                                 name_cache: scim_user_name_cache.as_deref().map(Path::new),

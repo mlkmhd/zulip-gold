@@ -188,7 +188,10 @@ without a Python interpreter, Python libraries or fallbacks.
   and account creation. The handoff records the supported filters, field
   types and configuration limits. The native Compose profile can
   [export a read policy and serve user and group reads](README.md#serve-scim-reads-in-the-native-compose-profile)
-  over HTTPS.
+  over HTTPS. Its write overlays cover
+  [account provisioning](README.md#provision-accounts-through-scim-in-native-compose),
+  [account activation](README.md#manage-scim-account-activation-in-native-compose),
+  and [group management](README.md#manage-scim-groups-in-native-compose).
 - [Anonymous public pages](README.md#stage-anonymous-documentation-pages),
   [deployment redirects](README.md#stage-deployment-specific-landing-redirects),
   [self-hosted billing](README.md#stage-registration-and-self-hosted-billing),

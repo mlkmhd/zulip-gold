@@ -11145,6 +11145,14 @@ A SCIM update to the `active` field changes supported accounts and
 subscriptions through the native user lifecycle handlers. Deactivation
 also revokes the account's existing browser sessions.
 
+### Manage SCIM groups in native Compose
+
+Export the organization policy with `--group-writes` after the token file
+and set `ZULIP_NATIVE_ENABLE_SCIM_GROUP_WRITES=1` before starting. The
+profile creates supported groups, renames them and updates direct
+membership through SCIM `POST`, `PATCH` and `PUT`. It records the audit
+entries and publishes the group events through the native broker.
+
 ### Stage individual SCIM reads
 
 Run `./manage.py export_rust_scim_reads PATH REALM` for an active

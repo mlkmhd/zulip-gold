@@ -72,6 +72,7 @@ native() {
         --env COMPOSE_PROJECT_NAME --env ZULIP_NATIVE_FILES --env ZULIP_NATIVE_HOST \
         --env ZULIP_NATIVE_ENABLE_ATTACHMENTS --env ZULIP_NATIVE_SCIM_READS_POLICY \
         --env ZULIP_NATIVE_ENABLE_SCIM_PROVISIONING --env ZULIP_NATIVE_ENABLE_SCIM_LIFECYCLE \
+        --env ZULIP_NATIVE_ENABLE_SCIM_GROUP_WRITES \
         --env ZULIP_NATIVE_MAIL_CONFIG --env ZULIP_NATIVE_ACCOUNT_CREATION_CONFIG \
         --env ZULIP_NATIVE_ENABLE_PASSWORD_RECOVERY --env ZULIP_NATIVE_ENABLE_SIGNUP \
         --env ZULIP_NATIVE_ENABLE_WELCOME_EMAILS --env ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG \
@@ -1071,7 +1072,7 @@ fi
 
 scim_token="$scratch/scim-token"
 openssl rand -hex 32 >"$scim_token"
-scim_options=()
+scim_options=(--group-writes)
 scim_account=
 scim_lifecycle=no
 if [ -n "$relay" ]; then
@@ -1083,21 +1084,29 @@ fi
 export ZULIP_NATIVE_SCIM_READS_POLICY="$scratch/scim-policy.json"
 # Generate the policy from the running database before adding the overlay.
 (
-    unset ZULIP_NATIVE_SCIM_READS_POLICY ZULIP_NATIVE_ENABLE_SCIM_PROVISIONING ZULIP_NATIVE_ENABLE_SCIM_LIFECYCLE
+    unset ZULIP_NATIVE_SCIM_READS_POLICY ZULIP_NATIVE_ENABLE_SCIM_PROVISIONING \
+        ZULIP_NATIVE_ENABLE_SCIM_LIFECYCLE ZULIP_NATIVE_ENABLE_SCIM_GROUP_WRITES
     native export-scim-reads-policy '' fixture-client false "$scim_token" "${scim_options[@]}"
 ) >"$ZULIP_NATIVE_SCIM_READS_POLICY"
 jq -e --arg origin "$ZULIP_NATIVE_BROWSER_ORIGIN" '
     .origin == $origin and .realm_subdomain == "" and .realm_id > 0
-    and .client_name == "fixture-client" and (.authorization_digest | length == 32)
+    and .client_name == "fixture-client" and .group_writes and (.authorization_digest | length == 32)
 ' "$ZULIP_NATIVE_SCIM_READS_POLICY" >/dev/null
-COMPOSE_FILE+=:rust-backend/staging/native/compose.scim-reads.yaml
+export ZULIP_NATIVE_ENABLE_SCIM_GROUP_WRITES=1
+COMPOSE_FILE+=:rust-backend/staging/native/compose.scim-reads.yaml:rust-backend/staging/native/compose.scim-group-writes.yaml
 if [ -n "$scim_account" ]; then
     COMPOSE_FILE+=:rust-backend/staging/native/compose.scim-provisioning.yaml
     COMPOSE_FILE+=:rust-backend/staging/native/compose.scim-lifecycle.yaml
 fi
 native start
 bash rust-backend/tests/check_native_scim_reads.sh \
-    "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$scim_token" "$scim_account" "$scim_lifecycle"
+    "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$scim_token" "$scim_account" "$scim_lifecycle" yes
+test "$(query --file=- <<'SQL'
+SELECT string_agg(a.event_type::text, ',' ORDER BY a.id)
+FROM zulip.zerver_realmauditlog a JOIN zulip.zerver_namedusergroup g ON g.usergroup_ptr_id=a.modified_user_group_id
+WHERE g.name='Replaced SCIM Fixture Group';
+SQL
+)" = 701,703,720,704,720,703
 if [ -n "$scim_account" ]; then
     for _ in {1..25}; do
         docker logs "$relay" >"$scratch/scim-mail" 2>&1

@@ -15,6 +15,7 @@ use super::{Result, table_export};
 pub(super) struct Capabilities {
     pub user_creation: bool,
     pub user_lifecycle: bool,
+    pub group_writes: bool,
 }
 
 pub(super) fn export_read_policy(
@@ -101,6 +102,7 @@ pub(super) fn export_read_policy(
             "client_name": client_name,
             "authorization_digest": authorization_digest,
             "name_formatted": name_formatted,
+            "group_writes": capabilities.group_writes,
             "user_creation": capabilities.user_creation,
             "user_reactivation": capabilities.user_lifecycle,
             "user_deactivation": capabilities.user_lifecycle.then(|| json!({"session_cache_key_prefix": null})),

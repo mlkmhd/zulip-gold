@@ -1,0 +1,6 @@
+services:
+  listener:
+    environment:
+      ZULIP_RUST_SCIM_GROUP_CREATE: "1"
+      ZULIP_RUST_SCIM_GROUP_RENAME: "1"
+      ZULIP_RUST_SCIM_GROUP_MEMBERSHIP: "1"

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Replay SCIM reads over HTTPS against a disposable native organization.
+# Replay SCIM requests over HTTPS against a disposable native organization.
 set -Eeuo pipefail
 umask 077
 
@@ -9,6 +9,7 @@ owner=${3:?Pass the disposable owner email}
 token_file=${4:?Pass the disposable SCIM token file}
 provision_email=${5:-}
 exercise_lifecycle=${6:-no}
+exercise_groups=${7:-no}
 authority=${origin#https://}
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
@@ -98,4 +99,38 @@ if [ "$exercise_lifecycle" = yes ]; then
         jq -e --argjson active "$active" '.active == $active' "$scratch/body" >/dev/null
     done
     echo 'Native SCIM deactivated and reactivated the provisioned account.'
+fi
+
+if [ "$exercise_groups" = yes ]; then
+    groups="$origin/scim/v2/Groups"
+    group_type=(-H 'Content-Type: application/scim+json')
+    create_group=$(jq -cn --arg owner_id "$id" '{
+        schemas: ["urn:ietf:params:scim:schemas:core:2.0:Group"],
+        displayName: "SCIM Fixture Group", members: [{value: $owner_id}]
+    }')
+    expect_status "$(request "${group_type[@]}" --data "$create_group" "$groups")" 401
+    expect_status "$(request --config "$scratch/auth" "${group_type[@]}" --data "$create_group" "$groups")" 201
+    group_id=$(jq -er --arg owner_id "$id" '
+        select(.displayName == "SCIM Fixture Group" and [.members[].value] == [$owner_id]) | .id
+    ' "$scratch/body")
+    expect_status "$(request --config "$scratch/auth" "${group_type[@]}" --data "$create_group" "$groups")" 409
+    jq -e '.scimType == "uniqueness"' "$scratch/body" >/dev/null
+
+    patch_group=$(jq -cn '{
+        schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+        Operations: [{op: "replace", path: "displayName", value: "Renamed SCIM Fixture Group"},
+                     {op: "replace", path: "members", value: []}]
+    }')
+    expect_status "$(request --config "$scratch/auth" "${group_type[@]}" \
+        --request PATCH --data "$patch_group" "$groups/$group_id")" 200
+    jq -e '.displayName == "Renamed SCIM Fixture Group" and .members == []' "$scratch/body" >/dev/null
+
+    replace_group=$(jq -c '.displayName = "Replaced SCIM Fixture Group"' <<<"$create_group")
+    expect_status "$(request --config "$scratch/auth" "${group_type[@]}" \
+        --request PUT --data "$replace_group" "$groups/$group_id")" 200
+    expect_status "$(request --config "$scratch/auth" "$groups/$group_id")" 200
+    jq -e --arg owner_id "$id" '
+        .displayName == "Replaced SCIM Fixture Group" and [.members[].value] == [$owner_id]
+    ' "$scratch/body" >/dev/null
+    echo 'Native SCIM created, renamed and replaced a group and updated its membership.'
 fi
