@@ -4441,8 +4441,9 @@ combined profile opens the native messaging page after sign-in.
 Add `compose.messaging-read.yaml` on top of the three browser profile
 Compose files. The HTTPS gateway then exposes the API and signed-session
 GET and HEAD routes for channel listings, channel details, topics, message
-pages and individual messages. Each read uses the existing Rust visibility
-rules. Forms or narrow expressions outside the supported
+pages and individual messages. The API and browser aliases for `get_stream_id`
+look up active channels by name using the same content-access policy.
+Forms or narrow expressions outside the supported
 [message read contract](#read-message-pages-through-rust) can return HTTP 501
 in this profile.
 

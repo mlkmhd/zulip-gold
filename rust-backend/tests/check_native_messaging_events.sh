@@ -109,6 +109,9 @@ if [ "$check_mode" = channel_join ]; then
     expect_status "$(request created_channel /api/v1/channels/create "${auth[@]}" \
         --data-urlencode 'name=Native join fixture' --data-urlencode 'subscribers=[]')" 200
     channel=$(jq -er '.id | numbers' "$scratch/created_channel.json")
+    expect_status "$(request channel_lookup /api/v1/get_stream_id "${auth[@]}" --get \
+        --data-urlencode 'stream= Native Join FIXTURE ')" 200
+    jq -e --argjson channel "$channel" '.stream_id == $channel' "$scratch/channel_lookup.json" >/dev/null
     expect_status "$(request empty_channel_queue /api/v1/register "${auth[@]}" \
         --data-urlencode 'event_types=["subscription"]')" 200
     queue=$(jq -er --argjson channel "$channel" '

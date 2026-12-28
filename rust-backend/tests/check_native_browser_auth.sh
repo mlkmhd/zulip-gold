@@ -348,6 +348,13 @@ if [ "$messaging_mode" = events ]; then
     expect_status "$(request "${web_write[@]}" --request DELETE \
         --data-urlencode "queue_id=$typing_queue" "$origin/json/events")" 200
 
+    expect_status "$(request --get --data-urlencode 'stream=General' "$origin/json/get_stream_id")" 200
+    jq -e --argjson channel "$channel" '.stream_id == $channel' "$scratch/body" >/dev/null
+    for channel_name in 'native private fixture' 'native unknown fixture'; do
+        expect_status "$(request --get --data-urlencode "stream=$channel_name" "$origin/json/get_stream_id")" 400
+        jq -e '.code == "BAD_REQUEST" and (has("stream_id") | not)' "$scratch/body" >/dev/null
+    done
+
     snippet_registration=(--data-urlencode 'event_types=["saved_snippets"]'
         --data-urlencode 'fetch_event_types=["saved_snippets"]')
     expect_status "$(request "${web_write[@]}" "${snippet_registration[@]}" "$origin/json/register")" 200
