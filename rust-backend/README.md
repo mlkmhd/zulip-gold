@@ -2185,6 +2185,8 @@ as ready once the file and its metadata are present.
 Native message sends render supported uploaded images as inline images and
 previews of links. Pending images display a loading placeholder and queue
 thumbnail work after the message is saved.
+Editing a message while retaining its existing attachments refreshes the
+image previews and preserves the attachment associations.
 The worker replaces loading placeholders in linked messages and delivers
 a rendering-only update to recipients. It also refreshes stored previews in
 archived messages.

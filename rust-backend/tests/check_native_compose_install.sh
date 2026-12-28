@@ -315,6 +315,19 @@ WHERE m.id=:'message'::integer AND a.path_id=:'path_id';
 SQL
 )" = t
 printf 'Native message sending rendered inline and linked attachments and published the completed previews.\n'
+query --set=path_id="$send_thumbnail_path" --file=- <<'SQL' >/dev/null
+UPDATE zulip.zerver_imageattachment SET thumbnail_metadata = '[]'::jsonb WHERE path_id = :'path_id';
+SQL
+bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" thumbnail_edit_native \
+    "$send_thumbnail_path" "$send_thumbnail_message"
+test "$(query --set=path_id="$send_thumbnail_path" --set=message="$send_thumbnail_message" --file=- <<'SQL'
+SELECT m.has_image AND m.has_attachment AND m.last_edit_time IS NOT NULL
+FROM zulip.zerver_message m
+JOIN zulip.zerver_attachment_messages link ON link.message_id=m.id
+JOIN zulip.zerver_attachment a ON a.id=link.attachment_id
+WHERE m.id=:'message'::integer AND a.path_id=:'path_id';
+SQL
+)" = t
 bash rust-backend/tests/check_native_messaging_events.sh "${test_arguments[@]}" channel_icon \
     "$repository/static/images/default-avatar.png" "$directory_guest_auth" \
     "$repository/zerver/tests/images/orientation.jpg"

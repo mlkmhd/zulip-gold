@@ -7598,7 +7598,7 @@ async fn respond_with_target(
             } else if let Some(WriteOperation::WriteMessageContent(change)) = write {
                 let config = state.scheduled_writes.as_ref().expect("message content writes configured");
                 let writer = message_content_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
-                prepared_message_content = change.prepare(writer.transaction().await?, config, user.id, user.realm_id).await?;
+                prepared_message_content = change.prepare(writer.transaction().await?, config, user.id, user.realm_id, native_attachments).await?;
                 if matches!(prepared_message_content, message_content_write::Preparation::Delegate) {
                     delegate = true;
                     return Ok(String::new());
@@ -8198,7 +8198,7 @@ async fn respond_with_target(
             } else if let Some(WriteOperation::WriteMessageContent(change)) = write {
                 let config = state.scheduled_writes.as_ref().expect("message content writes configured");
                 let writer = message_content_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
-                prepared_message_content = change.prepare(writer.transaction().await?, config, user.id, user.realm_id).await?;
+                prepared_message_content = change.prepare(writer.transaction().await?, config, user.id, user.realm_id, native_attachments).await?;
                 if matches!(prepared_message_content, message_content_write::Preparation::Delegate) {
                     delegate = true;
                     return Ok(String::new());

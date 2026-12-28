@@ -556,6 +556,44 @@ if [ "$check_mode" = thumbnail_message_native ]; then
     exit 0
 fi
 
+if [ "$check_mode" = thumbnail_edit_native ]; then
+    path=${6:?Pass a disposable pending thumbnail path}
+    message=${7:?Pass an editable message with the image attached}
+    content=$(printf '![Edited inline](/user_uploads/%s)\n\n[Edited link](/user_uploads/%s)' "$path" "$path")
+    expect_status "$(request edited_preview_registration /api/v1/register "${auth[@]}" \
+        --data-urlencode 'event_types=["update_message"]' --data-urlencode 'fetch_event_types=[]')" 200
+    queue=$(jq -er '.queue_id | strings' "$scratch/edited_preview_registration.json")
+    expect_status "$(request edited_preview_saved "/api/v1/messages/$message" "${auth[@]}" \
+        --request PATCH --data-urlencode "content=$content")" 200
+    variant="/user_uploads/thumbnail/$path/840x560.webp"
+    event_received=
+    for _ in {1..30}; do
+        expect_status "$(request edited_preview_event /api/v1/events "${auth[@]}" --get \
+            --data-urlencode "queue_id=$queue" --data-urlencode last_event_id=-1 \
+            --data-urlencode dont_block=true)" 200
+        if jq -e --argjson message "$message" --arg content "$content" --arg variant "$variant" '
+            any(.events[]; .type == "update_message" and .message_id == $message
+                and .rendering_only == false and .content == $content)
+            and any(.events[]; .type == "update_message" and .message_id == $message
+                and .rendering_only == true and .content == $content
+                and (.rendered_content | split($variant) | length == 3))
+        ' "$scratch/edited_preview_event.json" >/dev/null; then
+            event_received=1
+            break
+        fi
+        sleep 1
+    done
+    test "$event_received" = 1
+    expect_status "$(request edited_preview_fetch "/api/v1/messages/$message" "${auth[@]}")" 200
+    jq -e --arg variant "$variant" '
+        .message.content | contains("Edited inline") and (split($variant) | length == 3)
+    ' "$scratch/edited_preview_fetch.json" >/dev/null
+    expect_status "$(request edited_preview_queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+        --data-urlencode "queue_id=$queue")" 200
+    echo 'Native message editing preserved the attachment and refreshed its previews.'
+    exit 0
+fi
+
 if [ "$check_mode" = thumbnail_ready ]; then
     path="/api/v1/thumbnail/status/${6:?Pass a disposable image attachment path}"
     member_auth=${7:?Pass the disposable member auth file}

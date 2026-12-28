@@ -12,9 +12,10 @@ use super::{
     form::Form,
     message_access::{VISIBLE_MESSAGE, message_edit_viewers},
     message_alert_words,
-    message_send::{self, MessageSendCache},
+    message_send::{self, AttachmentUse, MessageSendCache},
     read_message::display_flags,
     scheduled_body::Body,
+    scheduled_previews::Thumbnail,
     scheduled_recipients::set_order,
 };
 
@@ -48,6 +49,8 @@ pub(super) struct Prepared<'a> {
     actor: i32,
     realm: i32,
     body: Body,
+    has_attachment: bool,
+    thumbnails: Vec<Thumbnail>,
     previous_content: String,
     previous_html: String,
     channel: Option<(i64, String)>,
@@ -93,6 +96,7 @@ impl Change {
         config: &ScheduledWriteConfig,
         actor: i32,
         realm: i32,
+        native_attachments: bool,
     ) -> Result<Preparation<'a>, Error> {
         let Some(threshold) = config
             .send_cache
@@ -107,7 +111,7 @@ impl Change {
         static EDITABLE: LazyLock<String> = LazyLock::new(|| {
             format!(
             "{VISIBLE_MESSAGE}
-             SELECT m.recipient_id, m.content, m.rendered_content, m.subject,
+             SELECT m.recipient_id, m.content, m.rendered_content, m.subject, m.has_attachment,
                     channel.id AS channel_id, channel.name AS channel_name
                FROM visible JOIN zulip.zerver_message AS m ON m.id = visible.id
                JOIN zulip.zerver_realm AS r ON r.id=m.realm_id
@@ -119,7 +123,10 @@ impl Change {
                  AND r.allow_message_editing AND NOT r.deactivated
                  AND (r.message_content_edit_limit_seconds IS NULL OR statement_timestamp() <=
                       m.date_sent + (r.message_content_edit_limit_seconds + $4::integer) * interval '1 second')
-                 AND NOT m.has_attachment AND NOT m.has_image AND NOT m.has_link
+                 AND (
+                     (NOT m.has_attachment AND NOT m.has_image AND NOT m.has_link)
+                     OR ($5 AND m.has_attachment AND channel.is_web_public IS DISTINCT FROM true)
+                 )
                  AND NOT EXISTS(SELECT 1 FROM zulip.zerver_submessage w WHERE w.message_id=m.id)
                FOR UPDATE OF m"
         )
@@ -127,7 +134,13 @@ impl Change {
         let Some(row) = transaction
             .query_opt(
                 EDITABLE.as_str(),
-                &[&actor, &realm, &i64::from(self.id), &EDIT_BUFFER_SECONDS],
+                &[
+                    &actor,
+                    &realm,
+                    &i64::from(self.id),
+                    &EDIT_BUFFER_SECONDS,
+                    &native_attachments,
+                ],
             )
             .await?
         else {
@@ -217,16 +230,53 @@ impl Change {
         {
             return Ok(Preparation::Delegate);
         }
-        let Some(body) =
-            message_send::render_body(&transaction, config, realm, actor, &self.content, origin)
+        let has_attachment: bool = row.try_get("has_attachment")?;
+        let (body, thumbnails) = if has_attachment {
+            let Some(rendered) = message_send::prepare_send_body(
+                &transaction,
+                config,
+                realm,
+                actor,
+                &self.content,
+                origin,
+                AttachmentUse::Native,
+            )
+            .await?
+            else {
+                return Ok(Preparation::Delegate);
+            };
+            let existing = transaction
+                .query(
+                    "SELECT attachment_id FROM zulip.zerver_attachment_messages
+                 WHERE message_id=$1 ORDER BY attachment_id",
+                    &[&self.id],
+                )
                 .await?
-                .filter(|body| {
-                    body.uploads.is_empty()
-                        && !body.html.contains("<img ")
-                        && !body.html.contains("<a ")
-                })
-        else {
-            return Ok(Preparation::Delegate);
+                .iter()
+                .map(|row| row.try_get(0))
+                .collect::<Result<Vec<i64>, _>>()?;
+            if existing.is_empty() || existing != rendered.attachments {
+                return Ok(Preparation::Delegate);
+            }
+            (rendered.body, rendered.thumbnails)
+        } else {
+            let Some(body) = message_send::render_body(
+                &transaction,
+                config,
+                realm,
+                actor,
+                &self.content,
+                origin,
+            )
+            .await?
+            .filter(|body| {
+                body.uploads.is_empty()
+                    && !body.html.contains("<img ")
+                    && !body.html.contains("<a ")
+            }) else {
+                return Ok(Preparation::Delegate);
+            };
+            (body, Vec::new())
         };
         let receipt_users: Vec<_> = receipts.keys().copied().collect();
         let Some(alerts) =
@@ -251,6 +301,8 @@ impl Change {
             actor,
             realm,
             body,
+            has_attachment,
+            thumbnails,
             previous_content,
             previous_html,
             channel,
@@ -283,9 +335,10 @@ impl Prepared<'_> {
                         'prev_content',m.content, 'prev_rendered_content',m.rendered_content,
                         'prev_rendered_content_version',m.rendered_content_version))
                         || COALESCE(m.edit_history,'[]')::jsonb)::text,
-                    has_attachment=false, has_image=false, has_link=false
+                    has_attachment=$5, has_image=$6, has_link=$7
                FROM edited WHERE id=$1 RETURNING trunc(extract(epoch FROM last_edit_time))::bigint",
-            &[&self.id, &self.body.content, &self.body.html, &self.actor],
+            &[&self.id, &self.body.content, &self.body.html, &self.actor,
+              &self.has_attachment, &self.body.html.contains("<img "), &self.body.html.contains("<a ")],
         ).await?.try_get(0)?;
         self.transaction.execute(
             "UPDATE zulip.zerver_usermessage
@@ -352,6 +405,7 @@ impl Prepared<'_> {
                 .publish(queue, json!({"event":event,"users":audience}))
                 .await?;
         }
+        activity.enqueue_thumbnails(&self.thumbnails).await?;
         Ok(())
     }
 }
