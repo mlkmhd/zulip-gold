@@ -42,6 +42,8 @@ topic="Native summary ${scratch##*.}"
 narrow=$(jq -cn --arg topic "$topic" '[["channel","general"],["topic",$topic]]')
 summary=/api/v1/messages/summary
 request 405 "$summary" "${auth[@]}" --head
+request 200 /api/v1/messages "${auth[@]}" --head --get \
+    --data-urlencode anchor=newest --data-urlencode num_before=1 --data-urlencode num_after=0
 request 401 "$summary" --get --data-urlencode "narrow=$narrow"
 request 400 "$summary" "${auth[@]}" --get --data-urlencode "narrow=$narrow"
 jq -e '.msg == "No messages in conversation to summarize"' "$scratch/body" >/dev/null

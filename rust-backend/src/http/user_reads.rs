@@ -4057,16 +4057,7 @@ pub(super) async fn get_message_page(
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     uri: Uri,
     headers: HeaderMap,
-    method: axum::http::Method,
 ) -> Response {
-    if method == axum::http::Method::HEAD
-        && state
-            .message_summary
-            .as_ref()
-            .is_some_and(|policy| policy.uses_native_renderer())
-    {
-        return (StatusCode::METHOD_NOT_ALLOWED, [(header::ALLOW, "GET")]).into_response();
-    }
     respond(
         state,
         peer,
@@ -4083,7 +4074,16 @@ pub(super) async fn get_message_summary(
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     uri: Uri,
     headers: HeaderMap,
+    method: axum::http::Method,
 ) -> Response {
+    if method == axum::http::Method::HEAD
+        && state
+            .message_summary
+            .as_ref()
+            .is_some_and(|policy| policy.uses_native_renderer())
+    {
+        return (StatusCode::METHOD_NOT_ALLOWED, [(header::ALLOW, "GET")]).into_response();
+    }
     respond(
         state,
         peer,
