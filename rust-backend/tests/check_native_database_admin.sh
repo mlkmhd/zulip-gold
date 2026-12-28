@@ -1342,6 +1342,9 @@ SQL
     createdb --template=upgrade_0671 upgrade_0663
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0663 \
         -f "$(dirname "$0")/seed_native_upgrade_0663.sql"
+    createdb --template=upgrade_0663 upgrade_0659
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0659 \
+        -f "$(dirname "$0")/seed_native_upgrade_0659.sql"
     createdb --template=upgrade_0716 upgrade_0714
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0714 <<'SQL'
 BEGIN;
@@ -2180,6 +2183,25 @@ SELECT count(*) = 8 FROM zulip.django_migrations WHERE app = 'zerver'
 SQL
     PGDATABASE=upgrade_0663 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0663-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0663-status.json"
+
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        PGDATABASE=upgrade_0659 "$zulip_db" upgrade "$legacy_avatars"
+    PGDATABASE=upgrade_0659 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0659 <<'SQL' | diff -u <(printf '%s\n' t t t t t) -
+SELECT count(*) = 1 AND bool_and(content_type = 'image/png')
+FROM zulip.zerver_imageattachment WHERE path_id = 'phase6-0659/legacy-image.png';
+SELECT count(*) > 0 AND bool_and(NOT protect_from_deletion) FROM zulip.zerver_archivetransaction;
+SELECT count(*) = 1 AND bool_and(realm.moderation_request_channel_id IS NULL
+    AND realm.new_stream_announcements_stream_id IS NULL AND realm.zulip_update_announcements_stream_id IS NULL
+    AND NOT signup.deactivated)
+FROM zulip.zerver_realm AS realm JOIN zulip.zerver_stream AS signup ON signup.id = realm.signup_announcements_stream_id
+WHERE realm.string_id = '';
+SELECT count(*) > 0 AND bool_and(enable_guest_user_dm_warning) FROM zulip.zerver_realm;
+SELECT count(*) = 4 FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0660' AND '0663';
+SQL
+    PGDATABASE=upgrade_0659 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0659-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0659-status.json"
 
     ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false PGDATABASE=upgrade_0714 "$zulip_db" upgrade "$avatars"
     psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0714 <<'SQL' | diff -u <(printf '%s\n' t) -
