@@ -1451,6 +1451,9 @@ SQL
     createdb --template=upgrade_0577 upgrade_0569
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0569 \
         -f "$(dirname "$0")/seed_native_upgrade_0569.sql"
+    createdb --template=upgrade_0569 upgrade_0558
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0558 \
+        -f "$(dirname "$0")/seed_native_upgrade_0558.sql"
     createdb --template=upgrade_0716 upgrade_0714
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0714 <<'SQL'
 BEGIN;
@@ -2675,6 +2678,37 @@ SQL
     fi
     PGDATABASE=upgrade_0569 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0569-status.json"
     cmp "$scratch/native-status.json" "$scratch/upgrade-0569-status.json"
+
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test \
+        PGDATABASE=upgrade_0558 "$zulip_db" upgrade "$legacy_avatars"
+    PGDATABASE=upgrade_0558 "$zulip_db" upgrade
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0558 <<'SQL' | diff -u <(printf '%s\n' t t t t t) -
+SELECT count(*) >= 3 AND bool_and((allowed.realm_id = realm.id AND allowed.is_system_group AND allowed.name =
+    CASE realm.string_id WHEN '' THEN 'role:administrators' WHEN 'system-test' THEN 'role:moderators'
+        WHEN 'upgrade-0792-peer' THEN 'role:owners' ELSE 'role:nobody' END) IS TRUE)
+FROM zulip.zerver_realm AS realm LEFT JOIN zulip.zerver_namedusergroup AS allowed
+    ON allowed.usergroup_ptr_id = realm.can_create_web_public_channel_group_id;
+SELECT count(*) >= 3 AND bool_and((allowed.realm_id = realm.id AND allowed.is_system_group
+    AND allowed.name = 'role:administrators') IS TRUE)
+FROM zulip.zerver_realm AS realm LEFT JOIN zulip.zerver_namedusergroup AS allowed
+    ON allowed.usergroup_ptr_id = realm.can_delete_any_message_group_id;
+SELECT count(*) > 0 AND bool_and(realm.string_id = '' AND profile.role = 100 AND NOT profile.is_bot)
+FROM zulip.zerver_onboardingstep AS step JOIN zulip.zerver_userprofile AS profile ON profile.id = step.user_id
+JOIN zulip.zerver_realm AS realm ON realm.id = profile.realm_id
+WHERE step.onboarding_step = 'narrow_to_dm_with_welcome_bot_new_user';
+SELECT NOT EXISTS (SELECT FROM zulip.zerver_message WHERE content = 'Legacy Nagios fixture')
+    AND EXISTS (SELECT FROM zulip.zerver_message WHERE content = 'Unrelated monitoring message')
+    AND EXISTS (
+        SELECT FROM zulip.zerver_attachment AS attachment
+        WHERE attachment.path_id = 'legacy-nagios-fixture/nagios.txt'
+            AND NOT EXISTS (SELECT FROM zulip.zerver_attachment_messages AS link WHERE link.attachment_id = attachment.id)
+    );
+SELECT count(*) = 11 FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0559' AND '0569';
+SQL
+    PGDATABASE=upgrade_0558 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0558-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0558-status.json"
 
     ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false PGDATABASE=upgrade_0714 "$zulip_db" upgrade "$avatars"
     psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0714 <<'SQL' | diff -u <(printf '%s\n' t) -

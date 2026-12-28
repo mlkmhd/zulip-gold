@@ -4070,17 +4070,22 @@ from an organization archive. It records a password-change audit event.
 Email password sign-in requires the organization's Email authentication
 method and a configured listener for the destination host.
 
-## Upgrade a database from zerver migration 0569
+## Upgrade a database from zerver migration 0558
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0569_remove_userprofile_tutorial_status` or later applied.
+`0558_realmuserdefault_web_animate_image_previews_and_more` or later applied.
 Databases before zerver 0750 need confirmation migration
 `0015_alter_confirmation_object_id` or a later confirmation migration.
 If the legacy Django installation customized `EMAIL_GATEWAY_BOT`, set
 `ZULIP_NATIVE_LEGACY_EMAIL_GATEWAY_BOT` to the same email address so the
 upgrade can preserve the sender for existing channel email addresses.
+For migration 0564, set the corresponding `ZULIP_NATIVE_LEGACY_NAGIOS_SEND_BOT`,
+`ZULIP_NATIVE_LEGACY_NAGIOS_RECEIVE_BOT`, `ZULIP_NATIVE_LEGACY_NAGIOS_STAGING_SEND_BOT`
+or `ZULIP_NATIVE_LEGACY_NAGIOS_STAGING_RECEIVE_BOT` variable if the original
+installation customized those bot addresses. The migration purges messages
+between the configured monitoring bots in the system organization.
 If the legacy Django installation customized `CAN_CREATE_REALM_LINK_VALIDITY_DAYS`,
 set `ZULIP_NATIVE_REALM_CREATION_LINK_VALIDITY_DAYS` to that value before
 running either upgrade command. It defaults to seven days.
