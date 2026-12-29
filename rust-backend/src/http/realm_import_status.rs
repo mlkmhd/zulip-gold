@@ -19,7 +19,8 @@ use serde_json::{Value, json};
 use tokio_postgres::Transaction;
 
 use super::{
-    database::Database, local_storage::LocalStorage, locale::Locales, video_call_create::origin,
+    database::Database, local_storage::LocalStorage, locale::Locales, password_reset_link,
+    video_call_create::origin,
 };
 
 const ROUTE: &str = "/json/realm/import/status/{confirmation_key}";
@@ -40,6 +41,7 @@ struct Config {
     #[serde(default)]
     organization_origins: HashMap<i32, String>,
     local_uploads: Option<PathBuf>,
+    password_reset_secret_file: Option<PathBuf>,
 }
 
 struct ImportStatus {
@@ -47,6 +49,7 @@ struct ImportStatus {
     organization_origins: HashMap<i32, String>,
     local_uploads: Option<Arc<LocalStorage>>,
     locales: Locales,
+    password_reset_key: Option<[u8; 32]>,
     database: Database,
 }
 
@@ -108,11 +111,26 @@ pub async fn router(
         .map(LocalStorage::open)
         .transpose()?
         .map(Arc::new);
+    let password_reset_key = config
+        .password_reset_secret_file
+        .map(|path| {
+            let secret = std::fs::read_to_string(path)?;
+            let secret = secret.trim_end_matches(['\r', '\n']);
+            if secret.is_empty() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "Empty password reset secret",
+                ));
+            }
+            Ok(password_reset_link::key(secret))
+        })
+        .transpose()?;
     let state = Arc::new(ImportStatus {
         host: HeaderValue::from_str(config.canonical_origin.trim_start_matches("https://"))?,
         organization_origins: config.organization_origins,
         local_uploads,
         locales: Locales::load(locale_dir)?,
+        password_reset_key,
         database: Database::connect(database, false).await?,
     });
     Ok(Router::new()
@@ -333,7 +351,9 @@ async fn completed(
     };
     let Some(account) = tx
         .query_opt(
-            "SELECT (u.password NOT LIKE '!%' OR EXISTS (
+            "SELECT u.id, u.email, u.password,
+             coalesce(to_char(u.last_login AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'), '') AS last_login,
+             (u.password NOT LIKE '!%' OR EXISTS (
             SELECT FROM zulip.zerver_realmauditlog WHERE modified_user_id=u.id AND event_type=122
          )) AS can_sign_in FROM zulip.zerver_userprofile u
          WHERE u.realm_id=$1 AND upper(u.delivery_email::text)=upper($2)
@@ -347,7 +367,12 @@ async fn completed(
     Ok(if account.try_get::<_, bool>("can_sign_in")? {
         ResultStatus::redirect("Done!", format!("{origin}/login/"))
     } else {
-        // The registration service issues the special link for setting an initial password.
-        ResultStatus::Fallback
+        let link = state
+            .password_reset_key
+            .as_ref()
+            .and_then(|key| password_reset_link::url(key, origin, &account));
+        link.map_or(ResultStatus::Fallback, |location| {
+            ResultStatus::redirect("Done!", location)
+        })
     })
 }

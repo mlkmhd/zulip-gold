@@ -1,8 +1,4 @@
-use std::{
-    net::SocketAddr,
-    sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{net::SocketAddr, sync::Arc};
 
 use axum::{
     Router,
@@ -22,10 +18,9 @@ use super::{
     native_redirect, password_api_key::standard_email,
 };
 use crate::{
-    django_signing::password_reset_token,
     http::{
-        activity::ActivityPublisher, rate_limit::client_address, session::cookie,
-        user_create_profile::hash_password,
+        activity::ActivityPublisher, password_reset_link, rate_limit::client_address,
+        session::cookie, user_create_profile::hash_password,
     },
     native_mail_job::{self, TextEmail},
 };
@@ -35,7 +30,6 @@ const SENT: &str = "/accounts/password/reset/done/";
 const CONFIRM: &str = "/accounts/password/reset/confirm/";
 const COMPLETE: &str = "/accounts/password/done/";
 const COOKIE: &str = "__Host-zulip-password-reset";
-const EPOCH: u64 = 978_307_200;
 const TIMEOUT: u64 = 3 * 24 * 60 * 60;
 const ACCOUNT: &str = "SELECT u.id, u.email, u.delivery_email, u.password,
     coalesce(to_char(u.last_login AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'), '') AS last_login
@@ -158,12 +152,11 @@ async fn send_link(
             }
         }
         let config = recovery(&state);
-        let id = URL_SAFE_NO_PAD.encode(account.get::<_, i32>("id").to_string());
-        let Some(now) = timestamp() else {
+        let Some(url) =
+            password_reset_link::url(&state.sessions.password_reset_key, &config.origin, &account)
+        else {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         };
-        let token = token_for(&state, &account, now, &base36(now));
-        let url = format!("{}{START}{id}/{token}/", config.origin);
         let mail = TextEmail {
             recipient: account.get("delivery_email"),
             subject: "Reset your Zulip password".to_owned(),
@@ -464,26 +457,6 @@ fn decode_uid(value: &str) -> Option<i32> {
     (id > 0 && decoded == id.to_string()).then_some(id)
 }
 
-fn timestamp() -> Option<u64> {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()?
-        .as_secs()
-        .checked_sub(EPOCH)
-}
-
-fn base36(mut value: u64) -> String {
-    const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
-    let mut digits = Vec::new();
-    loop {
-        digits.push(char::from(DIGITS[(value % 36) as usize]));
-        value /= 36;
-        if value == 0 {
-            return digits.into_iter().rev().collect();
-        }
-    }
-}
-
 fn checked_timestamp(token: &str) -> Option<(&str, u64)> {
     let (stamp, digest) = token.split_once('-')?;
     if stamp.is_empty()
@@ -499,7 +472,7 @@ fn checked_timestamp(token: &str) -> Option<(&str, u64)> {
         return None;
     }
     let seconds = u64::from_str_radix(stamp, 36).ok()?;
-    (timestamp()?.checked_sub(seconds)? <= TIMEOUT).then_some((stamp, seconds))
+    (password_reset_link::timestamp()?.checked_sub(seconds)? <= TIMEOUT).then_some((stamp, seconds))
 }
 
 fn verify_token(state: &Login, account: &Row, token: &str) -> bool {
@@ -507,23 +480,14 @@ fn verify_token(state: &Login, account: &Row, token: &str) -> bool {
         return false;
     };
     bool::from(
-        token
-            .as_bytes()
-            .ct_eq(token_for(state, account, seconds, stamp).as_bytes()),
-    )
-}
-
-fn token_for(state: &Login, account: &Row, seconds: u64, stamp: &str) -> String {
-    let payload = format!(
-        "{}{}{}{seconds}{}",
-        account.get::<_, i32>("id"),
-        account.get::<_, &str>("password"),
-        account.get::<_, &str>("last_login"),
-        account.get::<_, &str>("email"),
-    );
-    password_reset_token(
-        &state.sessions.password_reset_key,
-        stamp,
-        payload.as_bytes(),
+        token.as_bytes().ct_eq(
+            password_reset_link::token_for(
+                &state.sessions.password_reset_key,
+                account,
+                seconds,
+                stamp,
+            )
+            .as_bytes(),
+        ),
     )
 }

@@ -1198,7 +1198,7 @@ audit ایجاد حفظ می‌شود و رویداد `saved_snippets/remove` پ
 | `/json/realm/filters`                                 | `POST`                   | Rust آزمایشی با واگذاری                                                                                           |
 | `/json/realm/filters/{filter_id}`                     | `DELETE`, `PATCH`        | Rust اختیاری، ویرایش با واگذاری                                                                                   |
 | `/json/realm/icon`                                    | `DELETE`, `GET`, `POST`  | Rust آزمایشی با واگذاری به Django                                                                                 |
-| `/json/realm/import/status/{confirmation_key}`        | `GET`                    | Django (مخصوص وب)                                                                                                 |
+| `/json/realm/import/status/{confirmation_key}`        | `GET`                    | Rust اختیاری با واگذاری به Django                                                                                 |
 | `/json/realm/linkifiers`                              | `GET`, `PATCH`           | Rust اختیاری                                                                                                      |
 | `/json/realm/logo`                                    | `DELETE`, `GET`, `POST`  | Rust آزمایشی با واگذاری به Django                                                                                 |
 | `/json/realm/playgrounds`                             | `POST`                   | Rust آزمایشی با واگذاری                                                                                           |

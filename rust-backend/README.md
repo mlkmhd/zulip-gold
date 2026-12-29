@@ -4204,16 +4204,13 @@ method and a configured listener for the destination host.
 
 <a id="upgrade-a-database-from-zerver-migration-0478"></a>
 
-<a id="upgrade-a-database-from-zerver-migration-0475"></a>
-
-## Upgrade a database from zerver migration 0471
+## Upgrade a database from zerver migration 0475
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0471_alter_realm_create_multiuse_invite_group` or later applied. The upgrade
-creates organization-scoped message indexes and initializes unread badge
-and Jitsi settings. It adds automatic topic preferences and enables guest indicators where the setting
+`0475_realm_jitsi_server_url` or later applied. The upgrade adds
+automatic topic preferences and enables guest indicators where the setting
 did not exist. It assigns UUIDs and owner keys to organizations that lack them. It preserves existing
 organization identities and home-view preferences and applies the historical
 automatic topic visibility defaults. It initializes the registration language, clears
@@ -13016,9 +13013,12 @@ canonical HTTPS origin and the origins used for imported organizations.
 Include `staging/nginx/realm-import-status-routes.conf` in the server.
 For local storage, set `local_uploads` to the directory that contains
 `files`. The listener uses the registration confirmation and the
-organization linked to that registration. Initial-password links,
-invalid-address reports, and attachment progress without local storage
-continue through the existing Django import handler.
+organization linked to that registration. Set `password_reset_secret_file`
+to the existing Django secret file to issue the initial-password link with
+its normal reset format. The existing password confirmation route consumes
+that link. Without the secret file, the Django import handler still issues
+it. Invalid-address reports and attachment progress without local storage
+also use that handler.
 
 The listener database role needs read access to the confirmation,
 content type, preregistration, organization, message, user profile, and

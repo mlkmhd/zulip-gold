@@ -61,6 +61,30 @@ SQL
     expect_json '.status=="Finalizing import…"'
     get_status 3 200
     expect_json --arg location "$ZULIP_NATIVE_BROWSER_ORIGIN/login/" '.status=="Done!" and .redirect==$location'
+    query -c "UPDATE zulip.zerver_userprofile SET password='!initial-password-fixture'
+        WHERE delivery_email='owner@example.test'"
+    get_status 3 200
+    if [ -n "${ZULIP_TEST_IMPORT_PASSWORD_RESET_SECRET:-}" ]; then
+        expect_json --arg prefix "$ZULIP_NATIVE_BROWSER_ORIGIN/accounts/password/reset/" \
+            '.status=="Done!" and (.redirect|startswith($prefix))'
+        query <<'SQL' >"$fixture/account.json"
+SELECT json_build_object('id', id, 'password', password, 'last_login', last_login, 'email', email)
+FROM zulip.zerver_userprofile WHERE delivery_email='owner@example.test';
+SQL
+        TZ=UTC "${ZULIP_TEST_IMPORT_PASSWORD_REFERENCE_PYTHON:-python3}" \
+            "$(dirname -- "${BASH_SOURCE[0]}")/fixtures/check_import_password_link.py" \
+            "$ZULIP_TEST_IMPORT_PASSWORD_RESET_SECRET" "$fixture/account.json" "$fixture/body"
+    else
+        grep -Fxq 'Legacy realm import status handler' "$fixture/body"
+    fi
+    query <<'SQL'
+INSERT INTO zulip.zerver_realmauditlog
+    (event_time, backfilled, extra_data, event_type, modified_user_id, realm_id)
+SELECT statement_timestamp(), false, '{}', 122, id, realm_id
+FROM zulip.zerver_userprofile WHERE delivery_email='owner@example.test';
+SQL
+    get_status 3 200
+    expect_json --arg location "$ZULIP_NATIVE_BROWSER_ORIGIN/login/" '.status=="Done!" and .redirect==$location'
     get_status 4 200
     expect_json --arg key "$(key 4)" '.redirect==("/accounts/do_confirm/"+$key) and (.status|contains("no longer available"))'
     get_status 5 200

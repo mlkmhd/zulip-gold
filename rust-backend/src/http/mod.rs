@@ -145,6 +145,7 @@ pub mod native_website_previews;
 pub mod oauth_video_call;
 pub mod onboarding_write;
 pub mod password_api_key;
+mod password_reset_link;
 mod profile_field_write;
 #[doc(hidden)]
 #[cfg(unix)]

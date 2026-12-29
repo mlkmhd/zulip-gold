@@ -27,8 +27,8 @@ Phases 3 and 4 provide opt-in Rust routing for all 168 live operations
 documented in OpenAPI and 186 of 190 explicit web operations. The other
 three OpenAPI entries are documentation examples. The remaining web
 operations include signup checks and self-hosted billing in phase 5 and
-realm import status in phase 6. The phase 4 totals are the baseline for
-full parity checks.
+[realm import status](README.md#stage-realm-import-status) in phase 6.
+The phase 4 totals are the baseline for full parity checks.
 
 Phase 4 has opt-in workers for
 [`user_activity` and `user_activity_interval`](README.md#consume-user-activity-through-rust),
@@ -246,8 +246,8 @@ route families.
   client tools. [Local site archives](README.md#back-up-and-recover-a-local-site)
   include the database, settings, and uploads. The native tool also unpacks
   existing Zulip site archives containing regular files and directories.
-- [The native schema and data upgrade](README.md#upgrade-a-database-from-zerver-migration-0471)
-  applies pending zerver migrations from 0472 through 0822, confirmation
+- [The native schema and data upgrade](README.md#upgrade-a-database-from-zerver-migration-0475)
+  applies pending zerver migrations from 0476 through 0822, confirmation
   migrations 0016 and 0017, and Zilencer migrations from 0065 through 0071.
   It records them in the existing migration ledger. Attachment image metadata
   can be backfilled from a local upload directory or an S3 upload bucket.
