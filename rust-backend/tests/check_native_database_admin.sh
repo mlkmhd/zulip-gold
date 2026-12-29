@@ -997,20 +997,13 @@ SQL
     # Missing audit data is reconstructed. An explicit empty table only needs the realm creation event.
     for mode in omitted empty; do
         cp -R "$scratch/import-source" "$scratch/import-audit-$mode"
-        python3 - "$scratch/import-audit-$mode/realm.json" "$mode" <<'PYTHON'
-import json
-import sys
-from pathlib import Path
-
-realm_file = Path(sys.argv[1])
-mode = sys.argv[2]
-realm = json.loads(realm_file.read_bytes())
-if mode == "omitted":
-    del realm["zerver_realmauditlog"]
-else:
-    realm["zerver_realmauditlog"] = []
-realm_file.write_text(json.dumps(realm), encoding="utf-8")
-PYTHON
+        psql -XAt -v ON_ERROR_STOP=1 -v source="$scratch/import-source/realm.json" -v mode="$mode" <<'SQL' \
+            >"$scratch/import-audit-$mode/realm.json"
+WITH archive AS (SELECT pg_read_file(:'source')::jsonb AS data)
+SELECT CASE WHEN :'mode' = 'omitted' THEN data - 'zerver_realmauditlog'
+    ELSE data || '{"zerver_realmauditlog":[]}'::jsonb END
+FROM archive;
+SQL
         last_message_id=$(psql -XAt -v ON_ERROR_STOP=1 -c 'SELECT max(id) FROM zulip.zerver_message')
         "$zulip_db" import-public-realm "audit-$mode" "$scratch/import-audit-$mode"
         psql -XAt -v ON_ERROR_STOP=1 -v mode="$mode" -v last_message_id="$last_message_id" <<'SQL' | grep -Fx t
@@ -1046,30 +1039,37 @@ SQL
     done
     for mode in defaults preferences; do
         cp -R "$scratch/import-source" "$scratch/import-settings-$mode"
-        python3 - "$scratch/import-settings-$mode/realm.json" "$mode" <<'PYTHON'
-import json
-import sys
-from pathlib import Path
-
-realm_file = Path(sys.argv[1])
-mode = sys.argv[2]
-data = json.loads(realm_file.read_bytes())
-by_name = {channel["name"]: channel for channel in data["zerver_stream"]}
-by_name["sandbox"]["deactivated"] = True
-realm = data["zerver_realm"][0]
-realm["moderation_request_channel"] = by_name["sandbox"]["id"]
-realm["signup_announcements_stream_id"] = by_name["sandbox"]["id"]
-realm["new_stream_announcements_stream"] = by_name["general"]["id"]
-realm["zulip_update_announcements_stream_id"] = by_name["general"]["id"]
-if mode == "defaults":
-    del data["zerver_realmuserdefault"]
-    data["zerver_presencesequence"] = []
-else:
-    data["zerver_realmuserdefault"][0]["email_address_visibility"] = 4
-    data["zerver_realmuserdefault"][0]["web_home_view"] = "recent"
-    data["zerver_presencesequence"][0]["last_update_id"] = 12
-realm_file.write_text(json.dumps(data), encoding="utf-8")
-PYTHON
+        psql -XAt -v ON_ERROR_STOP=1 -v source="$scratch/import-source/realm.json" -v mode="$mode" <<'SQL' \
+            >"$scratch/import-settings-$mode/realm.json"
+WITH archive AS (
+    SELECT pg_read_file(:'source')::jsonb AS data
+), channels AS (
+    SELECT jsonb_agg(
+            CASE WHEN channel->>'name' = 'sandbox' THEN channel || '{"deactivated":true}'::jsonb
+                ELSE channel END ORDER BY position
+        ) AS rows,
+        max((channel->>'id')::bigint) FILTER (WHERE channel->>'name' = 'sandbox') AS archived_id,
+        max((channel->>'id')::bigint) FILTER (WHERE channel->>'name' = 'general') AS active_id
+    FROM archive CROSS JOIN LATERAL jsonb_array_elements(data->'zerver_stream')
+        WITH ORDINALITY AS streams(channel, position)
+)
+SELECT (CASE WHEN :'mode' = 'defaults' THEN (data - 'zerver_realmuserdefault') || '{"zerver_presencesequence":[]}'::jsonb
+        ELSE jsonb_set(
+            jsonb_set(data, '{zerver_realmuserdefault,0,web_home_view}', '"recent"'),
+            '{zerver_realmuserdefault,0,email_address_visibility}', '4'
+        ) || jsonb_build_object('zerver_presencesequence',
+            jsonb_build_array(data->'zerver_presencesequence'->0 || '{"last_update_id":12}'::jsonb))
+    END) || jsonb_build_object(
+        'zerver_stream', channels.rows,
+        'zerver_realm', jsonb_build_array(data->'zerver_realm'->0 || jsonb_build_object(
+            'moderation_request_channel', archived_id,
+            'signup_announcements_stream_id', archived_id,
+            'new_stream_announcements_stream', active_id,
+            'zulip_update_announcements_stream_id', active_id
+        ))
+    )
+FROM archive CROSS JOIN channels;
+SQL
         "$zulip_db" import-public-realm "settings-$mode" "$scratch/import-settings-$mode"
         psql -XAt -v ON_ERROR_STOP=1 -v mode="$mode" <<'SQL' | grep -Fx t
 SELECT count(*) = 1 AND bool_and(
@@ -1091,45 +1091,44 @@ WHERE realm.string_id = 'settings-' || :'mode';
 SQL
     done
     cp -R "$scratch/import-source" "$scratch/import-system-groups"
-    python3 - "$scratch/import-system-groups/realm.json" <<'PYTHON'
-import json
-import sys
-from datetime import datetime, timezone
-from pathlib import Path
-
-realm_file = Path(sys.argv[1])
-data = json.loads(realm_file.read_bytes())
-for table in ("zerver_usergroup", "zerver_namedusergroup", "zerver_usergroupmembership",
-              "zerver_groupgroupmembership", "zerver_realmauditlog"):
-    data.pop(table)
-data["zerver_realm"][0]["waiting_period_threshold"] = 10
-for channel in data["zerver_stream"]:
-    if channel["name"] == "sandbox":
-        channel["stream_post_policy"] = 4
-
-profiles = data["zerver_userprofile"]
-owner = profiles[0]
-for offset, (name, role, new_account) in enumerate([
-    ("Administrator", 200, False),
-    ("Moderator", 300, False),
-    ("Full Member", 400, False),
-    ("New Member", 400, True),
-    ("Guest", 600, False),
-], start=100):
-    email = f"member{offset}@example.test"
-    profiles.append({
-        **owner,
-        "id": owner["id"] + offset,
-        "full_name": name,
-        "role": role,
-        "email": email,
-        "delivery_email": email,
-        "recipient_id": None,
-        "date_joined": datetime.now(timezone.utc).timestamp() if new_account else 0,
-    })
-data["zerver_userprofile_mirrordummy"][0]["date_joined"] = 0
-realm_file.write_text(json.dumps(data), encoding="utf-8")
-PYTHON
+    psql -XAt -v ON_ERROR_STOP=1 -v source="$scratch/import-source/realm.json" <<'SQL' \
+        >"$scratch/import-system-groups/realm.json"
+WITH archive AS (
+    SELECT pg_read_file(:'source')::jsonb AS data
+), channels AS (
+    SELECT jsonb_agg(
+        CASE WHEN channel->>'name' = 'sandbox' THEN channel || '{"stream_post_policy":4}'::jsonb
+            ELSE channel END ORDER BY position
+    ) AS rows
+    FROM archive CROSS JOIN LATERAL jsonb_array_elements(data->'zerver_stream')
+        WITH ORDINALITY AS streams(channel, position)
+), profiles AS (
+    SELECT jsonb_agg(owner || jsonb_build_object(
+        'id', (owner->>'id')::bigint + entry.number, 'full_name', entry.name, 'role', entry.role,
+        'email', address.email, 'delivery_email', address.email, 'recipient_id', NULL,
+        'date_joined', CASE WHEN entry.is_new THEN extract(epoch FROM clock_timestamp()) ELSE 0 END
+    ) ORDER BY entry.number) AS rows
+    FROM archive
+    CROSS JOIN LATERAL (SELECT data->'zerver_userprofile'->0 AS owner) AS source_profile
+    CROSS JOIN (VALUES
+        (100, 'Administrator', 200, false),
+        (101, 'Moderator', 300, false),
+        (102, 'Full Member', 400, false),
+        (103, 'New Member', 400, true),
+        (104, 'Guest', 600, false)
+    ) AS entry(number, name, role, is_new)
+    CROSS JOIN LATERAL (SELECT format('member%s@example.test', entry.number) AS email) AS address
+)
+SELECT (data - ARRAY['zerver_usergroup', 'zerver_namedusergroup', 'zerver_usergroupmembership',
+    'zerver_groupgroupmembership', 'zerver_realmauditlog']) || jsonb_build_object(
+        'zerver_realm', jsonb_build_array(data->'zerver_realm'->0 || '{"waiting_period_threshold":10}'::jsonb),
+        'zerver_stream', channels.rows,
+        'zerver_userprofile', (data->'zerver_userprofile') || profiles.rows,
+        'zerver_userprofile_mirrordummy', jsonb_build_array(
+            data->'zerver_userprofile_mirrordummy'->0 || '{"date_joined":0}'::jsonb)
+    )
+FROM archive CROSS JOIN channels CROSS JOIN profiles;
+SQL
     "$zulip_db" import-public-realm system-groups "$scratch/import-system-groups"
     psql -XAt -v ON_ERROR_STOP=1 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
 SELECT count(*) = 8 AND bool_and(named.is_system_group AND named.date_created > now() - interval '1 hour')
