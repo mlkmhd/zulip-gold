@@ -141,6 +141,16 @@ CREATE TABLE IF NOT EXISTS zulip.native_channel_email_delivery (
     PRIMARY KEY (address_id, delivery_id)
 );
 GRANT INSERT ON zulip.native_channel_email_delivery TO zulip_listener;
+CREATE TABLE IF NOT EXISTS zulip.native_notification_reply_delivery (
+    address_id bigint NOT NULL REFERENCES zulip.zerver_missedmessageemailaddress(id) ON DELETE CASCADE,
+    delivery_id varchar(128) NOT NULL,
+    PRIMARY KEY (address_id, delivery_id)
+);
+GRANT INSERT ON zulip.native_notification_reply_delivery TO zulip_listener;
+GRANT SELECT (id, email_token, message_id, user_profile_id, times_used), UPDATE (times_used),
+    INSERT (message_id, user_profile_id, email_token, "timestamp", times_used)
+    ON zulip.zerver_missedmessageemailaddress TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.zerver_missedmessageemailaddress_id_seq TO zulip_listener;
 GRANT SELECT (id, realm_id, channel_id, email_token, creator_id, sender_id, deactivated),
     INSERT (realm_id, channel_id, email_token, creator_id, sender_id, deactivated, date_created)
     ON zulip.zerver_channelemailaddress TO zulip_listener;

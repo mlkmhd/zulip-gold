@@ -3331,7 +3331,11 @@ the channel address to prefer the HTML part of a multipart message.
 It handles encoded subjects, standard reply prefixes, and the supported
 address options. An invalid address, a revoked permission, or a message
 requiring attachment processing returns status 65. Use the existing email
-gateway for notification replies and messages with attachments.
+gateway for messages with attachments.
+
+When native missed-message email is enabled, notifications about one
+conversation include a reply address. Replies reuse the original channel
+topic or direct conversation. Automated mail responses are ignored.
 
 The worker applies the organization email limits in Redis. The defaults
 allow 50 messages per minute, 120 per five minutes, and 600 per hour.

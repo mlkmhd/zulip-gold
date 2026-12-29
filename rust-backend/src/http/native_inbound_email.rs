@@ -1,8 +1,9 @@
-//! Deliver mail from a trusted relay to the channel named by its envelope token.
+//! Deliver channel email and notification replies from a trusted mail relay.
 
+mod notification_reply;
 mod wire;
 
-use wire::{Email, channel_address};
+use wire::{Email, channel_address, missed_message_token};
 
 use super::{
     ActivityConfig, ChannelEmailConfig, RateLimitConfig, ScheduledWriteConfig,
@@ -73,12 +74,23 @@ pub async fn deliver(
         locale,
     } = relay;
     gateway.validate()?;
-    let Some((token, options)) = channel_address(&gateway.pattern, envelope.recipient) else {
-        return Ok(Delivery::Rejected);
-    };
     if raw.len() > MAX_EMAIL_BYTES {
         return Ok(Delivery::Rejected);
     }
+    if let Some(token) = missed_message_token(&gateway.pattern, envelope.recipient) {
+        return notification_reply::deliver(
+            database,
+            config,
+            broker,
+            token,
+            envelope.delivery_id,
+            raw,
+        )
+        .await;
+    }
+    let Some((token, options)) = channel_address(&gateway.pattern, envelope.recipient) else {
+        return Ok(Delivery::Rejected);
+    };
     let Ok(email) = Email::parse(raw, options) else {
         return Ok(Delivery::Rejected);
     };

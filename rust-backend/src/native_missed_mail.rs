@@ -98,12 +98,13 @@ pub(crate) async fn schedule(
 
 #[cfg(feature = "native-email-worker")]
 mod delivery {
-    use std::{collections::HashMap, error::Error, fmt::Write, time::Duration};
+    use std::{error::Error, fmt::Write, time::Duration};
 
-    use tokio_postgres::Client;
+    use tokio_postgres::{Client, Transaction};
 
     use crate::{
         native_mail_job::TextEmail,
+        native_mail_worker::MissedMail,
         postgres_connection,
         url_fragments::{encode_channel, encode_hash_component, encode_user_ids},
     };
@@ -116,13 +117,13 @@ mod delivery {
 
     pub(crate) async fn watch(
         dsn: &str,
-        origins: &HashMap<i32, String>,
-        deliver: impl AsyncFn(TextEmail) -> Result<(), Box<dyn Error>>,
+        settings: MissedMail<'_>,
+        deliver: impl AsyncFn(TextEmail, Option<String>) -> Result<(), Box<dyn Error>>,
     ) -> Result<(), Box<dyn Error>> {
         let configuration = postgres_connection::local_config(dsn, "native missed email")?;
         let interval = Duration::from_secs(10);
         loop {
-            if let Err(error) = watch_connection(&configuration, origins, &deliver).await {
+            if let Err(error) = watch_connection(&configuration, settings, &deliver).await {
                 eprintln!("Native missed-message email delivery will retry: {error}");
             }
             tokio::time::sleep(interval).await;
@@ -131,13 +132,13 @@ mod delivery {
 
     async fn watch_connection(
         configuration: &tokio_postgres::Config,
-        origins: &HashMap<i32, String>,
-        deliver: &impl AsyncFn(TextEmail) -> Result<(), Box<dyn Error>>,
+        settings: MissedMail<'_>,
+        deliver: &impl AsyncFn(TextEmail, Option<String>) -> Result<(), Box<dyn Error>>,
     ) -> Result<(), Box<dyn Error>> {
         let mut connection = postgres_connection::open(configuration, false).await?;
         loop {
             let mut after = 0;
-            while let Some(user) = deliver_user(&mut connection, after, origins, deliver).await? {
+            while let Some(user) = deliver_user(&mut connection, after, settings, deliver).await? {
                 after = user;
             }
             tokio::time::sleep(Duration::from_secs(10)).await;
@@ -147,8 +148,8 @@ mod delivery {
     async fn deliver_user(
         database: &mut Client,
         after: i32,
-        origins: &HashMap<i32, String>,
-        deliver: &impl AsyncFn(TextEmail) -> Result<(), Box<dyn Error>>,
+        settings: MissedMail<'_>,
+        deliver: &impl AsyncFn(TextEmail, Option<String>) -> Result<(), Box<dyn Error>>,
     ) -> Result<Option<i32>, Box<dyn Error>> {
         let tx = database.transaction().await?;
         let Some(next) = tx.query_opt(
@@ -160,7 +161,8 @@ mod delivery {
         let user: i32 = next.try_get(0)?;
         let rows = tx.query(
             "SELECT n.id,n.message_id,u.delivery_email::text,r.id AS realm,r.name AS realm_name,
-                    u.default_language, m.content,m.subject,recipient.type,stream.id AS channel,stream.name AS channel_name,
+                    u.default_language, m.content,m.subject,recipient.type,
+                    m.recipient_id,stream.id AS channel,stream.name AS channel_name,
                     ARRAY(SELECT s.user_profile_id::bigint FROM zulip.zerver_subscription s
                           WHERE s.recipient_id=m.recipient_id ORDER BY s.user_profile_id) AS members,
                     m.sender_id::bigint AS sender,recipient.type_id::bigint AS personal_recipient,
@@ -191,12 +193,14 @@ mod delivery {
         let mut ids = Vec::new();
         let mut body = String::new();
         let mut last_message = None;
+        let mut first_conversation = None;
+        let mut multiple_conversations = false;
         for row in rows.iter() {
             if row.try_get::<_, Option<bool>>("eligible")? != Some(true) {
                 ids.push(row.try_get::<_, i64>(0)?);
                 continue;
             }
-            let Some(origin) = origins.get(&realm) else {
+            let Some(origin) = settings.origins.get(&realm) else {
                 continue;
             };
             if row.try_get::<_, &str>("default_language")? != "en" {
@@ -227,6 +231,35 @@ mod delivery {
                 continue;
             }
             last_message = Some(message);
+            let key = match kind {
+                1 => {
+                    let original_sender: i64 = row.try_get("sender")?;
+                    let other = if original_sender == i64::from(user) {
+                        row.try_get("personal_recipient")?
+                    } else {
+                        original_sender
+                    };
+                    (kind, other, String::new())
+                }
+                2 => {
+                    let channel: i64 = row.try_get("channel")?;
+                    (
+                        kind,
+                        channel,
+                        row.try_get::<_, &str>("subject")?.to_lowercase(),
+                    )
+                }
+                _ => (
+                    kind,
+                    i64::from(row.try_get::<_, i32>("recipient_id")?),
+                    String::new(),
+                ),
+            };
+            match &first_conversation {
+                None => first_conversation = Some((key, message)),
+                Some((first, _)) if *first != key => multiple_conversations = true,
+                _ => {}
+            }
             if row.try_get("preview")? {
                 let content: &str = row.try_get("content")?;
                 let preview: String = content.chars().take(500).collect();
@@ -236,14 +269,23 @@ mod delivery {
         }
         if !body.is_empty() {
             let realm_name: &str = first.try_get("realm_name")?;
-            deliver(TextEmail {
-                recipient: first.try_get("delivery_email")?,
-                subject: format!(
-                    "Unread messages in {}",
-                    realm_name.replace(['\r', '\n'], " ")
-                ),
-                body: format!("You have unread messages on Zulip.\n\n{body}"),
-            })
+            let reply_to = match (settings.reply_pattern, first_conversation) {
+                (Some(pattern), Some((_, message))) if !multiple_conversations => {
+                    Some(store_reply_address(&tx, pattern, user, message).await?)
+                }
+                _ => None,
+            };
+            deliver(
+                TextEmail {
+                    recipient: first.try_get("delivery_email")?,
+                    subject: format!(
+                        "Unread messages in {}",
+                        realm_name.replace(['\r', '\n'], " ")
+                    ),
+                    body: format!("You have unread messages on Zulip.\n\n{body}"),
+                },
+                reply_to,
+            )
             .await?;
         }
         if !ids.is_empty() {
@@ -255,6 +297,51 @@ mod delivery {
         }
         tx.commit().await?;
         Ok(Some(user))
+    }
+
+    async fn store_reply_address(
+        tx: &Transaction<'_>,
+        pattern: &str,
+        user: i32,
+        message: i32,
+    ) -> Result<String, Box<dyn Error>> {
+        let Some((local, domain)) = pattern.split_once('@') else {
+            return Err("Invalid notification reply address pattern".into());
+        };
+        let Some((prefix, suffix)) = local.split_once("%s") else {
+            return Err("Invalid notification reply address pattern".into());
+        };
+        if prefix.contains('%')
+            || suffix.contains('%')
+            || domain.is_empty()
+            || domain.contains(['@', '%'])
+            || !pattern.bytes().all(|byte| byte.is_ascii_graphic())
+        {
+            return Err("Invalid notification reply address pattern".into());
+        }
+        for _ in 0..3 {
+            let mut token = String::with_capacity(34);
+            token.push_str("mm");
+            for byte in rand::random::<[u8; 16]>() {
+                write!(token, "{byte:02x}")?;
+            }
+            let address = format!("{prefix}{token}{suffix}@{domain}");
+            if address.len() > 254 || address.parse::<lettre::Address>().is_err() {
+                return Err("Invalid notification reply address pattern".into());
+            }
+            let inserted = tx
+                .execute(
+                    "INSERT INTO zulip.zerver_missedmessageemailaddress
+                 (email_token,\"timestamp\",times_used,message_id,user_profile_id)
+                 VALUES ($1,clock_timestamp(),0,$2,$3) ON CONFLICT DO NOTHING",
+                    &[&token, &message, &user],
+                )
+                .await?;
+            if inserted == 1 {
+                return Ok(address);
+            }
+        }
+        Err("Could not allocate notification reply address".into())
     }
 }
 

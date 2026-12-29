@@ -44,6 +44,12 @@ pub struct ScheduledMail {
     pub digests: bool,
 }
 
+#[derive(Clone, Copy)]
+pub struct MissedMail<'a> {
+    pub origins: &'a HashMap<i32, String>,
+    pub reply_pattern: Option<&'a str>,
+}
+
 pub async fn run(configuration: &Path, broker: &str) -> Result<(), Box<dyn Error>> {
     run_with_database(configuration, broker, None).await
 }
@@ -74,7 +80,7 @@ pub async fn run_selected(
     broker: &str,
     database: Option<&str>,
     mail: ScheduledMail,
-    missed_origins: Option<&HashMap<i32, String>>,
+    missed: Option<MissedMail<'_>>,
     digest_origins: Option<&HashMap<i32, String>>,
     locale_dir: Option<&Path>,
 ) -> Result<(), Box<dyn Error>> {
@@ -144,6 +150,7 @@ pub async fn run_selected(
                             credentials.as_ref(),
                             job,
                             unsubscribe.as_deref(),
+                            None,
                         )
                         .await
                     },
@@ -154,8 +161,8 @@ pub async fn run_selected(
         }
     };
     let missed = async {
-        if let (Some(dsn), Some(origins)) = (database, missed_origins) {
-            native_missed_mail::watch(dsn, origins, async |job| {
+        if let (Some(dsn), Some(missed)) = (database, missed) {
+            native_missed_mail::watch(dsn, missed, async |job, reply_to| {
                 deliver(
                     &config.smtp,
                     deadline,
@@ -163,6 +170,7 @@ pub async fn run_selected(
                     credentials.as_ref(),
                     job,
                     None,
+                    reply_to.as_deref(),
                 )
                 .await
             })
@@ -201,7 +209,7 @@ async fn consume(
                     eprintln!("Ignoring an invalid native email job");
                     continue;
                 };
-                deliver(settings, deadline, sender, credentials, job, None).await?;
+                deliver(settings, deadline, sender, credentials, job, None, None).await?;
             }
             Ok(())
         })
@@ -224,6 +232,7 @@ async fn deliver(
     credentials: Option<&Credentials>,
     job: TextEmail,
     unsubscribe: Option<&str>,
+    reply_to: Option<&str>,
 ) -> Result<(), Box<dyn Error>> {
     let Some(recipient) = job
         .recipient
@@ -249,10 +258,14 @@ async fn deliver(
             )
         })
         .unwrap_or_default();
+    let reply_to = reply_to
+        .and_then(|value| value.parse::<Address>().ok())
+        .map(|address| format!("Reply-To: Zulip <{address}>\r\n"))
+        .unwrap_or_default();
     let content = STANDARD.encode(job.body.replace("\r\n", "\n").replace('\n', "\r\n"));
     let mut message = format!(
         "From: <{sender}>\r\nTo: <{recipient}>\r\nDate: {}\r\nSubject: {subject}\r\n\
-         {unsubscribe}MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n",
+         {reply_to}{unsubscribe}MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n",
         httpdate::fmt_http_date(SystemTime::now()),
     ).into_bytes();
     for line in content.as_bytes().chunks(76) {

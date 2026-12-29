@@ -1,6 +1,11 @@
 use std::{collections::HashMap, env, error::Error, path::PathBuf};
 
-use _zulip_backend::native_mail_worker::{self, ScheduledMail};
+use _zulip_backend::native_mail_worker::{self, MissedMail, ScheduledMail};
+
+#[derive(serde::Deserialize)]
+struct ChannelEmailGateway {
+    pattern: String,
+}
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -59,13 +64,30 @@ async fn main() -> Result<(), Box<dyn Error>> {
     {
         return Err("Scheduled native email requires a database connection".into());
     }
+    let reply_gateway = match env::var("ZULIP_RUST_CHANNEL_EMAIL_GATEWAY") {
+        Ok(value) if !value.is_empty() => {
+            Some(serde_json::from_str::<ChannelEmailGateway>(&value)?)
+        }
+        Ok(_) | Err(env::VarError::NotPresent) => None,
+        Err(error) => return Err(error.into()),
+    };
+    let missed = origins
+        .as_ref()
+        .filter(|_| missed.as_deref() == Some("1"))
+        .map(|origins| MissedMail {
+            origins,
+            reply_pattern: reply_gateway
+                .as_ref()
+                .map(|gateway| gateway.pattern.as_str())
+                .filter(|pattern| !pattern.is_empty()),
+        });
     let locale_dir = env::var_os("ZULIP_LOCALE_DIR").map(PathBuf::from);
     native_mail_worker::run_selected(
         &config,
         &broker,
         database.as_deref(),
         mail,
-        origins.as_ref().filter(|_| missed.as_deref() == Some("1")),
+        missed,
         origins.as_ref().filter(|_| digest_enqueue),
         locale_dir.as_deref(),
     )

@@ -32,16 +32,7 @@ pub(super) fn channel_address<'a>(
     pattern: &str,
     address: &'a str,
 ) -> Option<(&'a str, AddressOptions)> {
-    if address.bytes().any(|byte| !byte.is_ascii_graphic()) {
-        return None;
-    }
-    let (pattern, expected_domain) = pattern.rsplit_once('@')?;
-    let (local, domain) = address.rsplit_once('@')?;
-    if local.contains('@') || !domain.eq_ignore_ascii_case(expected_domain) {
-        return None;
-    }
-    let (prefix, suffix) = pattern.split_once("%s")?;
-    let local = local.strip_prefix(prefix)?.strip_suffix(suffix)?;
+    let local = gateway_payload(pattern, address)?;
     let mut options = AddressOptions::default();
     let mut labels = local.split(['.', '+']).filter(|part| {
         match *part {
@@ -56,15 +47,35 @@ pub(super) fn channel_address<'a>(
     });
     let first = labels.next()?;
     let token = labels.next().unwrap_or(first);
-    if labels.next().is_some()
-        || token.len() != 32
-        || !token
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-    {
+    if labels.next().is_some() || !valid_token(token) {
         return None;
     }
     Some((token, options))
+}
+
+fn gateway_payload<'a>(pattern: &str, address: &'a str) -> Option<&'a str> {
+    if address.bytes().any(|byte| !byte.is_ascii_graphic()) {
+        return None;
+    }
+    let (pattern, expected_domain) = pattern.rsplit_once('@')?;
+    let (local, domain) = address.rsplit_once('@')?;
+    if local.contains('@') || !domain.eq_ignore_ascii_case(expected_domain) {
+        return None;
+    }
+    let (prefix, suffix) = pattern.split_once("%s")?;
+    local.strip_prefix(prefix)?.strip_suffix(suffix)
+}
+
+pub(super) fn missed_message_token<'a>(pattern: &str, address: &'a str) -> Option<&'a str> {
+    let token = gateway_payload(pattern, address)?;
+    valid_token(token.strip_prefix("mm")?).then_some(token)
+}
+
+fn valid_token(token: &str) -> bool {
+    token.len() == 32
+        && token
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -84,6 +95,18 @@ impl<'a> Email<'a> {
     pub(super) fn parse(raw: &'a [u8], options: AddressOptions) -> Result<Self, InvalidMessage> {
         let mail = parse_mail(raw).map_err(|_| InvalidMessage::Malformed)?;
         Ok(Self { mail, options })
+    }
+
+    pub(super) fn auto_submitted(&self) -> bool {
+        self.mail
+            .headers
+            .get_first_value("Auto-Submitted")
+            .is_some_and(|value| matches!(value.trim(), "auto-replied" | "auto-generated"))
+    }
+
+    pub(super) fn prepare_reply(&self, limit: usize) -> Result<String, InvalidMessage> {
+        let body = self.body(false)?;
+        rendered_body("", without_footer(&body), limit)
     }
 
     pub(super) fn prepare(
@@ -126,12 +149,6 @@ impl<'a> Email<'a> {
         } else {
             without_footer(&body)
         };
-        let body = if body.trim_matches(is_python_whitespace).is_empty() {
-            "(No email body)"
-        } else {
-            body
-        };
-
         let mut content = String::new();
         if self.options.show_sender {
             let from = self
@@ -148,22 +165,7 @@ impl<'a> Email<'a> {
         if !content.is_empty() {
             content.push('\n');
         }
-        let remaining = limit
-            .checked_sub(content.chars().count())
-            .ok_or(InvalidMessage::TooLong)?;
-        if body.chars().count() > remaining {
-            let keep = remaining
-                .checked_sub(TRUNCATED.chars().count())
-                .ok_or(InvalidMessage::TooLong)?;
-            content.extend(body.chars().take(keep));
-            content.push_str(TRUNCATED);
-        } else {
-            content.push_str(body);
-        }
-        if content.trim_matches(is_python_whitespace).is_empty() {
-            return Err(InvalidMessage::MissingBody);
-        }
-        Ok((topic, content))
+        rendered_body(&content, body, limit).map(|content| (topic, content))
     }
 
     fn body(&self, include_quotes: bool) -> Result<String, InvalidMessage> {
@@ -210,6 +212,31 @@ impl<'a> Email<'a> {
         }
         Err(InvalidMessage::MissingBody)
     }
+}
+
+fn rendered_body(preamble: &str, body: &str, limit: usize) -> Result<String, InvalidMessage> {
+    let body = if body.trim_matches(is_python_whitespace).is_empty() {
+        "(No email body)"
+    } else {
+        body
+    };
+    let mut content = preamble.to_owned();
+    let remaining = limit
+        .checked_sub(content.chars().count())
+        .ok_or(InvalidMessage::TooLong)?;
+    if body.chars().count() > remaining {
+        let keep = remaining
+            .checked_sub(TRUNCATED.chars().count())
+            .ok_or(InvalidMessage::TooLong)?;
+        content.extend(body.chars().take(keep));
+        content.push_str(TRUNCATED);
+    } else {
+        content.push_str(body);
+    }
+    if content.trim_matches(is_python_whitespace).is_empty() {
+        return Err(InvalidMessage::MissingBody);
+    }
+    Ok(content)
 }
 
 fn decode_body(part: &ParsedMail<'_>) -> Result<String, InvalidMessage> {
@@ -270,6 +297,40 @@ fn without_footer(body: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recognizes_notification_tokens_and_suppresses_automatic_replies() {
+        let pattern = "inbound-%s@inbox.example.test";
+        let token = "mm0123456789abcdef0123456789abcdef";
+        let address = format!("inbound-{token}@inbox.example.test");
+        assert_eq!(missed_message_token(pattern, &address), Some(token));
+        assert!(channel_address(pattern, &address).is_none());
+        assert!(
+            missed_message_token(
+                pattern,
+                &format!("inbound-{token}.show-sender@inbox.example.test")
+            )
+            .is_none()
+        );
+        let automatic = Email::parse(
+            b"Auto-Submitted: auto-replied\nSubject: Out of office\n\nReturning tomorrow",
+            AddressOptions::default(),
+        )
+        .ok()
+        .unwrap();
+        assert!(automatic.auto_submitted());
+        let reply = Email::parse(
+            b"Subject: Re: A message\n\nResponding now\n\n> An older message",
+            AddressOptions::default(),
+        )
+        .ok()
+        .unwrap();
+        assert!(!reply.auto_submitted());
+        assert_eq!(
+            reply.prepare_reply(10_000).unwrap().trim(),
+            "Responding now"
+        );
+    }
 
     #[test]
     fn envelope_preserves_the_token_and_options() {
