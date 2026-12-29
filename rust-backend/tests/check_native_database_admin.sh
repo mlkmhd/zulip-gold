@@ -1580,6 +1580,9 @@ SQL
     createdb --template=upgrade_0478 upgrade_0475
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0475 \
         -f "$(dirname "$0")/seed_native_upgrade_0475.sql"
+    createdb --template=upgrade_0475 upgrade_0471
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0471 \
+        -f "$(dirname "$0")/seed_native_upgrade_0471.sql"
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         createdb --template=upgrade_0543_empty upgrade_0543
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0543 <<'SQL'
@@ -3352,6 +3355,25 @@ SELECT count(*)>0 AND bool_and(automatically_follow_topics_policy=3
     AND automatically_unmute_topics_in_muted_streams_policy=2) FROM zulip.zerver_realmuserdefault;
 SELECT count(*)>0 AND bool_and(automatically_follow_topics_policy=3
     AND automatically_unmute_topics_in_muted_streams_policy=2) FROM zulip.zerver_userprofile;
+SQL
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0471 \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0471 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0471 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0471-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0471-status.json"
+    psql -XAtq -v ON_ERROR_STOP=1 -d upgrade_0471 <<'SQL' | diff -u <(printf '%s\n' t t t t t t) -
+SELECT count(*)=4 FROM zulip.django_migrations WHERE app='zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0472' AND '0475';
+SELECT count(*)>0 AND bool_and(web_stream_unreads_count_display_policy=2) FROM zulip.zerver_realmuserdefault;
+SELECT count(*)>0 AND bool_and(web_stream_unreads_count_display_policy=2) FROM zulip.zerver_userprofile;
+SELECT count(*)>0 AND bool_and(jitsi_server_url IS NULL) FROM zulip.zerver_realm;
+SELECT to_regclass('zulip.zerver_message_realm_recipient_id') IS NOT NULL
+    AND to_regclass('zulip.zerver_realm_unsent_scheduled_messages_by_user') IS NOT NULL
+    AND to_regclass('zulip.zerver_message_recipient_subject') IS NULL
+    AND to_regclass('zulip.zerver_unsent_scheduled_messages_by_user') IS NULL;
+SELECT count(*)=2 FROM pg_statistic_ext WHERE stxnamespace='zulip'::regnamespace
+    AND stxname IN ('zerver_message_realm_recipient', 'zerver_message_realm_sender');
 SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         upgrade_avatars="$scratch/upgrade-0543-avatars"
