@@ -64,6 +64,7 @@ from zerver.data_import.slack_message_conversion import (
     format_slack_thread_reply,
     get_user_full_name,
     prepare_native_slack_display,
+    prepare_slack_thread_key,
     prepare_slack_thread_topic,
     process_slack_block_and_attachment,
 )
@@ -1113,6 +1114,10 @@ def is_thread_parent_message(message: ZerverFieldsT) -> bool:
 
 
 def get_thread_key(message: ZerverFieldsT) -> str:
+    if os.environ.get("ZULIP_RUST_SLACK_ARCHIVE_BIN"):
+        native = prepare_slack_thread_key(message, thread_parent_map)
+        if native is not None:
+            return native
     subtype = message.get("subtype", False)
     parent_user_id = get_parent_user_id_from_thread_message(message, subtype)
     return f"{message['thread_ts']}-{parent_user_id}"

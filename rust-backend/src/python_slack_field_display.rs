@@ -8,7 +8,7 @@ use crate::python_text_bytes::{
 };
 use crate::slack_markup;
 use pyo3::prelude::*;
-use pyo3::types::{PyInt, PyList, PyString, PyTuple};
+use pyo3::types::{PyBool, PyDict, PyInt, PyList, PyString, PyTuple};
 
 fn push_slack_table_cell(output: &mut Vec<u8>, cell: &Bound<'_, PyAny>, clean: bool) -> Option<()> {
     let text = python_string_bytes(cell.cast_exact::<PyString>().ok()?)?;
@@ -168,6 +168,98 @@ pub(crate) fn convert_utf8_slack_formatting<'py>(
         Ok(result)
     })
     .map(Some)
+}
+
+#[pyfunction]
+pub(crate) fn prepare_slack_thread_key(
+    message: &Bound<'_, PyAny>,
+    parents: &Bound<'_, PyAny>,
+) -> PyResult<Option<String>> {
+    let (Ok(message), Ok(parents)) = (
+        message.cast_exact::<PyDict>(),
+        parents.cast_exact::<PyDict>(),
+    ) else {
+        return Ok(None);
+    };
+    let Some(thread) = message.get_item("thread_ts")? else {
+        return Ok(None);
+    };
+    let Ok(thread) = thread.cast_exact::<PyString>() else {
+        return Ok(None);
+    };
+    let Ok(thread_id) = thread.to_str() else {
+        return Ok(None);
+    };
+    let broadcast = match message.get_item("subtype")? {
+        None => false,
+        Some(value) if value.is_none() || value.cast_exact::<PyBool>().is_ok() => false,
+        Some(value) => {
+            let Ok(value) = value.cast_exact::<PyString>() else {
+                return Ok(None);
+            };
+            let Ok(value) = value.to_str() else {
+                return Ok(None);
+            };
+            value == "thread_broadcast"
+        }
+    };
+    let parent = match message.get_item("ts")? {
+        None => false,
+        Some(value) => {
+            let Ok(value) = value.cast_exact::<PyString>() else {
+                return Ok(None);
+            };
+            let Ok(value) = value.to_str() else {
+                return Ok(None);
+            };
+            value == thread_id
+        }
+    };
+    let mut cache_parent = false;
+    let owner = if broadcast {
+        match message.get_item("root")? {
+            Some(root) => {
+                let Ok(root) = root.cast_exact::<PyDict>() else {
+                    return Ok(None);
+                };
+                thread_owner(root, "user")?
+            }
+            None => None,
+        }
+    } else if parent {
+        let owner = thread_owner(message, "user")?;
+        cache_parent = owner.is_some();
+        owner
+    } else {
+        thread_owner(message, "parent_user_id")?
+    };
+    let owner = match owner {
+        Some(owner) => Some(owner),
+        None => parents.get_item(thread)?,
+    };
+    let Some(owner) = owner else {
+        return Ok(None);
+    };
+    let Ok(owner) = owner.cast_exact::<PyString>() else {
+        return Ok(None);
+    };
+    let Ok(user) = owner.to_str() else {
+        return Ok(None);
+    };
+    if cache_parent {
+        parents.set_item(thread, owner)?;
+    }
+    Ok(Some(format!("{thread_id}-{user}")))
+}
+
+fn thread_owner<'py>(
+    message: &Bound<'py, PyDict>,
+    key: &str,
+) -> PyResult<Option<Bound<'py, PyAny>>> {
+    if let Some(owner) = message.get_item(key)? {
+        return Ok(Some(owner));
+    }
+    message.get_item("bot_id")
 }
 
 /// Format display text only. Callers own URL validation and legacy fallback.

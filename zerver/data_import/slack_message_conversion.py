@@ -64,6 +64,11 @@ _rust_format_prepared_slack_block_label = getattr(
 )
 
 
+def prepare_slack_thread_key(message: ZerverFieldsT, parents: dict[str, str]) -> str | None:
+    native = getattr(_rust_slack_field_display, "prepare_slack_thread_key", None)
+    return cast("str | None", native(message, parents)) if callable(native) else None
+
+
 def prepare_slack_thread_topic(date: str, content: str) -> str | None:
     native = getattr(_rust_slack_field_display, "prepare_slack_thread_topic", None)
     return cast("str | None", native(date, content)) if callable(native) else None

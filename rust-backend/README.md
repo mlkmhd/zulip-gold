@@ -13038,7 +13038,8 @@ records for each day. The importer processes one day at a time and can
 read that day through Python if the executable rejects it. With the Rust
 Python extension available, the worker also reuses one native text
 converter for the workspace's user and channel references. The extension
-also groups reaction users across variants of the same Slack emoji.
+also groups reaction users across variants of the same Slack emoji and
+resolves the parent IDs used to link imported threads.
 
 The `zulip-db convert-slack-text` command reads one JSON object per line.
 Each request provides `text` and may provide `users` and `channels` to
