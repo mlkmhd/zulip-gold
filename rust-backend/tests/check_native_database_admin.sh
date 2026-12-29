@@ -1526,6 +1526,9 @@ SQL
     createdb --template=upgrade_0535 upgrade_0531
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0531 \
         -f "$(dirname "$0")/seed_native_upgrade_0531.sql"
+    createdb --template=upgrade_0531 upgrade_0530
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0530 \
+        -f "$(dirname "$0")/seed_native_upgrade_0530.sql"
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         createdb --template=upgrade_0543_empty upgrade_0543
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0543 <<'SQL'
@@ -2922,6 +2925,26 @@ FROM pg_catalog.pg_constraint WHERE conrelid = 'zulip.zerver_realm'::regclass
 SELECT count(*) = 1 AND bool_and(column_name = 'can_create_public_channel_group_id' AND is_nullable = 'NO')
 FROM information_schema.columns WHERE table_schema = 'zulip' AND table_name = 'zerver_realm'
     AND column_name IN ('can_create_public_channel_group_id', 'create_public_stream_policy');
+SQL
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0530 \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0530 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0530 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0530-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0530-status.json"
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0530 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+SELECT count(*) = 1 FROM zulip.django_migrations WHERE app = 'zerver'
+    AND name = '0531_convert_most_ids_to_bigints';
+SELECT count(*) = 3 AND bool_and(data_type = 'bigint')
+FROM information_schema.columns WHERE table_schema = 'zulip' AND (table_name, column_name) IN (
+    ('zerver_usergroup', 'id'), ('zerver_usergroupmembership', 'user_group_id'),
+    ('zerver_attachment_messages', 'id'));
+SELECT count(*) = 2 AND bool_and(data_type = 'bigint'::regtype)
+FROM pg_sequences WHERE schemaname = 'zulip' AND sequencename IN (
+    'zerver_usergroup_id_seq', 'zerver_attachment_messages_id_seq');
+SELECT count(*) > 0 AND bool_and(kind.is_system_group AND kind.realm_id = realm.id)
+FROM zulip.zerver_realm AS realm
+JOIN zulip.zerver_namedusergroup AS kind ON kind.usergroup_ptr_id = realm.can_create_public_channel_group_id;
 SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         upgrade_avatars="$scratch/upgrade-0543-avatars"

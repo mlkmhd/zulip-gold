@@ -4168,13 +4168,16 @@ method and a configured listener for the destination host.
 
 <a id="upgrade-a-database-from-zerver-migration-0535"></a>
 
-## Upgrade a database from zerver migration 0531
+<a id="upgrade-a-database-from-zerver-migration-0531"></a>
+
+## Upgrade a database from zerver migration 0530
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0531_convert_most_ids_to_bigints` or later applied.
-The upgrade converts the public and private channel creation policies to
+`0530_alter_useractivity_id_alter_useractivityinterval_id` or later applied.
+The upgrade widens the affected primary keys, foreign keys and sequences
+to PostgreSQL bigint. It also converts public and private channel creation policies to
 organization role groups and preserves existing messages as ordinary messages.
 The upgrade creates the onboarding message table and keeps referrer
 notifications enabled for invitations that predate the preference.
@@ -4207,7 +4210,7 @@ For a database before zerver 0743, set
 PGDATABASE=zulip zulip-db upgrade
 ```
 
-The command applies pending zerver migrations from 0532 through 0822 and records
+The command applies pending zerver migrations from 0531 through 0822 and records
 them in the existing migration ledger. For a database with pending migration
 0622 and legacy image attachments, set `ZULIP_NATIVE_LOCAL_FILES_DIR` to the
 original attachment directory or `ZULIP_NATIVE_S3_UPLOADS_BUCKET` to the
