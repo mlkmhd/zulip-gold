@@ -207,6 +207,8 @@ struct Login {
 struct Pending {
     #[serde(default)]
     signup: bool,
+    #[serde(default)]
+    invitation: Option<String>,
     nonce: Option<String>,
     verifier: String,
     redirect: String,
@@ -452,6 +454,17 @@ async fn start(State(state): State<Arc<Login>>, request: Request) -> Response {
         .signup
         .as_ref()
         .is_some_and(|policy| policy.path == request.uri().path());
+    let invitation = if signup {
+        let value = form
+            .value("multiuse_object_key")
+            .filter(|key| !key.is_empty());
+        if value.is_some_and(|key| !super::super::user_reads::native_signup::valid_key(key)) {
+            return state.provider.invalid();
+        }
+        value.map(str::to_owned)
+    } else {
+        None
+    };
     let login = Arc::clone(&state);
     let Ok(Ok((location, authorization_state, pending))) = tokio::task::spawn_blocking(move || {
         let _slot = slot;
@@ -463,6 +476,7 @@ async fn start(State(state): State<Arc<Login>>, request: Request) -> Response {
                         auth.state,
                         Pending {
                             signup,
+                            invitation,
                             nonce: Some(auth.nonce),
                             verifier: auth.verifier,
                             redirect,
@@ -535,6 +549,7 @@ async fn callback_login(State(state): State<Arc<Login>>, request: Request) -> Re
     };
     let Some(Pending {
         signup,
+        invitation,
         nonce,
         verifier,
         redirect,
@@ -598,6 +613,7 @@ async fn callback_login(State(state): State<Arc<Login>>, request: Request) -> Re
                         &identity.email,
                         &identity.subject,
                         &redirect,
+                        invitation.as_deref(),
                     )
                     .await
                 {
@@ -648,6 +664,7 @@ fn oauth_pending(
         authorization.state,
         Pending {
             signup: false,
+            invitation: None,
             nonce: None,
             verifier: authorization.verifier,
             redirect,

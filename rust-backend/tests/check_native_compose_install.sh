@@ -1588,6 +1588,7 @@ fi
 bash rust-backend/tests/check_native_browser_oidc.sh \
     "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$oidc_fixture" oidc "$oidc_test_mode"
 if [ "$oidc_test_mode" = linked-signup ]; then
+    source rust-backend/tests/check_native_external_signup_invitations.sh
     query --set=required="$oidc_invites_required" <<'SQL' >/dev/null
 UPDATE zulip.zerver_realm SET invite_required=:'required'::boolean WHERE string_id='';
 SQL

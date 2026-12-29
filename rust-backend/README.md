@@ -12664,8 +12664,9 @@ profile aliases and leaves conflicting addresses assigned to their owners.
 With native public signup enabled, `/register/` offers OpenID Connect
 registration for the active root organization. People with verified
 provider identities can create their accounts through the normal
-registration form. Organizations that require invitations control account
-provisioning through the native SCIM overlays or the invitation flow.
+registration form. Eligible reusable invitation links offer OpenID Connect
+registration even in organizations that require an invitation. Native
+registration checks the invitation again when creating the account.
 
 ### Enable GitHub browser sign-in in native Compose
 

@@ -3,7 +3,7 @@ use axum::response::Response;
 use crate::{account_identity::standard_email, http::invitation_write::confirmation_key};
 
 use super::{ExternalSignIn, oidc_identity};
-use crate::http::user_reads::native_signup::{VALID_REALM, oidc_checkpoint};
+use crate::http::user_reads::native_signup::{REUSABLE_INVITE, VALID_REALM, oidc_checkpoint};
 
 pub struct Policy {
     pub(in crate::http) path: String,
@@ -43,6 +43,7 @@ impl Policy {
         email: &str,
         subject: &str,
         redirect: &str,
+        invitation: Option<&str>,
     ) -> Result<Option<Response>, Box<dyn std::error::Error + Send + Sync>> {
         if !state.realm_subdomain.is_empty() || email.len() > 254 || !standard_email(email) {
             return Ok(None);
@@ -59,7 +60,8 @@ impl Policy {
         let Some(eligibility) = tx.query_opt(
             &format!(
                 "SELECT t.id FROM zulip.zerver_realm r CROSS JOIN zulip.django_content_type t
-                 WHERE r.id=$1 AND r.string_id='' AND {VALID_REALM} AND NOT r.invite_required
+                 WHERE r.id=$1 AND r.string_id='' AND {VALID_REALM}
+                   AND ($4 OR NOT r.invite_required)
                    AND t.app_label='zerver' AND t.model='preregistrationuser'
                    AND ($3::text IS NULL OR EXISTS (
                        SELECT FROM zulip.zerver_realmauthenticationmethod m
@@ -74,11 +76,27 @@ impl Policy {
                                      AND (c.expiry_date IS NULL OR c.expiry_date >= statement_timestamp()))
                  FOR SHARE OF r"
             ),
-            &[&realm, &email, &self.auth_method],
+            &[&realm, &email, &self.auth_method, &invitation.is_some()],
         ).await? else {
             return Ok(None);
         };
         let content_type: i32 = eligibility.try_get(0)?;
+        let (invite_id, role, include_defaults): (Option<i64>, i16, bool) =
+            if let Some(invitation) = invitation {
+                let Some(invite) = tx
+                    .query_opt(REUSABLE_INVITE, &[&realm, &invitation, &None::<i64>])
+                    .await?
+                else {
+                    return Ok(None);
+                };
+                (
+                    Some(invite.try_get("id")?),
+                    invite.try_get("invited_as")?,
+                    invite.try_get("include_realm_default_subscriptions")?,
+                )
+            } else {
+                (None, 400, true)
+            };
         let subject = self.linked.then_some(subject);
         if let Some(subject) = subject
             && tx
@@ -99,10 +117,20 @@ impl Policy {
              WHERE c.realm_id=$1 AND c.type=1 AND c.content_type_id=$2
                AND upper(p.email)=upper($3) AND p.status=0 AND p.created_user_id IS NULL
                AND NOT p.realm_creation AND NOT p.password_required AND p.referred_by_id IS NULL
-               AND p.multiuse_invite_id IS NULL AND p.external_auth_method_name=$4
-               AND p.external_auth_id IS NOT DISTINCT FROM $5
+               AND p.multiuse_invite_id IS NOT DISTINCT FROM $6
+               AND p.invited_as=$7 AND p.include_realm_default_subscriptions=$8
+               AND p.external_auth_method_name=$4 AND p.external_auth_id IS NOT DISTINCT FROM $5
              ORDER BY c.id DESC LIMIT 1 FOR UPDATE OF c,p",
-                &[&realm, &content_type, &email, &self.method, &subject],
+                &[
+                    &realm,
+                    &content_type,
+                    &email,
+                    &self.method,
+                    &subject,
+                    &invite_id,
+                    &role,
+                    &include_defaults,
+                ],
             )
             .await?;
         let key = confirmation_key();
@@ -119,10 +147,10 @@ impl Policy {
                 "INSERT INTO zulip.zerver_preregistrationuser
                     (email,full_name,full_name_validated,notify_referrer_on_join,invited_at,
                      realm_creation,password_required,status,invited_as,include_realm_default_subscriptions,
-                     realm_id,is_realm_importer,external_auth_method_name,external_auth_id)
-                 VALUES ($1,'',false,false,transaction_timestamp(),false,false,0,400,true,$2,false,$3,$4)
+                     realm_id,is_realm_importer,external_auth_method_name,external_auth_id,multiuse_invite_id)
+                 VALUES ($1,'',false,false,transaction_timestamp(),false,false,0,$5,$6,$2,false,$3,$4,$7)
                  RETURNING id",
-                &[&email, &realm, &self.method, &subject],
+                &[&email, &realm, &self.method, &subject, &role, &include_defaults, &invite_id],
             ).await?.try_get(0)?;
             tx.execute(
                 "INSERT INTO zulip.confirmation_confirmation
@@ -130,6 +158,13 @@ impl Policy {
                  VALUES ($1,transaction_timestamp(),$2,$3,1,$4,transaction_timestamp()+interval '15 minutes')",
                 &[&id, &key, &content_type, &realm],
             ).await?;
+            if let Some(invite_id) = invite_id {
+                tx.execute(
+                    "INSERT INTO zulip.zerver_preregistrationuser_streams (preregistrationuser_id,stream_id)
+                     SELECT $1, stream_id FROM zulip.zerver_multiuseinvite_streams WHERE multiuseinvite_id=$2",
+                    &[&id, &invite_id],
+                ).await?;
+            }
         }
         tx.commit().await?;
         let next = redirect.strip_prefix(&state.origin).unwrap_or("/");

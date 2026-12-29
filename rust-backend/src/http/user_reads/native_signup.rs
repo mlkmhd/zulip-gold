@@ -38,12 +38,12 @@ const FINISH: &str = "/accounts/finish-registration/";
 const CHECKPOINT: &str = "__Host-zulip-signup";
 const OIDC_CHECKPOINT: &str = "__Host-zulip-oidc-signup";
 const OIDC_NEXT: &str = "__Host-zulip-oidc-signup-next";
-const REUSABLE_INVITE: &str = "
+pub(in crate::http) const REUSABLE_INVITE: &str = "
     SELECT i.id, i.invited_as, i.include_realm_default_subscriptions
     FROM zulip.confirmation_confirmation c
     JOIN zulip.django_content_type t ON t.id=c.content_type_id
     JOIN zulip.zerver_multiuseinvite i ON i.id=c.object_id AND i.realm_id=c.realm_id
-    WHERE c.realm_id=$1 AND c.type=6 AND c.confirmation_key=$2 AND i.status=0
+    WHERE c.realm_id=$1 AND c.type=6 AND (c.confirmation_key=$2 OR i.id=$3) AND i.status=0
       AND (c.expiry_date IS NULL OR c.expiry_date >= statement_timestamp())
       AND t.app_label='zerver' AND t.model='multiuseinvite'
       AND i.invited_as IN (100,200,300,400,600)
@@ -128,13 +128,13 @@ const SIGNUP: &str = "
 
 const OIDC_SIGNUP: &str = "
     SELECT p.id, p.email, p.invited_as, p.include_realm_default_subscriptions,
-           p.referred_by_id, p.notify_referrer_on_join, p.external_auth_id
+           p.referred_by_id, p.notify_referrer_on_join, p.external_auth_id, p.multiuse_invite_id
     FROM zulip.confirmation_confirmation c
     JOIN zulip.django_content_type t ON t.id=c.content_type_id
     JOIN zulip.zerver_preregistrationuser p ON p.id=c.object_id AND p.realm_id=c.realm_id
     JOIN zulip.zerver_realm r ON r.id=p.realm_id
     WHERE c.realm_id=$1 AND c.confirmation_key=$2 AND c.type=1
-      AND c.expiry_date >= statement_timestamp() AND NOT r.invite_required
+      AND c.expiry_date >= statement_timestamp()
       AND t.app_label='zerver' AND t.model='preregistrationuser'
       AND p.status=0 AND p.created_user_id IS NULL AND NOT p.realm_creation AND NOT p.is_realm_importer
       AND NOT p.password_required AND p.external_auth_method_name=$3
@@ -142,8 +142,10 @@ const OIDC_SIGNUP: &str = "
       AND ($5::text IS NULL OR EXISTS (
          SELECT FROM zulip.zerver_realmauthenticationmethod m
          WHERE m.realm_id=r.id AND m.name=$5))
-      AND p.referred_by_id IS NULL AND p.multiuse_invite_id IS NULL AND p.invited_as=400
-      AND p.include_realm_default_subscriptions";
+      AND p.referred_by_id IS NULL AND (
+          (p.multiuse_invite_id IS NULL AND NOT r.invite_required
+              AND p.invited_as=400 AND p.include_realm_default_subscriptions)
+          OR (p.multiuse_invite_id IS NOT NULL AND p.invited_as IN (100,200,300,400,600)))";
 
 pub(in crate::http) fn routes(router: Router<UserReads>) -> Router<UserReads> {
     router
@@ -235,7 +237,7 @@ async fn realm_for<'a>(
         if state.external_signup.is_empty() {
             return Ok(None);
         }
-        "NOT r.invite_required"
+        "TRUE"
     } else {
         method_available(root_directory_configured(state))
     };
@@ -290,14 +292,14 @@ async fn form(State(state): State<UserReads>, headers: HeaderMap) -> Response {
             &headers,
             StatusCode::OK,
             REQUEST,
-            &external_registration_links(&state, &realm),
+            &external_registration_links(&state, &realm, None),
         ),
         Err(StatusCode::NOT_FOUND) => {
             let realm = match available(realm_for(&state, &headers, true, true).await) {
                 Ok(realm) => realm,
                 Err(status) => return status.into_response(),
             };
-            let links = external_registration_links(&state, &realm);
+            let links = external_registration_links(&state, &realm, None);
             native_page(
                 StatusCode::OK,
                 "Create an account",
@@ -314,24 +316,40 @@ async fn join_form(
     Path(key): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    let realm = match available(realm(&state, &headers, false).await) {
-        Ok(realm) => realm,
-        Err(status) => return status.into_response(),
-    };
     if !valid_key(&key) {
         return invalid_link();
     }
+    let (realm, password) = match available(realm(&state, &headers, false).await) {
+        Ok(realm) => (realm, true),
+        Err(StatusCode::NOT_FOUND) => {
+            match available(realm_for(&state, &headers, false, true).await) {
+                Ok(realm) => (realm, false),
+                Err(status) => return status.into_response(),
+            }
+        }
+        Err(status) => return status.into_response(),
+    };
     let Ok(db) = state.database.client().await else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
-    match db.query_opt(REUSABLE_INVITE, &[&realm.id, &key]).await {
-        Ok(Some(_)) => email_form(
-            &state,
-            &headers,
-            StatusCode::OK,
-            &format!("/join/{key}/"),
-            "",
-        ),
+    match db
+        .query_opt(REUSABLE_INVITE, &[&realm.id, &key, &None::<i64>])
+        .await
+    {
+        Ok(Some(_)) => {
+            let links = external_registration_links(&state, &realm, Some(&key));
+            if password {
+                email_form(
+                    &state,
+                    &headers,
+                    StatusCode::OK,
+                    &format!("/join/{key}/"),
+                    &links,
+                )
+            } else {
+                native_page(StatusCode::OK, "Create an account", &links, None)
+            }
+        }
         Ok(None) => invalid_link(),
         Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
@@ -367,14 +385,19 @@ fn email_form(
     )
 }
 
-fn external_registration_links(state: &UserReads, realm: &Realm<'_>) -> String {
+fn external_registration_links(
+    state: &UserReads,
+    realm: &Realm<'_>,
+    invitation: Option<&str>,
+) -> String {
+    let query = invitation.map_or_else(String::new, |key| format!("?multiuse_object_key={key}"));
     state
         .external_signup
         .iter()
         .filter(|policy| realm.allows(policy))
         .map(|policy| {
             format!(
-                r#"<p><a href="{}">Register with {}</a></p>"#,
+                r#"<p><a href="{}{query}">Register with {}</a></p>"#,
                 policy.path, policy.label,
             )
         })
@@ -422,11 +445,7 @@ async fn send_confirmation(
         .map(str::trim)
         .filter(|value| value.len() <= 254 && standard_email(value))
     else {
-        let links = if invite.is_none() {
-            external_registration_links(state, &realm)
-        } else {
-            String::new()
-        };
+        let links = external_registration_links(state, &realm, invite);
         return email_form(state, &headers, StatusCode::BAD_REQUEST, action, &links);
     };
     let Some(limiter) = state.rate_limiter.as_ref() else {
@@ -525,7 +544,10 @@ async fn request_signup_key(
         return Ok(SignupKey::Skipped);
     }
     let (invite_id, role, include_defaults): (Option<i64>, i16, bool) = if let Some(key) = invite {
-        let Some(row) = tx.query_opt(REUSABLE_INVITE, &[&realm, &key]).await? else {
+        let Some(row) = tx
+            .query_opt(REUSABLE_INVITE, &[&realm, &key, &None::<i64>])
+            .await?
+        else {
             return Ok(SignupKey::InvalidInvitation);
         };
         (
@@ -913,7 +935,7 @@ async fn finish_signup(
     // Take the organization lock before the confirmation and invitation locks,
     // as in authenticated invitation writes.
     let methods = if oidc.is_some() {
-        "NOT r.invite_required"
+        "TRUE"
     } else {
         method_available(root_directory_configured(state))
     };
@@ -948,6 +970,9 @@ async fn finish_signup(
     let Some(row) = row else {
         return Ok(None);
     };
+    if oidc.is_some() && !external_invitation_valid(&tx, realm, &row).await? {
+        return Ok(None);
+    }
     let signup = row.get("id");
     let email: &str = row.get("email");
     let referrer: Option<i32> = row.try_get("referred_by_id")?;
@@ -1274,12 +1299,39 @@ async fn oidc_key_exists(
     let Ok(db) = state.database.client().await else {
         return false;
     };
-    db.query_opt(
-        OIDC_SIGNUP,
-        &[&realm, &key, &oidc.method, &oidc.linked, &oidc.auth_method],
+    let Ok(Some(row)) = db
+        .query_opt(
+            OIDC_SIGNUP,
+            &[&realm, &key, &oidc.method, &oidc.linked, &oidc.auth_method],
+        )
+        .await
+    else {
+        return false;
+    };
+    external_invitation_valid(&*db, realm, &row)
+        .await
+        .unwrap_or(false)
+}
+
+async fn external_invitation_valid(
+    db: &impl tokio_postgres::GenericClient,
+    realm: i32,
+    signup: &tokio_postgres::Row,
+) -> Result<bool, tokio_postgres::Error> {
+    let Some(id) = signup.try_get::<_, Option<i64>>("multiuse_invite_id")? else {
+        return Ok(true);
+    };
+    let Some(invite) = db
+        .query_opt(REUSABLE_INVITE, &[&realm, &None::<&str>, &id])
+        .await?
+    else {
+        return Ok(false);
+    };
+    Ok(
+        signup.try_get::<_, i16>("invited_as")? == invite.try_get::<_, i16>("invited_as")?
+            && signup.try_get::<_, bool>("include_realm_default_subscriptions")?
+                == invite.try_get::<_, bool>("include_realm_default_subscriptions")?,
     )
-    .await
-    .is_ok_and(|row| row.is_some())
 }
 
 fn invalid_link() -> Response {
@@ -1292,7 +1344,7 @@ fn invalid_link() -> Response {
     )
 }
 
-fn valid_key(key: &str) -> bool {
+pub(in crate::http) fn valid_key(key: &str) -> bool {
     key.len() == 24
         && key
             .bytes()

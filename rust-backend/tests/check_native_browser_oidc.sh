@@ -55,7 +55,7 @@ url_parameter() {
 new_flow() {
     local location
     request 302 "${1:-$login}" --retry 4 --retry-delay 1 --cookie-jar "$scratch/flow" \
-        --get --data-urlencode 'next=/#channels'
+        --get --data-urlencode 'next=/#channels' "${@:2}"
     location=$(awk 'tolower($1) == "location:" {sub(/\r$/, "", $2); print $2}' "$scratch/headers")
     [[ "$location" == "$issuer/authorize?"* ]]
     test "$(url_parameter "$location" code_challenge_method)" = S256
@@ -89,6 +89,45 @@ issue_token() {
     chmod 644 "$provider/public/token.tmp"
     mv "$provider/public/token.tmp" "$provider/public/token-response.json"
 }
+
+if [ "$identity_mode" = social-invite ]; then
+    invitation=${7:?Pass the reusable invitation key}
+    register="/accounts/register/social/${login#/accounts/login/social/}"
+    new_email=social-invite-"${8:-guest}"@example.test
+    request 404 /register/
+    new_flow "$register"
+    issue_token "$nonce" true zulip-native-fixture "$new_email" "invite-${8:-guest}"
+    request 403 "$callback" --cookie "$scratch/flow" \
+        --get --data-urlencode code=fixture --data-urlencode "state=$state"
+    request 200 "/join/$invitation/"
+    grep -Fq "href=\"$register?multiuse_object_key=$invitation\"" "$scratch/body"
+    new_flow "$register" --data-urlencode "multiuse_object_key=$invitation"
+    issue_token "$nonce" true zulip-native-fixture "$new_email" "invite-${8:-guest}"
+    request 302 "$callback" --cookie "$scratch/flow" --cookie-jar "$scratch/signup" \
+        --get --data-urlencode code=fixture --data-urlencode "state=$state"
+    grep -Fqi 'Location: /accounts/finish-registration/' "$scratch/headers"
+    request 200 /accounts/finish-registration/ --cookie "$scratch/signup" --cookie-jar "$scratch/signup"
+    token=$(sed -n 's/.*name="csrfmiddlewaretoken" value="\([A-Za-z0-9]*\)".*/\1/p' "$scratch/body")
+    test "${#token}" = 64
+    expected=302
+    if [ "${8:-}" = revoked ]; then
+        request 200 "/api/v1/invites/multiuse/${9:?Pass the invitation ID}" \
+            --config "${10:?Pass the disposable owner credentials file}" --request DELETE
+        expected=400
+    fi
+    request "$expected" /accounts/finish-registration/ --cookie "$scratch/signup" --cookie-jar "$scratch/created" \
+        --header "Origin: $origin" --data-urlencode "csrfmiddlewaretoken=$token" \
+        --data-urlencode 'full_name=Invited Guest'
+    if [ "$expected" = 302 ]; then
+        request 200 /json/users/me --cookie "$scratch/created"
+        jq -e --arg email "$new_email" '.delivery_email==$email and .role==600' "$scratch/body" >/dev/null
+        printf '%s registered a guest through a reusable invitation.\n' "$title"
+    else
+        request 400 "/join/$invitation/"
+        printf '%s rejected a registration when its invitation was revoked.\n' "$title"
+    fi
+    exit
+fi
 
 request 200 /login/
 grep -Fq "href=\"$login\"" "$scratch/body"
