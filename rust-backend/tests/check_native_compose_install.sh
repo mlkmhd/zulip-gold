@@ -1607,6 +1607,13 @@ native start
 bash rust-backend/tests/check_native_browser_saml.sh \
     "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$saml_fixture" \
     "$binaries/examples/native-saml-fixture"
+test "$(query --set=owner="$owner" <<'SQL'
+SELECT count(*) FROM zulip.zerver_externalauthid identity
+JOIN zulip.zerver_userprofile u ON u.id=identity.user_id AND u.realm_id=identity.realm_id
+WHERE u.delivery_email=:'owner' AND identity.external_auth_method_name='saml:fixture'
+  AND identity.external_auth_id='fixture:native-saml-subject';
+SQL
+)" = 1
 
 export ZULIP_NATIVE_PUSH_TEST_POLICY="$scratch/push-test-policy.json"
 jq -cn --arg origin "$ZULIP_NATIVE_BROWSER_ORIGIN" --argjson realm "$jwt_realm_id" '{

@@ -17,7 +17,7 @@ use super::{
     ActivityConfig, Credential, ExternalSignIn, Form, Policy, SessionConfig, complete, configure,
     handoff_location, native_sign_in_error,
 };
-use super::{github_provider, gitlab_provider, oidc_identity, oidc_provider, oidc_signup};
+use super::{external_identity, github_provider, gitlab_provider, oidc_provider, oidc_signup};
 
 const CALLBACK: &str = "/complete/oidc/";
 const COOKIE: &str = "__Host-zulip-oidc";
@@ -195,7 +195,7 @@ impl Provider {
 
 struct Login {
     sign_in: ExternalSignIn,
-    identity_policy: Option<oidc_identity::Policy>,
+    identity_policy: Option<external_identity::Policy>,
     signup: Option<oidc_signup::Policy>,
     provider: Provider,
     pending: ConnectionManager,
@@ -248,9 +248,8 @@ pub async fn router(
     let identity_policy = if settings.enable_external_auth_id_auth {
         let profiles =
             profiles.ok_or("OpenID Connect external identity requires native profiles")?;
-        Some(oidc_identity::Policy::load(
-            &settings.idp,
-            settings.provider.issuer(),
+        Some(external_identity::Policy::load(
+            external_identity::method_name(&settings.idp, settings.provider.issuer()),
             profiles,
         )?)
     } else {
@@ -392,7 +391,7 @@ async fn provider_router(
     login_path: &str,
     provider: Provider,
     redis_url: &str,
-    identity_policy: Option<oidc_identity::Policy>,
+    identity_policy: Option<external_identity::Policy>,
     signup: Option<oidc_signup::Policy>,
 ) -> Result<Router, Box<dyn Error>> {
     let pending = redis::Client::open(redis_url)?;
@@ -604,7 +603,7 @@ async fn callback_login(State(state): State<Arc<Login>>, request: Request) -> Re
                 let bound = state
                     .identity_policy
                     .as_ref()
-                    .map(|policy| oidc_identity::Bound {
+                    .map(|policy| external_identity::Bound {
                         policy,
                         subject: &identity.subject,
                     });

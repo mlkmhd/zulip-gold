@@ -1331,6 +1331,7 @@ async fn browser_external_auth_router(
             let native_browser =
                 native_browser.ok_or("SAML sign-in requires a native HTTPS origin")?;
             let redis = env::var("ZULIP_RUST_REDIS_URL")?;
+            let profiles = env::var_os("ZULIP_RUST_OWN_PROFILE_PILOT_DIR");
             browser_external_auth::native_saml_router(
                 database,
                 session,
@@ -1338,6 +1339,7 @@ async fn browser_external_auth_router(
                 &redis,
                 policy,
                 native_browser,
+                profiles.as_deref().map(Path::new),
             )
             .await
         }

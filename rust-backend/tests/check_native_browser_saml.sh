@@ -50,9 +50,28 @@ callback 302 --cookie "$scratch/flow" --cookie-jar "$scratch/auth"
 grep -Fqi "Location: $origin/#channels" "$scratch/headers"
 grep -qi '^cache-control: no-store' "$scratch/headers"
 request 200 /json/users/me --cookie "$scratch/auth"
-jq -e --arg owner "$owner" '.delivery_email==$owner' "$scratch/body" >/dev/null
+account=$(jq -er --arg owner "$owner" 'select(.delivery_email==$owner) | .user_id' "$scratch/body")
+alias=$(jq -er '.email' "$scratch/body")
 callback 400 --cookie "$scratch/flow"
 new_flow
-"$issuer" "$fixture" "$scratch/sp.xml" "$location" unused-saml-fixture@example.test >"$scratch/assertion"
+"$issuer" "$fixture" "$scratch/sp.xml" "$location" unused-saml-fixture@example.test unused-subject >"$scratch/assertion"
 callback 403 --cookie "$scratch/flow"
-printf 'Native SAML validated a signed provider response and opened one browser session.\n'
+new_flow
+"$issuer" "$fixture" "$scratch/sp.xml" "$location" new-saml-fixture@example.test >"$scratch/assertion"
+callback 302 --cookie "$scratch/flow" --cookie-jar "$scratch/auth"
+request 200 /json/users/me --cookie "$scratch/auth"
+jq -e --argjson account "$account" --arg alias "$alias" --arg owner "$owner" '
+    .user_id==$account and .delivery_email=="new-saml-fixture@example.test"
+        and .email==(if $alias==$owner then "new-saml-fixture@example.test" else $alias end)
+' "$scratch/body" >/dev/null
+new_flow
+"$issuer" "$fixture" "$scratch/sp.xml" "$location" new-saml-fixture@example.test different-subject >"$scratch/assertion"
+callback 403 --cookie "$scratch/flow"
+new_flow
+"$issuer" "$fixture" "$scratch/sp.xml" "$location" "$owner" >"$scratch/assertion"
+callback 302 --cookie "$scratch/flow" --cookie-jar "$scratch/auth"
+request 200 /json/users/me --cookie "$scratch/auth"
+jq -e --argjson account "$account" --arg owner "$owner" --arg alias "$alias" '
+    .user_id==$account and .delivery_email==$owner and .email==$alias
+' "$scratch/body" >/dev/null
+printf 'Native SAML kept the linked account and synchronized its email across repeated sign-ins.\n'

@@ -12684,6 +12684,10 @@ HTTP POST to return signed assertions to `/complete/saml/`. To sign
 requests, set `request_signing.certificate` and `request_signing.private_key`
 to the corresponding PEM strings. SAML sign-in uses the verified email
 to locate an existing active account in the configured organization.
+Set `permanent_id_attribute` to a stable provider attribute, or to
+`NameID` for the assertion subject, to enable persistent account links.
+Sign-in follows the linked identity when the email address changes and
+preserves a private profile alias.
 
 ### Enable GitHub browser sign-in in native Compose
 

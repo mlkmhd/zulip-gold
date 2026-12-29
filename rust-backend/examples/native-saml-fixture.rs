@@ -12,6 +12,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .ok_or("Expected the service provider metadata path")?;
     let redirect = args.next().ok_or("Expected the sign-in redirect URL")?;
     let email = args.next().ok_or("Expected the fixture email")?;
+    let subject = args.next().unwrap_or_else(|| "native-saml-subject".into());
     if args.next().is_some() {
         return Err("Unexpected fixture argument".into());
     }
@@ -35,7 +36,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     if request.acs_binding() != Binding::HttpPost.uri() {
         return Err("Expected a POST response".into());
     }
-    let attributes = [ResponseAttribute::new("fixture-email", &email)];
+    let attributes = [
+        ResponseAttribute::new("fixture-email", &email),
+        ResponseAttribute::new("fixture-id", &subject),
+    ];
     let params =
         AuthnResponseParams::for_request("https://saml-provider.example.test", &request, &email)
             .attributes(&attributes);

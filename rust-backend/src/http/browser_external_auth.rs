@@ -33,11 +33,11 @@ use super::{
     video_call_create::origin,
 };
 
+mod external_identity;
 mod github_provider;
 mod gitlab_provider;
 mod oauth_https;
 mod oidc;
-mod oidc_identity;
 mod oidc_provider;
 pub(super) mod oidc_signup;
 mod saml;
@@ -105,11 +105,11 @@ struct HandoffSignIn {
 enum Credential<'a> {
     Jwt(&'a str),
     Handoff(HandoffClaim),
-    Oidc(&'a str, Option<oidc_identity::Bound<'a>>),
+    Oidc(&'a str, Option<external_identity::Bound<'a>>),
     Github(&'a str),
     Gitlab(&'a str),
     Google(&'a str),
-    Saml(&'a str),
+    Saml(&'a str, Option<external_identity::Bound<'a>>),
 }
 
 pub async fn jwt_router(
@@ -371,7 +371,7 @@ async fn complete(
         | Credential::Github(email)
         | Credential::Gitlab(email)
         | Credential::Google(email)
-        | Credential::Saml(email) => (*email, "log_into_subdomain", HANDOFF_FALLBACK),
+        | Credential::Saml(email, _) => (*email, "log_into_subdomain", HANDOFF_FALLBACK),
         Credential::Handoff(claim) => {
             (claim.email.as_str(), "log_into_subdomain", HANDOFF_FALLBACK)
         }
@@ -386,16 +386,22 @@ async fn complete(
         Credential::Github(_) => Some("GitHub"),
         Credential::Gitlab(_) => Some("GitLab"),
         Credential::Google(_) => Some("Google"),
-        Credential::Saml(_) => Some("SAML"),
+        Credential::Saml(..) => Some("SAML"),
         _ => None,
     };
     let bound = match &credential {
-        Credential::Oidc(_, bound) => *bound,
+        Credential::Oidc(_, bound) | Credential::Saml(_, bound) => *bound,
         _ => None,
     };
     let account = if let Some(bound) = bound {
         bound
-            .account(&tx, state.realm_id, &state.realm_subdomain, verified_email)
+            .account(
+                &tx,
+                state.realm_id,
+                &state.realm_subdomain,
+                verified_email,
+                required_method,
+            )
             .await
     } else {
         tx.query_opt(
@@ -428,7 +434,7 @@ async fn complete(
                 Credential::Github(_) => "An active account is required for GitHub sign-in.",
                 Credential::Gitlab(_) => "An active account is required for GitLab sign-in.",
                 Credential::Google(_) => "An active account is required for Google sign-in.",
-                Credential::Saml(_) => "An active account is required for SAML sign-in.",
+                Credential::Saml(..) => "An active account is required for SAML sign-in.",
             };
             return native_sign_in_error(StatusCode::FORBIDDEN, message);
         }

@@ -930,6 +930,9 @@ fi
 if [ -n "${ZULIP_NATIVE_BROWSER_OIDC_POLICY:-}" ]; then
     runtime_capabilities+=(browser-oidc)
 fi
+if [ -n "${ZULIP_NATIVE_BROWSER_SAML_POLICY:-}" ]; then
+    runtime_capabilities+=(browser-saml)
+fi
 if [ -n "${ZULIP_NATIVE_OUTGOING_WEBHOOK_PROXY:-}" ]; then
     runtime_capabilities+=(outgoing-webhooks)
 fi
@@ -961,7 +964,8 @@ if [ "$scim_profile_roles" = 1 ]; then
     runtime_capabilities+=(scim-profile-roles)
 fi
 if [ "$scim_profile_emails" = 1 ] || [ -n "${ZULIP_NATIVE_BROWSER_LDAP_POLICY:-}" ] \
-    || [ -n "${ZULIP_NATIVE_BROWSER_OIDC_POLICY:-}" ]; then
+    || [ -n "${ZULIP_NATIVE_BROWSER_OIDC_POLICY:-}" ] \
+    || [ -n "${ZULIP_NATIVE_BROWSER_SAML_POLICY:-}" ]; then
     runtime_capabilities+=(scim-profile-emails)
 fi
 if [ "${ZULIP_NATIVE_ENABLE_MISSED_EMAIL:-0}" = 1 ]; then

@@ -20,7 +20,7 @@ cat >"$directory/idp.xml" <<XML
 XML
 jq -n --arg origin "$origin" --argjson realm "$realm" --rawfile metadata "$directory/idp.xml" '{
     idp:"fixture", entity_id:($origin + "/saml/metadata.xml"),
-    idp_metadata:$metadata, email_attribute:"fixture-email",
+    idp_metadata:$metadata, email_attribute:"fixture-email", permanent_id_attribute:"fixture-id",
     session:{
         realm_id:$realm, origin:$origin, realm_subdomain:"", session_age:3600,
         session_cookie_name:"__Host-zulip-session", csrf_cookie_name:"__Host-zulip-csrf",

@@ -21,8 +21,8 @@ use crate::account_identity::standard_email;
 
 use super::{
     ActivityConfig, Credential, ExternalSignIn, Policy, SessionConfig, complete, configure,
-    handoff_location, native_sign_in_error, oidc::browser_cookie, oidc::provider_sign_in_enabled,
-    unavailable,
+    external_identity, handoff_location, native_sign_in_error, oidc::browser_cookie,
+    oidc::provider_sign_in_enabled, unavailable,
 };
 use crate::http::form::Form;
 
@@ -39,6 +39,7 @@ struct Settings {
     entity_id: String,
     idp_metadata: String,
     email_attribute: String,
+    permanent_id_attribute: Option<String>,
     request_signing: Option<RequestSigning>,
     session: Policy,
 }
@@ -63,6 +64,14 @@ impl Settings {
             || settings.email_attribute.trim().is_empty()
             || settings.email_attribute.len() > 512
             || settings.email_attribute.chars().any(char::is_control)
+            || settings
+                .permanent_id_attribute
+                .as_ref()
+                .is_some_and(|attribute| {
+                    attribute.trim().is_empty()
+                        || attribute.len() > 512
+                        || attribute.chars().any(char::is_control)
+                })
             || settings.session.jwt_key.is_some()
             || settings.session.handoff
             || settings.session.send_login_emails
@@ -84,9 +93,12 @@ pub fn login_path(path: &Path) -> Result<String, Box<dyn Error>> {
 struct Login {
     sign_in: ExternalSignIn,
     provider: ServiceProvider,
+    provider_name: String,
     authorization_url: String,
     metadata: String,
     email_attribute: String,
+    permanent_id_attribute: Option<String>,
+    identity_policy: Option<external_identity::Policy>,
     pending: ConnectionManager,
     slots: Arc<Semaphore>,
 }
@@ -104,16 +116,29 @@ pub async fn router(
     redis_url: &str,
     policy: &Path,
     native_browser: (&str, &str),
+    profiles: Option<&Path>,
 ) -> Result<Router, Box<dyn Error>> {
     let settings = Settings::read(policy)?;
     let login_path = settings.path();
+    let permanent_id_attribute = settings
+        .permanent_id_attribute
+        .filter(|name| *name != settings.email_attribute);
+    let identity_policy = if permanent_id_attribute.is_some() {
+        let profiles = profiles.ok_or("SAML external identity requires native profiles")?;
+        Some(external_identity::Policy::load(
+            format!("saml:{}", settings.idp),
+            profiles,
+        )?)
+    } else {
+        None
+    };
     let sign_in = configure(
         database,
         sessions,
         activity,
         settings.session,
         Some(native_browser),
-        false,
+        identity_policy.is_some(),
     )
     .await?;
     let idp = EntityDescriptor::from_xml(&settings.idp_metadata)?;
@@ -156,9 +181,12 @@ pub async fn router(
     let state = Login {
         sign_in,
         provider,
+        provider_name: settings.idp,
         authorization_url,
         metadata: metadata_xml,
         email_attribute: settings.email_attribute,
+        permanent_id_attribute,
+        identity_policy,
         pending,
         slots: Arc::new(Semaphore::new(8)),
     };
@@ -345,7 +373,7 @@ async fn callback(State(state): State<Arc<Login>>, request: Request) -> Response
     };
     let assertion = assertion.to_owned();
     let provider = Arc::clone(&state);
-    let Ok(Some((email, id, expires))) = tokio::task::spawn_blocking(move || {
+    let Ok(Some((email, subject, id, expires))) = tokio::task::spawn_blocking(move || {
         let _slot = slot;
         let assertion = provider
             .provider
@@ -356,8 +384,30 @@ async fn callback(State(state): State<Arc<Login>>, request: Request) -> Response
         if values.next().is_some() || email.len() > 254 || !standard_email(email) {
             return None;
         }
+        let subject = if let Some(attribute) = &provider.permanent_id_attribute {
+            let permanent_id = if attribute == "NameID" {
+                assertion.subject_name_id()?
+            } else {
+                let mut values = assertion.attribute_values(attribute);
+                let value = values.next()?;
+                if values.next().is_some() {
+                    return None;
+                }
+                value
+            };
+            if permanent_id.trim().is_empty()
+                || permanent_id.len() > 255
+                || permanent_id.chars().any(char::is_control)
+            {
+                return None;
+            }
+            Some(format!("{}:{permanent_id}", provider.provider_name))
+        } else {
+            None
+        };
         Some((
             email.to_owned(),
+            subject,
             assertion.assertion_id().to_owned(),
             assertion.replay_until().as_second(),
         ))
@@ -385,11 +435,16 @@ async fn callback(State(state): State<Arc<Login>>, request: Request) -> Response
     if used.is_none() {
         return invalid();
     }
+    let bound = state
+        .identity_policy
+        .as_ref()
+        .zip(subject.as_deref())
+        .map(|(policy, subject)| external_identity::Bound { policy, subject });
     let mut response = complete(
         &state.sign_in,
         &parts.headers,
         &redirect,
-        Credential::Saml(&email),
+        Credential::Saml(&email, bound),
     )
     .await;
     response

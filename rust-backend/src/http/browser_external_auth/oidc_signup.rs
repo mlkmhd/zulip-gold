@@ -2,7 +2,7 @@ use axum::response::Response;
 
 use crate::{account_identity::standard_email, http::invitation_write::confirmation_key};
 
-use super::{ExternalSignIn, oidc_identity};
+use super::{ExternalSignIn, external_identity};
 use crate::http::user_reads::native_signup::{REUSABLE_INVITE, VALID_REALM, oidc_checkpoint};
 
 pub struct Policy {
@@ -18,7 +18,7 @@ impl Policy {
     pub(super) fn new(idp: &str, issuer: &str, linked: bool) -> Self {
         Self {
             path: format!("/accounts/register/social/oidc/{idp}"),
-            method: oidc_identity::method_name(idp, issuer),
+            method: external_identity::method_name(idp, issuer),
             linked,
             provider: "oidc",
             auth_method: None,

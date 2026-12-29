@@ -18,9 +18,9 @@ pub(super) fn method_name(idp: &str, issuer: &str) -> String {
 }
 
 impl Policy {
-    pub(super) fn load(idp: &str, issuer: &str, profiles: &Path) -> std::io::Result<Self> {
+    pub(super) fn load(method: String, profiles: &Path) -> std::io::Result<Self> {
         Ok(Self {
-            method: method_name(idp, issuer),
+            method,
             profile: ProfileReadRehearsal::from_pilot_directory(profiles)?,
         })
     }
@@ -39,6 +39,7 @@ impl Bound<'_> {
         realm: i32,
         subdomain: &str,
         email: &str,
+        required_method: Option<&str>,
     ) -> Result<Option<Row>, Error> {
         let method = &self.policy.method;
         let owner = tx
@@ -56,13 +57,25 @@ impl Bound<'_> {
              FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id=u.realm_id
              WHERE r.id=$1 AND r.string_id=$2 AND NOT r.deactivated AND r.default_language='en'
                AND u.is_active AND NOT u.is_bot AND NOT u.is_deleted AND NOT u.is_mirror_dummy
+               AND ($7::text IS NULL OR EXISTS (
+                   SELECT FROM zulip.zerver_realmauthenticationmethod enabled
+                   WHERE enabled.realm_id=r.id AND enabled.name=$7
+               ))
                AND CASE WHEN $4::integer IS NOT NULL THEN u.id=$4 AND EXISTS (
                    SELECT FROM zulip.zerver_externalauthid link
                    WHERE link.user_id=u.id AND link.realm_id=r.id
                      AND link.external_auth_method_name=$5 AND link.external_auth_id=$6
                ) ELSE upper(u.delivery_email::text)=upper($3) END
              FOR NO KEY UPDATE OF u FOR SHARE OF r",
-                &[&realm, &subdomain, &email, &owner, &method, &self.subject],
+                &[
+                    &realm,
+                    &subdomain,
+                    &email,
+                    &owner,
+                    &method,
+                    &self.subject,
+                    &required_method,
+                ],
             )
             .await?
         else {
