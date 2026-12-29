@@ -36,6 +36,7 @@ use super::{
     video_call_create::origin,
 };
 
+mod authenticator_enrollment;
 mod messaging_page;
 mod native_password_recovery;
 mod native_server_settings;
@@ -310,7 +311,9 @@ pub async fn native_router(
     };
     let native_web = assets
         .web_package
-        .map(|package| native_web::Home::load(package, assets.embedded_bots))
+        .map(|package| {
+            native_web::Home::load(package, assets.embedded_bots, assets.verify_two_factor)
+        })
         .transpose()?;
     let native_uploads = assets
         .attachment_directory
@@ -352,6 +355,11 @@ pub async fn native_router(
             .route("/json/direct-message-recipients", get(native_recipients))
             .route("/native-messages.css", get(messaging_page::stylesheet))
             .route("/native-messages.js", get(messaging_page::script))
+    } else {
+        router
+    };
+    let router = if assets.verify_two_factor {
+        authenticator_enrollment::routes(router)
     } else {
         router
     };

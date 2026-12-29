@@ -722,12 +722,19 @@ SQL
         exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
 GRANT SELECT (id,key,step,t0,digits,tolerance,drift,last_t,user_id,confirmed,name,
               throttling_failure_count,throttling_failure_timestamp),
-    UPDATE (last_t,drift,last_used_at,throttling_failure_count,throttling_failure_timestamp)
+    INSERT (name,user_id,confirmed,key,step,t0,digits,tolerance,drift,last_t,created_at,throttling_failure_count),
+    UPDATE (key,confirmed,created_at,step,t0,digits,tolerance,last_t,drift,last_used_at,throttling_failure_count,throttling_failure_timestamp)
     ON zulip.otp_totp_totpdevice TO zulip_listener;
 GRANT SELECT (id,user_id,confirmed,throttling_failure_count,throttling_failure_timestamp),
+    INSERT (name,user_id,confirmed,created_at,throttling_failure_count),
     UPDATE (last_used_at,throttling_failure_count,throttling_failure_timestamp)
     ON zulip.otp_static_staticdevice TO zulip_listener;
-GRANT SELECT (id,device_id,token), DELETE ON zulip.otp_static_statictoken TO zulip_listener;
+GRANT SELECT (id,device_id,token), INSERT (device_id,token), DELETE
+    ON zulip.otp_static_statictoken TO zulip_listener;
+GRANT SELECT (created_at) ON zulip.otp_totp_totpdevice TO zulip_listener;
+GRANT UPDATE (session_data) ON zulip.django_session TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.otp_totp_totpdevice_id_seq, zulip.otp_static_staticdevice_id_seq,
+    zulip.otp_static_statictoken_id_seq TO zulip_listener;
 GRANT SELECT (user_id,confirmed) ON zulip.two_factor_phonedevice TO zulip_listener;
 SQL
         ;;

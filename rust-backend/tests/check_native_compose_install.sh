@@ -217,6 +217,7 @@ SQL
 
 test_arguments=("$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$password")
 source rust-backend/tests/check_native_browser_two_factor.sh
+source rust-backend/tests/check_native_authenticator_enrollment.sh
 source rust-backend/tests/check_native_email_unsubscribe.sh
 permalink_transport=(--silent --show-error --max-time 30 --noproxy '*' --cacert "$certificate"
     --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1")

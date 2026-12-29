@@ -379,7 +379,10 @@ fn invalid_link() -> Response {
     )
 }
 
-async fn parse_form(state: &Login, request: Request) -> Result<(HeaderMap, Form), StatusCode> {
+pub(super) async fn parse_form(
+    state: &Login,
+    request: Request,
+) -> Result<(HeaderMap, Form), StatusCode> {
     let (parts, body) = request.into_parts();
     if !native_host(state, &parts.headers) {
         return Err(StatusCode::BAD_REQUEST);

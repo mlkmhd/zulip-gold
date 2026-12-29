@@ -64,10 +64,15 @@ pub(super) struct Home {
     languages: Vec<Value>,
     translations: HashMap<String, Value>,
     embedded_bots: bool,
+    verify_two_factor: bool,
 }
 
 impl Home {
-    pub(super) fn load(package: &Path, embedded_bots: bool) -> io::Result<Self> {
+    pub(super) fn load(
+        package: &Path,
+        embedded_bots: bool,
+        verify_two_factor: bool,
+    ) -> io::Result<Self> {
         let modern = fs::read_to_string(package.join("templates/app.html"))?;
         let classic = fs::read_to_string(package.join("templates/app-classic.html"))?;
         if [modern.as_str(), classic.as_str()]
@@ -109,6 +114,7 @@ impl Home {
             languages,
             translations,
             embedded_bots,
+            verify_two_factor,
         })
     }
 
@@ -149,6 +155,8 @@ impl Home {
             3 => "",
             _ => r#"class="color-scheme-automatic""#,
         };
+        let enrolled = self.verify_two_factor
+            && super::authenticator_enrollment::enrolled(database, user).await?;
         let params = json!({
             "page_type": "home",
             "development_environment": false,
@@ -169,8 +177,8 @@ impl Home {
             "state_data": null,
             "test_suite": false,
             "translation_data": translations,
-            "two_fa_enabled": false,
-            "two_fa_enabled_user": false,
+            "two_fa_enabled": self.verify_two_factor,
+            "two_fa_enabled_user": enrolled,
             "warn_no_email": false,
             "web_calendar": row.try_get::<_, &str>("web_calendar")?,
             "web_font": row.try_get::<_, &str>("web_font")?,

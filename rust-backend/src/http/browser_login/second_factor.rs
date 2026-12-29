@@ -16,7 +16,7 @@ pub(super) enum Verification {
     Unavailable,
 }
 
-const TOTP_THROTTLED: &str = "
+pub(super) const TOTP_THROTTLED: &str = "
     coalesce(clock_timestamp() < throttling_failure_timestamp
         + make_interval(secs=>power(2, least(throttling_failure_count - 1, 20))), false) AS throttled";
 
@@ -121,7 +121,10 @@ pub(super) async fn verify(
     Ok(Verification::Invalid)
 }
 
-fn verify_device(device: &Row, token: &str) -> Result<Option<(i64, i16)>, VerificationError> {
+pub(super) fn verify_device(
+    device: &Row,
+    token: &str,
+) -> Result<Option<(i64, i16)>, VerificationError> {
     let secret: &str = device.try_get("key")?;
     let step: i16 = device.try_get("step")?;
     let t0: i64 = device.try_get("t0")?;

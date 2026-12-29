@@ -83,6 +83,11 @@ pub(super) enum SessionLookup {
     Anonymous { clear_cookie: bool },
 }
 
+pub(super) struct CurrentSession<'a> {
+    key: &'a str,
+    data: Value,
+}
+
 pub(super) struct NewSession {
     pub cookies: [HeaderValue; 2],
     cached: Option<cache::PreparedSessionCache>,
@@ -231,6 +236,60 @@ impl Sessions {
                     .verify_slice(&hash)
                     .is_ok()
             })
+    }
+
+    pub(super) async fn lock_current_session<'a>(
+        &self,
+        tx: &Transaction<'_>,
+        headers: &'a HeaderMap,
+        user: i32,
+    ) -> Result<Option<CurrentSession<'a>>, tokio_postgres::Error> {
+        let Some(key) = cookie(headers, &self.cookie_name).filter(|key| valid_session_key(key))
+        else {
+            return Ok(None);
+        };
+        let Some(row) = tx
+            .query_opt(
+                "SELECT session_data FROM zulip.django_session
+             WHERE session_key=$1 AND expire_date>statement_timestamp() FOR UPDATE",
+                &[&key],
+            )
+            .await?
+        else {
+            return Ok(None);
+        };
+        Ok(self
+            .decode(row.try_get("session_data")?)
+            .filter(|data| session_user_id(data) == Some(user))
+            .map(|data| CurrentSession { key, data }))
+    }
+
+    pub(super) fn current_session_matches_password(
+        &self,
+        session: &CurrentSession<'_>,
+        password: &str,
+    ) -> bool {
+        self.matches_user_hash(&session.data, password)
+    }
+
+    pub(super) async fn record_current_session_factor(
+        &self,
+        tx: &Transaction<'_>,
+        mut session: CurrentSession<'_>,
+        device: String,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
+        session.data["otp_device_id"] = Value::String(device);
+        let payload = serde_json::to_vec(&session.data)?;
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)?
+            .as_secs();
+        let signed = sign_session_payload(&self.signing_key, &payload, now, false);
+        tx.execute(
+            "UPDATE zulip.django_session SET session_data=$2 WHERE session_key=$1",
+            &[&session.key, &signed],
+        )
+        .await?;
+        Ok(())
     }
 
     pub(super) async fn revoke_session(
