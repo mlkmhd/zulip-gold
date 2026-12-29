@@ -4174,12 +4174,17 @@ method and a configured listener for the destination host.
 
 <a id="upgrade-a-database-from-zerver-migration-0524"></a>
 
-## Upgrade a database from zerver migration 0518
+<a id="upgrade-a-database-from-zerver-migration-0518"></a>
+
+## Upgrade a database from zerver migration 0515
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0518_merge` or later applied. The upgrade preserves default-channel
+`0515_rename_named_group_can_mention_group_namedusergroup_can_mention_group_and_more`
+or later applied. The upgrade keeps the earliest confirmation record on
+duplicate legacy invitations and removes invited registrations without a
+confirmation. It also preserves default-channel
 subscriptions for pending registrations and adds archive and attachment indexes.
 The upgrade initializes user presence cursors and organization presence
 sequences, and widens the PostgreSQL search queue and user activity IDs.
@@ -4217,7 +4222,7 @@ For a database before zerver 0743, set
 PGDATABASE=zulip zulip-db upgrade
 ```
 
-The command applies pending zerver migrations from 0519 through 0822 and records
+The command applies pending zerver migrations from 0516 through 0822 and records
 them in the existing migration ledger. For a database with pending migration
 0622 and legacy image attachments, set `ZULIP_NATIVE_LOCAL_FILES_DIR` to the
 original attachment directory or `ZULIP_NATIVE_S3_UPLOADS_BUCKET` to the

@@ -1535,6 +1535,9 @@ SQL
     createdb --template=upgrade_0524 upgrade_0518
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0518 \
         -f "$(dirname "$0")/seed_native_upgrade_0518.sql"
+    createdb --template=upgrade_0518 upgrade_0515
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0515 \
+        -f "$(dirname "$0")/seed_native_upgrade_0515.sql"
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         createdb --template=upgrade_0543_empty upgrade_0543
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0543 <<'SQL'
@@ -3001,6 +3004,30 @@ SELECT count(*) = 2 FROM pg_indexes WHERE schemaname = 'zulip' AND indexname IN 
     'zerver_archivetransaction_restored_timestamp_7bf02066', 'zerver_attachment_realm_create_time');
 SELECT NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'zulip'
     AND table_name = 'zerver_userprofile' AND column_name = 'onboarding_steps');
+SQL
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0515 \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0515 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0515 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0515-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0515-status.json"
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0515 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+SELECT count(*) = 3 FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0516' AND '0518';
+SELECT count(*) = 1 AND bool_and(confirmation.confirmation_key = 'duplicate-0515-fixture-1')
+FROM zulip.confirmation_confirmation AS confirmation
+JOIN zulip.zerver_preregistrationuser AS preregistration ON preregistration.id = confirmation.object_id
+JOIN zulip.django_content_type AS kind ON kind.id = confirmation.content_type_id
+WHERE preregistration.email = 'duplicate-0515@example.test' AND (kind.app_label, kind.model) = ('zerver', 'preregistrationuser');
+SELECT count(*) = 2 FROM zulip.confirmation_confirmation AS confirmation
+JOIN zulip.zerver_preregistrationuser AS preregistration ON preregistration.id = confirmation.object_id
+JOIN zulip.django_content_type AS kind ON kind.id = confirmation.content_type_id
+WHERE preregistration.email = 'public-0515@example.test' AND (kind.app_label, kind.model) = ('zerver', 'preregistrationuser');
+SELECT NOT EXISTS (SELECT FROM zulip.zerver_preregistrationuser WHERE email = 'orphan-0515@example.test')
+    AND NOT EXISTS (
+        SELECT FROM zulip.zerver_preregistrationuser_streams AS subscription
+        LEFT JOIN zulip.zerver_preregistrationuser AS preregistration ON preregistration.id = subscription.preregistrationuser_id
+        WHERE preregistration.id IS NULL);
 SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         upgrade_avatars="$scratch/upgrade-0543-avatars"
