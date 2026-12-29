@@ -1598,6 +1598,9 @@ SQL
     createdb --template=upgrade_0460 upgrade_0459
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0459 \
         -f "$(dirname "$0")/seed_native_upgrade_0459.sql"
+    createdb --template=upgrade_0459 upgrade_0458
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0458 \
+        -f "$(dirname "$0")/seed_native_upgrade_0458.sql"
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         createdb --template=upgrade_0543_empty upgrade_0543
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0543 <<'SQL'
@@ -3468,6 +3471,21 @@ SELECT count(*)=1 FROM zulip.zerver_realmauditlog WHERE event_type=124
     AND extra_data @> '{"1":"Former Fixture Name","2":null}';
 SELECT count(*)=1 FROM zulip.zerver_realmauditlog WHERE event_type=209
     AND extra_data @> '{"fixture_kind":"existing-discount"}';
+SQL
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0458 \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0458 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0458 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0458-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0458-status.json"
+    psql -XAtq -v ON_ERROR_STOP=1 -d upgrade_0458 <<'SQL' | diff -u <(printf '%s\n' t t t t t) -
+SELECT count(*)=1 FROM zulip.django_migrations WHERE app='zerver'
+    AND name='0459_remove_invalid_characters_from_user_group_name';
+SELECT count(*)=1 FROM zulip.zerver_namedusergroup WHERE description='prefix removal' AND name='Incident review';
+SELECT count(*)=3 AND bool_and(name='group:' || usergroup_ptr_id)
+FROM zulip.zerver_namedusergroup WHERE description IN ('rename collision', 'existing collision', 'empty name');
+SELECT count(*)=1 FROM zulip.zerver_namedusergroup WHERE name='Legacy dispatch' AND description='Imported group description';
+SELECT count(*)>0 AND bool_and(NOT starts_with(name, '@')) FROM zulip.zerver_namedusergroup WHERE is_system_group;
 SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         upgrade_avatars="$scratch/upgrade-0543-avatars"
