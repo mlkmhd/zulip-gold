@@ -93,7 +93,8 @@ pub(crate) fn format<E>(
     Ok(rendered)
 }
 
-#[cfg(feature = "database-admin")]
 mod native;
+#[cfg(feature = "python")]
+pub(crate) use native::DisplayContext;
 #[cfg(feature = "database-admin")]
 pub use native::{DisplayRequest, DisplayResponse};

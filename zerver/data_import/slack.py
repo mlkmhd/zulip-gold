@@ -8,6 +8,7 @@ import time
 import zipfile
 from collections import defaultdict
 from collections.abc import Callable, Iterator
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.headerregistry import Address
@@ -56,10 +57,12 @@ from zerver.data_import.import_util import (
 from zerver.data_import.native_slack_archive import native_slack_archive, native_slack_messages
 from zerver.data_import.sequencer import NEXT_ID
 from zerver.data_import.slack_message_conversion import (
+    SlackTextConverter,
     convert_to_zulip_markdown,
     finish_slack_thread_topic,
     format_slack_thread_reply,
     get_user_full_name,
+    prepare_native_slack_display,
     prepare_slack_thread_topic,
     process_slack_block_and_attachment,
 )
@@ -837,6 +840,11 @@ def convert_slack_workspace_messages(
         zerver_subscription=realm["zerver_subscription"],
     )
 
+    native_display = (
+        prepare_native_slack_display(users, added_channels, slack_user_id_to_zulip_user_id)
+        if os.environ.get("ZULIP_RUST_SLACK_ARCHIVE_BIN")
+        else None
+    )
     while message_data := list(itertools.islice(all_messages, chunk_size)):
         convert_result = channel_message_to_zerver_message(
             realm_id,
@@ -854,6 +862,7 @@ def convert_slack_workspace_messages(
             thread_counter,
             thread_map,
             thread_reply_counts,
+            native_display=native_display,
         )
 
         message_json = dict(
@@ -1273,6 +1282,8 @@ def channel_message_to_zerver_message(
     thread_counter: dict[str, int],
     thread_map: dict[str, ThreadMetadata],
     thread_reply_counts: dict[str, int],
+    *,
+    native_display: SlackTextConverter | None = None,
 ) -> MessageConversionResult:
     zerver_message: list[ZerverFieldsT] = []
     zerver_usermessage: list[ZerverFieldsT] = []
@@ -1295,9 +1306,15 @@ def channel_message_to_zerver_message(
         )
 
         try:
-            content, mentioned_user_ids, has_link = convert_to_zulip_markdown(
-                raw_content, users, added_channels, slack_user_id_to_zulip_user_id
-            )
+            display = None
+            if native_display is not None:
+                with suppress(UnicodeError):
+                    display = native_display(raw_content)
+            if display is None:
+                display = convert_to_zulip_markdown(
+                    raw_content, users, added_channels, slack_user_id_to_zulip_user_id
+                )
+            content, mentioned_user_ids, has_link = display
         except Exception:
             print("Slack message unexpectedly missing text representation:")
             print(orjson.dumps(message, option=orjson.OPT_INDENT_2).decode())

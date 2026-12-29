@@ -13022,7 +13022,9 @@ reads the extracted directory, then the worker removes it. The importer
 uses its Python extractor if the executable cannot open an archive. The
 same setting lets Rust read and order the channel and direct-message
 records for each day. The importer processes one day at a time and can
-read that day through Python if the executable rejects it.
+read that day through Python if the executable rejects it. With the Rust
+Python extension available, the worker also reuses one native text
+converter for the workspace's user and channel references.
 
 The `zulip-db convert-slack-text` command reads one JSON object per line.
 Each request provides `text` and may provide `users` and `channels` to

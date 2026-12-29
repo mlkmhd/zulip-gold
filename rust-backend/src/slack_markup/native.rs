@@ -1,5 +1,7 @@
 use std::{borrow::Cow, convert::Infallible, sync::LazyLock};
 
+#[cfg(feature = "python")]
+use pyo3::prelude::*;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
@@ -16,9 +18,20 @@ static MAILTO: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"<((?:mailto:)?[\p{L}\p{N}_.-]+@[\p{L}\p{N}_.-]+(?:\.[\p{L}\p{N}_]+)+)\|?(?:[\p{L}\p{N}_.-]+@[\p{L}\p{N}_.-]+(?:\.[\p{L}\p{N}_]+)+)?>").unwrap()
 });
 
+#[cfg(feature = "database-admin")]
 #[derive(Deserialize)]
 pub struct DisplayRequest {
     text: String,
+    #[serde(flatten)]
+    context: DisplayContext,
+}
+
+#[cfg_attr(
+    feature = "python",
+    pyclass(frozen, module = "_zulip_backend", name = "SlackDisplayContext")
+)]
+#[derive(Deserialize)]
+pub(crate) struct DisplayContext {
     #[serde(default)]
     users: Vec<User>,
     #[serde(default)]
@@ -46,9 +59,44 @@ pub struct DisplayResponse {
     has_link: bool,
 }
 
+#[cfg(feature = "database-admin")]
 impl DisplayRequest {
     pub fn convert(self) -> DisplayResponse {
-        let mut text = super::format::<Infallible>(&self.text, |ch, left| {
+        self.context.convert_text(self.text)
+    }
+}
+
+#[cfg(feature = "python")]
+#[pymethods]
+impl DisplayContext {
+    #[new]
+    fn new(users: Vec<(String, i64, String, String)>, channels: Vec<(String, String)>) -> Self {
+        Self {
+            users: users
+                .into_iter()
+                .map(|(slack_id, id, name, full_name)| User {
+                    slack_id,
+                    id,
+                    name,
+                    full_name,
+                })
+                .collect(),
+            channels: channels
+                .into_iter()
+                .map(|(slack_id, name)| Channel { slack_id, name })
+                .collect(),
+        }
+    }
+
+    fn convert(&self, text: String) -> (String, Vec<i64>, bool) {
+        let response = self.convert_text(text);
+        (response.text, response.mentioned_users, response.has_link)
+    }
+}
+
+impl DisplayContext {
+    fn convert_text(&self, text: String) -> DisplayResponse {
+        let mut text = super::format::<Infallible>(&text, |ch, left| {
             let boundary = if left {
                 &*LEFT_BOUNDARY
             } else {
@@ -57,11 +105,11 @@ impl DisplayRequest {
             Ok(boundary.is_match(ch.encode_utf8(&mut [0; 4])))
         })
         .unwrap()
-        .unwrap_or(self.text);
+        .unwrap_or(text);
         if let Some(mentions) = super::replace_workspace_mentions(text.as_bytes()) {
             text = String::from_utf8(mentions).expect("mention replacement preserves UTF-8");
         }
-        for channel in self.channels {
+        for channel in &self.channels {
             text = text.replace(
                 &format!("<#{}|{}>", channel.slack_id, channel.name),
                 &format!("#**{}**", channel.name),

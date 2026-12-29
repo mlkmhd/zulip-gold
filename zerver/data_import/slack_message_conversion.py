@@ -1,5 +1,6 @@
 import contextlib
 import re
+from collections.abc import Callable
 from itertools import zip_longest
 from typing import Any, Literal, TypeAlias, TypedDict, cast
 
@@ -25,6 +26,7 @@ ZerverFieldsT: TypeAlias = dict[str, Any]
 SlackToZulipUserIDT: TypeAlias = dict[str, int]
 AddedChannelsT: TypeAlias = dict[str, tuple[str, int]]
 SlackFieldsT: TypeAlias = dict[str, Any]
+SlackTextConverter: TypeAlias = Callable[[str], tuple[str, list[int], bool]]
 
 
 try:
@@ -439,6 +441,29 @@ def convert_slack_formatting(text: str) -> str:
     text = convert_markdown_syntax(text, SLACK_STRIKETHROUGH_REGEX, "~~")
     text = convert_markdown_syntax(text, SLACK_ITALIC_REGEX, "*")
     return text
+
+
+def prepare_native_slack_display(
+    users: list[ZerverFieldsT],
+    channels: AddedChannelsT,
+    user_ids: SlackToZulipUserIDT,
+) -> SlackTextConverter | None:
+    context_type = getattr(_rust_slack_field_display, "SlackDisplayContext", None)
+    if not callable(context_type):
+        return None
+    try:
+        user_rows = [
+            (user["id"], user_ids[user["id"]], user["name"], get_user_full_name(user))
+            for user in users
+        ]
+        if any("\\" in full_name for _, _, _, full_name in user_rows):
+            return None
+        context = context_type(
+            user_rows, [(slack_id, channel) for channel, (slack_id, _) in channels.items()]
+        )
+    except (KeyError, OverflowError, TypeError, UnicodeError):
+        return None
+    return cast("SlackTextConverter", context.convert)
 
 
 # Markdown mapping

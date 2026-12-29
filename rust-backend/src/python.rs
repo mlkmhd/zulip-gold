@@ -3667,6 +3667,9 @@ mod _zulip_backend {
     };
 
     #[pymodule_export]
+    use crate::slack_markup::DisplayContext;
+
+    #[pymodule_export]
     use crate::python_git_display_people::{
         format_git_display_committers, join_git_display_assignees,
     };
