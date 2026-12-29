@@ -24,6 +24,8 @@ use super::{
     video_call_create::origin,
 };
 
+mod owner_form;
+
 const ROUTE: &str = "/json/realm/import/status/{confirmation_key}";
 const CONFIRMATION: &str = "SELECT r.id, r.string_id, r.email, r.created_realm_id,
         r.data_import_metadata::text AS metadata
@@ -49,6 +51,7 @@ struct Config {
     local_uploads: Option<PathBuf>,
     password_reset_secret_file: Option<PathBuf>,
     support_email: Option<String>,
+    owner_selection: Option<owner_form::Settings>,
 }
 
 struct ImportStatus {
@@ -58,6 +61,7 @@ struct ImportStatus {
     locales: Locales,
     password_reset_key: Option<[u8; 32]>,
     support_email: Option<String>,
+    owner_selection: Option<owner_form::Settings>,
     database: Database,
 }
 
@@ -140,6 +144,13 @@ pub async fn router(
             Ok(password_reset_link::key(secret))
         })
         .transpose()?;
+    if config
+        .owner_selection
+        .as_ref()
+        .is_some_and(|policy| !policy.valid())
+    {
+        return Err("Invalid realm import owner selection CSRF policy".into());
+    }
     let state = Arc::new(ImportStatus {
         host: HeaderValue::from_str(config.canonical_origin.trim_start_matches("https://"))?,
         organization_origins: config.organization_origins,
@@ -147,11 +158,24 @@ pub async fn router(
         locales: Locales::load(locale_dir)?,
         password_reset_key,
         support_email: config.support_email,
+        owner_selection: config.owner_selection,
         database: Database::connect(database, false).await?,
     });
     Ok(Router::new()
         .route(ROUTE, get(status).fallback(fallback))
+        .route(owner_form::ROUTE, get(owner_form::get).fallback(fallback))
         .with_state(state))
+}
+
+impl ImportStatus {
+    fn accepts_origin(&self, headers: &HeaderMap) -> bool {
+        let mut hosts = headers.get_all(header::HOST).iter();
+        hosts.next() == Some(&self.host)
+            && hosts.next().is_none()
+            && headers
+                .get("x-forwarded-proto")
+                .is_some_and(|scheme| scheme == "https")
+    }
 }
 
 async fn fallback() -> Response {
@@ -167,13 +191,7 @@ async fn status(
     headers: HeaderMap,
     RoutePath(key): RoutePath<String>,
 ) -> Response {
-    let mut hosts = headers.get_all(header::HOST).iter();
-    if hosts.next() != Some(&state.host)
-        || hosts.next().is_some()
-        || headers
-            .get("x-forwarded-proto")
-            .is_none_or(|scheme| scheme != "https")
-    {
+    if !state.accepts_origin(&headers) {
         return fallback().await;
     }
     let language = Locales::for_request(&headers);

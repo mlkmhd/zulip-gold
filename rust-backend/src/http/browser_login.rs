@@ -1199,8 +1199,23 @@ pub(super) fn native_page(
     content: &str,
     cookie: Option<HeaderValue>,
 ) -> Response {
+    native_page_for_language(status, "en", title, title, content, cookie)
+}
+
+pub(super) fn native_page_for_language(
+    status: StatusCode,
+    language: &'static str,
+    title: &str,
+    heading: &str,
+    content: &str,
+    cookie: Option<HeaderValue>,
+) -> Response {
+    let direction = match language {
+        "ar" | "ar-dz" | "ckb" | "fa" | "he" | "ug" | "ur" => r#" dir="rtl""#,
+        _ => "",
+    };
     let html = format!(
-        r#"<!doctype html><html lang="en"><head><meta charset="utf-8">
+        r#"<!doctype html><html lang="{language}"{direction}><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title} · Zulip</title>
 <style>
@@ -1213,7 +1228,7 @@ button {{ font: inherit; padding: .65rem 1.2rem; background: #214da2; color: whi
 :focus-visible {{ outline: .15rem solid #7a32a0; outline-offset: .15rem }}
 [role=alert] {{ color: #93242d }}
 @media (max-width: 480px) {{ main {{ margin: 2rem 1rem; padding: 1.25rem }} }}
-</style></head><body><main><h1>{title}</h1>{content}</main></body></html>"#
+</style></head><body><main><h1>{heading}</h1>{content}</main></body></html>"#
     );
     let mut response = (
         status,

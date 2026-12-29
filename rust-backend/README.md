@@ -13129,6 +13129,10 @@ be eligible for local email authentication. Without the secret file, the Django
 import handler still issues it. Set `support_email` to the same address used
 by Django to return invalid Slack email reports from the Rust listener.
 Attachment progress without local storage uses the Django handler.
+Set `owner_selection` with Django’s `csrf_cookie_name` and `csrf_cookie_age`
+to serve the account selection form for a completed import. The form uses
+HTTPS and a host-only CSRF cookie with `SameSite=Lax`. Django handles the
+form submission and its existing account changes.
 
 The listener database role needs read access to the confirmation,
 content type, preregistration, organization, message, user profile, and
