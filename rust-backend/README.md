@@ -4088,9 +4088,9 @@ It also accepts the blank avatar byte counts used by converted archives.
 For archives without linkifiers, the importer restores missing message HTML
 for supported text, emphasis, lists, and code that render without organization
 context. It resolves user mentions by an exact archived name or ID and remaps
-the rendered references to the destination accounts. It restores ordinary
-web links when both archive preview settings are off, and handles email and
-Bitcoin links without requiring previews. It also restores missing HTML for
+the rendered references to the destination accounts. It restores web links
+that require no media preview when website previews are off, and handles
+email and Bitcoin links without requiring previews. It also restores missing HTML for
 plain channel descriptions. For archives without custom emoji, the importer
 renders standard emoji using the bundled catalog. A custom emoji with only one archived image uses it as the
 original. Emoji with no archived author are assigned to an imported organization

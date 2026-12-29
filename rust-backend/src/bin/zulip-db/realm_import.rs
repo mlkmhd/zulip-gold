@@ -3,7 +3,7 @@ use std::io::{BufWriter, Seek, Write};
 use std::path::Path;
 use std::{env, ffi::OsStr};
 
-use _zulip_backend::{ArchiveMentions, ArchiveRenderedText};
+use _zulip_backend::{ArchiveMentions, ArchiveRenderedText, ArchiveWebLinks};
 use serde_json::{Map, Value};
 
 use super::{
@@ -75,8 +75,14 @@ pub(super) fn import(
     let render_options = render_without_linkifiers.then_some(MessageRenderOptions {
         code_language: &code_language,
         mentions: mentions.as_ref(),
-        allow_web_links: archived_realm["inline_image_preview"].as_bool() == Some(false)
-            && archived_realm["inline_url_embed_preview"].as_bool() == Some(false),
+        web_links: match (
+            archived_realm["inline_url_embed_preview"].as_bool(),
+            archived_realm["inline_image_preview"].as_bool(),
+        ) {
+            (Some(false), Some(false)) => ArchiveWebLinks::NoPreviews,
+            (Some(false), _) => ArchiveWebLinks::ImagePreviews,
+            _ => ArchiveWebLinks::CardPreviews,
+        },
         allow_builtin_emoji: data
             .get("zerver_realmemoji")
             .is_none_or(|emoji| emoji.as_array().is_some_and(Vec::is_empty)),
@@ -416,7 +422,7 @@ struct MessageRenderOptions<'a> {
     code_language: &'a str,
     allow_builtin_emoji: bool,
     mentions: Option<&'a ArchiveMentions>,
-    allow_web_links: bool,
+    web_links: ArchiveWebLinks,
 }
 
 fn copy_tables(
@@ -463,7 +469,7 @@ fn render_message_if_missing(
                 options.code_language,
                 options.allow_builtin_emoji,
                 options.mentions,
-                options.allow_web_links,
+                options.web_links,
             )
         })
     else {
@@ -655,7 +661,7 @@ mod tests {
         render_message_if_missing(
             row,
             MessageRenderOptions {
-                allow_web_links: true,
+                web_links: ArchiveWebLinks::NoPreviews,
                 ..MessageRenderOptions::default()
             },
             true,
@@ -665,6 +671,33 @@ mod tests {
             r#"<p><a href="https://example.com/guide">The guide</a></p>"#
         );
         assert_eq!(row["has_link"], true);
+    }
+
+    #[test]
+    fn restores_ordinary_links_in_organizations_with_image_previews() {
+        let options = MessageRenderOptions {
+            web_links: ArchiveWebLinks::ImagePreviews,
+            ..MessageRenderOptions::default()
+        };
+        let mut message = json!({"content": "[Guide](https://example.com/docs/guide.pdf)"});
+        let row = message.as_object_mut().unwrap();
+        render_message_if_missing(row, options, true);
+        assert_eq!(
+            row["rendered_content"],
+            r#"<p><a href="https://example.com/docs/guide.pdf">Guide</a></p>"#
+        );
+        assert_eq!(row["has_link"], true);
+        for content in [
+            "[Picture](https://example.com/image.png)",
+            "[Clip](https://youtu.be/short-id)",
+            "[Video](https://example.com/video.mp4)",
+            "[Shared folder](https://www.dropbox.com/scl/fo/example)",
+        ] {
+            let mut message = json!({"content": content});
+            let row = message.as_object_mut().unwrap();
+            render_message_if_missing(row, options, true);
+            assert!(!row.contains_key("rendered_content"), "{content}");
+        }
     }
 
     #[test]

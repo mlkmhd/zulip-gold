@@ -38,7 +38,16 @@ pub struct ArchiveRenderedText {
 }
 
 #[cfg(feature = "database-admin")]
-fn archive_link_is_supported(element: &str, allow_web_links: bool) -> bool {
+#[derive(Clone, Copy, Default)]
+pub enum ArchiveWebLinks {
+    #[default]
+    CardPreviews,
+    ImagePreviews,
+    NoPreviews,
+}
+
+#[cfg(feature = "database-admin")]
+fn archive_link_is_supported(element: &str, web_links: ArchiveWebLinks) -> bool {
     let Some((href, _)) = element
         .strip_prefix("href=\"")
         .and_then(|rest| rest.split_once('"'))
@@ -48,9 +57,29 @@ fn archive_link_is_supported(element: &str, allow_web_links: bool) -> bool {
     if href.starts_with("mailto:") || href.starts_with("bitcoin:") {
         return true;
     }
-    allow_web_links
-        && url::Url::parse(&href.replace("&amp;", "&"))
-            .is_ok_and(|url| web_url(&url) && !url.path().starts_with("/user_uploads/"))
+    if matches!(web_links, ArchiveWebLinks::CardPreviews) {
+        return false;
+    }
+    let href = href.replace("&amp;", "&");
+    let Ok(url) = url::Url::parse(&href) else {
+        return false;
+    };
+    if !web_url(&url) || url.path().starts_with("/user_uploads/") {
+        return false;
+    }
+    if matches!(web_links, ArchiveWebLinks::NoPreviews) {
+        return true;
+    }
+
+    // Match the media types that receive inline previews even when
+    // organization website previews are disabled.
+    let Ok(parts) = crate::markdown_links::split(&href) else {
+        return false;
+    };
+    !image_path(parts.path)
+        && !video_path(&href)
+        && dropbox_plan(&href).is_ok_and(|plan| plan.is_none())
+        && crate::markdown_preview_urls::youtube_id(&href).is_ok_and(|id| id.is_none())
 }
 
 #[cfg(feature = "database-admin")]
@@ -91,7 +120,7 @@ pub fn render_archive_text(
     language: &str,
     allow_builtin_emoji: bool,
     archive_mentions: Option<&crate::ArchiveMentions>,
-    allow_web_links: bool,
+    web_links: ArchiveWebLinks,
 ) -> Option<ArchiveRenderedText> {
     // A missing archive renderer context cannot be used to resolve channel links.
     if content.contains("#**") {
@@ -113,7 +142,7 @@ pub fn render_archive_text(
     let mut links = body.html.split("<a ").skip(1).peekable();
     let has_link = links.peek().is_some();
     if !body.uploads.is_empty()
-        || links.any(|element| !archive_link_is_supported(element, allow_web_links))
+        || links.any(|element| !archive_link_is_supported(element, web_links))
         || body.html.contains("<img ")
         || body.html.split("<span ").skip(1).any(|element| {
             !element.split_once('>').is_some_and(|(attributes, _)| {

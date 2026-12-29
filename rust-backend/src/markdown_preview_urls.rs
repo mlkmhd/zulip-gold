@@ -53,7 +53,7 @@ fn form_pairs(query: &str) -> impl Iterator<Item = (&str, &str)> {
         .filter(|(_, value)| !value.is_empty())
 }
 
-#[cfg(any(feature = "http", feature = "python", test))]
+#[cfg(any(feature = "http", feature = "python", feature = "database-admin", test))]
 pub fn youtube_id(url: &str) -> Result<Option<String>, Unsupported> {
     let cleaned = clean_urlsplit_input(url);
     let url = split(&cleaned)?;
