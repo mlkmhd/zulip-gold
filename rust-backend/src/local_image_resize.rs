@@ -51,18 +51,18 @@ impl AttachmentImage {
             Self::Gif => data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a"),
             Self::Webp => data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP"),
             Self::Avif => has_heif_brand(data, &[*b"avif", *b"avis"]),
-            Self::Heic => has_heif_brand(
-                data,
-                &[
-                    *b"heic", *b"heix", *b"hevc", *b"hevx", *b"heim", *b"heis", *b"hevm", *b"hevs",
-                ],
-            ),
+            Self::Heic => has_heif_brand(data, &HEIC_BRANDS),
             Self::Tiff => [b"II*\0", b"MM\0*", b"II+\0", b"MM\0+"]
                 .into_iter()
                 .any(|signature| data.starts_with(signature)),
         }
     }
 }
+
+#[cfg(any(feature = "http", feature = "database-admin"))]
+const HEIC_BRANDS: [[u8; 4]; 8] = [
+    *b"heic", *b"heix", *b"hevc", *b"hevx", *b"heim", *b"heis", *b"hevm", *b"hevs",
+];
 
 #[cfg(any(feature = "http", feature = "database-admin"))]
 fn has_heif_brand(data: &[u8], brands: &[[u8; 4]]) -> bool {
@@ -153,7 +153,7 @@ mod linux {
     #[cfg(feature = "database-admin")]
     use super::{LegacyEmoji, LegacyEmojiFormat};
     #[cfg(feature = "database-admin")]
-    use std::{ffi::CString, fs::File, os::fd::AsRawFd};
+    use std::{ffi::CString, fs::File, os::fd::AsRawFd, os::unix::fs::FileExt};
     use std::{
         ffi::{CStr, c_char, c_int, c_void},
         ptr,
@@ -191,11 +191,47 @@ mod linux {
     #[cfg(feature = "database-admin")]
     type ArrayJoin = unsafe extern "C" fn(*mut *mut c_void, *mut *mut c_void, c_int, ...) -> c_int;
 
+    #[cfg(feature = "database-admin")]
+    type LoadFileImage = unsafe extern "C" fn(*const c_char, *mut *mut c_void, ...) -> c_int;
+
+    #[cfg(feature = "database-admin")]
+    struct ArchiveFileLoaders {
+        png: Option<LoadFileImage>,
+        jpeg: Option<LoadFileImage>,
+        gif: Option<LoadFileImage>,
+        webp: Option<LoadFileImage>,
+        tiff: Option<LoadFileImage>,
+        heif: Option<LoadFileImage>,
+    }
+
+    #[cfg(feature = "database-admin")]
+    impl ArchiveFileLoaders {
+        fn for_header(&self, header: &[u8]) -> Option<LoadFileImage> {
+            match LegacyEmojiFormat::detect(header) {
+                Some(LegacyEmojiFormat::Png) => self.png,
+                Some(LegacyEmojiFormat::Jpeg) => self.jpeg,
+                Some(LegacyEmojiFormat::Gif) => self.gif,
+                Some(LegacyEmojiFormat::Webp) => self.webp,
+                Some(LegacyEmojiFormat::Avif) => self.heif,
+                None if [b"II*\0", b"MM\0*", b"II+\0", b"MM\0+"]
+                    .iter()
+                    .any(|signature| header.starts_with(*signature)) =>
+                {
+                    self.tiff
+                }
+                None if super::has_heif_brand(header, &super::HEIC_BRANDS) => self.heif,
+                None => None,
+            }
+        }
+    }
+
     struct Vips {
         find_buffer_loader: unsafe extern "C" fn(*const c_void, usize) -> *const c_char,
         new_image: NewImage,
         #[cfg(feature = "database-admin")]
         new_file_image: unsafe extern "C" fn(*const c_char, ...) -> *mut c_void,
+        #[cfg(feature = "database-admin")]
+        archive_file_loaders: ArchiveFileLoaders,
         load_png: LoadImage,
         load_jpeg: LoadImage,
         #[cfg(feature = "http")]
@@ -269,6 +305,25 @@ mod linux {
                     c"vips_image_new_from_file",
                     unsafe extern "C" fn(*const c_char, ...) -> *mut c_void
                 ),
+                #[cfg(feature = "database-admin")]
+                archive_file_loaders: {
+                    let file_loader = |name: &CStr| {
+                        let pointer = unsafe { libc::dlsym(library, name.as_ptr()) };
+                        if pointer.is_null() {
+                            return None;
+                        }
+                        // Each selected raster file loader has the same libvips C signature.
+                        Some(unsafe { std::mem::transmute::<*mut c_void, LoadFileImage>(pointer) })
+                    };
+                    ArchiveFileLoaders {
+                        png: file_loader(c"vips_pngload"),
+                        jpeg: file_loader(c"vips_jpegload"),
+                        gif: file_loader(c"vips_gifload"),
+                        webp: file_loader(c"vips_webpload"),
+                        tiff: file_loader(c"vips_tiffload"),
+                        heif: file_loader(c"vips_heifload"),
+                    }
+                },
                 load_png: symbol!(c"vips_pngload_buffer", LoadImage),
                 load_jpeg: symbol!(c"vips_jpegload_buffer", LoadImage),
                 #[cfg(feature = "http")]
@@ -497,7 +552,11 @@ mod linux {
         if result != 0 {
             return None;
         }
-        let metadata = image_metadata(&original)?;
+        thumbnail_metadata(&original)
+    }
+
+    fn thumbnail_metadata(original: &Image<'_>) -> Option<AttachmentMetadata> {
+        let metadata = image_metadata(original)?;
         let [width, height] = metadata.dimensions;
         let pages = metadata.frames;
         let pixels = width as u64 * height as u64;
@@ -510,13 +569,44 @@ mod linux {
     }
 
     #[cfg(feature = "database-admin")]
-    pub(super) fn stored_attachment_metadata(file: &File) -> Option<AttachmentMetadata> {
-        let vips = VIPS.get_or_init(Vips::load).as_ref()?;
+    fn opened_file_name(file: &File) -> Option<CString> {
         #[cfg(target_os = "linux")]
         let descriptor_dir = "/proc/self/fd";
         #[cfg(not(target_os = "linux"))]
         let descriptor_dir = "/dev/fd";
-        let name = CString::new(format!("{descriptor_dir}/{}", file.as_raw_fd())).ok()?;
+        CString::new(format!("{descriptor_dir}/{}", file.as_raw_fd())).ok()
+    }
+
+    #[cfg(feature = "database-admin")]
+    pub(super) fn archive_attachment_metadata(file: &File) -> Option<AttachmentMetadata> {
+        let vips = VIPS.get_or_init(Vips::load).as_ref()?;
+        let mut header = [0; 1024];
+        let length = file.read_at(&mut header, 0).ok()?;
+        let load = vips.archive_file_loaders.for_header(&header[..length])?;
+        let name = opened_file_name(file)?;
+        let mut value = ptr::null_mut();
+        // Read the header sequentially with the approved raster decoder.
+        // The file descriptor refers to the verified staged file.
+        let status = unsafe {
+            load(
+                name.as_ptr(),
+                &mut value,
+                c"access".as_ptr(),
+                1 as c_int,
+                ptr::null::<c_char>(),
+            )
+        };
+        let image = Image::new(value, vips)?;
+        if status != 0 {
+            return None;
+        }
+        thumbnail_metadata(&image)
+    }
+
+    #[cfg(feature = "database-admin")]
+    pub(super) fn stored_attachment_metadata(file: &File) -> Option<AttachmentMetadata> {
+        let vips = VIPS.get_or_init(Vips::load).as_ref()?;
+        let name = opened_file_name(file)?;
         // Read headers through the already opened file using VIPS_ACCESS_SEQUENTIAL.
         let value = unsafe {
             (vips.new_file_image)(name.as_ptr(), c"access".as_ptr(), 1, ptr::null::<c_char>())
@@ -905,6 +995,26 @@ pub(crate) fn attachment_metadata(
         let _ = (data, kind);
         None
     }
+}
+
+#[cfg(all(unix, feature = "database-admin"))]
+pub fn archive_attachment_metadata(
+    file: &std::fs::File,
+    content_type: &str,
+) -> Option<([i32; 2], i32)> {
+    if !matches!(
+        content_type,
+        "image/avif"
+            | "image/gif"
+            | "image/heic"
+            | "image/jpeg"
+            | "image/png"
+            | "image/tiff"
+            | "image/webp"
+    ) {
+        return None;
+    }
+    linux::archive_attachment_metadata(file).map(|metadata| (metadata.dimensions, metadata.frames))
 }
 
 #[cfg(all(unix, feature = "database-admin"))]

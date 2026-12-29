@@ -218,6 +218,17 @@ COPY pg_temp.zulip_import_avatar_ids FROM STDIN;
         }
         writer.write_all(
             b"\\.
+CREATE TEMP TABLE zulip_import_images (path_id text PRIMARY KEY, metadata jsonb NOT NULL) ON COMMIT DROP;
+COPY pg_temp.zulip_import_images FROM STDIN;
+",
+        )?;
+        if let Some(uploads) = &uploads {
+            for (path, metadata) in &uploads.images {
+                write_copy_line(&mut writer, path, &serde_json::to_string(metadata)?)?;
+            }
+        }
+        writer.write_all(
+            b"\\.
 CREATE TEMP TABLE zulip_import_rows (name text NOT NULL, data jsonb NOT NULL) ON COMMIT DROP;
 COPY pg_temp.zulip_import_rows FROM STDIN;
 ",

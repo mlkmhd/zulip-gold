@@ -1,9 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::{fs::File, path::Path};
+
+use _zulip_backend::local_image_resize;
 
 use rand::distr::{Alphanumeric, SampleString};
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::{Result, import_directory::ImportDirectory, local_files, realm, reserve_realm_id};
 
@@ -18,6 +20,7 @@ struct UploadRecord {
 
 pub(super) struct Uploads {
     pub(super) rows: Vec<Map<String, Value>>,
+    pub(super) images: Vec<(String, Value)>,
     pub(super) storage: ImportDirectory,
 }
 
@@ -54,6 +57,7 @@ impl Uploads {
         let realm_id = reserve_realm_id(database, realm_id)?;
         let storage = ImportDirectory::new(files, realm_id)?;
         let mut seen_ids = BTreeSet::new();
+        let mut images = Vec::new();
         let mut rng = rand::rng();
         for row in &mut rows {
             let id = row
@@ -91,18 +95,37 @@ impl Uploads {
             let filename = storage_filename(old_path.rsplit('/').next().unwrap_or_default());
             let token = Alphanumeric.sample_string(&mut rng, 24);
             let relative = format!("import/{token}/{filename}");
-            let metadata =
-                local_files::copy(&source, &record.path, &storage.path().join(&relative))?;
+            let staged_file = storage.path().join(&relative);
+            let metadata = local_files::copy(&source, &record.path, &staged_file)?;
             if metadata.len() != record.size {
                 return Err("Attachment file size does not match its upload record".into());
             }
+            let new_path = format!("{realm_id}/{relative}");
+            if let Some(content_type) = row["content_type"]
+                .as_str()
+                .filter(|value| value.starts_with("image/"))
+                && let Some(([width, height], frames)) =
+                    local_image_resize::archive_attachment_metadata(
+                        &File::open(staged_file)?,
+                        content_type,
+                    )
+            {
+                images.push((
+                    new_path.clone(),
+                    json!({"width": width, "height": height, "frames": frames}),
+                ));
+            }
             row.insert("source_path_id".into(), old_path.to_owned().into());
-            row.insert("path_id".into(), format!("{realm_id}/{relative}").into());
+            row.insert("path_id".into(), new_path.into());
         }
         if !records_by_path.is_empty() {
             return Err("Archive contains upload records without attachments".into());
         }
-        Ok(Some(Self { rows, storage }))
+        Ok(Some(Self {
+            rows,
+            images,
+            storage,
+        }))
     }
 }
 

@@ -539,6 +539,15 @@ BEGIN
         END LOOP;
     END LOOP;
 
+    INSERT INTO zulip.zerver_imageattachment
+        (path_id, realm_id, content_type, original_width_px, original_height_px, frames, thumbnail_metadata)
+    SELECT attachment.path_id, attachment.realm_id, attachment.content_type,
+        (image.metadata->>'width')::integer, (image.metadata->>'height')::integer,
+        (image.metadata->>'frames')::integer, '[]'::jsonb
+    FROM pg_temp.zulip_import_images AS image
+    JOIN zulip.zerver_attachment AS attachment ON attachment.path_id=image.path_id
+        AND attachment.realm_id=realm_id_new;
+
     INSERT INTO zulip.zerver_presencesequence (realm_id, last_update_id)
     SELECT realm_id_new, 0
     WHERE NOT EXISTS (SELECT FROM zulip.zerver_presencesequence AS sequence
