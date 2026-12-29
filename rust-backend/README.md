@@ -4186,12 +4186,16 @@ method and a configured listener for the destination host.
 
 <a id="upgrade-a-database-from-zerver-migration-0504"></a>
 
-## Upgrade a database from zerver migration 0502
+<a id="upgrade-a-database-from-zerver-migration-0502"></a>
+
+## Upgrade a database from zerver migration 0500
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0502_merge_20240319_2236` or later applied. The upgrade adds the update
+`0500_realm_zulip_update_announcements_stream` or later applied. The upgrade
+applies the historical message-access repair and marks the inbox and recent
+view introductions as seen for existing users. It adds the update
 announcement level and keeps existing profile fields optional. It applies the
 historical profile defaults for text size and typing notifications. It also adds
 the unique-name policy and the optional custom upload quota.
@@ -4239,7 +4243,7 @@ For a database before zerver 0743, set
 PGDATABASE=zulip zulip-db upgrade
 ```
 
-The command applies pending zerver migrations from 0503 through 0822 and records
+The command applies pending zerver migrations from 0501 through 0822 and records
 them in the existing migration ledger. For a database with pending migration
 0622 and legacy image attachments, set `ZULIP_NATIVE_LOCAL_FILES_DIR` to the
 original attachment directory or `ZULIP_NATIVE_S3_UPLOADS_BUCKET` to the

@@ -1553,6 +1553,9 @@ SQL
     createdb --template=upgrade_0504 upgrade_0502
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0502 \
         -f "$(dirname "$0")/seed_native_upgrade_0502.sql"
+    createdb --template=upgrade_0502 upgrade_0500
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0500 \
+        -f "$(dirname "$0")/seed_native_upgrade_0500.sql"
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         createdb --template=upgrade_0543_empty upgrade_0543
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0543 <<'SQL'
@@ -3150,6 +3153,24 @@ SELECT count(*)=2 FROM zulip.django_migrations WHERE app='zerver'
     AND substring(name FROM '^[0-9]{4}') BETWEEN '0503' AND '0504';
 SELECT count(*)>0 AND bool_and(zulip_update_announcements_level IS NULL) FROM zulip.zerver_realm;
 SELECT count(*)>0 AND bool_and(NOT required) FROM zulip.zerver_customprofilefield;
+SQL
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0500 \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0500 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0500 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0500-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0500-status.json"
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0500 <<'SQL' | diff -u <(printf '%s\n' t t t) -
+SELECT count(*)=3 FROM zulip.django_migrations WHERE app='zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0501' AND '0502';
+SELECT NOT EXISTS (
+    SELECT FROM zulip.zerver_userprofile AS profile
+    LEFT JOIN zulip.zerver_onboardingstep AS step ON step.user_id=profile.id
+        AND step.onboarding_step IN ('intro_inbox_view_modal', 'intro_recent_view_modal')
+    GROUP BY profile.id HAVING count(step.id) <> CASE WHEN NOT profile.is_bot AND NOT profile.is_mirror_dummy
+        THEN 2 ELSE 0 END
+);
+SELECT count(*)=2 FROM zulip.zerver_message WHERE id IN (1, 2);
 SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         upgrade_avatars="$scratch/upgrade-0543-avatars"
