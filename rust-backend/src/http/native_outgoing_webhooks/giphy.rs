@@ -12,13 +12,13 @@ pub(super) const ATTRIBUTION: &str =
 pub(super) const ATTRIBUTION_HTML: &str = r#"<p><img src="/static/images/interactive-bot/giphy/powered-by-giphy.png" alt="Powered by Giphy"></p>"#;
 
 #[derive(Clone)]
-pub(super) struct Provider {
+pub(in crate::http) struct Provider {
     origin: Url,
     ca_bundle: String,
 }
 
 impl Provider {
-    pub(super) fn new(origin: &str, ca_bundle: String) -> Result<Self, WorkerError> {
+    pub(in crate::http) fn new(origin: &str, ca_bundle: String) -> Result<Self, WorkerError> {
         let origin = Url::parse(origin)?;
         if origin.scheme() != "https"
             || origin.host().is_none()
@@ -42,6 +42,20 @@ impl Provider {
         Ok(tokio::task::spawn_blocking(move || provider.fetch(api_key, &keyword)).await?)
     }
 
+    pub(in crate::http) async fn accepts_key(&self, api_key: String) -> bool {
+        if api_key.is_empty() {
+            return false;
+        }
+        let provider = self.clone();
+        tokio::task::spawn_blocking(move || {
+            provider
+                .request(&api_key, "Hello")
+                .is_ok_and(|response| (200..300).contains(&response.status))
+        })
+        .await
+        .unwrap_or(false)
+    }
+
     fn request_url(&self, api_key: &str, keyword: &str) -> Url {
         let mut request = self.origin.clone();
         if keyword.is_empty() {
@@ -54,9 +68,13 @@ impl Provider {
         request
     }
 
-    fn fetch(&self, api_key: String, keyword: &str) -> Option<String> {
-        let response = outbound_post::get(
-            self.request_url(&api_key, keyword).as_str(),
+    fn request(
+        &self,
+        api_key: &str,
+        keyword: &str,
+    ) -> Result<outbound_post::Response, curl::Error> {
+        outbound_post::get(
+            self.request_url(api_key, keyword).as_str(),
             vec![("Accept".into(), "application/json".into())],
             PostOptions {
                 ca_bundle: &self.ca_bundle,
@@ -67,8 +85,11 @@ impl Provider {
                 response_limit: Some(512 * 1024),
                 decode_compression: true,
             },
-        );
-        match response {
+        )
+    }
+
+    fn fetch(&self, api_key: String, keyword: &str) -> Option<String> {
+        match self.request(&api_key, keyword) {
             Ok(response) if (200..300).contains(&response.status) => {
                 let json = serde_json::from_slice(&response.body).ok()?;
                 Some(render_reply(&json, keyword))

@@ -2,6 +2,7 @@ services:
   listener:
     environment:
       ZULIP_RUST_NATIVE_EMBEDDED_BOTS: "1"
+      ZULIP_RUST_NATIVE_GIPHY_ORIGIN: "${ZULIP_NATIVE_GIPHY_ORIGIN:-https://api.giphy.com}"
 
   embedded-bot-worker:
     extends:

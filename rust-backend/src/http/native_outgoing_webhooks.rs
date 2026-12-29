@@ -1,7 +1,7 @@
 //! Dispatch native embedded bots and outgoing webhooks.
 
 mod embedded;
-mod giphy;
+pub(super) mod giphy;
 mod virtual_fs;
 
 use std::{error::Error, future::Future, time::Duration};

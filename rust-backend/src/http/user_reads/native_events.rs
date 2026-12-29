@@ -1362,6 +1362,7 @@ async fn initial_snapshot(
         state["realm_embedded_bots"] = json!([
             {"name": "helloworld", "config": {}},
             {"name": "followup", "config": {"stream": "followup"}},
+            {"name": "giphy", "config": {"key": ""}},
             {"name": "virtual_fs", "config": {}},
         ]);
     }

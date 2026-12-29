@@ -14,6 +14,7 @@ use super::{
     activity::ActivityPublisher,
     form::Form,
     generated_avatar::GeneratedAvatars,
+    native_outgoing_webhooks::giphy::Provider as GiphyProvider,
     own_profile_presentation::DefaultAvatarPolicy,
     realm_write::RealmWrite,
     user_create_profile::{self, BotProfile, NewProfile},
@@ -50,6 +51,8 @@ pub struct Policy {
     generated_avatars: Option<Arc<GeneratedAvatars>>,
     #[serde(skip)]
     embedded_bots: bool,
+    #[serde(skip)]
+    giphy: Option<GiphyProvider>,
 }
 
 impl Policy {
@@ -68,6 +71,15 @@ impl Policy {
             ));
         }
         Ok(settings)
+    }
+
+    pub fn with_giphy_provider(
+        mut self,
+        origin: &str,
+        ca_bundle: String,
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        self.giphy = Some(GiphyProvider::new(origin, ca_bundle)?);
+        Ok(self)
     }
 
     pub(super) fn with_generated_avatars(mut self, avatars: Option<Arc<GeneratedAvatars>>) -> Self {
@@ -158,6 +170,7 @@ pub(super) struct Input {
 enum EmbeddedService {
     HelloWorld,
     Followup(String),
+    Giphy(String),
     VirtualFs,
 }
 
@@ -171,6 +184,10 @@ impl EmbeddedService {
         match service {
             "helloworld" if config.is_empty() => Some(Self::HelloWorld),
             "virtual_fs" if config.is_empty() => Some(Self::VirtualFs),
+            "giphy" => {
+                let key = config.remove("key")?;
+                (config.is_empty() && !key.is_empty()).then_some(Self::Giphy(key))
+            }
             "followup" => {
                 let stream = config.remove("stream").unwrap_or_else(|| "followup".into());
                 (config.is_empty()
@@ -188,15 +205,23 @@ impl EmbeddedService {
             Self::HelloWorld => "helloworld",
             Self::VirtualFs => "virtual_fs",
             Self::Followup(_) => "followup",
+            Self::Giphy(_) => "giphy",
+        }
+    }
+
+    fn setting(&self) -> Option<(&'static str, &str)> {
+        match self {
+            Self::HelloWorld | Self::VirtualFs => None,
+            Self::Followup(stream) => Some(("stream", stream)),
+            Self::Giphy(key) => Some(("key", key)),
         }
     }
 
     fn configuration(&self) -> Value {
-        match self {
-            Self::HelloWorld | Self::VirtualFs => json!([]),
-            Self::Followup(stream) => {
-                json!([{"service_name":self.name(), "config_data":{"stream":stream}}])
-            }
+        if let Some((key, value)) = self.setting() {
+            json!([{"service_name":self.name(), "config_data":{(key):value}}])
+        } else {
+            json!([])
         }
     }
 }
@@ -283,6 +308,14 @@ pub(super) async fn prepare<'a>(
     if !settings.try_get::<_, bool>("can_create")? {
         return Ok(Preparation::Reject("Insufficient permission"));
     }
+    if let Some(EmbeddedService::Giphy(key)) = &input.embedded {
+        let Some(giphy) = &policy.giphy else {
+            return Ok(Preparation::Delegate);
+        };
+        if !giphy.accepts_key(key.clone()).await {
+            return Ok(Preparation::Reject("Invalid configuration data!"));
+        }
+    }
     Ok(Preparation::Ready(Box::new(Prepared {
         write,
         settings,
@@ -334,11 +367,11 @@ impl Prepared<'_> {
                 &[&service.name(), &token, &target],
             )
             .await?;
-            if let EmbeddedService::Followup(stream) = service {
+            if let Some((key, value)) = service.setting() {
                 tx.execute(
                     "INSERT INTO zulip.zerver_botconfigdata (bot_profile_id, key, value)
-                     VALUES ($1, 'stream', $2)",
-                    &[&target, &stream],
+                     VALUES ($1, $2, $3)",
+                    &[&target, &key, &value],
                 )
                 .await?;
             }
