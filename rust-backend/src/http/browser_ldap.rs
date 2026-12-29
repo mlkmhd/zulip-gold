@@ -2,10 +2,13 @@
 
 use std::{error::Error, fs, io, path::Path, time::Duration};
 
-use ldap3::{LdapConnAsync, LdapConnSettings, Scope, SearchEntry, SearchOptions, ldap_escape};
+use ldap3::{
+    Ldap, LdapConnAsync, LdapConnSettings, Scope, SearchEntry, SearchOptions, SearchResult,
+    ldap_escape,
+};
 use native_tls::{Certificate, Protocol, TlsConnector};
 use serde::Deserialize;
-use tokio_postgres::{Client, Error as DatabaseError};
+use tokio_postgres::{Client, Error as DatabaseError, GenericClient};
 use url::Url;
 
 use super::password_api_key::Account;
@@ -137,24 +140,7 @@ impl Directory {
             return Ok(None);
         }
         let _slot = self.slots.try_acquire()?;
-        let (connection, mut ldap) =
-            LdapConnAsync::with_settings(self.settings.clone(), &self.policy.url).await?;
-        tokio::spawn(async move {
-            let _ = connection.drive().await;
-        });
-
-        if let Some(bind) = &self.policy.bind {
-            ldap.with_timeout(REQUEST_TIMEOUT)
-                .simple_bind(&bind.dn, &bind.password)
-                .await?
-                .success()?;
-        }
-        let filter = format!(
-            "(&{}({}={}))",
-            self.policy.user_filter,
-            self.policy.email_attribute,
-            ldap_escape(email),
-        );
+        let mut ldap = self.connect().await?;
         let mut attributes = vec![self.policy.email_attribute.as_str()];
         if let Some(name) = self.policy.identity_attribute.as_deref()
             && !name.eq_ignore_ascii_case("dn")
@@ -162,11 +148,7 @@ impl Directory {
         {
             attributes.push(name);
         }
-        let search = ldap
-            .with_search_options(SearchOptions::new().sizelimit(2))
-            .with_timeout(REQUEST_TIMEOUT)
-            .search(&self.policy.user_base, Scope::Subtree, &filter, attributes)
-            .await?;
+        let search = self.search(&mut ldap, email, attributes, 2).await?;
         // LDAP size-limit exceeded. More than one match cannot identify a user.
         if search.1.rc == 4 {
             return Ok(None);
@@ -208,6 +190,74 @@ impl Directory {
             email: address.to_owned(),
             directory_id,
         }))
+    }
+    pub(super) async fn manages_password(
+        &self,
+        database: &(impl GenericClient + Sync),
+        realm: i32,
+        email: &str,
+    ) -> Result<bool, Box<dyn Error + Send + Sync>> {
+        let eligible: bool = database
+            .query_one(
+                "SELECT EXISTS(SELECT FROM zulip.zerver_realmauthenticationmethod method
+               JOIN zulip.zerver_realm realm ON realm.id=method.realm_id
+               WHERE realm.id=$1 AND realm.string_id=$2 AND NOT realm.deactivated
+                 AND method.name='LDAP')",
+                &[&realm, &self.policy.realm_subdomain],
+            )
+            .await?
+            .try_get(0)?;
+        if !eligible {
+            return Ok(false);
+        }
+        let _slot = self.slots.try_acquire()?;
+        let mut ldap = self.connect().await?;
+        let search = self.search(&mut ldap, email, vec!["1.1"], 1).await?;
+        let _ = ldap.with_timeout(REQUEST_TIMEOUT).unbind().await;
+        // An ambiguous address still belongs to the directory.
+        if search.1.rc == 4 {
+            return Ok(true);
+        }
+        let (entries, result) = search.success()?;
+        if entries.is_empty() && !result.refs.is_empty() {
+            return Err(io::Error::other("Incomplete LDAP account lookup").into());
+        }
+        Ok(!entries.is_empty())
+    }
+
+    async fn connect(&self) -> Result<Ldap, ldap3::LdapError> {
+        let (connection, mut ldap) =
+            LdapConnAsync::with_settings(self.settings.clone(), &self.policy.url).await?;
+        tokio::spawn(async move {
+            let _ = connection.drive().await;
+        });
+
+        if let Some(bind) = &self.policy.bind {
+            ldap.with_timeout(REQUEST_TIMEOUT)
+                .simple_bind(&bind.dn, &bind.password)
+                .await?
+                .success()?;
+        }
+        Ok(ldap)
+    }
+
+    async fn search(
+        &self,
+        ldap: &mut Ldap,
+        email: &str,
+        attributes: Vec<&str>,
+        maximum: i32,
+    ) -> Result<SearchResult, ldap3::LdapError> {
+        let filter = format!(
+            "(&{}({}={}))",
+            self.policy.user_filter,
+            self.policy.email_attribute,
+            ldap_escape(email),
+        );
+        ldap.with_search_options(SearchOptions::new().sizelimit(maximum))
+            .with_timeout(REQUEST_TIMEOUT)
+            .search(&self.policy.user_base, Scope::Subtree, &filter, attributes)
+            .await
     }
 }
 

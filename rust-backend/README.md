@@ -12637,6 +12637,10 @@ by their directory email address. Eligible users can sign in to the browser
 or exchange their directory credentials for an API key. Account creation
 and LDAP synchronization use the existing Django deployment.
 
+The local password settings and recovery routes use the same directory
+search to identify managed addresses. Recovery keeps the usual confirmation
+response and discards previously issued reset links for those addresses.
+
 ### Enable one-time browser sign-in handoff in native Compose
 
 Provide a private policy JSON file in `ZULIP_NATIVE_BROWSER_HANDOFF_POLICY`.

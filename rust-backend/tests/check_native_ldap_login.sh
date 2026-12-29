@@ -86,6 +86,72 @@ SQL
         --data-urlencode "username=$account" --data-urlencode 'password@-'
     jq -e --arg email "$account" '.result == "success" and .email == $email
         and (.user_id | numbers) and (.api_key | test("^[A-Za-z0-9]{32}$"))' "$scratch/ldap-body" >/dev/null
+    jq -er '"user = " + ((.email + ":" + .api_key) | @json)' "$scratch/ldap-body" >"$scratch/ldap-auth"
+    query --set=owner="$owner" --set=email="$account" <<'SQL'
+UPDATE zulip.zerver_userprofile account SET password=owner.password
+FROM zulip.zerver_userprofile owner
+WHERE account.delivery_email=:'email' AND owner.delivery_email=:'owner'
+  AND owner.realm_id=account.realm_id;
+SQL
+    printf '%s' "$(openssl rand -hex 24)" >"$scratch/ldap-new-password"
+    request 400 /api/v1/settings --config "$scratch/ldap-auth" --request PATCH \
+        --data-urlencode "old_password@$password" --data-urlencode "new_password@$scratch/ldap-new-password"
+    jq -e '.msg == "Your Zulip password is managed in LDAP"' "$scratch/ldap-body" >/dev/null
+
+    if declare -F ldap_fixture_mail >/dev/null; then
+        reset() {
+            local email=$1 token
+            request 200 /accounts/password/reset/
+            token=$(sed -n 's/.*name="csrfmiddlewaretoken" value="\([A-Za-z0-9]*\)".*/\1/p' "$scratch/ldap-body")
+            test "${#token}" = 64
+            request 302 /accounts/password/reset/ --header "Origin: $ZULIP_NATIVE_BROWSER_ORIGIN" \
+                --data-urlencode "csrfmiddlewaretoken=$token" --data-urlencode "email=$email"
+            grep -qi '^location: /accounts/password/reset/done/' "$scratch/ldap-headers"
+        }
+        reset_link() {
+            local email=$1
+            for _ in {1..25}; do
+                ldap_fixture_mail >"$scratch/ldap-mail"
+                if "$mail_checks" link "$scratch/ldap-mail" "$ZULIP_NATIVE_BROWSER_ORIGIN" \
+                    "$email" 'Reset your Zulip password' /accounts/password/reset/ >"$scratch/ldap-reset"; then
+                    return 0
+                fi
+                sleep 1
+            done
+            printf 'LDAP fixture did not receive the expected local reset email.\n' >&2
+            return 1
+        }
+        query <<'SQL'
+DELETE FROM zulip.zerver_realmauthenticationmethod method USING zulip.zerver_realm realm
+WHERE method.realm_id=realm.id AND realm.string_id='' AND method.name='LDAP';
+SQL
+        reset "$account"
+        reset_link "$account"
+        previous_link=$(sed -n 's|^url = "https://[^/]*\(/accounts/password/reset/[^"]*\)"$|\1|p' "$scratch/ldap-reset")
+        test -n "$previous_link"
+        request 302 "$previous_link"
+        query <<'SQL'
+INSERT INTO zulip.zerver_realmauthenticationmethod (name,realm_id)
+SELECT 'LDAP',id FROM zulip.zerver_realm WHERE string_id='';
+SQL
+        request 400 "$previous_link"
+        request 400 /accounts/password/reset/confirm/
+        reset "$account"
+        reset "$owner"
+        reset_link "$owner"
+        test "$(grep -Fic "To: <$account>" "$scratch/ldap-mail")" = 1
+        printf 'Native LDAP kept the uniform recovery response and rejected a previously issued reset link.\n'
+    fi
+    test "$(query --set=owner="$owner" --set=email="$account" <<'SQL'
+SELECT account.password=owner.password
+FROM zulip.zerver_userprofile account JOIN zulip.zerver_userprofile owner ON account.realm_id=owner.realm_id
+WHERE account.delivery_email=:'email' AND owner.delivery_email=:'owner';
+SQL
+)" = t
+    query --set=email="$account" <<'SQL'
+UPDATE zulip.zerver_userprofile SET password='!' WHERE delivery_email=:'email';
+SQL
+
     if [ "$method_was_enabled" = 0 ]; then
         query <<'SQL'
 DELETE FROM zulip.zerver_realmauthenticationmethod method USING zulip.zerver_realm realm

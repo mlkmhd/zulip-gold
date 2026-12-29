@@ -15,7 +15,7 @@ use axum::{
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use ctutils::CtEq;
 use tokio::sync::Semaphore;
-use tokio_postgres::Row;
+use tokio_postgres::{GenericClient, Row};
 
 use super::{
     Form, Login, SHORT_LOGIN, WebPostScheme, csrf_for_page, native_host, native_page,
@@ -149,6 +149,14 @@ async fn send_link(
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     if let Some(account) = account {
+        match local_password_allowed(&state, &*db, account.get("delivery_email")).await {
+            Ok(true) => {}
+            Ok(false) => return native_redirect(SENT),
+            Err(_) => {
+                eprintln!("Could not determine whether an LDAP password is managed");
+                return native_redirect(SENT);
+            }
+        }
         let config = recovery(&state);
         let id = URL_SAFE_NO_PAD.encode(account.get::<_, i32>("id").to_string());
         let Some(now) = timestamp() else {
@@ -295,7 +303,7 @@ async fn replace_password(
     token: &str,
     hash: &str,
 ) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
-    let mut db = state.database.writer().await?;
+    let mut db = state.database.independent_client().await?;
     let tx = db.transaction().await?;
     let Some(account) = tx
         .query_opt(
@@ -306,7 +314,9 @@ async fn replace_password(
     else {
         return Ok(false);
     };
-    if !verify_token(state, &account, token) {
+    if !verify_token(state, &account, token)
+        || !local_password_allowed(state, &tx, account.get("delivery_email")).await?
+    {
         return Ok(false);
     }
     tx.execute(
@@ -416,9 +426,29 @@ async fn link_valid(state: &Login, uid: &str, token: &str) -> bool {
     let Ok(db) = state.database.client().await else {
         return false;
     };
-    db.query_opt(&format!("{ACCOUNT} AND u.id=$2"), &[&state.realm_id, &id])
+    let Ok(Some(account)) = db
+        .query_opt(&format!("{ACCOUNT} AND u.id=$2"), &[&state.realm_id, &id])
         .await
-        .is_ok_and(|account| account.is_some_and(|account| verify_token(state, &account, token)))
+    else {
+        return false;
+    };
+    verify_token(state, &account, token)
+        && local_password_allowed(state, &*db, account.get("delivery_email"))
+            .await
+            .is_ok_and(|allowed| allowed)
+}
+
+async fn local_password_allowed(
+    state: &Login,
+    database: &(impl GenericClient + Sync),
+    email: &str,
+) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
+    match &state.ldap {
+        Some(directory) => Ok(!directory
+            .manages_password(database, state.realm_id, email)
+            .await?),
+        None => Ok(true),
+    }
 }
 
 fn decode_uid(value: &str) -> Option<i32> {

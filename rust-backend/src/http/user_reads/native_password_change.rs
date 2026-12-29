@@ -4,6 +4,8 @@ use crate::http::{
     user_create_profile::hash_password,
 };
 
+const MANAGED_PASSWORD: &str = "Your Zulip password is managed in LDAP";
+
 pub(super) const FIELDS: &[&str] = &["old_password", "new_password"];
 
 impl UserReads {
@@ -38,6 +40,14 @@ impl UserReads {
             .session_account(database, user_id, realm_id)
             .await?
             .ok_or(ApiError::BadRequest("Wrong password!"))?;
+        if let Some(directory) = &self.ldap_directory
+            && directory
+                .manages_password(database, realm_id, &account.email)
+                .await
+                .map_err(ApiError::database_unavailable)?
+        {
+            return Err(ApiError::BadRequest(MANAGED_PASSWORD));
+        }
         let slot = policy
             .verification_slot()
             .ok_or(ApiError::DatabaseUnavailable)?;

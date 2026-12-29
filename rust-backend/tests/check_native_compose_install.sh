@@ -1797,4 +1797,9 @@ docker exec "$ldap_server" test -s /run/ldap-fixture.pid
 export ZULIP_NATIVE_BROWSER_LDAP_POLICY="$ldap_fixture/policy.json"
 COMPOSE_FILE+=:rust-backend/staging/native/compose.browser-ldap.yaml
 native start
+if [ -n "${relay:-}" ] && [ -n "${mail_checks:-}" ]; then
+    ldap_fixture_mail() {
+        docker logs "$relay"
+    }
+fi
 source rust-backend/tests/check_native_ldap_login.sh "$ldap_fixture/person-password" "$ldap_fixture/wrong-password"
