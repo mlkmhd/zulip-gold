@@ -50,4 +50,9 @@ SELECT ARRAY['full-promotion@example.test'] = ARRAY(
 );
 SQL
 )" = t
+query --set=realm="$(jq -er '.realm | numbers' "$scratch/full-members-fixtures")" \
+    --set=waiting="$(jq -er '.waiting_period | numbers' "$scratch/full-members-fixtures")" \
+    --set=workplace="$(jq -er '.workplace_group | numbers' "$scratch/full-members-fixtures")" <<'SQL' >/dev/null
+UPDATE zulip.zerver_realm SET waiting_period_threshold=:waiting, workplace_users_group_id=:workplace WHERE id=:realm;
+SQL
 printf 'Native full member reconciliation updated memberships, audit records, and channel access events.\n'

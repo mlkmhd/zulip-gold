@@ -1,12 +1,14 @@
 BEGIN;
 SET LOCAL search_path = pg_catalog, zulip;
 WITH owner AS MATERIALIZED (
-    SELECT account.* FROM zulip.zerver_userprofile AS account
+    SELECT account.*, realm.waiting_period_threshold AS previous_waiting_period,
+        realm.workplace_users_group_id AS previous_workplace_group
+    FROM zulip.zerver_userprofile AS account
     JOIN zulip.zerver_realm AS realm ON realm.id = account.realm_id
     WHERE realm.string_id = '' AND account.role = 100
 ), groups AS MATERIALIZED (
     SELECT full_group.usergroup_ptr_id AS full_members, members.usergroup_ptr_id AS members,
-        nobody.usergroup_ptr_id AS nobody, owner.realm_id
+        nobody.usergroup_ptr_id AS nobody, owner.realm_id, owner.previous_waiting_period, owner.previous_workplace_group
     FROM owner CROSS JOIN zulip.zerver_namedusergroup AS full_group
     JOIN zulip.zerver_namedusergroup AS members ON members.realm_id = full_group.realm_id
         AND members.name = 'role:members' AND members.is_system_group
@@ -55,7 +57,9 @@ WITH owner AS MATERIALIZED (
         'can_subscribe_group_id', groups.full_members
     )) AS channel RETURNING id
 )
-SELECT json_build_object('channel', dedicated.id, 'group', groups.full_members, 'accounts',
+SELECT json_build_object('channel', dedicated.id, 'group', groups.full_members,
+    'realm', groups.realm_id, 'waiting_period', groups.previous_waiting_period,
+    'workplace_group', groups.previous_workplace_group, 'accounts',
     (SELECT json_object_agg(split_part(email, '@', 1), json_build_object('id', id, 'email', email, 'key', api_key)) FROM accounts))
 FROM dedicated CROSS JOIN groups;
 COMMIT;
