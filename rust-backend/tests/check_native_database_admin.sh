@@ -1348,8 +1348,11 @@ SET search_path = pg_catalog, zulip;
 WITH message AS (
     UPDATE zulip.zerver_message SET
         content = '[file](https://old.example.test/user_uploads/21/fixture/example.txt?download=1)',
-        rendered_content = '<a href="/user_uploads/21/fixture/example.txt">file</a>',
-        edit_history = '[{"user_id":61,"prev_content":"[file](/user_uploads/21/fixture/example.txt)"}]',
+        rendered_content = '<a href="/user_uploads/21/fixture/example.txt">file</a>'
+            || '<img src="https://old.example.test/user_uploads/thumbnail/21/fixture/example.txt/840x560.webp?download=1">'
+            || '<img src="/user_uploads/thumbnail/21/fixture/example.txt-other/840x560.webp">',
+        edit_history = '[{"user_id":61,"prev_content":"[file](/user_uploads/21/fixture/example.txt)",'
+            || '"prev_rendered_content":"<img src=\"/user_uploads/thumbnail/21/fixture/example.txt/840x560-anim.webp\">"}]',
         has_attachment = true
     WHERE realm_id = 21 AND content = 'Native visible message' RETURNING id
 ), attachment AS (
@@ -1387,6 +1390,10 @@ WHERE r.string_id = 'imported-with-upload'
     AND u.id <> 61 AND m.has_attachment AND a.is_realm_public AND NOT a.is_web_public
     AND m.content = '[file](/user_uploads/' || a.path_id || '?download=1)'
     AND m.rendered_content = '<a href="/user_uploads/' || a.path_id || '">file</a>'
+        || '<img src="/user_uploads/thumbnail/' || a.path_id || '/840x560.webp?download=1">'
+        || '<img src="/user_uploads/thumbnail/21/fixture/example.txt-other/840x560.webp">'
+    AND (m.edit_history::jsonb->0->>'prev_rendered_content') =
+        '<img src="/user_uploads/thumbnail/' || a.path_id || '/840x560-anim.webp">'
     AND (m.edit_history::jsonb->0->>'user_id')::integer = u.id
     AND m.edit_history::jsonb->0->>'prev_content' = '[file](/user_uploads/' || a.path_id || ')';
 SQL

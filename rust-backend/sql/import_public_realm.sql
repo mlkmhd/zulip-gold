@@ -42,28 +42,39 @@ $lookup$;
 CREATE FUNCTION pg_temp.import_upload_link(body text, old_path text, new_path text)
 RETURNS text LANGUAGE plpgsql IMMUTABLE STRICT AS $rewrite$
 DECLARE
-    old_link text := 'user_uploads/' || old_path;
-    new_link text := 'user_uploads/' || new_path;
-    result text := '';
+    directory text;
+    old_link text;
+    new_link text;
+    result text;
     found_at integer;
     prefix text;
 BEGIN
-    LOOP
-        found_at := strpos(body, old_link);
-        IF found_at = 0 THEN
-            RETURN result || body;
-        END IF;
-        prefix := left(body, found_at - 1);
-        body := substr(body, found_at + char_length(old_link));
-        -- Avoid replacing a path that is just a prefix of another URL.
-        IF left(body, 1) ~ '[[:alnum:]_./~%-]' THEN
-            result := result || prefix || old_link;
-        ELSE
-            -- Local links can be stored with the source server's origin.
-            prefix := regexp_replace(prefix, 'https?://[-[:alnum:].:]+/$', '/');
-            result := result || prefix || new_link;
-        END IF;
+    FOREACH directory IN ARRAY ARRAY['user_uploads/', 'user_uploads/thumbnail/'] LOOP
+        old_link := directory || old_path;
+        new_link := directory || new_path;
+        result := '';
+        LOOP
+            found_at := strpos(body, old_link);
+            IF found_at = 0 THEN
+                body := result || body;
+                EXIT;
+            END IF;
+            prefix := left(body, found_at - 1);
+            body := substr(body, found_at + char_length(old_link));
+            -- Require a whole path or a recognized terminal thumbnail variant.
+            IF (directory = 'user_uploads/' AND left(body, 1) ~ '[[:alnum:]_./~%-]')
+                OR (directory = 'user_uploads/thumbnail/'
+                    AND body !~ '^/[0-9]{1,19}x[0-9]{1,19}(-anim)?\.[[:alnum:]_]+($|[^[:alnum:]_./~%-])')
+            THEN
+                result := result || prefix || old_link;
+            ELSE
+                -- Local links can be stored with the source server's origin.
+                prefix := regexp_replace(prefix, 'https?://[-[:alnum:].:]+/$', '/');
+                result := result || prefix || new_link;
+            END IF;
+        END LOOP;
     END LOOP;
+    RETURN body;
 END
 $rewrite$;
 
