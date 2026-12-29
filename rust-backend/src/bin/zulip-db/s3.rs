@@ -216,6 +216,74 @@ impl Bucket {
         self.write_immutable_image(key, bytes, metadata, content_type)
     }
 
+    pub(super) fn fill_legacy_emoji_metadata(
+        &self,
+        key: &str,
+        realm_id: i32,
+        author_id: i32,
+    ) -> Result<()> {
+        let url = self.object_url(key)?;
+        let Some(fields) = self.head(key, &url)? else {
+            return Ok(());
+        };
+        let realm = "x-amz-meta-realm_id";
+        let author = "x-amz-meta-user_profile_id";
+        if fields.contains_key(realm) && fields.contains_key(author) {
+            return Ok(());
+        }
+        if fields.contains_key("content-disposition") {
+            return Err(format!("Legacy S3 emoji {key:?} has Content-Disposition").into());
+        }
+        let etag = fields
+            .get("etag")
+            .ok_or_else(|| format!("Legacy S3 emoji {key:?} is missing an ETag"))?;
+        if !fields.contains_key("content-type") {
+            return Err(format!("Legacy S3 emoji {key:?} is missing Content-Type").into());
+        }
+        let mut metadata: Vec<_> = fields
+            .iter()
+            .filter(|(name, _)| {
+                name.starts_with("x-amz-meta-")
+                    || [
+                        "cache-control",
+                        "content-type",
+                        "content-encoding",
+                        "content-language",
+                        "expires",
+                    ]
+                    .contains(&name.as_str())
+            })
+            .map(|(name, value)| format!("{name}: {value}"))
+            .collect();
+        if !fields.contains_key(realm) {
+            metadata.push(format!("{realm}: {realm_id}"));
+        }
+        if !fields.contains_key(author) {
+            metadata.push(format!("{author}: {author_id}"));
+        }
+        let mut source = Url::parse("https://s3.amazonaws.com/")?;
+        source
+            .path_segments_mut()
+            .expect("S3 copy source has path segments")
+            .pop_if_empty()
+            .push(&self.name)
+            .extend(key.split('/'));
+        metadata.extend([
+            format!("x-amz-copy-source: {}", source.path()),
+            format!("x-amz-copy-source-if-match: {etag}"),
+            "x-amz-metadata-directive: REPLACE".into(),
+            "Content-Length: 0".into(),
+        ]);
+        let headers = NamedTempFile::new()?;
+        let body = NamedTempFile::new()?;
+        let status = self.request("PUT", &url, &headers, &body, &metadata, None)?;
+        let response = fs::read_to_string(body.path())?;
+        if status != 200 || !is_copy_result(&response) {
+            return Err(format!("S3 could not repair legacy emoji {key:?} (HTTP {status})").into());
+        }
+        Ok(())
+    }
+
     pub(super) fn avatar_exists(&self, key: &str) -> Result<bool> {
         let headers = NamedTempFile::new()?;
         let body = NamedTempFile::new()?;
@@ -429,6 +497,18 @@ impl Bucket {
         check_status(curl.get_program(), output.status)?;
         Ok(str::from_utf8(&output.stdout)?.parse()?)
     }
+}
+
+fn is_copy_result(xml: &str) -> bool {
+    // CopyObject may report a storage error in an HTTP 200 response.
+    let xml = xml.trim_start();
+    let contents = match xml.strip_prefix("<?xml") {
+        Some(declaration) => declaration.split_once("?>").map(|(_, rest)| rest),
+        None => Some(xml),
+    };
+    contents
+        .and_then(|rest| rest.trim_start().strip_prefix("<CopyObjectResult"))
+        .is_some_and(|rest| rest.starts_with(|ch: char| ch == '>' || ch.is_ascii_whitespace()))
 }
 
 fn response_fields(headers: &NamedTempFile) -> Result<BTreeMap<String, String>> {

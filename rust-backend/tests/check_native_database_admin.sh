@@ -1544,6 +1544,9 @@ SQL
     createdb --template=upgrade_0511 upgrade_0509
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0509 \
         -f "$(dirname "$0")/seed_native_upgrade_0509.sql"
+    createdb --template=upgrade_0509 upgrade_0508
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0508 \
+        -f "$(dirname "$0")/seed_native_upgrade_0508.sql"
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         createdb --template=upgrade_0543_empty upgrade_0543
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0543 <<'SQL'
@@ -3101,6 +3104,16 @@ WHERE indexrelid IN ('zulip.zerver_realmauditlog_realm__event_type__event_time':
 SELECT count(*) = 1 AND bool_and(convalidated AND confrelid = 'zulip.zerver_userprofile'::regclass)
 FROM pg_catalog.pg_constraint WHERE conrelid = 'zulip.zerver_stream'::regclass
     AND conname = 'zerver_stream_creator_id_65aeba7e_fk_zerver_userprofile_id';
+SQL
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0508 \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0508 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0508 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0508-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0508-status.json"
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0508 <<'SQL' | grep -Fx t
+SELECT count(*) = 1 FROM zulip.django_migrations
+WHERE app = 'zerver' AND name = '0509_fix_emoji_metadata';
 SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         upgrade_avatars="$scratch/upgrade-0543-avatars"
