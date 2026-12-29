@@ -54,14 +54,19 @@ pub struct ArchiveMessageOptions<'a> {
     pub mentions: Option<&'a crate::ArchiveMentions>,
     pub web_links: ArchiveWebLinks,
     pub local_uploads: Option<&'a BTreeSet<&'a str>>,
+    pub local_text_uploads: Option<&'a BTreeSet<&'a str>>,
 }
 
 #[cfg(feature = "database-admin")]
 fn archive_upload_is_supported(path: &str, options: ArchiveMessageOptions<'_>) -> bool {
-    matches!(options.web_links, ArchiveWebLinks::NoPreviews)
+    (matches!(options.web_links, ArchiveWebLinks::NoPreviews)
         && options
             .local_uploads
-            .is_some_and(|uploads| uploads.contains(path))
+            .is_some_and(|uploads| uploads.contains(path)))
+        || (!video_path(path)
+            && options
+                .local_text_uploads
+                .is_some_and(|uploads| uploads.contains(path)))
 }
 
 #[cfg(feature = "database-admin")]

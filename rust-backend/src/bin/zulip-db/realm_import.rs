@@ -101,9 +101,18 @@ pub(super) fn import(
         &mut realm_id,
         allow_private,
     )?;
-    let local_uploads: BTreeSet<&str> = uploads
-        .iter()
-        .flat_map(|uploads| &uploads.rows)
+    let upload_rows = uploads.iter().flat_map(|uploads| &uploads.rows);
+    let local_uploads: BTreeSet<&str> = upload_rows
+        .clone()
+        .filter_map(|row| row["source_path_id"].as_str())
+        .collect();
+    let local_text_uploads: BTreeSet<&str> = upload_rows
+        .filter(|row| {
+            matches!(
+                row["content_type"].as_str(),
+                Some("text/plain" | "text/markdown" | "text/csv")
+            )
+        })
         .filter_map(|row| row["source_path_id"].as_str())
         .collect();
     let archived_realm = &data["zerver_realm"][0];
@@ -114,6 +123,7 @@ pub(super) fn import(
     let mentions = render_without_linkifiers.then(|| archive_mentions(&data));
     let render_options = render_without_linkifiers.then_some(ArchiveMessageOptions {
         local_uploads: Some(&local_uploads),
+        local_text_uploads: Some(&local_text_uploads),
         code_language: &code_language,
         mentions: mentions.as_ref(),
         web_links: match (
@@ -761,6 +771,42 @@ mod tests {
         assert_eq!(row["has_link"], true);
         assert_eq!(row["has_attachment"], true);
         assert_eq!(row["has_image"], false);
+    }
+
+    #[test]
+    fn restores_local_text_links_with_previews_enabled() {
+        let local_uploads =
+            BTreeSet::from(["42/ab/notes.md", "42/ab/photo.png", "42/ab/video.mov"]);
+        let local_text_uploads = BTreeSet::from(["42/ab/notes.md", "42/ab/video.mov"]);
+        for web_links in [
+            ArchiveWebLinks::ImagePreviews,
+            ArchiveWebLinks::CardPreviews,
+        ] {
+            let options = ArchiveMessageOptions {
+                local_uploads: Some(&local_uploads),
+                local_text_uploads: Some(&local_text_uploads),
+                web_links,
+                ..ArchiveMessageOptions::default()
+            };
+            let mut message =
+                json!({"content": "[Notes](/user_uploads/42/ab/notes.md)", "has_attachment": true});
+            let row = message.as_object_mut().unwrap();
+            render_message_if_missing(row, options, true);
+            assert_eq!(
+                row["rendered_content"],
+                r#"<p><a href="/user_uploads/42/ab/notes.md">Notes</a></p>"#
+            );
+            assert_eq!(row["has_link"], true);
+            assert_eq!(row["has_attachment"], true);
+            assert_eq!(row["has_image"], false);
+
+            for path in ["photo.png", "video.mov", "unknown.md"] {
+                let mut message = json!({"content": format!("[File](/user_uploads/42/ab/{path})")});
+                let row = message.as_object_mut().unwrap();
+                render_message_if_missing(row, options, true);
+                assert!(!row.contains_key("rendered_content"));
+            }
+        }
     }
 
     #[test]
