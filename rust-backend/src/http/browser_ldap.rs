@@ -660,11 +660,10 @@ async fn account(
         "SELECT u.id, u.delivery_email, u.api_key, u.password
          FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id=u.realm_id
          WHERE r.id=$1 AND r.string_id=$4 AND NOT r.deactivated
-           AND upper(u.delivery_email::text)=upper($2)
            AND u.is_active AND NOT u.is_bot AND NOT u.is_mirror_dummy
            AND EXISTS (SELECT FROM zulip.zerver_realmauthenticationmethod method
                        WHERE method.realm_id=r.id AND method.name='LDAP')
-           AND CASE WHEN $3::text IS NULL THEN NOT EXISTS (
+           AND CASE WHEN $3::text IS NULL THEN upper(u.delivery_email::text)=upper($2) AND NOT EXISTS (
                SELECT FROM zulip.zerver_externalauthid external
                WHERE external.realm_id=u.realm_id AND external.user_id=u.id AND external.external_auth_method_name='ldap'
            ) ELSE EXISTS (

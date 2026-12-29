@@ -12717,6 +12717,9 @@ attribute. The command keeps private profile aliases, applies the latest
 LDAP address to the linked account, and publishes email and avatar updates
 to the appropriate viewers. An address reserved for a system bot or used
 by another account cannot be assigned by directory synchronization.
+A verified LDAP sign-in follows the stored account identity when a directory
+address changes. The delivery email on the Zulip account is updated by
+the synchronization command.
 
 Other LDAP attributes and lifecycle changes use the existing Django deployment.
 
