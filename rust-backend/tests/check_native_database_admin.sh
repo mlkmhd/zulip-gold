@@ -1509,6 +1509,20 @@ INSERT INTO zulip.zerver_preregistrationuser (
 SELECT 'before-0543@example.test', false, clock_timestamp(), false, true, 0,
     400, true, id FROM zulip.zerver_realm WHERE string_id = '';
 SQL
+    createdb --template=upgrade_0540 upgrade_0535
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0535 <<'SQL'
+DELETE FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0536' AND '0540';
+ALTER TABLE zulip.zerver_message DROP COLUMN type;
+ALTER TABLE zulip.zerver_archivedmessage DROP COLUMN type;
+ALTER TABLE zulip.zerver_realm DROP COLUMN can_create_private_channel_group_id,
+    ADD COLUMN create_private_stream_policy smallint NOT NULL DEFAULT 1
+    CHECK (create_private_stream_policy >= 0);
+ALTER TABLE zulip.zerver_realm ALTER COLUMN create_private_stream_policy DROP DEFAULT;
+UPDATE zulip.zerver_realm SET create_private_stream_policy = CASE
+    WHEN string_id = '' THEN 7 WHEN string_id = 'upgrade-0792-peer' THEN 2
+    WHEN string_id = 'system-test' THEN 3 ELSE 4 END;
+SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         createdb --template=upgrade_0543_empty upgrade_0543
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0543 <<'SQL'
@@ -2841,6 +2855,37 @@ SELECT count(*) = 4 FROM zulip.auth_permission AS permission
     WHERE (kind.app_label, kind.model) = ('zerver', 'onboardingusermessage');
 SELECT count(*) = 2 AND bool_and(condeferrable AND condeferred) FROM pg_catalog.pg_constraint
     WHERE conrelid = 'zulip.zerver_onboardingusermessage'::regclass AND contype = 'f';
+SQL
+    if PGDATABASE=upgrade_0535 "$zulip_db" upgrade; then
+        echo 'Expected the unknown private channel policy to prevent the migration' >&2
+        exit 1
+    fi
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0535 <<'SQL' | grep -Fx t
+SELECT NOT EXISTS (SELECT FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0536' AND '0540')
+    AND NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'zulip'
+        AND (table_name, column_name) IN (('zerver_message', 'type'), ('zerver_realm', 'can_create_private_channel_group_id')));
+UPDATE zulip.zerver_realm SET create_private_stream_policy = 1 WHERE string_id = '';
+SQL
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0535 \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0535 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0535 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0535-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0535-status.json"
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0535 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+SELECT count(*) = 5 FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0536' AND '0540';
+SELECT count(*) > 0 AND bool_and(kind.realm_id = realm.id AND kind.is_system_group
+    AND kind.name = CASE WHEN realm.string_id = '' THEN 'role:members'
+        WHEN realm.string_id = 'upgrade-0792-peer' THEN 'role:administrators'
+        WHEN realm.string_id = 'system-test' THEN 'role:fullmembers' ELSE 'role:moderators' END)
+FROM zulip.zerver_realm AS realm
+JOIN zulip.zerver_namedusergroup AS kind ON kind.usergroup_ptr_id = realm.can_create_private_channel_group_id;
+SELECT count(*) = 2 AND bool_and(is_nullable = 'NO' AND data_type = 'smallint' AND column_default IS NOT NULL)
+FROM information_schema.columns WHERE table_schema = 'zulip' AND column_name = 'type'
+    AND table_name IN ('zerver_message', 'zerver_archivedmessage');
+SELECT count(*) > 0 AND bool_and(type = 1) FROM zulip.zerver_message;
 SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         upgrade_avatars="$scratch/upgrade-0543-avatars"

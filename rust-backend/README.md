@@ -4101,12 +4101,16 @@ method and a configured listener for the destination host.
 
 <a id="upgrade-a-database-from-zerver-migration-0543"></a>
 
-## Upgrade a database from zerver migration 0540
+<a id="upgrade-a-database-from-zerver-migration-0540"></a>
+
+## Upgrade a database from zerver migration 0535
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0540_remove_realm_create_private_stream_policy` or later applied.
+`0535_remove_realm_create_public_stream_policy` or later applied.
+The upgrade converts the private channel creation policy to its organization
+role group and preserves existing messages as ordinary messages.
 The upgrade creates the onboarding message table and keeps referrer
 notifications enabled for invitations that predate the preference.
 For a database at 0552 or earlier with custom emoji or at 0543 or earlier
