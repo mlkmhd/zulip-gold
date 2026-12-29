@@ -36,30 +36,42 @@ struct Conversation {
 }
 
 pub(super) fn read_day(path: &Path, day: &str) -> Result<()> {
-    check_day(day)?;
     let root = local_files::open_root(path)?;
     let conversations: Vec<Conversation> = serde_json::from_reader(io::stdin().lock())?;
-    let mut messages = Vec::new();
-    for conversation in conversations {
-        for mut message in read_messages(&root, &conversation.name, day)? {
-            let timestamp =
-                timestamp(message.get("ts")).ok_or("Invalid Slack message timestamp")?;
-            message.insert(
-                conversation.kind.message_field().to_owned(),
-                Value::String(conversation.name.clone()),
-            );
-            messages.push((timestamp, message));
-        }
-    }
-    // Preserve export order when two messages have the same timestamp.
-    messages.sort_by(|left, right| left.0.partial_cmp(&right.0).unwrap_or(Ordering::Equal));
+    let conversations = conversations
+        .iter()
+        .map(|entry| (entry.name.as_str(), Some(entry.kind.message_field())));
     let mut output = BufWriter::new(io::stdout().lock());
-    for (_, message) in messages {
+    for (_, message) in sorted_messages(&root, day, conversations)? {
         serde_json::to_writer(&mut output, &message)?;
         output.write_all(b"\n")?;
     }
     output.flush()?;
     Ok(())
+}
+
+type TimedMessage = (f64, Map<String, Value>);
+
+pub(super) fn sorted_messages<'a>(
+    root: &File,
+    day: &str,
+    conversations: impl Iterator<Item = (&'a str, Option<&'a str>)>,
+) -> Result<Vec<TimedMessage>> {
+    check_day(day)?;
+    let mut messages = Vec::new();
+    for (name, field) in conversations {
+        for mut message in read_messages(root, name, day)? {
+            let timestamp =
+                timestamp(message.get("ts")).ok_or("Invalid Slack message timestamp")?;
+            if let Some(field) = field {
+                message.insert(field.to_owned(), Value::String(name.to_owned()));
+            }
+            messages.push((timestamp, message));
+        }
+    }
+    // Preserve export order when two messages have the same timestamp.
+    messages.sort_by(|left, right| left.0.partial_cmp(&right.0).unwrap_or(Ordering::Equal));
+    Ok(messages)
 }
 
 fn check_day(day: &str) -> Result<()> {

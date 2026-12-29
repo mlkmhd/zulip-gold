@@ -61,6 +61,7 @@ from zerver.data_import.native_slack_archive import (
     native_slack_idle_ids,
     native_slack_messages,
     native_slack_profile_plan,
+    native_slack_thread_summary,
 )
 from zerver.data_import.sequencer import NEXT_ID
 from zerver.data_import.slack_message_conversion import (
@@ -879,10 +880,9 @@ def process_long_term_idle_users(
 ) -> set[int]:
     if os.environ.get("ZULIP_RUST_SLACK_ARCHIVE_BIN"):
         now = float(timezone_now().timestamp())
-        paths = slack_export_days(slack_data_dir, [*added_channels, *added_mpims, *added_dms])
-        days = {
-            day: [os.path.relpath(path, slack_data_dir) for path in paths[day]] for day in paths
-        }
+        days = relative_slack_export_days(
+            slack_data_dir, [*added_channels, *added_mpims, *added_dms]
+        )
         idle = native_slack_idle_ids(
             slack_data_dir,
             days,
@@ -941,10 +941,20 @@ def convert_slack_workspace_messages(
         zerver_userprofile,
     )
 
-    thread_reply_counts = count_thread_replies(
-        get_messages_iterator(slack_data_dir, added_channels, added_mpims, added_dms),
-        convert_slack_threads,
-    )
+    summary = None
+    if convert_slack_threads and os.environ.get("ZULIP_RUST_SLACK_ARCHIVE_BIN"):
+        days = relative_slack_export_days(
+            slack_data_dir, [*added_channels, *added_mpims, *added_dms]
+        )
+        summary = native_slack_thread_summary(slack_data_dir, days, thread_parent_map)
+    if summary is None:
+        thread_reply_counts = count_thread_replies(
+            get_messages_iterator(slack_data_dir, added_channels, added_mpims, added_dms),
+            convert_slack_threads,
+        )
+    else:
+        thread_reply_counts, parents = summary
+        thread_parent_map.update(parents)
     all_messages = get_messages_iterator(slack_data_dir, added_channels, added_mpims, added_dms)
     logging.info("######### IMPORTING MESSAGES STARTED #########\n")
 
@@ -1013,6 +1023,13 @@ def slack_export_days(slack_data_dir: str, dir_names: list[str]) -> dict[str, li
             if json_name.endswith(".json"):
                 all_json_names[json_name].append(dir_path)
     return all_json_names
+
+
+def relative_slack_export_days(slack_data_dir: str, dir_names: list[str]) -> dict[str, list[str]]:
+    return {
+        day: [os.path.relpath(path, slack_data_dir) for path in paths]
+        for day, paths in slack_export_days(slack_data_dir, dir_names).items()
+    }
 
 
 def get_messages_iterator(

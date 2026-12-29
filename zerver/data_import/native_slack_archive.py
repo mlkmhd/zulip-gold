@@ -50,6 +50,24 @@ def native_slack_messages(
         return None
 
 
+def native_slack_thread_summary(
+    directory: str, days: dict[str, list[str]], parents: dict[str, str]
+) -> tuple[dict[str, int], dict[str, str]] | None:
+    payload = json.dumps(dict(days=days, parents=parents)).encode()
+    result = _run_native(["summarize-slack-threads", directory], input_data=payload)
+    if result is None:
+        return None
+    try:
+        summary = json.loads(result)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(summary, dict) or any(
+        not isinstance(summary.get(field), dict) for field in ("counts", "parents")
+    ):
+        return None
+    return summary["counts"], summary["parents"]
+
+
 def native_slack_profile_plan(
     accounts: list[tuple[dict[str, Any], str]],
 ) -> list[dict[str, Any]] | None:

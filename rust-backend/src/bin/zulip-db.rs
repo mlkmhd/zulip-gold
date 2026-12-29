@@ -64,6 +64,8 @@ mod slack_conversations;
 mod slack_messages;
 #[path = "zulip-db/slack_profiles.rs"]
 mod slack_profiles;
+#[path = "zulip-db/slack_threads.rs"]
+mod slack_threads;
 #[path = "zulip-db/subscriber_counts.rs"]
 mod subscriber_counts;
 #[path = "zulip-db/table_export.rs"]
@@ -98,6 +100,7 @@ const USAGE: &str = "Usage:
   zulip-db unpack-site ARCHIVE NEW_DIRECTORY
   zulip-db unpack-slack-export ZIP NEW_DIRECTORY
   zulip-db plan-slack-profiles < SLACK_PROFILES_JSON
+  zulip-db summarize-slack-threads EXTRACTED_DIRECTORY < THREAD_INPUT_JSON
   zulip-db classify-slack-activity EXTRACTED_DIRECTORY < ACTIVITY_JSON
   zulip-db plan-slack-conversations EXTRACTED_DIRECTORY < SLACK_TO_ZULIP_USERS_JSON
   zulip-db read-slack-export-day EXTRACTED_DIRECTORY DAY_FILE < CONVERSATIONS_JSON
@@ -693,6 +696,9 @@ fn main() -> Result<()> {
             Ok(())
         }
         [action] if action == "plan-slack-profiles" => slack_profiles::plan(),
+        [action, directory] if action == "summarize-slack-threads" => {
+            slack_threads::summarize(Path::new(directory))
+        }
         [action, directory] if action == "classify-slack-activity" => {
             slack_activity::classify(Path::new(directory))
         }

@@ -63,7 +63,7 @@ pub(super) fn classify(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn sender(message: &Map<String, Value>) -> Result<Option<&str>> {
+pub(super) fn sender(message: &Map<String, Value>) -> Result<Option<&str>> {
     let value = if let Some(user) = message.get("user") {
         Some(user)
     } else {

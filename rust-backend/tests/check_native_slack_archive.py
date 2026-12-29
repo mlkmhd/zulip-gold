@@ -15,6 +15,7 @@ from zerver.data_import.native_slack_archive import (
     native_slack_idle_ids,
     native_slack_messages,
     native_slack_profile_plan,
+    native_slack_thread_summary,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -328,6 +329,58 @@ def compare_profile_plan() -> None:
     )
 
 
+def compare_thread_summary(directory: Path) -> None:
+    first = directory / "first"
+    second = directory / "second"
+    first.mkdir(parents=True)
+    second.mkdir()
+    early = "2024-12-01.json"
+    late = "2024-12-02.json"
+    (first / early).write_text(
+        json.dumps(
+            [
+                {"user": "root", "thread_ts": "100", "ts": "100"},
+                {"user": "other", "thread_ts": "100", "ts": "102", "subtype": "pinned_item"},
+            ]
+        )
+    )
+    (second / early).write_text(
+        json.dumps(
+            [
+                {"user": "reply", "thread_ts": "100", "ts": "100.0"},
+                {"user": "older-reply", "thread_ts": "67", "ts": "103"},
+            ]
+        )
+    )
+    (first / late).write_text(
+        json.dumps(
+            [
+                {"file": {"user": "file-owner"}, "thread_ts": "100", "ts": "201"},
+                {"bot_id": "B2", "thread_ts": "200", "ts": "200"},
+                {
+                    "user": "commenter",
+                    "thread_ts": "200",
+                    "ts": "203",
+                    "subtype": "thread_broadcast",
+                    "root": {"bot_id": "B2"},
+                },
+                {"user": "someone", "thread_ts": "200", "ts": "204", "parent_user_id": "explicit"},
+                {"user": "U00", "thread_ts": "200", "ts": "205"},
+            ]
+        )
+    )
+    parents = {"67": "already-known"}
+    result = native_slack_thread_summary(
+        str(directory), {late: ["first"], early: ["first", "second"]}, parents
+    )
+    assert result == (
+        {"100-root": 2, "67-already-known": 1, "200-B2": 1, "200-explicit": 1},
+        {"67": "already-known", "100": "root", "200": "B2"},
+    )
+    assert parents == {"67": "already-known"}
+    assert native_slack_thread_summary(str(directory), {early: ["second"]}, {}) is None
+
+
 def compare_message_text(binary: Path) -> None:
     source = FIXTURES.parent / "slack_message_conversion.json"
     fixtures = json.loads(source.read_text())["regular_tests"]
@@ -371,6 +424,7 @@ def main() -> None:
             compare_mixed_conversation_plan(scratch / "memberships")
             compare_activity(scratch / "activity")
             compare_profile_plan()
+            compare_thread_summary(scratch / "thread-summary")
 
         source = scratch / "unsupported.zip"
         destination = scratch / "unsupported"

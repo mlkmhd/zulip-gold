@@ -13057,6 +13057,8 @@ The worker also applies the existing Slack activity thresholds directly to
 exported message files before generating message history. The profile plan
 preserves the primary owner’s reserved ID, case-insensitive address merges,
 roles, timezones and account activation while the worker writes the rows.
+When thread conversion is enabled, Rust precomputes reply counts and parent
+mappings across daily files before the worker renders message links.
 
 The `zulip-db convert-slack-text` command reads one JSON object per line.
 Each request provides `text` and may provide `users` and `channels` to
