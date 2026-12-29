@@ -32,7 +32,11 @@ pub(super) use linkifiers::supports_linkifier;
 const MAX_NESTING: usize = 16;
 
 #[cfg(feature = "database-admin")]
-pub fn render_archive_text(content: &str, language: &str) -> Option<String> {
+pub fn render_archive_text(
+    content: &str,
+    language: &str,
+    allow_builtin_emoji: bool,
+) -> Option<String> {
     // A missing archive renderer context cannot be used to resolve channel links.
     if content.contains("#**") {
         return None;
@@ -40,7 +44,7 @@ pub fn render_archive_text(content: &str, language: &str) -> Option<String> {
     let body = Body::render_with_rules(
         content.to_owned(),
         None,
-        &Emoji::default(),
+        &Emoji::for_archive(content, allow_builtin_emoji),
         language,
         &Mentions::default(),
         &Linkifiers::default(),
@@ -50,7 +54,12 @@ pub fn render_archive_text(content: &str, language: &str) -> Option<String> {
     if !body.uploads.is_empty()
         || body.html.contains("<a ")
         || body.html.contains("<img ")
-        || body.html.contains("<span ")
+        || body.html.split("<span ").skip(1).any(|element| {
+            !element.split_once('>').is_some_and(|(attributes, _)| {
+                attributes.starts_with("aria-label=\"")
+                    && attributes.contains(" class=\"emoji emoji-")
+            })
+        })
     {
         return None;
     }

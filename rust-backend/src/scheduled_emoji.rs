@@ -3,7 +3,7 @@ use std::path::Path;
 use std::{collections::HashMap, fmt::Write, sync::LazyLock};
 
 use regex::Regex;
-#[cfg(any(feature = "http", test))]
+#[cfg(any(feature = "http", feature = "database-admin", test))]
 use serde::Deserialize;
 #[cfg(feature = "http")]
 use tokio_postgres::{Error, Transaction};
@@ -14,7 +14,7 @@ use crate::markdown_unicode_emoji::{self, UnicodeEmoji};
 static SHORTCODE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r":[\p{L}\p{N}_+-]+:").expect("valid emoji pattern"));
 
-#[cfg(any(feature = "http", test))]
+#[cfg(any(feature = "http", feature = "database-admin", test))]
 #[derive(Deserialize)]
 struct Codes {
     emoticon_conversions: HashMap<String, String>,
@@ -22,7 +22,7 @@ struct Codes {
     name_to_codepoint: HashMap<String, String>,
 }
 
-#[cfg(feature = "http")]
+#[cfg(any(feature = "http", feature = "database-admin"))]
 #[derive(Deserialize)]
 struct Names {
     canonical_name: String,
@@ -63,7 +63,7 @@ impl ScheduledEmoji {
         Self::new(codes, url_base).map_err(Into::into)
     }
 
-    #[cfg(feature = "http")]
+    #[cfg(any(feature = "http", feature = "database-admin"))]
     pub fn builtin() -> Result<Self, Box<dyn std::error::Error>> {
         let catalog: HashMap<String, Names> =
             serde_json::from_str(include_str!("../data/emoji_names.json"))?;
@@ -87,7 +87,7 @@ impl ScheduledEmoji {
         .map_err(Into::into)
     }
 
-    #[cfg(any(feature = "http", test))]
+    #[cfg(any(feature = "http", feature = "database-admin", test))]
     fn new(codes: Codes, url_base: Option<&str>) -> Result<Self, &'static str> {
         #[cfg(not(feature = "http"))]
         let _ = (url_base, &codes.emoticon_conversions);
@@ -201,6 +201,28 @@ fn image(html: &mut String, src: &str, syntax: &str) -> Option<()> {
     )
     .unwrap();
     Some(())
+}
+
+#[cfg(feature = "database-admin")]
+impl Emoji<'static> {
+    pub(super) fn for_archive(content: &str, allow_builtin: bool) -> Self {
+        // Emoticon translation depends on the sending user's preferences.
+        let catalog = if allow_builtin
+            && !EMOTICON_CONVERSIONS
+                .iter()
+                .any(|&(literal, _)| content.contains(literal))
+        {
+            static BUILTIN: LazyLock<Option<ScheduledEmoji>> =
+                LazyLock::new(|| ScheduledEmoji::builtin().ok());
+            BUILTIN.as_ref()
+        } else {
+            None
+        };
+        Self {
+            catalog,
+            ..Self::default()
+        }
+    }
 }
 
 impl Emoji<'_> {

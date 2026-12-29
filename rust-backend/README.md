@@ -4087,9 +4087,11 @@ The importer can regenerate missing avatar sizes from the original image.
 It also accepts the blank avatar byte counts used by converted archives.
 For archives without linkifiers, the importer restores missing message HTML
 for supported text, emphasis, lists, and code that render without organization
-context. It also restores missing HTML for plain channel descriptions. A custom
-emoji with only one archived image uses it as the original. Emoji with no
-archived author are assigned to an imported organization owner.
+context. It also restores missing HTML for plain channel descriptions. For
+archives without custom emoji, the importer renders standard emoji using the
+bundled catalog. A custom emoji with only one archived image uses it as the
+original. Emoji with no archived author are assigned to an imported organization
+owner.
 
 Initialize the destination server and unpack a trusted Zulip public archive.
 Pass the extracted directory and an unused subdomain to the importer.

@@ -69,14 +69,19 @@ pub(super) fn import(
         .as_str()
         .unwrap_or_default()
         .to_owned();
-    let message_code_language = render_without_linkifiers.then_some(code_language.as_str());
-    if let Some(language) = message_code_language
+    let render_options = render_without_linkifiers.then_some(MessageRenderOptions {
+        code_language: &code_language,
+        allow_builtin_emoji: data
+            .get("zerver_realmemoji")
+            .is_none_or(|emoji| emoji.as_array().is_some_and(Vec::is_empty)),
+    });
+    if let Some(options) = render_options
         && let Some(scheduled) = data
             .get_mut("zerver_scheduledmessage")
             .and_then(Value::as_array_mut)
     {
         for row in scheduled.iter_mut().filter_map(Value::as_object_mut) {
-            render_message_if_missing(row, language, false);
+            render_message_if_missing(row, options, false);
         }
     }
     let has_direct_groups = match data.get("zerver_huddle") {
@@ -224,7 +229,7 @@ COPY pg_temp.zulip_import_rows FROM STDIN;
             copy_tables(
                 &mut writer,
                 &directory.join(format!("messages-{number:06}.json")),
-                message_code_language,
+                render_options,
             )?;
         }
         writer.write_all(b"\\.\n")?;
@@ -386,14 +391,24 @@ fn prepare_realm_settings(data: &mut Map<String, Value>, realm_id: i64) -> Resul
     Ok(())
 }
 
-fn copy_tables(writer: &mut impl Write, path: &Path, code_language: Option<&str>) -> Result<()> {
+#[derive(Clone, Copy, Default)]
+struct MessageRenderOptions<'a> {
+    code_language: &'a str,
+    allow_builtin_emoji: bool,
+}
+
+fn copy_tables(
+    writer: &mut impl Write,
+    path: &Path,
+    render_options: Option<MessageRenderOptions<'_>>,
+) -> Result<()> {
     let tables: BTreeMap<String, Vec<Map<String, Value>>> = realm::read_json(path)?;
     for (table, rows) in tables {
         for mut row in rows {
-            if let Some(language) = code_language
+            if let Some(options) = render_options
                 && table == "zerver_message"
             {
-                render_message_if_missing(&mut row, language, true);
+                render_message_if_missing(&mut row, options, true);
             }
             write_copy_line(writer, &table, &serde_json::to_string(&row)?)?;
         }
@@ -401,7 +416,11 @@ fn copy_tables(writer: &mut impl Write, path: &Path, code_language: Option<&str>
     Ok(())
 }
 
-fn render_message_if_missing(row: &mut Map<String, Value>, language: &str, keep_version: bool) {
+fn render_message_if_missing(
+    row: &mut Map<String, Value>,
+    options: MessageRenderOptions<'_>,
+    keep_version: bool,
+) {
     if row
         .get("rendered_content")
         .is_some_and(|value| !value.is_null())
@@ -411,9 +430,13 @@ fn render_message_if_missing(row: &mut Map<String, Value>, language: &str, keep_
     let Some(content) = row.get("content").and_then(Value::as_str) else {
         return;
     };
-    let Some(html) =
-        plain_html(content).or_else(|| _zulip_backend::render_archive_text(content, language))
-    else {
+    let Some(html) = plain_html(content).or_else(|| {
+        _zulip_backend::render_archive_text(
+            content,
+            options.code_language,
+            options.allow_builtin_emoji,
+        )
+    }) else {
         return;
     };
     row.insert("rendered_content".into(), html.into());
@@ -523,7 +546,7 @@ mod tests {
             "rendered_content": null,
         });
         let row = message.as_object_mut().unwrap();
-        render_message_if_missing(row, "", true);
+        render_message_if_missing(row, MessageRenderOptions::default(), true);
         assert_eq!(
             row["rendered_content"],
             "<p>An <strong>important</strong> note.</p>\n<p>Second paragraph.</p>"
@@ -534,15 +557,38 @@ mod tests {
 
         let html = row["rendered_content"].clone();
         row.insert("content".into(), "Changed content".into());
-        render_message_if_missing(row, "", true);
+        render_message_if_missing(row, MessageRenderOptions::default(), true);
         assert_eq!(row["rendered_content"], html);
+    }
+
+    #[test]
+    fn uses_the_builtin_emoji_catalog_when_the_archive_has_no_custom_emoji() {
+        let mut message = json!({"content": "Sent 👍 and :thumbs_up:."});
+        let row = message.as_object_mut().unwrap();
+        render_message_if_missing(row, MessageRenderOptions::default(), true);
+        assert!(!row.contains_key("rendered_content"));
+
+        render_message_if_missing(
+            row,
+            MessageRenderOptions {
+                allow_builtin_emoji: true,
+                ..MessageRenderOptions::default()
+            },
+            true,
+        );
+        let html = row["rendered_content"].as_str().unwrap();
+        assert!(html.contains(
+            r#"class="emoji emoji-1f44d" role="img" title="thumbs up">:thumbs_up:</span>"#
+        ));
+        assert!(html.contains(r#"class="emoji emoji-1f44d" role="img" title="+1">:+1:</span>"#));
+        assert_eq!(row["has_image"], false);
     }
 
     #[test]
     fn restores_scheduled_markup_without_changing_existing_link_or_mention_flags() {
         let mut scheduled = json!({"content": "Compare `a < b`", "has_attachment": true});
         let row = scheduled.as_object_mut().unwrap();
-        render_message_if_missing(row, "", false);
+        render_message_if_missing(row, MessageRenderOptions::default(), false);
         assert_eq!(
             row["rendered_content"],
             "<p>Compare <code>a &lt; b</code></p>"
@@ -561,7 +607,7 @@ mod tests {
                 "has_link": true,
             });
             let row = message.as_object_mut().unwrap();
-            render_message_if_missing(row, "", true);
+            render_message_if_missing(row, MessageRenderOptions::default(), true);
             assert_eq!(row["rendered_content"], Value::Null, "{content}");
             assert_eq!(row["has_link"], true, "{content}");
         }
