@@ -64,6 +64,7 @@ pub(super) fn import(
     let render_plain = data
         .get("zerver_realmfilter")
         .is_none_or(|filters| filters.as_array().is_some_and(Vec::is_empty));
+    restore_channel_descriptions(&mut data, render_plain);
     if render_plain
         && let Some(scheduled) = data
             .get_mut("zerver_scheduledmessage")
@@ -398,6 +399,19 @@ fn render_plain_message(row: &mut Map<String, Value>, keep_version: bool) {
     let Some(content) = row.get("content").and_then(Value::as_str) else {
         return;
     };
+    let Some(html) = plain_html(content) else {
+        return;
+    };
+    row.insert("rendered_content".into(), html.into());
+    row.insert("has_image".into(), false.into());
+    row.insert("has_link".into(), false.into());
+    if keep_version {
+        // Match zerver.lib.markdown.version.
+        row.insert("rendered_content_version".into(), 1.into());
+    }
+}
+
+fn plain_html(content: &str) -> Option<String> {
     // Exclude markup, line breaks, domain names, and prefixes that could start a Markdown block.
     let text = content.strip_suffix('.').unwrap_or(content);
     if !text.starts_with(char::is_alphabetic)
@@ -406,15 +420,36 @@ fn render_plain_message(row: &mut Map<String, Value>, keep_version: bool) {
             .chars()
             .all(|ch| ch.is_alphanumeric() || matches!(ch, ' ' | ',' | '!' | '?' | ';' | '،' | '؟'))
     {
-        return;
+        return None;
     }
-    let html = format!("<p>{content}</p>");
-    row.insert("rendered_content".into(), html.into());
-    row.insert("has_image".into(), false.into());
-    row.insert("has_link".into(), false.into());
-    if keep_version {
-        // Match zerver.lib.markdown.version.
-        row.insert("rendered_content_version".into(), 1.into());
+    Some(format!("<p>{content}</p>"))
+}
+
+fn restore_channel_descriptions(data: &mut Map<String, Value>, render_plain: bool) {
+    let Some(channels) = data.get_mut("zerver_stream").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for channel in channels.iter_mut().filter_map(Value::as_object_mut) {
+        if channel
+            .get("rendered_description")
+            .and_then(Value::as_str)
+            .is_some_and(|html| !html.is_empty())
+        {
+            continue;
+        }
+        let Some(description) = channel.get("description").and_then(Value::as_str) else {
+            continue;
+        };
+        let html = if description.is_empty() {
+            Some(String::new())
+        } else if render_plain {
+            plain_html(description)
+        } else {
+            None
+        };
+        if let Some(html) = html {
+            channel.insert("rendered_description".into(), html.into());
+        }
     }
 }
 

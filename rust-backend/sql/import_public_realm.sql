@@ -182,6 +182,7 @@ DECLARE
     column_names text;
     row_id bigint;
     realm_id_new integer;
+    source_realm_id bigint;
     recent_cutoff timestamp with time zone;
     backfill_account_audit boolean;
     created_system_groups boolean;
@@ -284,8 +285,8 @@ BEGIN
     WHERE source_bot.name = 'zerver_userprofile_crossrealm';
 
     SELECT new_id INTO STRICT realm_id_new FROM pg_temp.zulip_import_ids WHERE name = 'zerver_realm';
-    SELECT '/user_avatars/' || old_id || '/', '/user_avatars/' || new_id || '/'
-    INTO STRICT old_avatar_urls, new_avatar_urls
+    SELECT old_id, '/user_avatars/' || old_id || '/', '/user_avatars/' || new_id || '/'
+    INTO STRICT source_realm_id, old_avatar_urls, new_avatar_urls
     FROM pg_temp.zulip_import_ids WHERE name = 'zerver_realm';
 
     INSERT INTO pg_temp.zulip_import_attachment_links
@@ -379,6 +380,9 @@ BEGIN
                         source := source || '{"is_user_active":false}'::jsonb;
                     END IF;
                 WHEN 'zerver_message' THEN
+                    IF coalesce(source->>'realm_id', source->>'realm') IS NULL THEN
+                        source := source || jsonb_build_object('realm_id', source_realm_id);
+                    END IF;
                     SELECT (r.data->>'type')::integer INTO STRICT recipient_type
                     FROM pg_temp.zulip_import_rows r WHERE r.name = 'zerver_recipient'
                         AND r.data->>'id' = coalesce(source->>'recipient_id', source->>'recipient');

@@ -4079,12 +4079,13 @@ imported users are added to the groups corresponding to their roles.
 Zero-based archive identifiers are remapped to new destination IDs.
 If conversation records omit recipient links, the importer restores them
 from the recipient table. It sets subscription activity from the imported
-accounts. Existing mentions in message bodies, revision history, and
+accounts. Messages with no organization identifier are assigned to the
+imported organization. Existing mentions in message bodies, revision history, and
 scheduled messages use the remapped user, channel, and group identifiers.
 The importer can regenerate missing avatar sizes from the original image.
 It also accepts the blank avatar byte counts used by converted archives.
 For archives without linkifiers, the importer renders plain single-line
-messages that lack stored HTML. A custom emoji with only one archived
+messages and channel descriptions that lack stored HTML. A custom emoji with only one archived
 image uses it as the original. Emoji with no archived author are assigned
 to an imported organization owner.
 

@@ -1225,13 +1225,21 @@ SQL
         if [ "$mode" != linkifiers ]; then
             psql -XAt -v ON_ERROR_STOP=1 -v source="$scratch/import-source/realm.json" <<'SQL' \
                 >"$scratch/import-markdown-$mode/realm.json"
-SELECT pg_read_file(:'source')::jsonb || '{"zerver_realmfilter":[]}'::jsonb;
+WITH archive AS (SELECT pg_read_file(:'source')::jsonb AS data)
+SELECT data || jsonb_build_object('zerver_realmfilter', '[]'::jsonb, 'zerver_stream', (
+    SELECT jsonb_agg(CASE WHEN channel->>'name' = 'general' THEN
+        channel || '{"description":"توضیح کانال","rendered_description":""}'::jsonb
+    ELSE channel END)
+    FROM jsonb_array_elements(data->'zerver_stream') AS channel
+))
+FROM archive;
 SQL
         fi
         psql -XAt -v ON_ERROR_STOP=1 -v source="$scratch/import-source/messages-000001.json" -v mode="$mode" <<'SQL' \
             >"$scratch/import-markdown-$mode/messages-000001.json"
 WITH archive AS (SELECT pg_read_file(:'source')::jsonb AS data)
-SELECT jsonb_set(data, '{zerver_message,0}', (data->'zerver_message'->0) || jsonb_build_object(
+SELECT jsonb_set(data, '{zerver_message,0}',
+    ((data->'zerver_message'->0) - ARRAY['realm', 'realm_id']) || jsonb_build_object(
     'content', CASE WHEN :'mode' = 'syntax' THEN '**Formatted message**' ELSE 'سلام، زولیپ!' END,
     'rendered_content', NULL, 'has_image', true, 'has_link', true
 ))
@@ -1241,6 +1249,8 @@ SQL
         psql -XAt -v ON_ERROR_STOP=1 -v mode="$mode" <<'SQL' | grep -Fx t
 SELECT count(*) = 1 AND bool_and(CASE WHEN :'mode' = 'plain' THEN
     rendered_content = '<p>سلام، زولیپ!</p>' AND NOT has_image AND NOT has_link AND rendered_content_version = 1
+    AND EXISTS (SELECT FROM zulip.zerver_stream AS channel WHERE channel.realm_id = realm.id
+        AND channel.name = 'general' AND channel.rendered_description = '<p>توضیح کانال</p>')
     ELSE rendered_content IS NULL END)
 FROM zulip.zerver_message AS message
 JOIN zulip.zerver_realm AS realm ON realm.id = message.realm_id
