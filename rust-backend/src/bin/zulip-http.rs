@@ -1339,7 +1339,10 @@ async fn browser_external_auth_router(
                 &redis,
                 policy,
                 native_browser,
-                profiles.as_deref().map(Path::new),
+                (
+                    profiles.as_deref().map(Path::new),
+                    enabled("ZULIP_RUST_NATIVE_SIGNUP")?,
+                ),
             )
             .await
         }
@@ -1780,10 +1783,13 @@ async fn user_read_router(
     let mut external_signup = Vec::new();
     if enabled("ZULIP_RUST_NATIVE_SIGNUP")? && ldap_realm.is_empty() {
         use _zulip_backend::http::browser_external_auth::{
-            OidcSignupPolicy, native_oidc_signup_policy,
+            OidcSignupPolicy, native_oidc_signup_policy, native_saml_signup_policy,
         };
         if let Some(policy) = env::var_os("ZULIP_RUST_BROWSER_OIDC_POLICY") {
             external_signup.push(native_oidc_signup_policy(Path::new(&policy))?);
+        }
+        if let Some(policy) = env::var_os("ZULIP_RUST_BROWSER_SAML_POLICY") {
+            external_signup.push(native_saml_signup_policy(Path::new(&policy))?);
         }
         if env::var_os("ZULIP_RUST_BROWSER_GOOGLE_POLICY").is_some() {
             external_signup.push(OidcSignupPolicy::google());

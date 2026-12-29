@@ -12687,7 +12687,9 @@ to locate an existing active account in the configured organization.
 Set `permanent_id_attribute` to a stable provider attribute, or to
 `NameID` for the assertion subject, to enable persistent account links.
 Sign-in follows the linked identity when the email address changes and
-preserves a private profile alias.
+preserves a private profile alias. Enable native public signup to offer
+SAML on the registration page, or use an eligible reusable invitation link
+to register in an organization that requires invitations.
 
 ### Enable GitHub browser sign-in in native Compose
 

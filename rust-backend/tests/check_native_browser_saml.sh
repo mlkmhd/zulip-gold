@@ -6,6 +6,7 @@ certificate=${2:?Pass the server certificate}
 owner=${3:?Pass the existing owner email}
 fixture=${4:?Pass the SAML identity provider fixture}
 issuer=${5:?Pass the SAML signing fixture executable}
+mode=${6:-login}
 [[ "$origin" =~ ^https://([a-z0-9.-]+)(:([0-9]+))?$ ]]
 host=${BASH_REMATCH[1]}
 port=${BASH_REMATCH[3]:-443}
@@ -24,7 +25,7 @@ request() {
     fi
 }
 new_flow() {
-    request 302 /accounts/login/social/saml/fixture --cookie-jar "$scratch/flow" \
+    request 302 "${1:-/accounts/login/social/saml/fixture}" --cookie-jar "$scratch/flow" \
         --get --data-urlencode 'next=/#channels'
     grep -qi '^set-cookie: __Host-zulip-saml=.*Secure.*HttpOnly.*SameSite=None' "$scratch/headers"
     location=$(awk 'tolower($1)=="location:" {sub(/\r$/, "", $2); print $2}' "$scratch/headers")
@@ -75,3 +76,32 @@ jq -e --argjson account "$account" --arg owner "$owner" --arg alias "$alias" '
     .user_id==$account and .delivery_email==$owner and .email==$alias
 ' "$scratch/body" >/dev/null
 printf 'Native SAML kept the linked account and synchronized its email across repeated sign-ins.\n'
+
+if [ "$mode" = signup ]; then
+    register=/accounts/register/social/saml/fixture
+    new_email=saml-signup@example.test
+    request 200 /register/
+    grep -Fq "href=\"$register\"" "$scratch/body"
+    new_flow "$register"
+    "$issuer" "$fixture" "$scratch/sp.xml" "$location" "$new_email" saml-signup-subject >"$scratch/assertion"
+    callback 302 --cookie "$scratch/flow" --cookie-jar "$scratch/signup"
+    grep -Fqi 'Location: /accounts/finish-registration/' "$scratch/headers"
+    request 200 /accounts/finish-registration/ --cookie "$scratch/signup" --cookie-jar "$scratch/signup"
+    ! grep -Fq 'type="password"' "$scratch/body"
+    token=$(sed -n 's/.*name="csrfmiddlewaretoken" value="\([A-Za-z0-9]*\)".*/\1/p' "$scratch/body")
+    test "${#token}" = 64
+    request 302 /accounts/finish-registration/ --cookie "$scratch/signup" --cookie-jar "$scratch/created" \
+        --header "Origin: $origin" --data-urlencode "csrfmiddlewaretoken=$token" \
+        --data-urlencode 'full_name=SAML Member'
+    grep -Fqi "Location: $origin/#channels" "$scratch/headers"
+    request 200 /json/users/me --cookie "$scratch/created"
+    id=$(jq -er --arg email "$new_email" 'select(.delivery_email==$email and .full_name=="SAML Member") | .user_id' "$scratch/body")
+    test "$id" != "$account"
+    request 400 /accounts/finish-registration/ --cookie "$scratch/signup"
+    new_flow
+    "$issuer" "$fixture" "$scratch/sp.xml" "$location" "$new_email" saml-signup-subject >"$scratch/assertion"
+    callback 302 --cookie "$scratch/flow" --cookie-jar "$scratch/created"
+    request 200 /json/users/me --cookie "$scratch/created"
+    jq -e --argjson id "$id" '.user_id==$id' "$scratch/body" >/dev/null
+    printf 'SAML registration created a passwordless account and consumed the signup checkpoint.\n'
+fi

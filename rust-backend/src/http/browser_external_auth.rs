@@ -42,7 +42,10 @@ mod oidc_provider;
 pub(super) mod oidc_signup;
 mod saml;
 
-pub use saml::{login_path as native_saml_login_path, router as native_saml_router};
+pub use saml::{
+    login_path as native_saml_login_path, router as native_saml_router,
+    signup_policy as native_saml_signup_policy,
+};
 
 pub use oidc::{
     GITHUB_LOGIN, GITLAB_LOGIN, GOOGLE_LOGIN, github_router as native_github_router,

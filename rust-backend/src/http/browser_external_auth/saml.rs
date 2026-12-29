@@ -22,7 +22,7 @@ use crate::account_identity::standard_email;
 use super::{
     ActivityConfig, Credential, ExternalSignIn, Policy, SessionConfig, complete, configure,
     external_identity, handoff_location, native_sign_in_error, oidc::browser_cookie,
-    oidc::provider_sign_in_enabled, unavailable,
+    oidc::provider_sign_in_enabled, oidc_signup, unavailable,
 };
 use crate::http::form::Form;
 
@@ -81,6 +81,12 @@ impl Settings {
         Ok(settings)
     }
 
+    fn links_subject(&self) -> bool {
+        self.permanent_id_attribute
+            .as_ref()
+            .is_some_and(|name| *name != self.email_attribute)
+    }
+
     fn path(&self) -> String {
         format!("/accounts/login/social/saml/{}", self.idp)
     }
@@ -88,6 +94,14 @@ impl Settings {
 
 pub fn login_path(path: &Path) -> Result<String, Box<dyn Error>> {
     Ok(Settings::read(path)?.path())
+}
+
+pub fn signup_policy(path: &Path) -> Result<oidc_signup::Policy, Box<dyn Error>> {
+    let settings = Settings::read(path)?;
+    Ok(oidc_signup::Policy::saml(
+        &settings.idp,
+        settings.links_subject(),
+    ))
 }
 
 struct Login {
@@ -99,6 +113,7 @@ struct Login {
     email_attribute: String,
     permanent_id_attribute: Option<String>,
     identity_policy: Option<external_identity::Policy>,
+    signup: Option<oidc_signup::Policy>,
     pending: ConnectionManager,
     slots: Arc<Semaphore>,
 }
@@ -107,6 +122,10 @@ struct Login {
 struct Pending {
     request: String,
     redirect: String,
+    #[serde(default)]
+    signup: bool,
+    #[serde(default)]
+    invitation: Option<String>,
 }
 
 pub async fn router(
@@ -116,10 +135,12 @@ pub async fn router(
     redis_url: &str,
     policy: &Path,
     native_browser: (&str, &str),
-    profiles: Option<&Path>,
+    (profiles, signup_enabled): (Option<&Path>, bool),
 ) -> Result<Router, Box<dyn Error>> {
     let settings = Settings::read(policy)?;
     let login_path = settings.path();
+    let signup = (signup_enabled && native_browser.1.is_empty())
+        .then(|| oidc_signup::Policy::saml(&settings.idp, settings.links_subject()));
     let permanent_id_attribute = settings
         .permanent_id_attribute
         .filter(|name| *name != settings.email_attribute);
@@ -178,6 +199,10 @@ pub async fn router(
             .set_response_timeout(Some(Duration::from_secs(5))),
     )
     .await?;
+    let mut routes = Router::new().route(&login_path, get(start));
+    if let Some(policy) = &signup {
+        routes = routes.route(&policy.path, get(start));
+    }
     let state = Login {
         sign_in,
         provider,
@@ -187,11 +212,11 @@ pub async fn router(
         email_attribute: settings.email_attribute,
         permanent_id_attribute,
         identity_policy,
+        signup,
         pending,
         slots: Arc::new(Semaphore::new(8)),
     };
-    Ok(Router::new()
-        .route(&login_path, get(start))
+    Ok(routes
         .route(CALLBACK, post(callback))
         .route(METADATA, get(metadata))
         .with_state(Arc::new(state)))
@@ -271,6 +296,21 @@ async fn start(State(state): State<Arc<Login>>, request: Request) -> Response {
     else {
         return invalid();
     };
+    let signup = state
+        .signup
+        .as_ref()
+        .is_some_and(|policy| policy.path == request.uri().path());
+    let invitation = if signup {
+        let value = form
+            .value("multiuse_object_key")
+            .filter(|key| !key.is_empty());
+        if value.is_some_and(|key| !crate::http::user_reads::native_signup::valid_key(key)) {
+            return invalid();
+        }
+        value.map(str::to_owned)
+    } else {
+        None
+    };
     let (relay, browser) = {
         let mut rng = rand::rng();
         (
@@ -300,6 +340,8 @@ async fn start(State(state): State<Arc<Login>>, request: Request) -> Response {
     let json = serde_json::to_vec(&Pending {
         request: id,
         redirect,
+        signup,
+        invitation,
     })
     .expect("SAML pending request serializes");
     if redis::cmd("SETEX")
@@ -362,7 +404,12 @@ async fn callback(State(state): State<Arc<Login>>, request: Request) -> Response
         Ok(pending) => pending,
         Err(_) => return unavailable(),
     };
-    let Some(Pending { request, redirect }) = pending
+    let Some(Pending {
+        request,
+        redirect,
+        signup,
+        invitation,
+    }) = pending
         .as_deref()
         .and_then(|value| serde_json::from_slice(value).ok())
     else {
@@ -447,6 +494,25 @@ async fn callback(State(state): State<Arc<Login>>, request: Request) -> Response
         Credential::Saml(&email, bound),
     )
     .await;
+    if signup
+        && response.status() == StatusCode::FORBIDDEN
+        && let Some(policy) = &state.signup
+    {
+        response = match policy
+            .create(
+                &state.sign_in,
+                &email,
+                subject.as_deref(),
+                &redirect,
+                invitation.as_deref(),
+            )
+            .await
+        {
+            Ok(Some(registration)) => registration,
+            Ok(None) => response,
+            Err(_) => unavailable(),
+        };
+    }
     response
         .headers_mut()
         .append(header::SET_COOKIE, cookie("", 0));

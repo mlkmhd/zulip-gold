@@ -37,6 +37,17 @@ impl Policy {
         }
     }
 
+    pub(super) fn saml(idp: &str, linked: bool) -> Self {
+        Self {
+            path: format!("/accounts/register/social/saml/{idp}"),
+            method: format!("saml:{idp}"),
+            linked,
+            provider: "saml",
+            auth_method: Some("SAML"),
+            label: "SAML",
+        }
+    }
+
     pub fn google() -> Self {
         Self::for_provider("google", "Google")
     }

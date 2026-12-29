@@ -1604,9 +1604,20 @@ INSERT INTO zulip.zerver_realmauthenticationmethod (realm_id,name)
 VALUES (:realm,'SAML') ON CONFLICT DO NOTHING;
 SQL
 native start
+saml_test_mode=login
+if [ "${ZULIP_NATIVE_ENABLE_SIGNUP:-0}" = 1 ]; then
+    saml_test_mode=signup
+    saml_invites_required=$(query -c "SELECT invite_required FROM zulip.zerver_realm WHERE string_id=''")
+    query -c "UPDATE zulip.zerver_realm SET invite_required=false WHERE string_id=''" >/dev/null
+fi
 bash rust-backend/tests/check_native_browser_saml.sh \
     "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$saml_fixture" \
-    "$binaries/examples/native-saml-fixture"
+    "$binaries/examples/native-saml-fixture" "$saml_test_mode"
+if [ "$saml_test_mode" = signup ]; then
+    query --set=required="$saml_invites_required" <<'SQL'
+UPDATE zulip.zerver_realm SET invite_required=:'required'::boolean WHERE string_id='';
+SQL
+fi
 test "$(query --set=owner="$owner" <<'SQL'
 SELECT count(*) FROM zulip.zerver_externalauthid identity
 JOIN zulip.zerver_userprofile u ON u.id=identity.user_id AND u.realm_id=identity.realm_id

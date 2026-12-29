@@ -769,6 +769,7 @@ async fn signup_available(state: &Login, headers: &HeaderMap) -> bool {
         state.github_login.then_some("GitHub"),
         state.gitlab_login.then_some("GitLab"),
         state.google_login.then_some("Google"),
+        state.saml_login.is_some().then_some("SAML"),
     ]
     .into_iter()
     .flatten()
