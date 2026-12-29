@@ -14,10 +14,13 @@ WITH template AS (
     WHERE account.delivery_email=:'owner' AND realm.string_id=''
 )
 INSERT INTO zulip.zerver_userprofile
-SELECT account.* FROM template CROSS JOIN LATERAL
+SELECT account.* FROM template
+CROSS JOIN (VALUES (:'email', 'LDAP Fixture'), ('status-disabled@example.test', 'Stored Disabled Fixture Name'))
+    AS fixture(email, full_name)
+CROSS JOIN LATERAL
     jsonb_populate_record(NULL::zulip.zerver_userprofile, to_jsonb(template) || jsonb_build_object(
         'id', nextval('zulip.zerver_userprofile_id_seq'), 'uuid', gen_random_uuid(),
-        'email', :'email', 'delivery_email', :'email', 'full_name', 'LDAP Fixture',
+        'email', fixture.email, 'delivery_email', fixture.email, 'full_name', fixture.full_name,
         'role', 400, 'is_superuser', false, 'password', '!', 'last_login', NULL, 'recipient_id', NULL,
         'api_key', replace(gen_random_uuid()::text, '-', '')
     )) account;
@@ -63,8 +66,15 @@ SELECT 'LDAP',id FROM zulip.zerver_realm WHERE string_id='';
 INSERT INTO zulip.zerver_externalauthid (date_created,external_auth_method_name,external_auth_id,realm_id,user_id)
 SELECT clock_timestamp(),'ldap','different-directory-id',realm_id,id
 FROM zulip.zerver_userprofile WHERE delivery_email=:'email';
+INSERT INTO zulip.zerver_externalauthid (date_created,external_auth_method_name,external_auth_id,realm_id,user_id)
+SELECT clock_timestamp(),'ldap','status-disabled-id',realm_id,id
+FROM zulip.zerver_userprofile WHERE delivery_email='status-disabled@example.test';
 SQL
     sign_in 401 "$account" "$directory_password"
+    sign_in 401 status-disabled@example.test "$directory_password"
+    printf '%s' "$(cat "$directory_password")" | request 401 /api/v1/fetch_api_key \
+        --data-urlencode 'username=status-disabled' --data-urlencode 'password@-'
+    jq -e '.code == "AUTHENTICATION_FAILED" and (has("api_key") | not)' "$scratch/ldap-body" >/dev/null
     query --set=email="$account" <<'SQL'
 UPDATE zulip.zerver_externalauthid external SET external_auth_id='fixture-id'
 FROM zulip.zerver_userprofile account

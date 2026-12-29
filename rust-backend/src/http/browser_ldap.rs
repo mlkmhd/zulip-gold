@@ -30,8 +30,35 @@ struct Policy {
     #[serde(default)]
     custom_profile_fields: BTreeMap<String, String>,
     identity_attribute: Option<String>,
+    account_status: Option<AccountStatus>,
     bind: Option<Bind>,
     certificate_authority_pem: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AccountStatus {
+    attribute: String,
+    format: StatusFormat,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum StatusFormat {
+    Boolean,
+    ActiveDirectory,
+}
+
+impl StatusFormat {
+    fn is_enabled(&self, value: &str) -> bool {
+        match self {
+            Self::Boolean => {
+                value.eq_ignore_ascii_case("false") || value.eq_ignore_ascii_case("no")
+            }
+            // Active Directory uses bit 1 for ACCOUNTDISABLE.
+            Self::ActiveDirectory => value.parse::<u32>().is_ok_and(|flags| flags & 2 == 0),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -113,6 +140,10 @@ impl Directory {
                 .as_deref()
                 .is_some_and(|name| !attribute_name(name))
             || policy
+                .account_status
+                .as_ref()
+                .is_some_and(|status| !attribute_name(&status.attribute))
+            || policy
                 .bind
                 .as_ref()
                 .is_some_and(|bind| bind.dn.trim().is_empty() || bind.password.is_empty())
@@ -146,6 +177,23 @@ impl Directory {
 
     pub(super) fn maps_full_name(&self) -> bool {
         self.policy.full_name_attribute.is_some()
+    }
+
+    fn add_status_attribute<'a>(&'a self, attributes: &mut Vec<&'a str>) {
+        if let Some(status) = &self.policy.account_status
+            && !attributes
+                .iter()
+                .any(|name| status.attribute.eq_ignore_ascii_case(name))
+        {
+            attributes.push(&status.attribute);
+        }
+    }
+
+    fn allowed_by_status(&self, entry: &SearchEntry) -> bool {
+        self.policy.account_status.as_ref().is_none_or(|status| {
+            one_attribute(entry, &status.attribute)
+                .is_some_and(|value| status.format.is_enabled(value))
+        })
     }
 
     pub(super) async fn profile_full_name(
@@ -212,6 +260,7 @@ impl Directory {
         {
             attributes.push(identity);
         }
+        self.add_status_attribute(&mut attributes);
         let search = self
             .search(
                 &mut ldap,
@@ -230,8 +279,9 @@ impl Directory {
             return Ok(None);
         }
         let entry = SearchEntry::construct(entries.pop().expect("single LDAP search entry"));
-        if !one_attribute(&entry, &self.policy.email_attribute)
-            .is_some_and(|address| address.eq_ignore_ascii_case(email))
+        if !self.allowed_by_status(&entry)
+            || !one_attribute(&entry, &self.policy.email_attribute)
+                .is_some_and(|address| address.eq_ignore_ascii_case(email))
         {
             return Ok(None);
         }
@@ -325,6 +375,7 @@ impl Directory {
         {
             attributes.push(name);
         }
+        self.add_status_attribute(&mut attributes);
         let search = self
             .search(&mut ldap, attribute, username, attributes, 2)
             .await?;
@@ -366,6 +417,9 @@ impl Directory {
             return Ok(None);
         }
         bind.success().map_err(directory_error)?;
+        if !self.allowed_by_status(&entry) {
+            return Ok(None);
+        }
         let full_name = self
             .policy
             .full_name_attribute

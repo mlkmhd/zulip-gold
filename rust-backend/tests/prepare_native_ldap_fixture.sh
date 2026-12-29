@@ -65,6 +65,8 @@ uid: fixture
 cn: LDAP Fixture
 sn: Fixture
 description: Systems Operations
+departmentNumber: FALSE
+roomNumber: 512
 mail: ldap-fixture@example.test
 employeeType: active
 employeeNumber: fixture-id
@@ -75,6 +77,8 @@ objectClass: top
 objectClass: inetOrgPerson
 uid: new-fixture
 cn: New LDAP Fixture
+departmentNumber: FALSE
+roomNumber: 512
 sn: Fixture
 mail: new-ldap-fixture@example.test
 employeeType: active
@@ -90,6 +94,19 @@ sn: Fixture
 mail: disabled@example.test
 employeeType: suspended
 employeeNumber: suspended-id
+userPassword: $(cat "$scratch/person-password")
+
+dn: uid=status-disabled,ou=People,dc=example,dc=test
+objectClass: top
+objectClass: inetOrgPerson
+uid: status-disabled
+cn: Disabled Status Fixture
+sn: Fixture
+mail: status-disabled@example.test
+employeeType: active
+employeeNumber: status-disabled-id
+departmentNumber: TRUE
+roomNumber: 514
 userPassword: $(cat "$scratch/person-password")
 
 dn: uid=duplicate1,ou=People,dc=example,dc=test
@@ -118,6 +135,7 @@ jq -n --arg url "$url" --rawfile authority "$scratch/ca.pem" --rawfile password 
     user_filter:"(&(objectClass=inetOrgPerson)(employeeType=active))",
     email_attribute:"mail", username_attribute:"uid", identity_attribute:"employeeNumber", full_name_attribute:"cn",
     custom_profile_fields:{ldap_department:"description"},
+    account_status:{attribute:"departmentNumber",format:"boolean"},
     bind:{dn:"cn=directory-admin,dc=example,dc=test", password:($password | rtrimstr("\n"))},
     certificate_authority_pem:$authority
 }' >"$scratch/policy.json"

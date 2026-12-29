@@ -12679,6 +12679,14 @@ attributes, such as `{"department":"description"}`. Run
 values to existing accounts. The command updates clients and sends the user
 a private message from the notification bot when values change.
 
+Set `account_status` to `{"attribute":"disabled","format":"boolean"}` when
+an LDAP attribute marks disabled users. Boolean values `FALSE` and `NO`
+permit directory sign-in. For Active Directory, configure the
+`userAccountControl` attribute with format `active_directory` to check the
+account-disabled flag. Native LDAP authentication requires a valid enabled
+value from the configured attribute. Profile synchronization skips directory
+entries with a disabled or invalid account status.
+
 Other LDAP attributes and lifecycle changes use the existing Django deployment.
 
 The local password settings and recovery routes use the same directory
