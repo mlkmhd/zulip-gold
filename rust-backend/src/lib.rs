@@ -123,7 +123,9 @@ mod scheduled_emoji;
 mod scheduled_mentions;
 
 #[cfg(feature = "database-admin")]
-pub use scheduled_body::{ArchiveRenderedText, ArchiveWebLinks, render_archive_text};
+pub use scheduled_body::{
+    ArchiveMessageOptions, ArchiveRenderedText, ArchiveWebLinks, render_archive_text,
+};
 #[cfg(feature = "database-admin")]
 pub use scheduled_mentions::ArchiveMentions;
 

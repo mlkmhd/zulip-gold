@@ -47,7 +47,25 @@ pub enum ArchiveWebLinks {
 }
 
 #[cfg(feature = "database-admin")]
-fn archive_link_is_supported(element: &str, web_links: ArchiveWebLinks) -> bool {
+#[derive(Clone, Copy, Default)]
+pub struct ArchiveMessageOptions<'a> {
+    pub code_language: &'a str,
+    pub allow_builtin_emoji: bool,
+    pub mentions: Option<&'a crate::ArchiveMentions>,
+    pub web_links: ArchiveWebLinks,
+    pub local_uploads: Option<&'a BTreeSet<&'a str>>,
+}
+
+#[cfg(feature = "database-admin")]
+fn archive_upload_is_supported(path: &str, options: ArchiveMessageOptions<'_>) -> bool {
+    matches!(options.web_links, ArchiveWebLinks::NoPreviews)
+        && options
+            .local_uploads
+            .is_some_and(|uploads| uploads.contains(path))
+}
+
+#[cfg(feature = "database-admin")]
+fn archive_link_is_supported(element: &str, options: ArchiveMessageOptions<'_>) -> bool {
     let Some((href, _)) = element
         .strip_prefix("href=\"")
         .and_then(|rest| rest.split_once('"'))
@@ -57,7 +75,11 @@ fn archive_link_is_supported(element: &str, web_links: ArchiveWebLinks) -> bool 
     if href.starts_with("mailto:") || href.starts_with("bitcoin:") {
         return true;
     }
-    if matches!(web_links, ArchiveWebLinks::CardPreviews) {
+    if href.starts_with("/user_uploads/") {
+        return local_upload_path(href, None)
+            .is_some_and(|path| archive_upload_is_supported(path, options));
+    }
+    if matches!(options.web_links, ArchiveWebLinks::CardPreviews) {
         return false;
     }
     let href = href.replace("&amp;", "&");
@@ -67,7 +89,7 @@ fn archive_link_is_supported(element: &str, web_links: ArchiveWebLinks) -> bool 
     if !web_url(&url) || url.path().starts_with("/user_uploads/") {
         return false;
     }
-    if matches!(web_links, ArchiveWebLinks::NoPreviews) {
+    if matches!(options.web_links, ArchiveWebLinks::NoPreviews) {
         return true;
     }
 
@@ -117,22 +139,19 @@ fn archive_literal_uri(content: &str) -> Option<ArchiveRenderedText> {
 #[cfg(feature = "database-admin")]
 pub fn render_archive_text(
     content: &str,
-    language: &str,
-    allow_builtin_emoji: bool,
-    archive_mentions: Option<&crate::ArchiveMentions>,
-    web_links: ArchiveWebLinks,
+    options: ArchiveMessageOptions<'_>,
 ) -> Option<ArchiveRenderedText> {
     // A missing archive renderer context cannot be used to resolve channel links.
     if content.contains("#**") {
         return None;
     }
     let empty_mentions = Mentions::default();
-    let mentions = archive_mentions.map_or(&empty_mentions, |data| &data.0);
+    let mentions = options.mentions.map_or(&empty_mentions, |data| &data.0);
     let Some(body) = Body::render_with_rules(
         content.to_owned(),
         None,
-        &Emoji::for_archive(content, allow_builtin_emoji),
-        language,
+        &Emoji::for_archive(content, options.allow_builtin_emoji),
+        options.code_language,
         mentions,
         &Linkifiers::default(),
     ) else {
@@ -141,14 +160,17 @@ pub fn render_archive_text(
     // Media previews use the destination realm and sender configuration.
     let mut links = body.html.split("<a ").skip(1).peekable();
     let has_link = links.peek().is_some();
-    if !body.uploads.is_empty()
-        || links.any(|element| !archive_link_is_supported(element, web_links))
+    if body
+        .uploads
+        .iter()
+        .any(|path| !archive_upload_is_supported(path, options))
+        || links.any(|element| !archive_link_is_supported(element, options))
         || body.html.contains("<img ")
         || body.html.split("<span ").skip(1).any(|element| {
             !element.split_once('>').is_some_and(|(attributes, _)| {
                 (attributes.starts_with("aria-label=\"")
                     && attributes.contains(" class=\"emoji emoji-"))
-                    || (archive_mentions.is_some()
+                    || (options.mentions.is_some()
                         && attributes
                             .strip_prefix("class=\"user-mention")
                             .is_some_and(|class| class.starts_with(['"', ' '])))

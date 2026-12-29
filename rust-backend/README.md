@@ -4090,7 +4090,8 @@ for supported text, emphasis, lists, and code that render without organization
 context. It resolves user mentions by an exact archived name or ID and remaps
 the rendered references to the destination accounts. It restores web links
 that require no media preview when website previews are off, and handles
-email and Bitcoin links without requiring previews. It also restores missing HTML for
+email and Bitcoin links without requiring previews. It restores links to verified
+local attachments when previews are disabled. It also restores missing HTML for
 plain channel descriptions. For archives without custom emoji, the importer
 renders standard emoji using the bundled catalog. A custom emoji with only one archived image uses it as the
 original. Emoji with no archived author are assigned to an imported organization

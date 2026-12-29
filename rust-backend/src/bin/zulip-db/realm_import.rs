@@ -3,7 +3,9 @@ use std::io::{BufWriter, Seek, Write};
 use std::path::Path;
 use std::{env, ffi::OsStr};
 
-use _zulip_backend::{ArchiveMentions, ArchiveRenderedText, ArchiveWebLinks};
+use _zulip_backend::{
+    ArchiveMentions, ArchiveMessageOptions, ArchiveRenderedText, ArchiveWebLinks,
+};
 use serde_json::{Map, Value};
 
 use super::{
@@ -66,36 +68,6 @@ pub(super) fn import(
         .get("zerver_realmfilter")
         .is_none_or(|filters| filters.as_array().is_some_and(Vec::is_empty));
     restore_channel_descriptions(&mut data, render_without_linkifiers);
-    let archived_realm = &data["zerver_realm"][0];
-    let code_language = archived_realm["default_code_block_language"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    let mentions = render_without_linkifiers.then(|| archive_mentions(&data));
-    let render_options = render_without_linkifiers.then_some(MessageRenderOptions {
-        code_language: &code_language,
-        mentions: mentions.as_ref(),
-        web_links: match (
-            archived_realm["inline_url_embed_preview"].as_bool(),
-            archived_realm["inline_image_preview"].as_bool(),
-        ) {
-            (Some(false), Some(false)) => ArchiveWebLinks::NoPreviews,
-            (Some(false), _) => ArchiveWebLinks::ImagePreviews,
-            _ => ArchiveWebLinks::CardPreviews,
-        },
-        allow_builtin_emoji: data
-            .get("zerver_realmemoji")
-            .is_none_or(|emoji| emoji.as_array().is_some_and(Vec::is_empty)),
-    });
-    if let Some(options) = render_options
-        && let Some(scheduled) = data
-            .get_mut("zerver_scheduledmessage")
-            .and_then(Value::as_array_mut)
-    {
-        for row in scheduled.iter_mut().filter_map(Value::as_object_mut) {
-            render_message_if_missing(row, options, false);
-        }
-    }
     let has_direct_groups = match data.get("zerver_huddle") {
         Some(Value::Array(rows)) => !rows.is_empty(),
         None => false,
@@ -129,6 +101,42 @@ pub(super) fn import(
         &mut realm_id,
         allow_private,
     )?;
+    let local_uploads: BTreeSet<&str> = uploads
+        .iter()
+        .flat_map(|uploads| &uploads.rows)
+        .filter_map(|row| row["source_path_id"].as_str())
+        .collect();
+    let archived_realm = &data["zerver_realm"][0];
+    let code_language = archived_realm["default_code_block_language"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let mentions = render_without_linkifiers.then(|| archive_mentions(&data));
+    let render_options = render_without_linkifiers.then_some(ArchiveMessageOptions {
+        local_uploads: Some(&local_uploads),
+        code_language: &code_language,
+        mentions: mentions.as_ref(),
+        web_links: match (
+            archived_realm["inline_url_embed_preview"].as_bool(),
+            archived_realm["inline_image_preview"].as_bool(),
+        ) {
+            (Some(false), Some(false)) => ArchiveWebLinks::NoPreviews,
+            (Some(false), _) => ArchiveWebLinks::ImagePreviews,
+            _ => ArchiveWebLinks::CardPreviews,
+        },
+        allow_builtin_emoji: data
+            .get("zerver_realmemoji")
+            .is_none_or(|emoji| emoji.as_array().is_some_and(Vec::is_empty)),
+    });
+    if let Some(options) = render_options
+        && let Some(scheduled) = data
+            .get_mut("zerver_scheduledmessage")
+            .and_then(Value::as_array_mut)
+    {
+        for row in scheduled.iter_mut().filter_map(Value::as_object_mut) {
+            render_message_if_missing(row, options, false);
+        }
+    }
     let media = Media::stage(
         database,
         directory,
@@ -417,18 +425,10 @@ fn archive_mentions(data: &Map<String, Value>) -> ArchiveMentions {
     mentions
 }
 
-#[derive(Clone, Copy, Default)]
-struct MessageRenderOptions<'a> {
-    code_language: &'a str,
-    allow_builtin_emoji: bool,
-    mentions: Option<&'a ArchiveMentions>,
-    web_links: ArchiveWebLinks,
-}
-
 fn copy_tables(
     writer: &mut impl Write,
     path: &Path,
-    render_options: Option<MessageRenderOptions<'_>>,
+    render_options: Option<ArchiveMessageOptions<'_>>,
 ) -> Result<()> {
     let tables: BTreeMap<String, Vec<Map<String, Value>>> = realm::read_json(path)?;
     for (table, rows) in tables {
@@ -446,7 +446,7 @@ fn copy_tables(
 
 fn render_message_if_missing(
     row: &mut Map<String, Value>,
-    options: MessageRenderOptions<'_>,
+    options: ArchiveMessageOptions<'_>,
     keep_version: bool,
 ) {
     if row
@@ -463,15 +463,7 @@ fn render_message_if_missing(
             html,
             has_link: false,
         })
-        .or_else(|| {
-            _zulip_backend::render_archive_text(
-                content,
-                options.code_language,
-                options.allow_builtin_emoji,
-                options.mentions,
-                options.web_links,
-            )
-        })
+        .or_else(|| _zulip_backend::render_archive_text(content, options))
     else {
         return;
     };
@@ -582,7 +574,7 @@ mod tests {
             "rendered_content": null,
         });
         let row = message.as_object_mut().unwrap();
-        render_message_if_missing(row, MessageRenderOptions::default(), true);
+        render_message_if_missing(row, ArchiveMessageOptions::default(), true);
         assert_eq!(
             row["rendered_content"],
             "<p>An <strong>important</strong> note.</p>\n<p>Second paragraph.</p>"
@@ -593,7 +585,7 @@ mod tests {
 
         let html = row["rendered_content"].clone();
         row.insert("content".into(), "Changed content".into());
-        render_message_if_missing(row, MessageRenderOptions::default(), true);
+        render_message_if_missing(row, ArchiveMessageOptions::default(), true);
         assert_eq!(row["rendered_content"], html);
     }
 
@@ -601,14 +593,14 @@ mod tests {
     fn uses_the_builtin_emoji_catalog_when_the_archive_has_no_custom_emoji() {
         let mut message = json!({"content": "Sent 👍 and :thumbs_up:."});
         let row = message.as_object_mut().unwrap();
-        render_message_if_missing(row, MessageRenderOptions::default(), true);
+        render_message_if_missing(row, ArchiveMessageOptions::default(), true);
         assert!(!row.contains_key("rendered_content"));
 
         render_message_if_missing(
             row,
-            MessageRenderOptions {
+            ArchiveMessageOptions {
                 allow_builtin_emoji: true,
-                ..MessageRenderOptions::default()
+                ..ArchiveMessageOptions::default()
             },
             true,
         );
@@ -624,9 +616,9 @@ mod tests {
     fn restores_mentions_for_exact_archived_names_with_source_ids() {
         let mut mentions = ArchiveMentions::default();
         mentions.add_user(0, "Archive User", false);
-        let options = MessageRenderOptions {
+        let options = ArchiveMessageOptions {
             mentions: Some(&mentions),
-            ..MessageRenderOptions::default()
+            ..ArchiveMessageOptions::default()
         };
         let mut message = json!({"content": "Ask @**Archive User**."});
         let row = message.as_object_mut().unwrap();
@@ -646,7 +638,7 @@ mod tests {
     fn restores_links_with_no_preview_requirements() {
         let mut message = json!({"content": "Email test@example.com.", "has_link": false});
         let row = message.as_object_mut().unwrap();
-        render_message_if_missing(row, MessageRenderOptions::default(), true);
+        render_message_if_missing(row, ArchiveMessageOptions::default(), true);
         assert_eq!(
             row["rendered_content"],
             r#"<p>Email <a href="mailto:test@example.com">test@example.com</a>.</p>"#
@@ -656,13 +648,13 @@ mod tests {
 
         let mut message = json!({"content": "[The guide](https://example.com/guide)"});
         let row = message.as_object_mut().unwrap();
-        render_message_if_missing(row, MessageRenderOptions::default(), true);
+        render_message_if_missing(row, ArchiveMessageOptions::default(), true);
         assert!(!row.contains_key("rendered_content"));
         render_message_if_missing(
             row,
-            MessageRenderOptions {
+            ArchiveMessageOptions {
                 web_links: ArchiveWebLinks::NoPreviews,
-                ..MessageRenderOptions::default()
+                ..ArchiveMessageOptions::default()
             },
             true,
         );
@@ -675,9 +667,9 @@ mod tests {
 
     #[test]
     fn restores_ordinary_links_in_organizations_with_image_previews() {
-        let options = MessageRenderOptions {
+        let options = ArchiveMessageOptions {
             web_links: ArchiveWebLinks::ImagePreviews,
-            ..MessageRenderOptions::default()
+            ..ArchiveMessageOptions::default()
         };
         let mut message = json!({"content": "[Guide](https://example.com/docs/guide.pdf)"});
         let row = message.as_object_mut().unwrap();
@@ -711,7 +703,7 @@ mod tests {
         ] {
             let mut message = json!({"content": content});
             let row = message.as_object_mut().unwrap();
-            render_message_if_missing(row, MessageRenderOptions::default(), true);
+            render_message_if_missing(row, ArchiveMessageOptions::default(), true);
             assert_eq!(row["rendered_content"], expected);
             assert_eq!(row["has_link"], false);
         }
@@ -719,16 +711,52 @@ mod tests {
         for content in ["file:///tmp/document", "https://example.com/"] {
             let mut message = json!({"content": content});
             let row = message.as_object_mut().unwrap();
-            render_message_if_missing(row, MessageRenderOptions::default(), true);
+            render_message_if_missing(row, ArchiveMessageOptions::default(), true);
             assert!(!row.contains_key("rendered_content"));
         }
+    }
+
+    #[test]
+    fn restores_links_to_verified_local_uploads_without_previews() {
+        let local_uploads = BTreeSet::from(["42/ab/example.pdf"]);
+        let mut message = json!({
+            "content": "[Report](/user_uploads/42/ab/example.pdf)",
+            "has_attachment": true,
+        });
+        let row = message.as_object_mut().unwrap();
+        render_message_if_missing(
+            row,
+            ArchiveMessageOptions {
+                web_links: ArchiveWebLinks::NoPreviews,
+                ..ArchiveMessageOptions::default()
+            },
+            true,
+        );
+        assert!(!row.contains_key("rendered_content"));
+
+        render_message_if_missing(
+            row,
+            ArchiveMessageOptions {
+                web_links: ArchiveWebLinks::NoPreviews,
+                local_uploads: Some(&local_uploads),
+                ..ArchiveMessageOptions::default()
+            },
+            true,
+        );
+        assert_eq!(
+            row["rendered_content"],
+            r#"<p><a href="/user_uploads/42/ab/example.pdf">Report</a></p>"#
+        );
+        assert_eq!(row["has_link"], true);
+        assert_eq!(row["has_attachment"], true);
+        assert_eq!(row["has_image"], false);
     }
 
     #[test]
     fn restores_scheduled_markup_without_changing_existing_link_or_mention_flags() {
         let mut scheduled = json!({"content": "Compare `a < b`", "has_attachment": true});
         let row = scheduled.as_object_mut().unwrap();
-        render_message_if_missing(row, MessageRenderOptions::default(), false);
+        render_message_if_missing(row, ArchiveMessageOptions::default(), false);
         assert_eq!(
             row["rendered_content"],
             "<p>Compare <code>a &lt; b</code></p>"
@@ -747,7 +775,7 @@ mod tests {
                 "has_link": true,
             });
             let row = message.as_object_mut().unwrap();
-            render_message_if_missing(row, MessageRenderOptions::default(), true);
+            render_message_if_missing(row, ArchiveMessageOptions::default(), true);
             assert_eq!(row["rendered_content"], Value::Null, "{content}");
             assert_eq!(row["has_link"], true, "{content}");
         }
