@@ -245,13 +245,61 @@ impl Directory {
 
     pub(super) async fn account_status(
         &self,
-        email: &str,
         linked_id: &str,
     ) -> Result<Option<bool>, Box<dyn Error + Send + Sync>> {
         Ok(self
-            .profile_entry(email, Some(linked_id), Vec::new())
+            .linked_profile_entry(linked_id, Vec::new())
             .await?
             .and_then(|entry| self.status(&entry)))
+    }
+
+    async fn linked_profile_entry<'a>(
+        &'a self,
+        linked_id: &str,
+        mut attributes: Vec<&'a str>,
+    ) -> Result<Option<SearchEntry>, Box<dyn Error + Send + Sync>> {
+        let Some(identity) = self.policy.identity_attribute.as_deref() else {
+            return Ok(None);
+        };
+        if linked_id.is_empty() {
+            return Ok(None);
+        }
+        let _slot = self.slots.try_acquire()?;
+        let mut ldap = self.connect().await?;
+        let is_dn = identity.eq_ignore_ascii_case("dn");
+        if !is_dn
+            && !attributes
+                .iter()
+                .any(|name| identity.eq_ignore_ascii_case(name))
+        {
+            attributes.push(identity);
+        }
+        self.add_status_attribute(&mut attributes);
+        let search = if is_dn {
+            ldap.with_timeout(REQUEST_TIMEOUT)
+                .search(linked_id, Scope::Base, &self.policy.user_filter, attributes)
+                .await
+                .map_err(directory_error)?
+        } else {
+            self.search(&mut ldap, identity, linked_id, attributes, 2)
+                .await?
+        };
+        let _ = ldap.with_timeout(REQUEST_TIMEOUT).unbind().await;
+        // A missing DN or a non-unique match cannot identify a linked account.
+        if matches!(search.1.rc, 4 | 32) {
+            return Ok(None);
+        }
+        let (mut entries, result) = search.success().map_err(directory_error)?;
+        if entries.len() != 1 || !result.refs.is_empty() {
+            return Ok(None);
+        }
+        let entry = SearchEntry::construct(entries.pop().expect("single LDAP search entry"));
+        let found = if is_dn {
+            Some(entry.dn.as_str())
+        } else {
+            one_attribute(&entry, identity)
+        };
+        Ok((found == Some(linked_id)).then_some(entry))
     }
 
     pub(super) async fn profile_full_name(

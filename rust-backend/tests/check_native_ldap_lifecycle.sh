@@ -47,8 +47,11 @@ SQL
         --data-urlencode 'event_types=["realm_user"]'
     queue=$(jq -er '.queue_id | strings' "$scratch/ldap-lifecycle-body")
     cursor=$(jq -er '.last_event_id | numbers' "$scratch/ldap-lifecycle-body")
-    query --set=profile="$enabled_id" <<'SQL'
-UPDATE zulip.zerver_userprofile SET is_active=false WHERE id=:profile;
+    query --set=enabled="$enabled_id" --set=disabled="$disabled_id" <<'SQL'
+UPDATE zulip.zerver_userprofile SET is_active=false WHERE id=:enabled;
+UPDATE zulip.zerver_userprofile
+SET delivery_email='previous-status-disabled@example.test', email='previous-status-disabled@example.test'
+WHERE id=:disabled;
 SQL
     native sync-ldap-account-status | grep -Fxq 'LDAP account status updates: 2'
     test "$(query --set=enabled="$enabled_id" --set=disabled="$disabled_id" --set=session_key="$session_key" <<'SQL'
@@ -85,5 +88,8 @@ SQL
     request 200 /api/v1/events --config "$scratch/ldap-lifecycle-auth" --request DELETE \
         --data-urlencode "queue_id=$queue"
     native sync-ldap-account-status | grep -Fxq 'LDAP account status updates: 0'
-    printf 'Native LDAP activated and deactivated linked users, revoked the old session and published both changes.\n'
+    query --set=disabled="$disabled_id" --set=email="$disabled_email" <<'SQL'
+UPDATE zulip.zerver_userprofile SET delivery_email=:'email', email=:'email' WHERE id=:disabled;
+SQL
+    printf 'Native LDAP synchronized linked account status across an address mismatch and revoked the old session.\n'
 )

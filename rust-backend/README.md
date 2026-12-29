@@ -12702,9 +12702,10 @@ entries with a disabled or invalid account status.
 
 With both `account_status` and `identity_attribute` configured, run
 `scripts/setup/install --native sync-ldap-account-status` to activate or
-deactivate supported linked accounts from directory status. The command
-checks the linked identity again before writing and expires signed browser
-sessions for accounts it deactivates.
+deactivate supported linked accounts from directory status. The directory
+lookup follows the stored identity even when the account's email address
+differs from the directory. The command checks the link again before
+writing and expires signed browser sessions for accounts it deactivates.
 
 Other LDAP attributes and lifecycle changes use the existing Django deployment.
 

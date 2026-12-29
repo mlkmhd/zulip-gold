@@ -66,7 +66,7 @@ pub async fn synchronize(
             let active: bool = row.try_get("is_active")?;
             let linked: &str = row.try_get("external_auth_id")?;
             let Some(desired) = directory
-                .account_status(email, linked)
+                .account_status(linked)
                 .await
                 .map_err(|_| "LDAP directory account status lookup failed")?
                 .filter(|desired| *desired != active)
