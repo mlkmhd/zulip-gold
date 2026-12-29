@@ -70,6 +70,7 @@ from zerver.data_import.slack_message_conversion import (
     finish_slack_thread_topic,
     format_slack_thread_reply,
     get_user_full_name,
+    prepare_native_slack_blocks,
     prepare_native_slack_display,
     prepare_slack_thread_key,
     prepare_slack_thread_topic,
@@ -1456,8 +1457,14 @@ def channel_message_to_zerver_message(
         assert slack_user_id
         subtype = message.get("subtype", False)
 
+        message_json = json.dumps(message)
+        prepared_blocks = (
+            prepare_native_slack_blocks(message_json)
+            if native_display is not None and message.get("blocks")
+            else None
+        )
         raw_content = process_slack_block_and_attachment(
-            (to_wild_value("message", json.dumps(message))),
+            to_wild_value("message", message_json), prepared_blocks=prepared_blocks
         )
 
         try:

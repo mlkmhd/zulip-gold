@@ -381,6 +381,60 @@ def compare_thread_summary(directory: Path) -> None:
     assert native_slack_thread_summary(str(directory), {early: ["second"]}, {}) is None
 
 
+def compare_message_blocks(binary: Path) -> None:
+    message = {
+        "text": "raw fallback",
+        "blocks": [
+            {"type": "header", "text": {"type": "plain_text", "text": "Export"}},
+            {
+                "type": "section",
+                "text": {"type": "mrkdwn", "text": " Persian: فارسی "},
+                "fields": [
+                    {"type": "plain_text", "text": "a|b"},
+                    {"type": "plain_text", "text": "c\nd"},
+                ],
+            },
+            {
+                "type": "context",
+                "elements": [
+                    {"type": "plain_text", "text": " label "},
+                    {
+                        "type": "image",
+                        "alt_text": "photo",
+                        "image_url": "https://img.example.test/photo.png",
+                    },
+                ],
+            },
+            {"type": "rich_text"},
+            {"type": "divider"},
+        ],
+    }
+    result = subprocess.run(
+        [binary, "render-slack-blocks"],
+        input=json.dumps(message),
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert json.loads(result.stdout) == [
+        "## Export",
+        "Persian: فارسی\n\n| | |\n|-|-|\n| a b | c d |",
+        "label\n\n[photo](https://img.example.test/photo.png)",
+        "raw fallback",
+    ]
+    message["blocks"] = [
+        {"type": "image", "alt_text": "invalid", "image_url": "https://123/picture"}
+    ]
+    rejected = subprocess.run(
+        [binary, "render-slack-blocks"],
+        input=json.dumps(message),
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert rejected.returncode != 0 and not rejected.stdout
+
+
 def compare_message_text(binary: Path) -> None:
     source = FIXTURES.parent / "slack_message_conversion.json"
     fixtures = json.loads(source.read_text())["regular_tests"]
@@ -413,6 +467,7 @@ def compare_message_text(binary: Path) -> None:
 
 def main() -> None:
     binary = Path(sys.argv[1]).resolve()
+    compare_message_blocks(binary)
     compare_message_text(binary)
     with TemporaryDirectory() as work:
         scratch = Path(work)

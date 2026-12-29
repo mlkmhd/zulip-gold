@@ -13062,6 +13062,8 @@ preserves the primary owner’s reserved ID, case-insensitive address merges,
 roles, timezones and account activation while the worker writes the rows.
 When thread conversion is enabled, Rust precomputes reply counts and parent
 mappings across daily files before the worker renders message links.
+It formats supported Slack message blocks, preserving the raw message text
+when a rich-text block requires it. The worker then appends attachment text.
 The Python extension also prepares each message’s recipient rows and flags
 from the current subscribers and activity state. Set `ZULIP_RUST_SLACK_USER_MESSAGES=1`
 to use that extension on other supported platforms. The worker assigns row

@@ -10,6 +10,11 @@ use crate::slack_markup;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyInt, PyList, PyString, PyTuple};
 
+#[pyfunction]
+pub(crate) fn prepare_slack_message_blocks(source: &str) -> Option<Vec<String>> {
+    slack_markup::prepare_blocks(source)
+}
+
 fn push_slack_table_cell(output: &mut Vec<u8>, cell: &Bound<'_, PyAny>, clean: bool) -> Option<()> {
     let text = python_string_bytes(cell.cast_exact::<PyString>().ok()?)?;
     if clean {

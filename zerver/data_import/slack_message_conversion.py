@@ -727,25 +727,38 @@ def replace_links(text: str) -> str:
     return text
 
 
-def process_slack_block_and_attachment(message: WildValue) -> str:
-    pieces: list[str] = []
-    raw_text = message["text"].tame(check_string)
+def prepare_native_slack_blocks(source: str) -> list[str] | None:
+    native = getattr(_rust_slack_field_display, "prepare_slack_message_blocks", None)
+    if not callable(native):
+        return None
+    return cast("list[str] | None", native(source))
 
-    if message.get("blocks"):
-        try:
-            pieces += map(render_block, message["blocks"])
-        except LossyConversionError:
-            # render_block doesn't yet handle the "rich_text" block, which is used
-            # for very basic text formatting. To avoid message content loss, process
-            # the message["text"] field instead if rich_text is used.
+
+def process_slack_block_and_attachment(
+    message: WildValue, *, prepared_blocks: list[str] | None = None
+) -> str:
+    raw_text = message["text"].tame(check_string)
+    if prepared_blocks is None:
+        pieces: list[str] = []
+
+        if message.get("blocks"):
+            try:
+                pieces += map(render_block, message["blocks"])
+            except LossyConversionError:
+                # render_block doesn't yet handle the "rich_text" block, which is used
+                # for very basic text formatting. To avoid message content loss, process
+                # the message["text"] field instead if rich_text is used.
+                pieces.append(raw_text)
+
+        need_raw = getattr(_rust_slack_field_display, "prepared_slack_blocks_need_raw", None)
+        decision = cast("bool | None", need_raw(pieces)) if callable(need_raw) else None
+        if decision is None:
+            decision = set(pieces) in ({""}, set())
+        if decision:
             pieces.append(raw_text)
 
-    need_raw = getattr(_rust_slack_field_display, "prepared_slack_blocks_need_raw", None)
-    decision = cast("bool | None", need_raw(pieces)) if callable(need_raw) else None
-    if decision is None:
-        decision = set(pieces) in ({""}, set())
-    if decision:
-        pieces.append(raw_text)
+    else:
+        pieces = prepared_blocks
 
     # The attachments typically don't have a corresponding raw value in
     # message["text"] and only add to it, so the output is appended unconditionally.
