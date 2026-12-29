@@ -13,10 +13,14 @@ pub(super) struct Policy {
     profile: ProfileReadRehearsal,
 }
 
+pub(super) fn method_name(idp: &str, issuer: &str) -> String {
+    format!("oidc:<{idp}>:<{issuer}>")
+}
+
 impl Policy {
     pub(super) fn load(idp: &str, issuer: &str, profiles: &Path) -> std::io::Result<Self> {
         Ok(Self {
-            method: format!("oidc:<{idp}>:<{issuer}>"),
+            method: method_name(idp, issuer),
             profile: ProfileReadRehearsal::from_pilot_directory(profiles)?,
         })
     }

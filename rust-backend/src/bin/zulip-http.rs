@@ -9,7 +9,7 @@ use std::{
 use _zulip_backend::http::{
     ActivityConfig, ClientIpSource, DraftWriteConfig, RateLimitConfig, ScheduledEmoji,
     ScheduledWriteConfig, SessionConfig, UserReadConfig, WebPostScheme,
-    own_profile::ProfileReadRehearsal, router, router_with_user_reads,
+    own_profile::ProfileReadRehearsal, router, router_with_signup_policy,
 };
 use axum::Router;
 use tokio::net::TcpListener;
@@ -1313,7 +1313,10 @@ async fn browser_external_auth_router(
                 &redis,
                 policy,
                 native_browser,
-                profiles.as_deref().map(Path::new),
+                (
+                    profiles.as_deref().map(Path::new),
+                    enabled("ZULIP_RUST_NATIVE_SIGNUP")?,
+                ),
             )
             .await
         }
@@ -1732,7 +1735,16 @@ async fn user_read_router(
         env::var_os("ZULIP_RUST_NATIVE_EVENTS_SECRET_FILE").map(PathBuf::from);
     let ldap_policy = env::var_os("ZULIP_RUST_NATIVE_LDAP_POLICY");
     let ldap_realm = optional_env("ZULIP_RUST_NATIVE_BROWSER_REALM")?.unwrap_or_default();
-    router_with_user_reads(
+    let oidc_signup = if enabled("ZULIP_RUST_NATIVE_SIGNUP")? && ldap_realm.is_empty() {
+        env::var_os("ZULIP_RUST_BROWSER_OIDC_POLICY")
+            .as_deref()
+            .map(Path::new)
+            .map(_zulip_backend::http::browser_external_auth::native_oidc_signup_policy)
+            .transpose()?
+    } else {
+        None
+    };
+    router_with_signup_policy(
         locale_dir,
         UserReadConfig {
             database,
@@ -2052,6 +2064,7 @@ async fn user_read_router(
                 csrf_cookie_name: csrf_cookie_name.as_deref().unwrap_or("csrftoken"),
             }),
         },
+        oidc_signup,
     )
     .await
 }

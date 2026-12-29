@@ -39,12 +39,16 @@ mod oauth_https;
 mod oidc;
 mod oidc_identity;
 mod oidc_provider;
+pub(super) mod oidc_signup;
 
 pub use oidc::{
     GITHUB_LOGIN, GITLAB_LOGIN, GOOGLE_LOGIN, github_router as native_github_router,
     gitlab_router as native_gitlab_router, google_router as native_google_router,
     login_path as native_oidc_login_path, router as native_oidc_router,
+    signup_policy as native_oidc_signup_policy,
 };
+
+pub use oidc_signup::Policy as OidcSignupPolicy;
 
 const JWT_PATH: &str = "/accounts/login/jwt/";
 const HANDOFF_PATH: &str = "/accounts/login/subdomain/{token}";
@@ -332,7 +336,7 @@ async fn handoff(State(state): State<Arc<HandoffSignIn>>, request: Request) -> R
     .await
 }
 
-fn handoff_location(origin: &str, path: &str) -> Option<String> {
+pub(in crate::http) fn handoff_location(origin: &str, path: &str) -> Option<String> {
     if path.is_empty() {
         return Some(origin.to_owned());
     }

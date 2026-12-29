@@ -379,11 +379,11 @@ SQL
 GRANT SELECT (id, app_label, model) ON zulip.django_content_type TO zulip_listener;
 GRANT SELECT (id, email, realm_id, status, created_user_id, referred_by_id, multiuse_invite_id,
               realm_creation, password_required, invited_as, include_realm_default_subscriptions,
-              external_auth_id, is_realm_importer, notify_referrer_on_join, full_name_validated,
+              external_auth_id, external_auth_method_name, is_realm_importer, notify_referrer_on_join, full_name_validated,
               welcome_message_custom_text),
     INSERT (email, full_name, full_name_validated, notify_referrer_on_join, invited_at,
             realm_creation, password_required, status, invited_as, include_realm_default_subscriptions,
-            realm_id, is_realm_importer, multiuse_invite_id),
+            realm_id, is_realm_importer, multiuse_invite_id, external_auth_method_name, external_auth_id),
     UPDATE (status, created_user_id) ON zulip.zerver_preregistrationuser TO zulip_listener;
 GRANT SELECT (id, realm_id, type, content_type_id, object_id, expiry_date, confirmation_key),
     INSERT (object_id, date_sent, confirmation_key, content_type_id, type, realm_id, expiry_date),

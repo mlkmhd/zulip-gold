@@ -12661,7 +12661,11 @@ existing account to the verified OpenID Connect subject on first sign-in.
 Later sign-ins follow that subject within the configured provider and issuer.
 The listener synchronizes changed delivery addresses, preserves private
 profile aliases and leaves conflicting addresses assigned to their owners.
-Account provisioning is available through the native SCIM overlays.
+With native public signup enabled, `/register/` offers OpenID Connect
+registration for the active root organization. People with verified
+provider identities can create their accounts through the normal
+registration form. Organizations that require invitations control account
+provisioning through the native SCIM overlays or the invitation flow.
 
 ### Enable GitHub browser sign-in in native Compose
 

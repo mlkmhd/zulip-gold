@@ -54,7 +54,7 @@ url_parameter() {
 
 new_flow() {
     local location
-    request 302 "$login" --retry 4 --retry-delay 1 --cookie-jar "$scratch/flow" \
+    request 302 "${1:-$login}" --retry 4 --retry-delay 1 --cookie-jar "$scratch/flow" \
         --get --data-urlencode 'next=/#channels'
     location=$(awk 'tolower($1) == "location:" {sub(/\r$/, "", $2); print $2}' "$scratch/headers")
     [[ "$location" == "$issuer/authorize?"* ]]
@@ -140,7 +140,7 @@ request 302 /accounts/logout/ --cookie "$scratch/session" --header "Origin: $ori
 request 401 /json/users/me/alert_words --cookie "$scratch/session" --header 'X-Requested-With: XMLHttpRequest'
 printf 'Native HTTPS verified %s login, consumed callback state, and revoked the browser session.\n' "$title"
 
-if [ "$identity_mode" = linked ]; then
+if [[ "$identity_mode" = linked || "$identity_mode" = linked-signup ]]; then
     test "$identity_provider" = oidc
     new_flow
     issue_token "$nonce" true
@@ -174,4 +174,35 @@ if [ "$identity_mode" = linked ]; then
     jq -e --argjson user "$user" --arg email "$owner" --arg profile "$alias" \
         '.user_id == $user and .delivery_email == $email and .email == $profile' "$scratch/body" >/dev/null
     printf 'OpenID Connect kept the same account as its email changed and rejected a conflicting subject.\n'
+fi
+
+if [ "$identity_mode" = linked-signup ]; then
+    request 200 /register/
+    grep -Fq 'href="/accounts/register/social/oidc/fixture"' "$scratch/body"
+    new_email=oidc-signup-fixture@example.test
+    new_flow /accounts/register/social/oidc/fixture
+    issue_token "$nonce" true zulip-native-fixture "$new_email" new-fixture-subject
+    request 302 "$callback" --cookie "$scratch/flow" --cookie-jar "$scratch/signup" \
+        --get --data-urlencode code=fixture --data-urlencode "state=$state"
+    grep -Fqi 'Location: /accounts/finish-registration/' "$scratch/headers"
+    request 200 /accounts/finish-registration/ --cookie "$scratch/signup" --cookie-jar "$scratch/signup"
+    ! grep -Fq 'type="password"' "$scratch/body"
+    token=$(sed -n 's/.*name="csrfmiddlewaretoken" value="\([A-Za-z0-9]*\)".*/\1/p' "$scratch/body")
+    test "${#token}" = 64
+    request 403 /accounts/finish-registration/ --cookie "$scratch/signup" \
+        --data-urlencode "csrfmiddlewaretoken=$token" --data-urlencode 'full_name=OIDC Member'
+    request 302 /accounts/finish-registration/ --cookie "$scratch/signup" --cookie-jar "$scratch/created" \
+        --header "Origin: $origin" --data-urlencode "csrfmiddlewaretoken=$token" --data-urlencode 'full_name=OIDC Member'
+    grep -Fqi "Location: $origin/#channels" "$scratch/headers"
+    request 200 /json/users/me --cookie "$scratch/created"
+    new_user=$(jq -er --arg email "$new_email" 'select(.delivery_email==$email and .full_name=="OIDC Member") | .user_id' "$scratch/body")
+    test "$new_user" != "$user"
+    request 400 /accounts/finish-registration/ --cookie "$scratch/signup"
+    new_flow
+    issue_token "$nonce" true zulip-native-fixture "$new_email" new-fixture-subject
+    request 302 "$callback" --cookie "$scratch/flow" --cookie-jar "$scratch/created" \
+        --get --data-urlencode code=fixture --data-urlencode "state=$state"
+    request 200 /json/users/me --cookie "$scratch/created"
+    jq -e --argjson id "$new_user" '.user_id == $id' "$scratch/body" >/dev/null
+    printf 'OpenID Connect created a passwordless account, preserved the destination, and consumed the signup checkpoint.\n'
 fi

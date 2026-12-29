@@ -1579,7 +1579,19 @@ docker run --detach --name "$oidc_candidate" --network "${COMPOSE_PROJECT_NAME}_
 oidc_provider=$oidc_candidate
 COMPOSE_FILE+=:rust-backend/staging/native/compose.browser-oidc.yaml
 native start
-bash rust-backend/tests/check_native_browser_oidc.sh "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$oidc_fixture" oidc linked
+oidc_test_mode=linked
+if [ "${ZULIP_NATIVE_ENABLE_SIGNUP:-0}" = 1 ]; then
+    oidc_test_mode=linked-signup
+    oidc_invites_required=$(query -c "SELECT invite_required FROM zulip.zerver_realm WHERE string_id=''")
+    query -c "UPDATE zulip.zerver_realm SET invite_required=false WHERE string_id=''" >/dev/null
+fi
+bash rust-backend/tests/check_native_browser_oidc.sh \
+    "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$oidc_fixture" oidc "$oidc_test_mode"
+if [ "$oidc_test_mode" = linked-signup ]; then
+    query --set=required="$oidc_invites_required" <<'SQL' >/dev/null
+UPDATE zulip.zerver_realm SET invite_required=:'required'::boolean WHERE string_id='';
+SQL
+fi
 
 export ZULIP_NATIVE_PUSH_TEST_POLICY="$scratch/push-test-policy.json"
 jq -cn --arg origin "$ZULIP_NATIVE_BROWSER_ORIGIN" --argjson realm "$jwt_realm_id" '{

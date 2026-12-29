@@ -13,6 +13,7 @@ use serde_json::json;
 use crate::{
     account_identity::standard_email,
     http::{
+        browser_external_auth::{BACKEND as EXTERNAL_BACKEND, OidcSignupPolicy, handoff_location},
         browser_ldap,
         browser_login::{DEFAULT_SESSION_AGE, csrf_for_page, native_page, native_redirect},
         csrf::WebPostScheme,
@@ -35,6 +36,8 @@ const SENT: &str = "/accounts/send_confirm/";
 const ACCEPT: &str = "/accounts/do_confirm/";
 const FINISH: &str = "/accounts/finish-registration/";
 const CHECKPOINT: &str = "__Host-zulip-signup";
+const OIDC_CHECKPOINT: &str = "__Host-zulip-oidc-signup";
+const OIDC_NEXT: &str = "__Host-zulip-oidc-signup-next";
 const REUSABLE_INVITE: &str = "
     SELECT i.id, i.invited_as, i.include_realm_default_subscriptions
     FROM zulip.confirmation_confirmation c
@@ -123,6 +126,22 @@ const SIGNUP: &str = "
               AND NOT EXISTS (SELECT 1 FROM zulip.zerver_preregistrationuser_groups g
                   WHERE g.preregistrationuser_id=p.id)))";
 
+const OIDC_SIGNUP: &str = "
+    SELECT p.id, p.email, p.invited_as, p.include_realm_default_subscriptions,
+           p.referred_by_id, p.notify_referrer_on_join, p.external_auth_id
+    FROM zulip.confirmation_confirmation c
+    JOIN zulip.django_content_type t ON t.id=c.content_type_id
+    JOIN zulip.zerver_preregistrationuser p ON p.id=c.object_id AND p.realm_id=c.realm_id
+    JOIN zulip.zerver_realm r ON r.id=p.realm_id
+    WHERE c.realm_id=$1 AND c.confirmation_key=$2 AND c.type=1
+      AND c.expiry_date >= statement_timestamp() AND NOT r.invite_required
+      AND t.app_label='zerver' AND t.model='preregistrationuser'
+      AND p.status=0 AND p.created_user_id IS NULL AND NOT p.realm_creation AND NOT p.is_realm_importer
+      AND NOT p.password_required AND p.external_auth_method_name=$3
+      AND (p.external_auth_id IS NOT NULL)=$4
+      AND p.referred_by_id IS NULL AND p.multiuse_invite_id IS NULL AND p.invited_as=400
+      AND p.include_realm_default_subscriptions";
+
 pub(in crate::http) fn routes(router: Router<UserReads>) -> Router<UserReads> {
     router
         .route(REGISTER, get(form).post(request_confirmation))
@@ -145,8 +164,13 @@ pub(in crate::http) async fn public_signup_available(
     generated_avatars: bool,
     welcome_delivery: bool,
     ldap_configured: bool,
+    oidc_configured: bool,
 ) -> bool {
-    let methods = method_available(ldap_configured);
+    let methods = if oidc_configured {
+        "TRUE"
+    } else {
+        method_available(ldap_configured)
+    };
     let Ok(db) = database.client().await else {
         return false;
     };
@@ -168,6 +192,15 @@ async fn realm<'a>(
     headers: &HeaderMap,
     public: bool,
 ) -> Result<Option<Realm<'a>>, StatusCode> {
+    realm_for(state, headers, public, false).await
+}
+
+async fn realm_for<'a>(
+    state: &'a UserReads,
+    headers: &HeaderMap,
+    public: bool,
+    oidc: bool,
+) -> Result<Option<Realm<'a>>, StatusCode> {
     let Some(policy) = &state.user_create_policy else {
         return Err(StatusCode::SERVICE_UNAVAILABLE);
     };
@@ -186,7 +219,14 @@ async fn realm<'a>(
         .client()
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    let methods = method_available(root_directory_configured(state));
+    let methods = if oidc {
+        if state.oidc_signup.is_none() {
+            return Ok(None);
+        }
+        "NOT r.invite_required"
+    } else {
+        method_available(root_directory_configured(state))
+    };
     let Some(row) = db
         .query_opt(
             &format!(
@@ -220,10 +260,22 @@ fn available(result: Result<Option<Realm<'_>>, StatusCode>) -> Result<Realm<'_>,
 }
 
 async fn form(State(state): State<UserReads>, headers: HeaderMap) -> Response {
-    if let Err(status) = available(realm(&state, &headers, true).await) {
-        return status.into_response();
+    match available(realm(&state, &headers, true).await) {
+        Ok(_) => email_form(&state, &headers, StatusCode::OK, REQUEST),
+        Err(StatusCode::NOT_FOUND) => {
+            if let Err(status) = available(realm_for(&state, &headers, true, true).await) {
+                return status.into_response();
+            }
+            let link = oidc_registration_link(&state);
+            native_page(
+                StatusCode::OK,
+                "Create an account",
+                &format!(r#"{link}<p><a href="/login/">Sign in</a></p>"#),
+                None,
+            )
+        }
+        Err(status) => status.into_response(),
     }
-    email_form(&state, &headers, StatusCode::OK, REQUEST)
 }
 
 async fn join_form(
@@ -263,6 +315,11 @@ fn email_form(
     } else {
         ""
     };
+    let oidc = if action == REQUEST {
+        oidc_registration_link(state)
+    } else {
+        String::new()
+    };
     native_page(
         status,
         "Create an account",
@@ -271,10 +328,22 @@ fn email_form(
                 <input type="hidden" name="csrfmiddlewaretoken" value="{token}">
                 <label>Email <input type="email" name="email" autocomplete="email" maxlength="254" required></label>
                 <button type="submit">Send confirmation link</button>
-            </form><p><a href="/login/">Sign in</a></p>"#
+            </form>{oidc}<p><a href="/login/">Sign in</a></p>"#
         ),
         cookie,
     )
+}
+
+fn oidc_registration_link(state: &UserReads) -> String {
+    state
+        .oidc_signup
+        .as_ref()
+        .map_or_else(String::new, |policy| {
+            format!(
+                r#"<p><a href="{}">Register with OpenID Connect</a></p>"#,
+                policy.path
+            )
+        })
 }
 
 async fn request_confirmation(
@@ -521,14 +590,29 @@ async fn accept(
     if !valid_key(&key) || !key_exists(&state, realm.id, &key).await {
         return invalid_link();
     }
+    let mut response = checkpoint_response(CHECKPOINT, OIDC_CHECKPOINT, &key);
+    response
+        .headers_mut()
+        .append(header::SET_COOKIE, checkpoint_cookie(OIDC_NEXT, "", 0));
+    response
+}
+
+pub(in crate::http) fn oidc_checkpoint(key: &str, next: &str) -> Response {
+    let mut response = checkpoint_response(OIDC_CHECKPOINT, CHECKPOINT, key);
+    response
+        .headers_mut()
+        .append(header::SET_COOKIE, checkpoint_cookie(OIDC_NEXT, next, 900));
+    response
+}
+
+fn checkpoint_response(name: &str, other: &str, key: &str) -> Response {
     let mut response = native_redirect(FINISH);
-    response.headers_mut().insert(
-        header::SET_COOKIE,
-        HeaderValue::from_str(&format!(
-            "{CHECKPOINT}={key}; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=900"
-        ))
-        .expect("validated confirmation key"),
-    );
+    response
+        .headers_mut()
+        .append(header::SET_COOKIE, checkpoint_cookie(name, key, 900));
+    response
+        .headers_mut()
+        .append(header::SET_COOKIE, checkpoint_cookie(other, "", 0));
     response.headers_mut().insert(
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),
@@ -536,14 +620,44 @@ async fn accept(
     response
 }
 
+fn checkpoint_cookie(name: &str, key: &str, age: u32) -> HeaderValue {
+    HeaderValue::from_str(&format!(
+        "{name}={key}; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age={age}"
+    ))
+    .expect("validated confirmation key")
+}
+
+fn registration_checkpoint<'a, 'b>(
+    state: &'b UserReads,
+    headers: &'a HeaderMap,
+) -> Option<(&'a str, Option<&'b OidcSignupPolicy>)> {
+    if let Some(policy) = &state.oidc_signup
+        && let Some(key) = cookie(headers, OIDC_CHECKPOINT).filter(|key| valid_key(key))
+    {
+        return Some((key, Some(policy)));
+    }
+    cookie(headers, CHECKPOINT)
+        .filter(|key| valid_key(key))
+        .map(|key| (key, None))
+}
+
 async fn finish(State(state): State<UserReads>, headers: HeaderMap) -> Response {
-    let realm = match available(realm(&state, &headers, false).await) {
+    let checkpoint = registration_checkpoint(&state, &headers);
+    let is_oidc = checkpoint.is_some_and(|(_, oidc)| oidc.is_some());
+    let realm = match available(realm_for(&state, &headers, false, is_oidc).await) {
         Ok(realm) => realm,
         Err(status) => return status.into_response(),
     };
-    let Some(key) = cookie(&headers, CHECKPOINT).filter(|key| valid_key(key)) else {
+    let Some((key, oidc)) = checkpoint else {
         return invalid_link();
     };
+    if let Some(oidc) = oidc {
+        return if oidc_key_exists(&state, realm.id, key, oidc).await {
+            oidc_form(&state, &headers, StatusCode::OK)
+        } else {
+            invalid_link()
+        };
+    }
     let directory_login = match signup_address(&state, realm.id, key).await {
         Ok(Some((_, directory_login))) => directory_login,
         Ok(None) => return invalid_link(),
@@ -553,58 +667,90 @@ async fn finish(State(state): State<UserReads>, headers: HeaderMap) -> Response 
 }
 
 async fn create(State(state): State<UserReads>, request: Request) -> Response {
-    let realm = match available(realm(&state, request.headers(), false).await) {
+    let checkpoint = registration_checkpoint(&state, request.headers());
+    let is_oidc = checkpoint.is_some_and(|(_, oidc)| oidc.is_some());
+    let realm = match available(realm_for(&state, request.headers(), false, is_oidc).await) {
         Ok(realm) => realm,
         Err(status) => return status.into_response(),
     };
+    let Some((key, oidc)) = checkpoint else {
+        return invalid_link();
+    };
+    let key = key.to_owned();
     let (headers, form) = match parse_form(&state, request).await {
         Ok(values) => values,
         Err(status) => return status.into_response(),
     };
-    let Some(key) = cookie(&headers, CHECKPOINT).filter(|key| valid_key(key)) else {
-        return invalid_link();
+    let key = key.as_str();
+    let directory = if oidc.is_some() {
+        None
+    } else {
+        match check_directory_signup(&state, realm.id, key, &form).await {
+            Ok(DirectorySignup::Unmanaged) => None,
+            Ok(DirectorySignup::Authenticated(identity)) => Some(identity),
+            Ok(DirectorySignup::Invalid) => {
+                return if key_exists(&state, realm.id, key).await {
+                    password_form(&state, &headers, StatusCode::BAD_REQUEST, true)
+                } else {
+                    invalid_link()
+                };
+            }
+            Ok(DirectorySignup::RateLimited(seconds)) => {
+                let mut response =
+                    password_form(&state, &headers, StatusCode::TOO_MANY_REQUESTS, true);
+                response.headers_mut().insert(
+                    header::RETRY_AFTER,
+                    HeaderValue::from(seconds.ceil().max(1.0) as u64),
+                );
+                return response;
+            }
+            Err(error) => {
+                eprintln!(
+                    "Could not verify directory signup for organization {}: {error}",
+                    realm.id
+                );
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            }
+        }
     };
-    let directory = match check_directory_signup(&state, realm.id, key, &form).await {
-        Ok(DirectorySignup::Unmanaged) => None,
-        Ok(DirectorySignup::Authenticated(identity)) => Some(identity),
-        Ok(DirectorySignup::Invalid) => {
-            return if key_exists(&state, realm.id, key).await {
-                password_form(&state, &headers, StatusCode::BAD_REQUEST, true)
-            } else {
-                invalid_link()
-            };
-        }
-        Ok(DirectorySignup::RateLimited(seconds)) => {
-            let mut response = password_form(&state, &headers, StatusCode::TOO_MANY_REQUESTS, true);
-            response.headers_mut().insert(
-                header::RETRY_AFTER,
-                HeaderValue::from(seconds.ceil().max(1.0) as u64),
-            );
-            return response;
-        }
-        Err(error) => {
-            eprintln!(
-                "Could not verify directory signup for organization {}: {error}",
-                realm.id
-            );
-            return StatusCode::SERVICE_UNAVAILABLE.into_response();
-        }
-    };
-    match finish_signup(&state, realm.id, key, &form, directory.as_ref()).await {
+    match finish_signup(&state, realm.id, key, &form, directory.as_ref(), oidc).await {
         Ok(Some(cookies)) => {
-            let mut response = native_redirect("/");
+            let redirect = if oidc.is_some() {
+                cookie(&headers, OIDC_NEXT).and_then(|path| handoff_location(realm.origin, path))
+            } else {
+                None
+            };
+            let mut response = native_redirect(redirect.as_deref().unwrap_or("/"));
+            if oidc.is_some() {
+                response
+                    .headers_mut()
+                    .append(header::SET_COOKIE, checkpoint_cookie(OIDC_NEXT, "", 0));
+            }
             for cookie in cookies {
                 response.headers_mut().append(header::SET_COOKIE, cookie);
             }
             response.headers_mut().append(
                 header::SET_COOKIE,
-                HeaderValue::from_static(
-                    "__Host-zulip-signup=; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=0",
+                checkpoint_cookie(
+                    if oidc.is_some() {
+                        OIDC_CHECKPOINT
+                    } else {
+                        CHECKPOINT
+                    },
+                    "",
+                    0,
                 ),
             );
             response
         }
         Ok(None) => {
+            if let Some(oidc) = oidc {
+                return if oidc_key_exists(&state, realm.id, key, oidc).await {
+                    oidc_form(&state, &headers, StatusCode::BAD_REQUEST)
+                } else {
+                    invalid_link()
+                };
+            }
             if key_exists(&state, realm.id, key).await {
                 password_form(
                     &state,
@@ -699,6 +845,7 @@ async fn finish_signup(
     key: &str,
     form: &Form,
     directory: Option<&browser_ldap::Identity>,
+    oidc: Option<&OidcSignupPolicy>,
 ) -> Result<Option<[HeaderValue; 2]>, Box<dyn std::error::Error + Send + Sync>> {
     let config = state
         .scheduled_writes
@@ -720,7 +867,11 @@ async fn finish_signup(
     let tx = db.transaction().await?;
     // Take the organization lock before the confirmation and invitation locks,
     // as in authenticated invitation writes.
-    let methods = method_available(root_directory_configured(state));
+    let methods = if oidc.is_some() {
+        "NOT r.invite_required"
+    } else {
+        method_available(root_directory_configured(state))
+    };
     let Some(authentication) = tx
         .query_opt(
             &format!(
@@ -739,10 +890,17 @@ async fn finish_signup(
     else {
         return Ok(None);
     };
-    let Some(row) = tx
-        .query_opt(&format!("{SIGNUP} FOR UPDATE OF c,p"), &[&realm, &key])
+    let row = if let Some(oidc) = oidc {
+        tx.query_opt(
+            &format!("{OIDC_SIGNUP} FOR UPDATE OF c,p"),
+            &[&realm, &key, &oidc.method, &oidc.linked],
+        )
         .await?
-    else {
+    } else {
+        tx.query_opt(&format!("{SIGNUP} FOR UPDATE OF c,p"), &[&realm, &key])
+            .await?
+    };
+    let Some(row) = row else {
         return Ok(None);
     };
     let signup = row.get("id");
@@ -752,6 +910,9 @@ async fn finish_signup(
         return Ok(None);
     };
     let input = match directory {
+        None if oidc.is_some() => form
+            .post_value("full_name")
+            .and_then(|name| Identity::from_directory(email, name)),
         Some(directory)
             if directory.email.eq_ignore_ascii_case(email)
                 && authentication.try_get::<_, bool>("ldap")? =>
@@ -807,6 +968,16 @@ async fn finish_signup(
     {
         return Ok(None);
     }
+    if let Some(oidc) = oidc
+        && let Some(subject) = row.try_get::<_, Option<&str>>("external_auth_id")?
+        && tx.execute(
+            "INSERT INTO zulip.zerver_externalauthid (date_created,external_auth_method_name,external_auth_id,realm_id,user_id)
+             VALUES (clock_timestamp(),$1,$2,$3,$4) ON CONFLICT DO NOTHING",
+            &[&oidc.method,&subject,&realm,&id],
+        ).await? != 1
+    {
+        return Ok(None);
+    }
     let (tx, mut inviter_notice) = match referrer {
         Some(referrer) if row.try_get::<_, bool>("notify_referrer_on_join")? => {
             stage_inviter_notice(
@@ -827,7 +998,9 @@ async fn finish_signup(
         &[&id],
     ).await?;
     let password: &str = profile.try_get("password")?;
-    let backend = if directory.is_some() {
+    let backend = if oidc.is_some() {
+        EXTERNAL_BACKEND
+    } else if directory.is_some() {
         browser_ldap::BACKEND
     } else {
         EMAIL_BACKEND
@@ -1021,6 +1194,44 @@ fn password_form(
         ),
         cookie,
     )
+}
+
+fn oidc_form(state: &UserReads, headers: &HeaderMap, status: StatusCode) -> Response {
+    let Some(sessions) = &state.sessions else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let (token, cookie) = csrf_for_page(sessions, headers);
+    let error = if status == StatusCode::BAD_REQUEST {
+        r#"<p role="alert">Enter a valid name to create your account.</p>"#
+    } else {
+        ""
+    };
+    native_page(
+        status,
+        "Finish creating your account",
+        &format!(
+            r#"{error}<form method="post" action="{FINISH}">
+            <input type="hidden" name="csrfmiddlewaretoken" value="{token}">
+            <label>Full name <input name="full_name" autocomplete="name" maxlength="100" required></label>
+            <button type="submit">Create account</button>
+        </form>"#
+        ),
+        cookie,
+    )
+}
+
+async fn oidc_key_exists(
+    state: &UserReads,
+    realm: i32,
+    key: &str,
+    oidc: &OidcSignupPolicy,
+) -> bool {
+    let Ok(db) = state.database.client().await else {
+        return false;
+    };
+    db.query_opt(OIDC_SIGNUP, &[&realm, &key, &oidc.method, &oidc.linked])
+        .await
+        .is_ok_and(|row| row.is_some())
 }
 
 fn invalid_link() -> Response {

@@ -1,0 +1,118 @@
+use axum::response::Response;
+
+use crate::{account_identity::standard_email, http::invitation_write::confirmation_key};
+
+use super::{ExternalSignIn, oidc_identity};
+use crate::http::user_reads::native_signup::{VALID_REALM, oidc_checkpoint};
+
+pub struct Policy {
+    pub(in crate::http) path: String,
+    pub(in crate::http) method: String,
+    pub(in crate::http) linked: bool,
+}
+
+impl Policy {
+    pub(super) fn new(idp: &str, issuer: &str, linked: bool) -> Self {
+        Self {
+            path: format!("/accounts/register/social/oidc/{idp}"),
+            method: oidc_identity::method_name(idp, issuer),
+            linked,
+        }
+    }
+
+    pub(super) async fn create(
+        &self,
+        state: &ExternalSignIn,
+        email: &str,
+        subject: &str,
+        redirect: &str,
+    ) -> Result<Option<Response>, Box<dyn std::error::Error + Send + Sync>> {
+        if !state.realm_subdomain.is_empty() || email.len() > 254 || !standard_email(email) {
+            return Ok(None);
+        }
+        let mut writer = state.database.writer().await?;
+        let tx = writer.transaction().await?;
+        let realm = state.realm_id;
+        // Share the per-address lock with password registration.
+        tx.query_one(
+            "SELECT pg_advisory_xact_lock($1,hashtext(lower($2::text)))",
+            &[&realm, &email],
+        )
+        .await?;
+        let Some(eligibility) = tx.query_opt(
+            &format!(
+                "SELECT t.id FROM zulip.zerver_realm r CROSS JOIN zulip.django_content_type t
+                 WHERE r.id=$1 AND r.string_id='' AND {VALID_REALM} AND NOT r.invite_required
+                   AND t.app_label='zerver' AND t.model='preregistrationuser'
+                   AND NOT EXISTS (SELECT FROM zulip.zerver_userprofile u
+                                   WHERE u.realm_id=r.id AND upper(u.delivery_email)=upper($2))
+                   AND NOT EXISTS (SELECT FROM zulip.zerver_preregistrationuser p
+                                   JOIN zulip.confirmation_confirmation c ON c.object_id=p.id
+                                     AND c.realm_id=r.id AND c.content_type_id=t.id AND c.type=2
+                                   WHERE p.status=0 AND p.realm_id=r.id AND upper(p.email)=upper($2)
+                                     AND p.referred_by_id IS NOT NULL
+                                     AND (c.expiry_date IS NULL OR c.expiry_date >= statement_timestamp()))
+                 FOR SHARE OF r"
+            ),
+            &[&realm, &email],
+        ).await? else {
+            return Ok(None);
+        };
+        let content_type: i32 = eligibility.try_get(0)?;
+        let subject = self.linked.then_some(subject);
+        if let Some(subject) = subject
+            && tx
+                .query_opt(
+                    "SELECT 1 FROM zulip.zerver_externalauthid
+                 WHERE realm_id=$1 AND external_auth_method_name=$2 AND external_auth_id=$3",
+                    &[&realm, &self.method, &subject],
+                )
+                .await?
+                .is_some()
+        {
+            return Ok(None);
+        }
+        let previous = tx
+            .query_opt(
+                "SELECT c.id FROM zulip.confirmation_confirmation c
+             JOIN zulip.zerver_preregistrationuser p ON p.id=c.object_id AND p.realm_id=c.realm_id
+             WHERE c.realm_id=$1 AND c.type=1 AND c.content_type_id=$2
+               AND upper(p.email)=upper($3) AND p.status=0 AND p.created_user_id IS NULL
+               AND NOT p.realm_creation AND NOT p.password_required AND p.referred_by_id IS NULL
+               AND p.multiuse_invite_id IS NULL AND p.external_auth_method_name=$4
+               AND p.external_auth_id IS NOT DISTINCT FROM $5
+             ORDER BY c.id DESC LIMIT 1 FOR UPDATE OF c,p",
+                &[&realm, &content_type, &email, &self.method, &subject],
+            )
+            .await?;
+        let key = confirmation_key();
+        if let Some(previous) = previous {
+            let id: i64 = previous.try_get(0)?;
+            tx.execute(
+                "UPDATE zulip.confirmation_confirmation SET confirmation_key=$1,
+                    date_sent=transaction_timestamp(), expiry_date=transaction_timestamp()+interval '15 minutes'
+                 WHERE id=$2",
+                &[&key, &id],
+            ).await?;
+        } else {
+            let id: i64 = tx.query_one(
+                "INSERT INTO zulip.zerver_preregistrationuser
+                    (email,full_name,full_name_validated,notify_referrer_on_join,invited_at,
+                     realm_creation,password_required,status,invited_as,include_realm_default_subscriptions,
+                     realm_id,is_realm_importer,external_auth_method_name,external_auth_id)
+                 VALUES ($1,'',false,false,transaction_timestamp(),false,false,0,400,true,$2,false,$3,$4)
+                 RETURNING id",
+                &[&email, &realm, &self.method, &subject],
+            ).await?.try_get(0)?;
+            tx.execute(
+                "INSERT INTO zulip.confirmation_confirmation
+                    (object_id,date_sent,confirmation_key,content_type_id,type,realm_id,expiry_date)
+                 VALUES ($1,transaction_timestamp(),$2,$3,1,$4,transaction_timestamp()+interval '15 minutes')",
+                &[&id, &key, &content_type, &realm],
+            ).await?;
+        }
+        tx.commit().await?;
+        let next = redirect.strip_prefix(&state.origin).unwrap_or("/");
+        Ok(Some(oidc_checkpoint(&key, next)))
+    }
+}

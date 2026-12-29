@@ -1272,6 +1272,7 @@ pub(super) struct UserReads {
     api_jwt_policy: Option<Arc<api_jwt::Policy>>,
     password_api_key_policy: Option<Arc<password_api_key::Policy>>,
     ldap_directory: Option<Arc<super::browser_ldap::Directory>>,
+    oidc_signup: Option<Arc<super::browser_external_auth::OidcSignupPolicy>>,
     dev_api_key_policy: Option<Arc<dev_api_key::Policy>>,
     user_create_policy: Option<Arc<user_create::Policy>>,
     bot_create_policy: Option<Arc<bot_create::Policy>>,
@@ -1300,6 +1301,7 @@ impl UserReads {
     pub(super) async fn connect(
         settings: UserReadConfig<'_>,
         locales: Locales,
+        oidc_signup: Option<super::browser_external_auth::OidcSignupPolicy>,
     ) -> Result<Self, Box<dyn Error>> {
         let native_events = settings
             .native_events_secret
@@ -1794,6 +1796,7 @@ impl UserReads {
             push_e2ee_test_policy: settings.push_e2ee_test_policy.map(Arc::new),
             api_jwt_policy: settings.api_jwt_policy.map(Arc::new),
             password_api_key_policy: settings.password_api_key_policy.map(Arc::new),
+            oidc_signup: oidc_signup.map(Arc::new),
             ldap_directory: settings
                 .ldap_policy
                 .map(|(path, realm)| super::browser_ldap::Directory::load(path, realm))

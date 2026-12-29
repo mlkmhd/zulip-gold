@@ -17,7 +17,7 @@ use super::{
     ActivityConfig, Credential, ExternalSignIn, Form, Policy, SessionConfig, complete, configure,
     handoff_location, native_sign_in_error,
 };
-use super::{github_provider, gitlab_provider, oidc_identity, oidc_provider};
+use super::{github_provider, gitlab_provider, oidc_identity, oidc_provider, oidc_signup};
 
 const CALLBACK: &str = "/complete/oidc/";
 const COOKIE: &str = "__Host-zulip-oidc";
@@ -196,6 +196,7 @@ impl Provider {
 struct Login {
     sign_in: ExternalSignIn,
     identity_policy: Option<oidc_identity::Policy>,
+    signup: Option<oidc_signup::Policy>,
     provider: Provider,
     pending: ConnectionManager,
     callback: String,
@@ -204,6 +205,8 @@ struct Login {
 
 #[derive(Deserialize, Serialize)]
 struct Pending {
+    #[serde(default)]
+    signup: bool,
     nonce: Option<String>,
     verifier: String,
     redirect: String,
@@ -213,6 +216,15 @@ pub fn login_path(policy: &Path) -> Result<String, Box<dyn Error>> {
     Ok(Settings::read(policy)?.login_path())
 }
 
+pub fn signup_policy(policy: &Path) -> Result<oidc_signup::Policy, Box<dyn Error>> {
+    let settings = Settings::read(policy)?;
+    Ok(oidc_signup::Policy::new(
+        &settings.idp,
+        settings.provider.issuer(),
+        settings.enable_external_auth_id_auth,
+    ))
+}
+
 pub async fn router(
     database: &str,
     session: SessionConfig<'_>,
@@ -220,10 +232,17 @@ pub async fn router(
     redis_url: &str,
     policy: &Path,
     native_browser: (&str, &str),
-    profiles: Option<&Path>,
+    (profiles, signup_enabled): (Option<&Path>, bool),
 ) -> Result<Router, Box<dyn Error>> {
     let settings = Settings::read(policy)?;
     let login_path = settings.login_path();
+    let signup = (signup_enabled && native_browser.1.is_empty()).then(|| {
+        oidc_signup::Policy::new(
+            &settings.idp,
+            settings.provider.issuer(),
+            settings.enable_external_auth_id_auth,
+        )
+    });
     let identity_policy = if settings.enable_external_auth_id_auth {
         let profiles =
             profiles.ok_or("OpenID Connect external identity requires native profiles")?;
@@ -250,6 +269,7 @@ pub async fn router(
         Provider::Oidc(settings.provider),
         redis_url,
         identity_policy,
+        signup,
     )
     .await
 }
@@ -284,6 +304,7 @@ pub async fn github_router(
         GITHUB_LOGIN,
         Provider::Github(settings.provider),
         redis_url,
+        None,
         None,
     )
     .await
@@ -320,6 +341,7 @@ pub async fn gitlab_router(
         Provider::Gitlab(settings.provider),
         redis_url,
         None,
+        None,
     )
     .await
 }
@@ -355,6 +377,7 @@ pub async fn google_router(
         Provider::Google(settings.provider),
         redis_url,
         None,
+        None,
     )
     .await
 }
@@ -365,6 +388,7 @@ async fn provider_router(
     provider: Provider,
     redis_url: &str,
     identity_policy: Option<oidc_identity::Policy>,
+    signup: Option<oidc_signup::Policy>,
 ) -> Result<Router, Box<dyn Error>> {
     let pending = redis::Client::open(redis_url)?;
     if pending.get_connection_info().redis_settings().db() != 0 {
@@ -385,6 +409,9 @@ async fn provider_router(
     let mut routes = Router::new()
         .route(login_path, get(start))
         .route(provider.callback(), get(callback_login));
+    if let Some(signup) = &signup {
+        routes = routes.route(&signup.path, get(start));
+    }
     if matches!(&provider, Provider::Github(_)) {
         routes = routes.route(GITHUB_SELECT, post(select_github_account));
     }
@@ -393,6 +420,7 @@ async fn provider_router(
         sign_in,
         provider,
         identity_policy,
+        signup,
         pending,
         slots: Arc::new(Semaphore::new(8)),
     })))
@@ -419,6 +447,10 @@ async fn start(State(state): State<Arc<Login>>, request: Request) -> Response {
     let Ok(slot) = Arc::clone(&state.slots).try_acquire_owned() else {
         return state.provider.unavailable();
     };
+    let signup = state
+        .signup
+        .as_ref()
+        .is_some_and(|policy| policy.path == request.uri().path());
     let login = Arc::clone(&state);
     let Ok(Ok((location, authorization_state, pending))) = tokio::task::spawn_blocking(move || {
         let _slot = slot;
@@ -429,6 +461,7 @@ async fn start(State(state): State<Arc<Login>>, request: Request) -> Response {
                         auth.location,
                         auth.state,
                         Pending {
+                            signup,
                             nonce: Some(auth.nonce),
                             verifier: auth.verifier,
                             redirect,
@@ -500,6 +533,7 @@ async fn callback_login(State(state): State<Arc<Login>>, request: Request) -> Re
         Err(_) => return state.provider.unavailable(),
     };
     let Some(Pending {
+        signup,
         nonce,
         verifier,
         redirect,
@@ -552,7 +586,27 @@ async fn callback_login(State(state): State<Arc<Login>>, request: Request) -> Re
                     });
                 Credential::Oidc(&identity.email, bound)
             };
-            complete(&state.sign_in, request.headers(), &redirect, credential).await
+            let response = complete(&state.sign_in, request.headers(), &redirect, credential).await;
+            if signup
+                && response.status() == StatusCode::FORBIDDEN
+                && let Some(policy) = &state.signup
+            {
+                match policy
+                    .create(
+                        &state.sign_in,
+                        &identity.email,
+                        &identity.subject,
+                        &redirect,
+                    )
+                    .await
+                {
+                    Ok(Some(registration)) => registration,
+                    Ok(None) => response,
+                    Err(_) => state.provider.unavailable(),
+                }
+            } else {
+                response
+            }
         }
         Ok(Ok(Identity::Github(emails))) => {
             github_complete(&state, request.headers(), &redirect, emails).await
@@ -592,6 +646,7 @@ fn oauth_pending(
         authorization.location,
         authorization.state,
         Pending {
+            signup: false,
             nonce: None,
             verifier: authorization.verifier,
             redirect,
