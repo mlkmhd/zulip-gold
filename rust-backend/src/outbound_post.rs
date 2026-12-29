@@ -31,6 +31,25 @@ pub(crate) fn post(
     options: PostOptions<'_>,
     check_signals: impl FnMut() -> bool,
 ) -> Result<Response, curl::Error> {
+    request(url, Some(body), headers, options, check_signals)
+}
+
+#[cfg(feature = "http")]
+pub(crate) fn get(
+    url: &str,
+    headers: Vec<(String, String)>,
+    options: PostOptions<'_>,
+) -> Result<Response, curl::Error> {
+    request(url, None, headers, options, || true)
+}
+
+fn request(
+    url: &str,
+    body: Option<&[u8]>,
+    headers: Vec<(String, String)>,
+    options: PostOptions<'_>,
+    check_signals: impl FnMut() -> bool,
+) -> Result<Response, curl::Error> {
     let mut client = Easy::new();
     client.url(url)?;
     client.progress(true)?;
@@ -72,9 +91,11 @@ pub(crate) fn post(
             request_headers.append(&format!("{name}: {value}"))?;
         }
     }
-    request_headers.append("Expect:")?;
+    if let Some(body) = body {
+        request_headers.append("Expect:")?;
+        client.post_fields_copy(body)?;
+    }
     client.http_headers(request_headers)?;
-    client.post_fields_copy(body)?;
 
     let mut body = Vec::new();
     let mut headers = Vec::new();

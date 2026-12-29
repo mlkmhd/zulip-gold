@@ -2,7 +2,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio_postgres::{Error, Row, Transaction};
 
-use super::{scheduled_body::Body, scheduled_recipients::set_order};
+use super::{native_website_previews, scheduled_body::Body, scheduled_recipients::set_order};
 use crate::{
     markdown_topic_links::Payload,
     widget_text::{WidgetShorthand, parse_shorthand},
@@ -94,6 +94,8 @@ impl<'a> MessageWrite<'a> {
             )
             .await?;
         let id = message.try_get(0)?;
+        let website_preview_generation =
+            native_website_previews::enqueue(tx, id, self.body).await?;
         let shorthand;
         let widget = match self.widget {
             Some(widget) => Some(widget),
@@ -109,6 +111,7 @@ impl<'a> MessageWrite<'a> {
         };
         Ok(CachedMessage {
             id,
+            website_preview_generation,
             sender_id: self.sender,
             content: &self.body.content,
             recipient_type_id: message.try_get(2)?,
@@ -216,6 +219,8 @@ impl Widget {
 #[derive(Serialize)]
 pub(super) struct CachedMessage<'a> {
     pub id: i32,
+    #[serde(skip)]
+    pub website_preview_generation: Option<i64>,
     sender_id: i32,
     content: &'a str,
     recipient_type_id: i32,

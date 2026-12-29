@@ -458,6 +458,7 @@ pub(super) struct Body {
     pub content: String,
     pub html: String,
     pub uploads: BTreeSet<String>,
+    pub website_previews: Option<Box<[String]>>,
     // The final indented code block regains its trailing newline when
     // an automatic preview is appended to the root.
     pub ends_in_indented_code: bool,
@@ -828,6 +829,7 @@ impl Body {
             content,
             html,
             uploads: BTreeSet::new(),
+            website_previews: None,
             ends_in_indented_code: false,
             markers: Markers::default(),
         }
@@ -926,6 +928,7 @@ impl Body {
             content,
             html,
             uploads,
+            website_previews: None,
             markers,
             ends_in_indented_code,
         };

@@ -13,6 +13,7 @@ use super::{
     message_access::{VISIBLE_MESSAGE, message_edit_viewers},
     message_alert_words,
     message_send::{self, AttachmentUse, MessageSendCache},
+    native_website_previews,
     read_message::display_flags,
     scheduled_body::Body,
     scheduled_previews::Thumbnail,
@@ -124,7 +125,7 @@ impl Change {
                  AND (r.message_content_edit_limit_seconds IS NULL OR statement_timestamp() <=
                       m.date_sent + (r.message_content_edit_limit_seconds + $4::integer) * interval '1 second')
                  AND (
-                     (NOT m.has_attachment AND NOT m.has_image AND NOT m.has_link)
+                     (NOT m.has_attachment AND NOT m.has_image AND (NOT m.has_link OR $6))
                      OR ($5 AND m.has_attachment AND channel.is_web_public IS DISTINCT FROM true)
                  )
                  AND NOT EXISTS(SELECT 1 FROM zulip.zerver_submessage w WHERE w.message_id=m.id)
@@ -140,6 +141,7 @@ impl Change {
                     &i64::from(self.id),
                     &EDIT_BUFFER_SECONDS,
                     &native_attachments,
+                    &config.native_website_previews,
                 ],
             )
             .await?
@@ -259,6 +261,21 @@ impl Change {
                 return Ok(Preparation::Delegate);
             }
             (rendered.body, rendered.thumbnails)
+        } else if config.native_website_previews {
+            let Some(rendered) = message_send::prepare_send_body(
+                &transaction,
+                config,
+                realm,
+                actor,
+                &self.content,
+                origin,
+                AttachmentUse::Disabled,
+            )
+            .await?
+            else {
+                return Ok(Preparation::Delegate);
+            };
+            (rendered.body, rendered.thumbnails)
         } else {
             let Some(body) = message_send::render_body(
                 &transaction,
@@ -346,6 +363,8 @@ impl Prepared<'_> {
               WHERE message_id=$1 AND ((flags & $3::bigint) <> 0) <> (user_profile_id=ANY($2))",
             &[&self.id, &self.alerts, &ALERT_FLAG],
         ).await?;
+        let website_preview_generation =
+            native_website_previews::enqueue(&self.transaction, self.id, &self.body).await?;
         let users: Vec<(i32, Value)> = self
             .members
             .iter()
@@ -405,6 +424,9 @@ impl Prepared<'_> {
                 .publish(queue, json!({"event":event,"users":audience}))
                 .await?;
         }
+        cache
+            .release_website_preview(self.id, website_preview_generation)
+            .await;
         activity.enqueue_thumbnails(&self.thumbnails).await?;
         Ok(())
     }

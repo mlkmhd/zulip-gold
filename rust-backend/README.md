@@ -8982,6 +8982,20 @@ a web-public channel with public history. Anonymous requests can use
 `/json/messages` and `/api/v1/messages` with `channels:web-public`, an
 optional channel or topic, and a message range or explicit message IDs.
 
+### Enable website previews for native messages
+
+Set `ZULIP_NATIVE_WEBSITE_PREVIEW_PROXY` to an HTTP Smokescreen origin and
+`ZULIP_NATIVE_WEBSITE_MEDIA_POLICY` to a private JSON file with the media
+proxy settings. The worker requests HTML with the Smokescreen `preview` role
+and uses the configured Camo endpoint for the card image. Enable website
+previews in the organization settings.
+
+Native messages show a card after the worker reads Open Graph tags or
+the page's generic title, description and image. Editing a message refreshes
+its cards. The worker preserves the message text and sends subscribers a
+rendering-only event after the send or edit event.
+Draft previews and provider-specific embeds use the existing Django paths.
+
 ### Enable outgoing webhook direct messages in native Compose
 
 Generic replies can include a choice widget in `widget_content`. The worker

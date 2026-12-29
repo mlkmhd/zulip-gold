@@ -105,23 +105,13 @@ pub(super) async fn refresh(
             continue;
         };
         let id = row.try_get("id")?;
-        let viewers = message_viewers(
+        let recipients = rendering_recipients(
             &tx,
-            &[id],
+            id,
             row.try_get("recipient_id")?,
             row.try_get("is_channel_message")?,
         )
         .await?;
-        let recipients = tx
-            .query(
-                "SELECT user_profile_id FROM zulip.zerver_usermessage
-                 WHERE message_id=$1 AND user_profile_id=ANY($2) ORDER BY user_profile_id",
-                &[&id, &viewers],
-            )
-            .await?
-            .iter()
-            .map(|recipient| recipient.try_get(0))
-            .collect::<Result<Vec<i32>, _>>()?;
         tx.execute(
             "UPDATE zulip.zerver_message SET rendered_content=$2 WHERE id=$1",
             &[&id, &rendered],
@@ -131,11 +121,7 @@ pub(super) async fn refresh(
         notices.push((
             id,
             recipients,
-            json!({
-                "type": "update_message", "user_id": null, "edit_timestamp": stamp,
-                "message_id": id, "message_ids": [id], "content": content,
-                "rendered_content": rendered, "rendering_only": true,
-            }),
+            rendering_event(id, content, &rendered, stamp),
         ));
     }
     let archived = tx
@@ -170,6 +156,33 @@ pub(super) async fn refresh(
             .map_err(|error| error.to_string())?;
     }
     Ok(())
+}
+
+pub(super) async fn rendering_recipients(
+    transaction: &tokio_postgres::Transaction<'_>,
+    id: i32,
+    recipient_id: i32,
+    is_channel: bool,
+) -> Result<Vec<i32>, tokio_postgres::Error> {
+    let viewers = message_viewers(transaction, &[id], recipient_id, is_channel).await?;
+    transaction
+        .query(
+            "SELECT user_profile_id FROM zulip.zerver_usermessage
+         WHERE message_id=$1 AND user_profile_id=ANY($2) ORDER BY user_profile_id",
+            &[&id, &viewers],
+        )
+        .await?
+        .iter()
+        .map(|recipient| recipient.try_get(0))
+        .collect()
+}
+
+pub(super) fn rendering_event(id: i32, content: &str, rendered: &str, stamp: f64) -> Value {
+    json!({
+        "type": "update_message", "user_id": null, "edit_timestamp": stamp,
+        "message_id": id, "message_ids": [id], "content": content,
+        "rendered_content": rendered, "rendering_only": true,
+    })
 }
 
 #[cfg(test)]

@@ -106,6 +106,7 @@ mod message_send;
 pub mod message_summary;
 mod message_thumbnail_preview;
 mod multiuse_invite_write;
+mod website_preview_metadata;
 mod welcome_message;
 pub use message_send::MessageSendCache;
 mod message_unread_details;
@@ -133,6 +134,7 @@ pub mod invite_resend;
 pub mod local_images;
 mod local_storage;
 pub mod native_outgoing_webhooks;
+pub mod native_website_previews;
 pub mod oauth_video_call;
 pub mod onboarding_write;
 pub mod password_api_key;
@@ -367,6 +369,7 @@ pub struct UserReadConfig<'a> {
 #[derive(Clone)]
 pub struct ScheduledWriteConfig {
     pub native_outgoing_webhooks: bool,
+    pub native_website_previews: bool,
     pub message_writes: bool,
     pub render_preview: bool,
     pub send_cache: Option<MessageSendCache>,

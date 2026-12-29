@@ -735,6 +735,7 @@ mod tests {
     fn config(channels: bool) -> ScheduledWriteConfig {
         ScheduledWriteConfig {
             native_outgoing_webhooks: false,
+            native_website_previews: false,
             message_writes: true,
             render_preview: false,
             send_cache: None,

@@ -787,6 +787,9 @@ impl Prepared<'_> {
             &self.outgoing_webhooks,
         )
         .await?;
+        cache
+            .release_website_preview(id, cached.website_preview_generation)
+            .await;
         activity.enqueue_thumbnails(&self.thumbnails).await?;
         if let Some(removal) = scheduled_removal {
             removal.publish(activity).await?;

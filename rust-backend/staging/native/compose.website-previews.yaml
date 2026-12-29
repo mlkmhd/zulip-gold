@@ -1,0 +1,19 @@
+services:
+  listener:
+    environment:
+      ZULIP_RUST_NATIVE_WEBSITE_PREVIEWS: "1"
+
+  scheduled-worker:
+    environment:
+      ZULIP_RUST_NATIVE_WEBSITE_PREVIEWS: "1"
+
+  website-preview-worker:
+    extends:
+      file: compose.scheduled-worker.yaml
+      service: scheduled-worker
+    entrypoint: ["/bin/sh", "/opt/zulip/start-scheduled-worker.sh", "--watch-website-previews"]
+    environment:
+      ZULIP_RUST_NATIVE_WEBSITE_PREVIEW_PROXY: "${ZULIP_NATIVE_WEBSITE_PREVIEW_PROXY:?Set the Smokescreen proxy}"
+      ZULIP_RUST_NATIVE_WEBSITE_MEDIA_POLICY: /run/zulip-website-media-policy.json
+    volumes:
+      - ${ZULIP_NATIVE_WEBSITE_MEDIA_POLICY:?Set the media proxy policy}:/run/secrets/website-media-policy:ro

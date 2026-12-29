@@ -52,8 +52,18 @@ pub(crate) fn ping(address: SocketAddr) -> io::Result<bool> {
 
 #[cfg(feature = "http")]
 pub(crate) fn set_bytes(address: SocketAddr, key: &str, bytes: &[u8]) -> io::Result<()> {
-    // python-binary-memcached's uncompressed binary flag, no expiry.
-    store(address, key, 16, 0, bytes)
+    set_bytes_with_expiry(address, key, 0, bytes)
+}
+
+#[cfg(feature = "http")]
+pub(crate) fn set_bytes_with_expiry(
+    address: SocketAddr,
+    key: &str,
+    expiry: u32,
+    bytes: &[u8],
+) -> io::Result<()> {
+    // python-binary-memcached's uncompressed binary flag.
+    store(address, key, 16, expiry, bytes)
 }
 
 #[cfg(feature = "http")]

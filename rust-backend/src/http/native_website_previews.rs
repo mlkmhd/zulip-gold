@@ -1,0 +1,333 @@
+//! Durable rendering updates for external website cards on native messages.
+
+use std::{
+    collections::{HashMap, HashSet},
+    error::Error,
+    future::Future,
+    sync::{Arc, LazyLock},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use scraper::{ElementRef, Html, Selector};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tokio_postgres::{Client, Error as DatabaseError, Transaction};
+use url::Url;
+
+use crate::{markdown_media::VideoPreviewProxy, postgres_connection};
+
+use super::{
+    ActivityConfig,
+    activity::ActivityPublisher,
+    message_send::MessageSendCache,
+    message_thumbnail_preview::{rendering_event, rendering_recipients},
+    scheduled_body::Body,
+    website_preview_metadata::{card, web_url},
+};
+
+type WorkerError = Box<dyn Error + Send + Sync>;
+
+const MAX_LINKS: usize = 24;
+const MAX_URL_LENGTH: usize = 2 * 1024;
+static ANCHORS: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("a[href]").expect("link selector"));
+
+pub(super) fn candidates(html: &str, origin: &str) -> Vec<String> {
+    let Ok(origin) = Url::parse(origin) else {
+        return Vec::new();
+    };
+    let document = Html::parse_fragment(html);
+    let mut unquoted = HashSet::new();
+    let mut candidates = Vec::new();
+    for anchor in document.select(&ANCHORS) {
+        if anchor
+            .ancestors()
+            .filter_map(ElementRef::wrap)
+            .any(|element| element.value().name() == "blockquote")
+        {
+            continue;
+        }
+        let href = anchor.attr("href").expect("selector requires href");
+        if !unquoted.insert(href) {
+            continue;
+        }
+        if unquoted.len() > MAX_LINKS {
+            return Vec::new();
+        }
+        if href.len() <= MAX_URL_LENGTH
+            && let Ok(url) = Url::parse(href)
+            && web_url(&url)
+            && (url.host(), url.port()) != (origin.host(), origin.port())
+        {
+            candidates.push(url.to_string());
+        }
+    }
+    candidates
+}
+
+pub(super) async fn enqueue(
+    transaction: &Transaction<'_>,
+    message: i32,
+    body: &Body,
+) -> Result<Option<i64>, DatabaseError> {
+    let Some(urls) = body.website_previews.as_deref() else {
+        return Ok(None);
+    };
+    transaction
+        .query_one(
+            "INSERT INTO zulip.native_website_preview (message_id, content, urls)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (message_id) DO UPDATE SET content=EXCLUDED.content,
+           urls=EXCLUDED.urls, notice=NULL, expires_at=EXCLUDED.expires_at,
+           fallback_at=EXCLUDED.fallback_at, generation=EXCLUDED.generation,
+           version=native_website_preview.version+1
+         RETURNING generation",
+            &[&message, &body.content, &urls],
+        )
+        .await?
+        .try_get(0)
+        .map(Some)
+}
+
+#[derive(Deserialize, Serialize)]
+struct Notice {
+    recipients: Vec<i32>,
+    event: Value,
+}
+
+pub struct Config {
+    pub origins: Arc<HashMap<i32, String>>,
+    pub cache: MessageSendCache,
+    pub media: Arc<VideoPreviewProxy>,
+    pub proxy: String,
+}
+
+pub async fn watch(
+    dsn: &str,
+    broker: ActivityConfig<'_>,
+    config: Config,
+    shutdown: impl Future<Output = ()>,
+) -> Result<(), WorkerError> {
+    let proxy = Url::parse(&config.proxy)?;
+    if !web_url(&proxy)
+        || proxy.scheme() != "http"
+        || proxy.path() != "/"
+        || proxy.query().is_some()
+        || proxy.fragment().is_some()
+    {
+        return Err("Configure a plain HTTP Smokescreen origin for website previews".into());
+    }
+    let database = postgres_connection::local_config(dsn, "native website preview")
+        .map_err(|error| error.to_string())?;
+    let activity =
+        ActivityPublisher::connect(broker, true, false, false, None, None, (false, false))
+            .await
+            .map_err(|error| error.to_string())?;
+    let mut connection = postgres_connection::open(&database, false).await?;
+    tokio::pin!(shutdown);
+    loop {
+        let delay = match process(&mut connection, &activity, &config).await {
+            Ok(true) => Duration::ZERO,
+            Ok(false) => Duration::from_secs(1),
+            Err(error) => {
+                eprintln!("Native website previews will retry: {error}");
+                Duration::from_secs(10)
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = &mut shutdown => return Ok(()),
+            () = tokio::time::sleep(delay) => {}
+        }
+    }
+}
+
+async fn process(
+    connection: &mut Client,
+    activity: &ActivityPublisher,
+    config: &Config,
+) -> Result<bool, WorkerError> {
+    let Some(job) = connection.query_opt(
+        "WITH pending AS (
+            SELECT q.message_id FROM zulip.native_website_preview q
+            WHERE q.expires_at<=statement_timestamp()
+            ORDER BY q.expires_at, q.message_id LIMIT 1 FOR UPDATE SKIP LOCKED
+         )
+         UPDATE zulip.native_website_preview q
+            SET version=q.version+1, expires_at=statement_timestamp()+interval '4 minutes'
+         FROM pending, zulip.zerver_message m JOIN zulip.zerver_realm realm ON realm.id=m.realm_id
+         WHERE q.message_id=pending.message_id AND q.message_id=m.id
+         RETURNING q.message_id, q.version, m.realm_id, q.content, q.urls, q.notice, q.generation,
+                   q.fallback_at<=statement_timestamp() AS recovery_due,
+                   m.content=q.content AND realm.inline_url_embed_preview AND NOT realm.deactivated AS eligible",
+        &[],
+    ).await? else {
+        return Ok(false);
+    };
+    let id: i32 = job.try_get("message_id")?;
+    let version: i64 = job.try_get("version")?;
+    let generation: i64 = job.try_get("generation")?;
+    let realm: i32 = job.try_get("realm_id")?;
+    let content: &str = job.try_get("content")?;
+    let notice = match (
+        job.try_get::<_, bool>("eligible")?,
+        job.try_get::<_, Option<&str>>("notice")?,
+    ) {
+        (false, _) => None,
+        (true, Some(saved)) => Some(serde_json::from_str::<Notice>(saved)?),
+        (true, None) => {
+            // Publish the original message or edit before emitting its rendering update.
+            // The durable job can recover if the sender exits before marking it ready.
+            if !job.try_get::<_, bool>("recovery_due")?
+                && !config.cache.website_preview_ready(id, generation).await
+            {
+                connection.execute(
+                    "UPDATE zulip.native_website_preview SET expires_at=statement_timestamp()+interval '1 second'
+                     WHERE message_id=$1 AND generation=$2 AND version=$3",
+                    &[&id, &generation, &version],
+                ).await?;
+                return Ok(true);
+            }
+            let cards = if let Some(origin) = config.origins.get(&realm) {
+                let origin = origin.clone();
+                let proxy = config.proxy.clone();
+                let media = config.media.clone();
+                let urls: Vec<String> = job.try_get("urls")?;
+                tokio::task::spawn_blocking(move || {
+                    let agent = format!("Mozilla/5.0 (compatible; ZulipURLPreview; +{origin})");
+                    urls.into_iter()
+                        .filter_map(|href| {
+                            card(Url::parse(&href).ok()?, &proxy, &origin, &agent, &media)
+                        })
+                        .collect::<Vec<_>>()
+                        .join("")
+                })
+                .await?
+            } else {
+                String::new()
+            };
+            stage_update(
+                connection,
+                id,
+                (generation, version),
+                realm,
+                content,
+                &cards,
+            )
+            .await?
+        }
+    };
+    if let Some(notice) = notice {
+        let current: bool = connection
+            .query_one(
+                "SELECT EXISTS(SELECT FROM zulip.zerver_message m
+                  JOIN zulip.native_website_preview q ON q.message_id=m.id
+                 WHERE m.id=$1 AND m.content=$2 AND m.rendered_content=$3
+                   AND q.generation=$4 AND q.version=$5)",
+                &[
+                    &id,
+                    &content,
+                    &notice.event["rendered_content"].as_str(),
+                    &generation,
+                    &version,
+                ],
+            )
+            .await?
+            .try_get(0)?;
+        if current {
+            let sent = async {
+                config.cache.invalidate(id).await?;
+                activity
+                    .notify_event(realm, &notice.recipients, notice.event)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                Ok::<_, WorkerError>(())
+            }
+            .await;
+            if let Err(error) = sent {
+                connection.execute(
+                    "UPDATE zulip.native_website_preview SET expires_at=statement_timestamp()+interval '10 seconds'
+                     WHERE message_id=$1 AND generation=$2 AND version=$3",
+                    &[&id, &generation, &version],
+                ).await?;
+                return Err(error);
+            }
+        }
+    }
+    connection
+        .execute(
+            "DELETE FROM zulip.native_website_preview WHERE message_id=$1 AND generation=$2 AND version=$3",
+            &[&id, &generation, &version],
+        )
+        .await?;
+    Ok(true)
+}
+
+async fn stage_update(
+    connection: &mut Client,
+    id: i32,
+    (generation, version): (i64, i64),
+    realm: i32,
+    content: &str,
+    cards: &str,
+) -> Result<Option<Notice>, WorkerError> {
+    if cards.is_empty() {
+        return Ok(None);
+    }
+    let transaction = connection.transaction().await?;
+    // The writer acquires the message lock before changing the queued content.
+    let msg = transaction
+        .query_opt(
+            "SELECT m.rendered_content, m.recipient_id, m.is_channel_message
+         FROM zulip.zerver_message m JOIN zulip.zerver_realm r ON r.id=m.realm_id
+         WHERE m.id=$1 AND m.realm_id=$2 AND m.content=$3 AND NOT r.deactivated
+           AND r.inline_url_embed_preview
+         FOR NO KEY UPDATE OF m",
+            &[&id, &realm, &content],
+        )
+        .await?;
+    let Some(message) = msg else {
+        return Ok(None);
+    };
+    if transaction
+        .query_opt(
+            "SELECT 1 FROM zulip.native_website_preview
+         WHERE message_id=$1 AND generation=$2 AND version=$3 FOR UPDATE",
+            &[&id, &generation, &version],
+        )
+        .await?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    let Some(rendered) = message.try_get::<_, Option<&str>>("rendered_content")? else {
+        return Ok(None);
+    };
+    let rendered = format!("{rendered}{cards}");
+    let recipients = rendering_recipients(
+        &transaction,
+        id,
+        message.try_get("recipient_id")?,
+        message.try_get("is_channel_message")?,
+    )
+    .await?;
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs_f64();
+    let notice = Notice {
+        recipients,
+        event: rendering_event(id, content, &rendered, stamp),
+    };
+    transaction
+        .execute(
+            "UPDATE zulip.zerver_message SET rendered_content=$2 WHERE id=$1",
+            &[&id, &rendered],
+        )
+        .await?;
+    transaction
+        .execute(
+            "UPDATE zulip.native_website_preview SET notice=$4 WHERE message_id=$1 AND generation=$2 AND version=$3",
+            &[&id, &generation, &version, &serde_json::to_string(&notice)?],
+        )
+        .await?;
+    transaction.commit().await?;
+    Ok(Some(notice))
+}

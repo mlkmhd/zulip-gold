@@ -12,7 +12,7 @@ use super::{
     form::Form,
     message_alert_words,
     message_render::Snapshot,
-    native_outgoing_webhooks,
+    native_outgoing_webhooks, native_website_previews,
     persisted_send::{MessageWrite, Widget, write_receipts},
     scheduled_body::{Body, external_image_link, video_path},
     scheduled_permissions::{self, Decision, DirectPolicy},
@@ -66,6 +66,33 @@ impl MessageSendCache {
         let address = self.address;
         let key = format!("{}message_dict:{id}", self.prefix);
         tokio::task::spawn_blocking(move || memcached::delete_keys(address, &[key])).await?
+    }
+
+    fn website_preview_ready_key(&self, id: i32, generation: i64) -> String {
+        format!("{}website_preview_ready:{id}:{generation}", self.prefix)
+    }
+
+    pub(super) async fn release_website_preview(&self, id: i32, generation: Option<i64>) {
+        if let Some(generation) = generation {
+            let address = self.address;
+            let key = self.website_preview_ready_key(id, generation);
+            let result = tokio::task::spawn_blocking(move || {
+                memcached::set_bytes_with_expiry(address, &key, 300, b"1")
+            })
+            .await;
+            if !matches!(result, Ok(Ok(()))) {
+                eprintln!("Could not release website preview {id} immediately");
+            }
+        }
+    }
+
+    pub(super) async fn website_preview_ready(&self, id: i32, generation: i64) -> bool {
+        let address = self.address;
+        let key = self.website_preview_ready_key(id, generation);
+        matches!(
+            tokio::task::spawn_blocking(move || memcached::contains_key(address, &key)).await,
+            Ok(Ok(true))
+        )
     }
 
     pub(super) async fn warm(&self, id: i32, bytes: Vec<u8>) {
@@ -566,16 +593,26 @@ pub(super) async fn prepare_send_body(
     let Some(has_web_links) = plain_links(&body.html, &body.uploads, attachment_use) else {
         return Ok(None);
     };
-    if has_web_links
-        && tx
+    if has_web_links {
+        let row = tx
             .query_one(
-                "SELECT inline_url_embed_preview FROM zulip.zerver_realm WHERE id=$1",
-                &[&realm],
+                "SELECT realm.inline_url_embed_preview, account.is_bot
+             FROM zulip.zerver_realm realm JOIN zulip.zerver_userprofile account ON account.id=$2
+             WHERE realm.id=$1",
+                &[&realm, &sender],
             )
-            .await?
-            .try_get::<_, bool>(0)?
-    {
-        return Ok(None);
+            .await?;
+        if row.try_get::<_, bool>(0)? {
+            if !config.native_website_previews {
+                return Ok(None);
+            }
+            if !row.try_get::<_, bool>(1)? {
+                let urls = native_website_previews::candidates(&body.html, origin);
+                if !urls.is_empty() {
+                    body.website_previews = Some(urls.into_boxed_slice());
+                }
+            }
+        }
     }
     let thumbnails = if let Some(preview_source) = preview_source {
         let linked = std::mem::replace(&mut body.html, preview_source);
@@ -703,6 +740,7 @@ pub(super) struct PreparedDirect<'a> {
 
 struct WrittenDirect {
     id: i32,
+    website_preview_generation: Option<i64>,
     bytes: Vec<u8>,
     attachment_events: Vec<Value>,
     event: Value,
@@ -834,6 +872,9 @@ impl<'a> PreparedDirect<'a> {
             &[],
         )
         .await?;
+        cache
+            .release_website_preview(id, stored.website_preview_generation)
+            .await;
         activity.enqueue_thumbnails(&self.thumbnails).await?;
         if let Some(removal) = scheduled_removal {
             removal.publish(activity).await?;
@@ -1006,6 +1047,7 @@ impl<'a> PreparedDirect<'a> {
         }
         Ok(WrittenDirect {
             id,
+            website_preview_generation: cached.website_preview_generation,
             bytes,
             attachment_events,
             event,

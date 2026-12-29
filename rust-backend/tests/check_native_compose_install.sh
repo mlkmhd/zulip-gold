@@ -29,12 +29,16 @@ gitlab_provider=
 summary_provider=
 push_test_provider=
 webhook_proxy=
+website_proxy=
 ldap_server=
 
 cleanup() {
     local status=$?
     if [ -n "$webhook_proxy" ]; then
         docker rm -f "$webhook_proxy" >/dev/null || true
+    fi
+    if [ -n "$website_proxy" ]; then
+        docker rm -f "$website_proxy" >/dev/null || true
     fi
     if [ -n "$ldap_server" ]; then
         docker rm -f "$ldap_server" >/dev/null || true
@@ -1805,3 +1809,28 @@ if [ -n "${relay:-}" ] && [ -n "${mail_checks:-}" ]; then
     }
 fi
 source rust-backend/tests/check_native_ldap_login.sh "$ldap_fixture/person-password" "$ldap_fixture/wrong-password"
+
+# Exercise the website worker through the same HTTP proxy role as production.
+rustc --edition=2024 rust-backend/tests/fixtures/native_website_proxy.rs -o "$scratch/website-proxy"
+website_proxy="$COMPOSE_PROJECT_NAME-website-proxy"
+gateway=$(docker compose ps -q gateway)
+docker run --detach --name "$website_proxy" --network "container:$gateway" \
+    --mount "type=bind,src=$scratch/website-proxy,dst=/opt/website-proxy,readonly" \
+    --entrypoint /opt/website-proxy \
+    debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 >/dev/null
+export ZULIP_NATIVE_WEBSITE_PREVIEW_PROXY=http://127.0.0.1:19094
+export ZULIP_NATIVE_WEBSITE_MEDIA_POLICY="$scratch/website-media-policy.json"
+cat >"$ZULIP_NATIVE_WEBSITE_MEDIA_POLICY" <<'JSON'
+{
+    "static_url": "/static/",
+    "external_uri_scheme": "https://",
+    "camo_uri": "https://camo.example.test/",
+    "camo_key": "test-key-for-website-previews"
+}
+JSON
+COMPOSE_FILE+=:rust-backend/staging/native/compose.website-previews.yaml
+native start
+website_proxy_log() {
+    docker logs "$website_proxy"
+}
+source rust-backend/tests/check_native_website_previews.sh

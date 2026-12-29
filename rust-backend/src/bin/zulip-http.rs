@@ -1422,11 +1422,15 @@ fn scheduled_write_config(
     let scheduled_message_writes = enabled("ZULIP_RUST_SCHEDULED_DIRECT_WRITES")?;
     let render_preview = enabled("ZULIP_RUST_MESSAGE_RENDER")?;
     let native_outgoing_webhooks = enabled("ZULIP_RUST_NATIVE_OUTGOING_WEBHOOKS")?;
+    let native_website_previews = enabled("ZULIP_RUST_NATIVE_WEBSITE_PREVIEWS")?;
     let send_cache = optional_env("ZULIP_RUST_MESSAGE_SEND_CACHE")?
         .map(|value| serde_json::from_str::<_zulip_backend::http::MessageSendCache>(&value))
         .transpose()?;
     let welcome_bot = optional_env("ZULIP_RUST_WELCOME_BOT_EMAIL")?;
     let message_report_bot = optional_env("ZULIP_RUST_MESSAGE_REPORT_BOT_EMAIL")?;
+    if native_website_previews && send_cache.is_none() {
+        return Err("Native website previews require ZULIP_RUST_MESSAGE_SEND_CACHE".into());
+    }
     if native_outgoing_webhooks && send_cache.is_none() {
         return Err("Native outgoing webhooks require ZULIP_RUST_MESSAGE_SEND_CACHE".into());
     }
@@ -1440,6 +1444,7 @@ fn scheduled_write_config(
         if scheduled_message_writes || render_preview || send_cache.is_some() {
             Some(ScheduledWriteConfig {
                 native_outgoing_webhooks,
+                native_website_previews,
                 message_writes: scheduled_message_writes,
                 render_preview,
                 send_cache,

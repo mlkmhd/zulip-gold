@@ -33,6 +33,9 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
         Some(first) if first == "--watch-outgoing-webhooks" && args.next().is_none() => {
             Mode::OutgoingWebhooks
         }
+        Some(first) if first == "--watch-website-previews" && args.next().is_none() => {
+            Mode::WebsitePreviews
+        }
         Some(first) if first == "--watch" && args.next().as_deref() == Some(OsStr::new("--")) => {
             let executable = args
                 .next()
@@ -44,7 +47,7 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
         }
         _ => {
             return Err(
-                "Use --watch-native, --watch-outgoing-webhooks or --watch -- DJANGO_COMMAND".into(),
+                "Use --watch-native, --watch-outgoing-webhooks, --watch-website-previews or --watch -- DJANGO_COMMAND".into(),
             );
         }
     };
@@ -62,6 +65,8 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
     let config = ScheduledWriteConfig {
         message_writes: false,
         native_outgoing_webhooks: false,
+        native_website_previews: matches!(mode, Mode::Native)
+            && optional_env("ZULIP_RUST_NATIVE_WEBSITE_PREVIEWS")?.as_deref() == Some("1"),
         render_preview: false,
         send_cache: Some(serde_json::from_str(&env::var(
             "ZULIP_RUST_MESSAGE_SEND_CACHE",
@@ -99,6 +104,26 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
                 shutdown_signal()?,
             )
             .await?
+        }
+        Mode::WebsitePreviews => {
+            let proxy = env::var("ZULIP_RUST_NATIVE_WEBSITE_PREVIEW_PROXY")?;
+            let media = PathBuf::from(
+                env::var_os("ZULIP_RUST_NATIVE_WEBSITE_MEDIA_POLICY")
+                    .ok_or("Website previews require a media proxy policy")?,
+            );
+            _zulip_backend::http::native_website_previews::watch(
+                &database,
+                broker,
+                _zulip_backend::http::native_website_previews::Config {
+                    origins: config.realm_urls,
+                    cache: config.send_cache.expect("message cache is configured"),
+                    media: _zulip_backend::markdown_media::VideoPreviewProxy::from_file(&media)?
+                        .into(),
+                    proxy,
+                },
+                shutdown_signal()?,
+            )
+            .await?;
         }
         Mode::Native => {
             let subscriber_count_since_hours =
@@ -151,6 +176,7 @@ enum Mode {
     Once,
     Native,
     OutgoingWebhooks,
+    WebsitePreviews,
     Django {
         executable: OsString,
         arguments: Vec<OsString>,

@@ -1,0 +1,105 @@
+# Sourced after the native website preview worker and the disposable proxy start.
+(
+    set -Eeuo pipefail
+    trap 'printf "Website preview fixture failed at line %s\n" "$LINENO" >&2' ERR
+
+    query --set=owner="$owner" <<'SQL' | jq -er '"user = " + ((.email + ":" + .key) | @json)' >"$scratch/website-preview-auth"
+SELECT json_build_object('email',delivery_email,'key',api_key)
+FROM zulip.zerver_userprofile account JOIN zulip.zerver_realm realm ON account.realm_id=realm.id
+WHERE account.delivery_email=:'owner' AND realm.string_id='';
+SQL
+    owner_id=$(query --set=owner="$owner" <<'SQL'
+SELECT account.id FROM zulip.zerver_userprofile account JOIN zulip.zerver_realm realm ON account.realm_id=realm.id
+WHERE account.delivery_email=:'owner' AND realm.string_id='';
+SQL
+)
+    enabled=$(query -c "SELECT inline_url_embed_preview FROM zulip.zerver_realm WHERE string_id=''")
+    query -c "UPDATE zulip.zerver_realm SET inline_url_embed_preview=true WHERE string_id=''"
+    http() {
+        local path=$1 status
+        shift
+        status=$(native_test_request "$scratch/website-preview-headers" "$scratch/website-preview-body" \
+            --silent --show-error --max-time 35 --noproxy '*' --cacert "$certificate" \
+            --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \
+            --config "$scratch/website-preview-auth" "$@" "$ZULIP_NATIVE_BROWSER_ORIGIN$path")
+        test "$status" = 200
+    }
+    send() {
+        http /api/v1/messages --data-urlencode type=direct --data-urlencode "to=[$owner_id]" \
+            --data-urlencode "content=$1"
+        jq -er '.id | numbers' "$scratch/website-preview-body"
+    }
+
+    collect_preview_events() {
+        local message=$1 verify=$2 cursor=$3 attempt
+        for attempt in {1..20}; do
+            http /api/v1/events --get --data-urlencode "queue_id=$queue" \
+                --data-urlencode "last_event_id=$cursor" --data-urlencode dont_block=true
+            jq -c '.events[]' "$scratch/website-preview-body" >>"$scratch/website-preview-events"
+            cursor=$(jq -er --argjson cursor "$cursor" '[.events[].id, $cursor] | max' \
+                "$scratch/website-preview-body")
+            if jq -es --argjson message "$message" '
+                any(.[]; .type == "update_message" and .rendering_only == true and .message_id == $message)
+            ' "$scratch/website-preview-events" >/dev/null; then
+                jq -es --argjson message "$message" --argjson cursor "$cursor" "$verify" \
+                    "$scratch/website-preview-events"
+                return
+            fi
+            sleep 1
+        done
+        return 1
+    }
+
+    own=$(send "$ZULIP_NATIVE_BROWSER_ORIGIN/#narrow")
+    quoted=$(send '> http://website-fixture.test/quoted')
+    http /api/v1/register --data-urlencode 'event_types=["message","update_message"]'
+    queue=$(jq -er '.queue_id | strings' "$scratch/website-preview-body")
+    cursor=$(jq -er '.last_event_id | numbers' "$scratch/website-preview-body")
+    : >"$scratch/website-preview-events"
+    message=$(send 'http://website-fixture.test/redirect')
+    cursor=$(collect_preview_events "$message" '
+        map(select(.message.id == $message or .message_id == $message)) as $matching
+        | select(($matching | length) == 2)
+        | select($matching[0].type == "message" and $matching[0].id < $matching[1].id)
+        | select($matching[1].rendering_only and ($matching[1].rendered_content
+            | contains("message_embed") and contains("A &amp; B")
+              and contains("A &lt;picture&gt;") and contains("https://camo.example.test/")))
+        | $cursor
+    ' "$cursor")
+    http "/api/v1/messages/$message"
+    jq -e '.message.content | contains("message_embed_title") and contains("A &amp; B")' \
+        "$scratch/website-preview-body" >/dev/null
+    http "/api/v1/messages/$message" --get --data-urlencode apply_markdown=false
+    jq -e '.message.content == "http://website-fixture.test/redirect"' "$scratch/website-preview-body" >/dev/null
+
+    : >"$scratch/website-preview-events"
+    http "/api/v1/messages/$message" --request PATCH --data-urlencode 'content=http://website-fixture.test/edited'
+    collect_preview_events "$message" '
+        map(select(.message_id == $message)) as $matching
+        | select(($matching | length) == 2)
+        | select($matching[0].rendering_only == false and $matching[0].content == "http://website-fixture.test/edited")
+        | select($matching[1].rendering_only and ($matching[1].rendered_content
+            | contains("Replacement title") and (contains("A &amp; B") | not)))
+        | $cursor
+    ' "$cursor" >/dev/null
+    http "/api/v1/messages/$message"
+    jq -e '.message.content | contains("message_embed_title") and contains("Replacement title")' \
+        "$scratch/website-preview-body" >/dev/null
+    http "/api/v1/messages/$message" --get --data-urlencode apply_markdown=false
+    jq -e '.message.content == "http://website-fixture.test/edited"' "$scratch/website-preview-body" >/dev/null
+
+    website_proxy_log >"$scratch/website-preview-wire"
+    test "$(grep -Fc 'GET http://website-fixture.test/redirect HTTP/1.1' "$scratch/website-preview-wire")" = 1
+    test "$(grep -Fc 'GET http://website-fixture.test/card HTTP/1.1' "$scratch/website-preview-wire")" = 1
+    test "$(grep -Fc 'GET http://website-fixture.test/edited HTTP/1.1' "$scratch/website-preview-wire")" = 1
+    test "$(grep -c '^GET ' "$scratch/website-preview-wire")" = 3
+    test "$(query --set=own="$own" --set=quoted="$quoted" <<'SQL'
+SELECT count(*) FROM zulip.native_website_preview WHERE message_id IN (:own,:quoted);
+SQL
+)" = 0
+    http /api/v1/events --request DELETE --data-urlencode "queue_id=$queue"
+    query --set=enabled="$enabled" <<'SQL'
+UPDATE zulip.zerver_realm SET inline_url_embed_preview=:'enabled' WHERE string_id='';
+SQL
+    printf 'Native website previews followed an approved redirect and delivered cards after send and edit events.\n'
+)
