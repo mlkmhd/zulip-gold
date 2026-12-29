@@ -13049,7 +13049,10 @@ read that day through Python if the executable rejects it. With the Rust
 Python extension available, the worker also reuses one native text
 converter for the workspace's user and channel references. The extension
 also groups reaction users across variants of the same Slack emoji and
-resolves the parent IDs used to link imported threads.
+resolves the parent IDs used to link imported threads. The native worker
+plans channel and direct-message recipients and their subscriptions from
+the extracted export. It keeps the existing profile mappings and default
+channels and merges repeated memberships for the same Zulip account.
 
 The `zulip-db convert-slack-text` command reads one JSON object per line.
 Each request provides `text` and may provide `users` and `channels` to

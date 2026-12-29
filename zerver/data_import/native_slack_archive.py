@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Any
 
 
 def _run_native(args: list[str], *, input_data: bytes | None = None) -> bytes | None:
@@ -47,3 +48,25 @@ def native_slack_messages(
         return [json.loads(line) for line in records.splitlines()]
     except (UnicodeDecodeError, json.JSONDecodeError):
         return None
+
+
+def native_slack_conversation_plan(
+    directory: str, users: dict[str, int]
+) -> dict[str, list[dict[str, Any]]] | None:
+    if not os.environ.get("ZULIP_RUST_SLACK_ARCHIVE_BIN"):
+        return None
+    result = _run_native(
+        ["plan-slack-conversations", directory], input_data=json.dumps(users).encode()
+    )
+    if result is None:
+        return None
+    try:
+        plan = json.loads(result)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if type(plan) is not dict or any(
+        type(plan.get(table)) is not list
+        for table in ("channels", "direct_messages", "subscriptions")
+    ):
+        return None
+    return plan

@@ -55,7 +55,11 @@ from zerver.data_import.import_util import (
     write_response_file_stream_to_path,
 )
 from zerver.data_import.native_slack_api import native_slack_request, native_slack_token_scopes
-from zerver.data_import.native_slack_archive import native_slack_archive, native_slack_messages
+from zerver.data_import.native_slack_archive import (
+    native_slack_archive,
+    native_slack_conversation_plan,
+    native_slack_messages,
+)
 from zerver.data_import.sequencer import NEXT_ID
 from zerver.data_import.slack_message_conversion import (
     SlackTextConverter,
@@ -542,6 +546,75 @@ def get_user_timezone(user: ZerverFieldsT) -> str:
 SLACK_DEFAULT_ANNOUNCEMENTS_CHANNEL_NAME = "general"
 
 
+def materialize_slack_conversation_plan(
+    plan: dict[str, list[dict[str, Any]]], realm_id: int, realm: dict[str, Any]
+) -> tuple[
+    dict[str, list[ZerverFieldsT]],
+    AddedChannelsT,
+    AddedMPIMsT,
+    AddedDMsT,
+    SlackToZulipRecipientT,
+]:
+    streams = []
+    groups = []
+    recipients = []
+    defaults = []
+    added_channels = {}
+    added_mpims = {}
+    added_dms = {}
+    recipient_by_name = {}
+    for channel in plan["channels"]:
+        stream_id = channel["stream_id"]
+        recipient_id = channel["recipient_id"]
+        stream = build_stream(
+            channel["created"],
+            realm_id,
+            channel["name"],
+            channel["description"],
+            stream_id,
+            channel["archived"],
+            channel["private"],
+        )
+        streams.append(stream)
+        if channel["default_id"] is not None:
+            defaults.append(build_defaultstream(realm_id, stream_id, channel["default_id"]))
+        added_channels[stream["name"]] = (channel["slack_id"], stream_id)
+        recipients.append(build_recipient(stream_id, recipient_id, Recipient.STREAM))
+        recipient_by_name[stream["name"]] = recipient_id
+        logging.info("%s -> created", channel["name"])
+        if (
+            channel["name"] == SLACK_DEFAULT_ANNOUNCEMENTS_CHANNEL_NAME
+            and not stream["deactivated"]
+        ):
+            realm["zerver_realm"][0]["new_stream_announcements_stream"] = stream["id"]
+            realm["zerver_realm"][0]["zulip_update_announcements_stream"] = stream["id"]
+            logging.info("Using the channel %s as default announcements channel.", channel["name"])
+
+    for direct in plan["direct_messages"]:
+        group_id = direct["group_id"]
+        recipient_id = direct["recipient_id"]
+        groups.append(build_direct_message_group(group_id, direct["group_size"]))
+        recipients.append(build_recipient(group_id, recipient_id, Recipient.DIRECT_MESSAGE_GROUP))
+        if direct["name"] is not None:
+            added_mpims[direct["name"]] = (direct["slack_id"], group_id)
+            recipient_by_name[direct["name"]] = recipient_id
+            logging.info("%s -> created", direct["name"])
+        else:
+            added_dms[direct["slack_id"]] = group_id
+            recipient_by_name[direct["slack_id"]] = recipient_id
+            logging.info("DM %s -> created as direct message group", direct["slack_id"])
+
+    realm["zerver_stream"] = streams
+    realm["zerver_huddle"] = groups
+    realm["zerver_recipient"] = recipients
+    realm["zerver_defaultstream"] = defaults
+    realm["zerver_subscription"] = [
+        build_subscription(row["recipient_id"], row["user_id"], row["subscription_id"])
+        for row in plan["subscriptions"]
+    ]
+    return realm, added_channels, added_mpims, added_dms, recipient_by_name
+
+
 def channels_to_zerver_stream(
     slack_data_dir: str,
     realm_id: int,
@@ -565,6 +638,11 @@ def channels_to_zerver_stream(
        name(channel names, mpim names, usernames etc) to Zulip recipient_id
     """
     logging.info("######### IMPORTING CHANNELS STARTED #########\n")
+    plan = native_slack_conversation_plan(slack_data_dir, slack_user_id_to_zulip_user_id)
+    if plan is not None:
+        converted = materialize_slack_conversation_plan(plan, realm_id, realm)
+        logging.info("######### IMPORTING STREAMS FINISHED #########\n")
+        return converted
 
     zerver_realm = realm["zerver_realm"]
 
@@ -1555,7 +1633,9 @@ def process_message_files(
     )
 
 
-_rust_import_reactions = load_native_contract("ZULIP_RUST_IMPORT_REACTION_EMOJI", "IMPORT_REACTION_EMOJI_API")
+_rust_import_reactions = load_native_contract(
+    "ZULIP_RUST_IMPORT_REACTION_EMOJI", "IMPORT_REACTION_EMOJI_API"
+)
 _group_slack_reactions = getattr(_rust_import_reactions, "group_slack_reaction_users", None)
 
 

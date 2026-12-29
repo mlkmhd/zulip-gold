@@ -9,7 +9,11 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from zerver.data_import.native_slack_archive import native_slack_archive, native_slack_messages
+from zerver.data_import.native_slack_archive import (
+    native_slack_archive,
+    native_slack_conversation_plan,
+    native_slack_messages,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "zerver/tests/fixtures/slack_fixtures"
@@ -45,6 +49,7 @@ def compare_archive(binary: Path, source: Path, destination: Path) -> None:
                 if path.is_file()
             } == expected
             compare_message_days(extracted)
+            compare_conversation_plan(extracted)
         assert not extracted.exists()
 
     repeated = subprocess.run(command, check=False, capture_output=True)
@@ -109,6 +114,120 @@ def compare_mixed_conversations(directory: Path) -> None:
     assert native_slack_messages(str(directory), "missing.json", conversations) is None
 
 
+def compare_conversation_plan(directory: Path) -> None:
+    data = {}
+    for archive in ("channels", "groups", "mpims", "dms"):
+        path = directory / f"{archive}.json"
+        data[archive] = json.loads(path.read_text()) if path.exists() else []
+    all_members = sorted(
+        {member for entries in data.values() for row in entries for member in row["members"]}
+    )
+    users = {member: index // 2 for index, member in enumerate(all_members)}
+    plan = native_slack_conversation_plan(str(directory), users)
+    assert plan is not None
+    expected_recipients = []
+    next_default_id = 0
+    for name in ("channels", "groups"):
+        for row in data[name]:
+            stream_id = len(expected_recipients)
+            is_default = row["name"] in {"general", "random"} and not row["is_archived"]
+            assert plan["channels"][stream_id] == {
+                "name": row["name"],
+                "slack_id": row["id"],
+                "stream_id": stream_id,
+                "recipient_id": stream_id,
+                "created": float(row["created"]),
+                "description": row["purpose"]["value"],
+                "archived": row["is_archived"],
+                "private": name == "groups",
+                "default_id": next_default_id if is_default else None,
+            }
+            next_default_id += is_default
+            expected_recipients.append(row["members"])
+    assert len(plan["channels"]) == len(expected_recipients)
+    group_id = 0
+    for name in ("mpims", "dms"):
+        for row in data[name]:
+            assert plan["direct_messages"][group_id] == {
+                "slack_id": row["id"],
+                "name": row["name"] if name == "mpims" else None,
+                "group_id": group_id,
+                "recipient_id": len(expected_recipients),
+                "group_size": len(row["members"]) if name == "mpims" else len(set(row["members"])),
+            }
+            expected_recipients.append(row["members"])
+            group_id += 1
+    assert len(plan["direct_messages"]) == group_id
+    expected_subscriptions = []
+    for recipient_id, members in enumerate(expected_recipients):
+        for user in dict.fromkeys(users[member] for member in members):
+            expected_subscriptions.append(
+                {
+                    "subscription_id": len(expected_subscriptions),
+                    "user_id": user,
+                    "recipient_id": recipient_id,
+                }
+            )
+    assert plan["subscriptions"] == expected_subscriptions
+    if all_members:
+        assert native_slack_conversation_plan(str(directory), {}) is None
+
+
+def compare_mixed_conversation_plan(directory: Path) -> None:
+    directory.mkdir()
+    (directory / "channels.json").write_text(
+        json.dumps(
+            [
+                {
+                    "id": "C1",
+                    "name": "general",
+                    "is_archived": False,
+                    "created": "1.5",
+                    "purpose": {"value": "first\nline"},
+                    "members": ["U1", "U2", "U1"],
+                },
+                {
+                    "id": "C2",
+                    "name": "random",
+                    "is_archived": True,
+                    "created": 2,
+                    "purpose": {"value": "archived"},
+                    "members": [],
+                },
+            ]
+        )
+    )
+    (directory / "groups.json").write_text(
+        json.dumps(
+            [
+                {
+                    "id": "G1",
+                    "name": "private",
+                    "is_archived": False,
+                    "created": 3,
+                    "purpose": {"value": ""},
+                    "members": ["U3", "U2"],
+                },
+            ]
+        )
+    )
+    (directory / "mpims.json").write_text(
+        json.dumps(
+            [
+                {"id": "M1", "name": "multiparty", "members": ["U1", "U2", "U3"]},
+            ]
+        )
+    )
+    (directory / "dms.json").write_text(
+        json.dumps(
+            [
+                {"id": "D1", "members": ["U3", "U3", "U1"]},
+            ]
+        )
+    )
+    compare_conversation_plan(directory)
+
+
 def compare_message_text(binary: Path) -> None:
     source = FIXTURES.parent / "slack_message_conversion.json"
     fixtures = json.loads(source.read_text())["regular_tests"]
@@ -149,6 +268,7 @@ def main() -> None:
 
         with patch.dict("os.environ", {"ZULIP_RUST_SLACK_ARCHIVE_BIN": str(binary)}):
             compare_mixed_conversations(scratch)
+            compare_mixed_conversation_plan(scratch / "memberships")
 
         source = scratch / "unsupported.zip"
         destination = scratch / "unsupported"
