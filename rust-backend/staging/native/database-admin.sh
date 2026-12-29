@@ -400,6 +400,9 @@ SQL
         ;;
     configure-public-signup)
         exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
+GRANT SELECT (id, string_id, created_realm_id, email, status, created_user_id, data_import_metadata),
+    UPDATE (status, created_user_id, data_import_metadata)
+    ON zulip.zerver_preregistrationrealm TO zulip_listener;
 CREATE TABLE IF NOT EXISTS zulip.native_external_signup_invitation (
     signup_id bigint PRIMARY KEY REFERENCES zulip.zerver_preregistrationuser(id) ON DELETE CASCADE,
     invitation_id bigint NOT NULL REFERENCES zulip.zerver_preregistrationuser(id) ON DELETE CASCADE

@@ -13194,6 +13194,15 @@ Custom routers, relevant model hooks and other databases use Django. If a
 row is missing, Django applies its existing error handling. Unset the flag
 and restart Django to roll back.
 
+### Finish imported owner registration in the native installation
+
+With native email signup enabled, rerun `database-admin.sh configure-runtime public-signup`
+to grant the listener access to the import registration. The confirmation
+must match the current activation URL, verified email and imported
+organization in the pending Slack registration. The native signup creates
+the account with the owner role and completes both registration records
+in the same transaction.
+
 ### Stage signup confirmation lookups
 
 Set `ZULIP_RUST_SIGNUP_CONFIRMATION_READ=1` on Django with the `python`

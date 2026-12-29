@@ -9,6 +9,7 @@ use axum::{
     routing::get,
 };
 use serde_json::json;
+use tokio_postgres::{GenericClient, Row};
 
 use crate::{
     account_identity::standard_email,
@@ -126,6 +127,33 @@ const SIGNUP: &str = "
               AND NOT EXISTS (SELECT 1 FROM zulip.zerver_preregistrationuser_groups g
                   WHERE g.preregistrationuser_id=p.id)))";
 
+const IMPORTED_OWNER_SIGNUP: &str = "
+    SELECT p.id, p.email, p.invited_as, p.include_realm_default_subscriptions,
+           p.referred_by_id, p.notify_referrer_on_join, registration.id AS registration_id
+    FROM zulip.confirmation_confirmation c
+    JOIN zulip.django_content_type t ON t.id=c.content_type_id
+    JOIN zulip.zerver_preregistrationuser p ON p.id=c.object_id AND p.realm_id=c.realm_id
+    JOIN zulip.zerver_realm r ON r.id=p.realm_id
+    JOIN zulip.zerver_preregistrationrealm registration
+      ON registration.created_realm_id=r.id AND registration.string_id=r.string_id
+    WHERE r.id=$1 AND c.confirmation_key=$2 AND c.type=1
+      AND c.expiry_date >= statement_timestamp()
+      AND t.app_label='zerver' AND t.model='preregistrationuser'
+      AND p.status=0 AND p.created_user_id IS NULL AND NOT p.realm_creation AND p.is_realm_importer
+      AND p.invited_as=100 AND p.password_required AND p.external_auth_id IS NULL
+      AND p.referred_by_id IS NULL AND p.multiuse_invite_id IS NULL AND NOT p.notify_referrer_on_join
+      AND p.include_realm_default_subscriptions
+      AND NOT p.full_name_validated AND coalesce(p.welcome_message_custom_text,'')=''
+      AND NOT EXISTS (SELECT FROM zulip.zerver_preregistrationuser_streams s WHERE s.preregistrationuser_id=p.id)
+      AND NOT EXISTS (SELECT FROM zulip.zerver_preregistrationuser_groups g WHERE g.preregistrationuser_id=p.id)
+      AND registration.status=0 AND registration.created_user_id IS NULL
+      AND upper(registration.email::text)=upper(p.email::text)
+      AND registration.data_import_metadata @> '{\"need_select_realm_owner\":true,\"import_from\":\"slack\"}'::jsonb
+      AND NOT (registration.data_import_metadata @> '{\"is_import_work_queued\":true}'::jsonb)
+      AND registration.data_import_metadata->>'user_activation_url'=$3
+      AND NOT EXISTS (SELECT FROM zulip.zerver_preregistrationrealm other
+          WHERE other.created_realm_id=r.id AND other.id<>registration.id)";
+
 pub(in crate::http) const EMAIL_INVITATION: &str = "
     SELECT p.id, p.invited_as, p.include_realm_default_subscriptions,
            p.referred_by_id, p.notify_referrer_on_join,
@@ -185,10 +213,18 @@ pub(in crate::http) fn routes(router: Router<UserReads>) -> Router<UserReads> {
         .route(FINISH, get(finish).post(create))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SignupRealm {
+    Password,
+    External,
+    ImportedOwner,
+}
+
 struct Realm<'a> {
     id: i32,
     origin: &'a str,
     auth_methods: Vec<String>,
+    import_owner_only: bool,
 }
 
 impl Realm<'_> {
@@ -235,14 +271,14 @@ async fn realm<'a>(
     headers: &HeaderMap,
     public: bool,
 ) -> Result<Option<Realm<'a>>, StatusCode> {
-    realm_for(state, headers, public, false).await
+    realm_for(state, headers, public, SignupRealm::Password).await
 }
 
 async fn realm_for<'a>(
     state: &'a UserReads,
     headers: &HeaderMap,
     public: bool,
-    oidc: bool,
+    signup: SignupRealm,
 ) -> Result<Option<Realm<'a>>, StatusCode> {
     let Some(policy) = &state.user_create_policy else {
         return Err(StatusCode::SERVICE_UNAVAILABLE);
@@ -250,7 +286,9 @@ async fn realm_for<'a>(
     let Some(realm_subdomain) = subdomain(headers, &state.external_host) else {
         return Ok(None);
     };
-    if !policy.public_signup_enabled() || (!oidc && !realm_subdomain.is_empty()) {
+    if !policy.public_signup_enabled()
+        || (signup == SignupRealm::Password && !realm_subdomain.is_empty())
+    {
         return Ok(None);
     }
     let urls = &state
@@ -263,7 +301,7 @@ async fn realm_for<'a>(
         .client()
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    let methods = if oidc {
+    let methods = if signup == SignupRealm::External {
         if state.external_signup.is_empty() {
             return Ok(None);
         }
@@ -303,8 +341,9 @@ async fn realm_for<'a>(
         id,
         origin,
         auth_methods: row.get("auth_methods"),
+        import_owner_only: signup == SignupRealm::ImportedOwner,
     };
-    Ok((!oidc
+    Ok((signup != SignupRealm::External
         || state
             .external_signup
             .iter()
@@ -326,10 +365,11 @@ async fn form(State(state): State<UserReads>, headers: HeaderMap) -> Response {
             &external_registration_links(&state, &realm, None),
         ),
         Err(StatusCode::NOT_FOUND) => {
-            let realm = match available(realm_for(&state, &headers, true, true).await) {
-                Ok(realm) => realm,
-                Err(status) => return status.into_response(),
-            };
+            let realm =
+                match available(realm_for(&state, &headers, true, SignupRealm::External).await) {
+                    Ok(realm) => realm,
+                    Err(status) => return status.into_response(),
+                };
             let links = external_registration_links(&state, &realm, None);
             native_page(
                 StatusCode::OK,
@@ -670,15 +710,15 @@ async fn accept(
     Path(key): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    let (realm, password) = match invited_realm(&state, &headers).await {
+    let (realm, password) = match confirmed_realm(&state, &headers, &key).await {
         Ok(realm) => realm,
         Err(status) => return status.into_response(),
     };
-    if !valid_key(&key) || !key_exists(&state, realm.id, &key).await {
+    if !valid_key(&key) || !key_exists(&state, &realm, &key).await {
         return invalid_link();
     }
     if !password
-        && !signup_address(&state, realm.id, &key)
+        && !signup_address(&state, &realm, &key)
             .await
             .is_ok_and(|signup| signup.is_some_and(|(_, _, direct)| direct))
     {
@@ -698,11 +738,31 @@ async fn invited_realm<'a>(
     match available(realm(state, headers, false).await) {
         Ok(realm) => Ok((realm, true)),
         Err(StatusCode::NOT_FOUND) => Ok((
-            available(realm_for(state, headers, false, true).await)?,
+            available(realm_for(state, headers, false, SignupRealm::External).await)?,
             false,
         )),
         Err(status) => Err(status),
     }
+}
+
+async fn confirmed_realm<'a>(
+    state: &'a UserReads,
+    headers: &HeaderMap,
+    key: &str,
+) -> Result<(Realm<'a>, bool), StatusCode> {
+    let previous = invited_realm(state, headers).await;
+    match &previous {
+        Ok((_, true)) => return previous,
+        Err(status) if *status != StatusCode::NOT_FOUND => return previous,
+        _ => {}
+    }
+    if valid_key(key)
+        && let Ok(Some(realm)) = realm_for(state, headers, false, SignupRealm::ImportedOwner).await
+        && key_exists(state, &realm, key).await
+    {
+        return Ok((realm, true));
+    }
+    previous
 }
 
 pub(in crate::http) fn oidc_checkpoint(provider: &str, key: &str, next: &str) -> Response {
@@ -758,9 +818,10 @@ async fn finish(State(state): State<UserReads>, headers: HeaderMap) -> Response 
     let checkpoint = registration_checkpoint(&state, &headers);
     let is_oidc = checkpoint.is_some_and(|(_, oidc)| oidc.is_some());
     let selected_realm = if is_oidc {
-        available(realm_for(&state, &headers, false, true).await).map(|realm| (realm, false))
+        available(realm_for(&state, &headers, false, SignupRealm::External).await)
+            .map(|realm| (realm, false))
     } else {
-        invited_realm(&state, &headers).await
+        confirmed_realm(&state, &headers, checkpoint.map_or("", |(key, _)| key)).await
     };
     let (realm, password) = match selected_realm {
         Ok(value) => value,
@@ -776,7 +837,7 @@ async fn finish(State(state): State<UserReads>, headers: HeaderMap) -> Response 
             invalid_link()
         };
     }
-    let (directory_login, direct) = match signup_address(&state, realm.id, key).await {
+    let (directory_login, direct) = match signup_address(&state, &realm, key).await {
         Ok(Some((_, directory_login, direct))) => (directory_login, direct),
         Ok(None) => return invalid_link(),
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
@@ -798,7 +859,18 @@ async fn finish(State(state): State<UserReads>, headers: HeaderMap) -> Response 
 async fn create(State(state): State<UserReads>, request: Request) -> Response {
     let checkpoint = registration_checkpoint(&state, request.headers());
     let is_oidc = checkpoint.is_some_and(|(_, oidc)| oidc.is_some());
-    let realm = match available(realm_for(&state, request.headers(), false, is_oidc).await) {
+    let selected_realm = if is_oidc {
+        available(realm_for(&state, request.headers(), false, SignupRealm::External).await)
+    } else {
+        confirmed_realm(
+            &state,
+            request.headers(),
+            checkpoint.map_or("", |(key, _)| key),
+        )
+        .await
+        .and_then(|(realm, password)| password.then_some(realm).ok_or(StatusCode::NOT_FOUND))
+    };
+    let realm = match selected_realm {
         Ok(realm) => realm,
         Err(status) => return status.into_response(),
     };
@@ -814,11 +886,11 @@ async fn create(State(state): State<UserReads>, request: Request) -> Response {
     let directory = if oidc.is_some() {
         None
     } else {
-        match check_directory_signup(&state, realm.id, key, &form).await {
+        match check_directory_signup(&state, &realm, key, &form).await {
             Ok(DirectorySignup::Unmanaged) => None,
             Ok(DirectorySignup::Authenticated(identity)) => Some(identity),
             Ok(DirectorySignup::Invalid) => {
-                return if key_exists(&state, realm.id, key).await {
+                return if key_exists(&state, &realm, key).await {
                     password_form(&state, &headers, StatusCode::BAD_REQUEST, true, "")
                 } else {
                     invalid_link()
@@ -842,7 +914,7 @@ async fn create(State(state): State<UserReads>, request: Request) -> Response {
             }
         }
     };
-    match finish_signup(&state, realm.id, key, &form, directory.as_ref(), oidc).await {
+    match finish_signup(&state, &realm, key, &form, directory.as_ref(), oidc).await {
         Ok(Some(cookies)) => {
             let redirect = if oidc.is_some() {
                 cookie(&headers, OIDC_NEXT).and_then(|path| handoff_location(realm.origin, path))
@@ -882,7 +954,7 @@ async fn create(State(state): State<UserReads>, request: Request) -> Response {
                     invalid_link()
                 };
             }
-            if key_exists(&state, realm.id, key).await {
+            if key_exists(&state, &realm, key).await {
                 password_form(
                     &state,
                     &headers,
@@ -913,16 +985,16 @@ enum DirectorySignup {
 
 async fn signup_address(
     state: &UserReads,
-    realm: i32,
+    realm: &Realm<'_>,
     key: &str,
 ) -> Result<Option<(String, bool, bool)>, Box<dyn std::error::Error + Send + Sync>> {
     let db = state.database.client().await?;
-    let Some(row) = db.query_opt(SIGNUP, &[&realm, &key]).await? else {
+    let Some((row, _)) = password_signup(&*db, realm, key, false).await? else {
         return Ok(None);
     };
     let email: String = row.try_get("email")?;
     let managed = match state.ldap_directory.as_ref() {
-        Some(directory) => directory.manages_password(&*db, realm, &email).await?,
+        Some(directory) => directory.manages_password(&*db, realm.id, &email).await?,
         None => false,
     };
     let direct = row.try_get::<_, Option<i32>>("referred_by_id")?.is_some();
@@ -931,7 +1003,7 @@ async fn signup_address(
 
 async fn check_directory_signup(
     state: &UserReads,
-    realm: i32,
+    realm: &Realm<'_>,
     key: &str,
     form: &Form,
 ) -> Result<DirectorySignup, Box<dyn std::error::Error + Send + Sync>> {
@@ -974,7 +1046,7 @@ async fn check_directory_signup(
 
 async fn finish_signup(
     state: &UserReads,
-    realm: i32,
+    organization: &Realm<'_>,
     key: &str,
     form: &Form,
     directory: Option<&browser_ldap::Identity>,
@@ -996,6 +1068,7 @@ async fn finish_signup(
         .activity
         .as_ref()
         .ok_or("signup requires the mail queue")?;
+    let realm = organization.id;
     let mut db = state.database.writer().await?;
     let tx = db.transaction().await?;
     // Take the organization lock before the confirmation and invitation locks,
@@ -1023,7 +1096,7 @@ async fn finish_signup(
     else {
         return Ok(None);
     };
-    let row = if let Some(oidc) = oidc {
+    let signup_row = if let Some(oidc) = oidc {
         if oidc.realm != realm {
             return Ok(None);
         }
@@ -1032,11 +1105,11 @@ async fn finish_signup(
             &[&realm, &key, &oidc.method, &oidc.linked, &oidc.auth_method],
         )
         .await?
+        .map(|row| (row, None))
     } else {
-        tx.query_opt(&format!("{SIGNUP} FOR UPDATE OF c,p"), &[&realm, &key])
-            .await?
+        password_signup(&tx, organization, key, true).await?
     };
-    let Some(row) = row else {
+    let Some((row, import_registration)) = signup_row else {
         return Ok(None);
     };
     if oidc.is_some() && !external_invitation_valid(&tx, realm, &row).await? {
@@ -1167,6 +1240,21 @@ async fn finish_signup(
         &[&realm, &signup, &email],
     )
     .await?;
+    if let Some(registration) = import_registration {
+        let updated = tx
+            .execute(
+                "UPDATE zulip.zerver_preregistrationrealm
+             SET status=1, created_user_id=$1,
+               data_import_metadata=data_import_metadata ||
+                 '{\"need_select_realm_owner\":false,\"user_activation_url\":null}'::jsonb
+             WHERE id=$2 AND created_realm_id=$3 AND status=0",
+                &[&id, &registration, &realm],
+            )
+            .await?;
+        if updated != 1 {
+            return Ok(None);
+        }
+    }
     let invite_queues = if let Some(referrer) = referrer {
         let audience = invitation_write::audience(&tx, realm, referrer).await?;
         Some(
@@ -1469,11 +1557,53 @@ pub(in crate::http) fn valid_key(key: &str) -> bool {
             .all(|byte| matches!(byte, b'a'..=b'z' | b'2'..=b'7'))
 }
 
-async fn key_exists(state: &UserReads, realm: i32, key: &str) -> bool {
+async fn password_signup(
+    db: &impl GenericClient,
+    realm: &Realm<'_>,
+    key: &str,
+    lock: bool,
+) -> Result<Option<(Row, Option<i64>)>, tokio_postgres::Error> {
+    let signup = if lock {
+        &format!("{SIGNUP} FOR UPDATE OF c,p")
+    } else {
+        SIGNUP
+    };
+    if !realm.import_owner_only
+        && let Some(row) = db.query_opt(signup, &[&realm.id, &key]).await?
+    {
+        return Ok(Some((row, None)));
+    }
+    // Existing native installations can still register users before they opt in
+    // to the additional privileges for completing organization imports.
+    let can_complete_import: bool = db.query_one(
+        "SELECT has_column_privilege('zulip.zerver_preregistrationrealm','data_import_metadata','SELECT')
+            AND has_column_privilege('zulip.zerver_preregistrationrealm','status','UPDATE')",
+        &[],
+    ).await?.try_get(0)?;
+    if !can_complete_import {
+        return Ok(None);
+    }
+    let signup = if lock {
+        &format!("{IMPORTED_OWNER_SIGNUP} FOR UPDATE OF c,p,registration")
+    } else {
+        IMPORTED_OWNER_SIGNUP
+    };
+    let activation_url = format!("{}{ACCEPT}{key}", realm.origin);
+    let Some(row) = db
+        .query_opt(signup, &[&realm.id, &key, &activation_url])
+        .await?
+    else {
+        return Ok(None);
+    };
+    let registration = row.try_get("registration_id")?;
+    Ok(Some((row, Some(registration))))
+}
+
+async fn key_exists(state: &UserReads, realm: &Realm<'_>, key: &str) -> bool {
     let Ok(db) = state.database.client().await else {
         return false;
     };
-    db.query_opt(SIGNUP, &[&realm, &key])
+    password_signup(&*db, realm, key, false)
         .await
         .is_ok_and(|row| row.is_some())
 }
