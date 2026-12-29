@@ -210,6 +210,9 @@ impl Target {
         let Some(recipient) = recipient else {
             return Ok(None);
         };
+        let public = !channel.try_get::<_, bool>("invite_only")?;
+        let web_public = channel.try_get::<_, bool>("is_web_public")?;
+        let include_unsubscribed_sender = internal || webhook_reply;
         let profiles = tx.query(
             "SELECT u.id, u.email, u.full_name, u.delivery_email, u.realm_id, r.string_id,
                     u.avatar_source, u.avatar_version, u.email_address_visibility,
@@ -239,7 +242,7 @@ impl Target {
                AND upper(t.topic_name) = upper($4::text)
              WHERE sub.id IS NOT NULL OR (u.id = $1 AND ($5::boolean OR (u.is_bot AND u.bot_type = 1)))
              ORDER BY u.id",
-            &[&sender, &recipient, &stream, &self.topic, &internal],
+            &[&sender, &recipient, &stream, &self.topic, &include_unsubscribed_sender],
         ).await?;
         let allowed_bot = |kind: Option<i16>| {
             kind == Some(1)
@@ -278,7 +281,7 @@ impl Target {
         };
         let profile = &profiles[sender_index];
         if webhook_reply
-            && (!profile.try_get::<_, bool>("subscribed")?
+            && (!(public || web_public || profile.try_get::<_, bool>("subscribed")?)
                 || !profile.try_get::<_, bool>("is_bot")?
                 || profile.try_get::<_, Option<i16>>("bot_type")? != Some(3))
         {
@@ -304,8 +307,6 @@ impl Target {
         {
             return Ok(None);
         }
-        let public = !channel.try_get::<_, bool>("invite_only")?;
-        let web_public = channel.try_get::<_, bool>("is_web_public")?;
         let shared_history =
             public || web_public || channel.try_get::<_, bool>("history_public_to_subscribers")?;
         let named_link = if internal
@@ -371,20 +372,22 @@ impl Target {
             let Some(mentions) = rendered.body.individual_mentions() else {
                 return Ok(None);
             };
-            for profile in &profiles {
-                let id = profile.try_get("id")?;
-                if mentions.contains(&id)
-                    && profile.try_get::<_, bool>("subscribed")?
-                    && profile.try_get::<_, bool>("is_bot")?
-                    && profile.try_get::<_, Option<i16>>("bot_type")? == Some(3)
-                {
-                    outgoing_webhooks.push(id);
+            if !mentions.is_empty() {
+                if profiles[sender_index].try_get::<_, bool>("is_bot")? {
+                    return Ok(None);
                 }
-            }
-            if outgoing_webhooks.len() != mentions.len()
-                || (!mentions.is_empty() && profiles[sender_index].try_get::<_, bool>("is_bot")?)
-            {
-                return Ok(None);
+                let mentioned = mentions.iter().copied().collect::<Vec<_>>();
+                outgoing_webhooks = tx.query(
+                    "SELECT bot.id FROM zulip.zerver_userprofile bot
+                     WHERE bot.id=ANY($1) AND bot.realm_id=$2 AND bot.is_active AND bot.is_bot AND bot.bot_type=3
+                       AND NOT bot.is_mirror_dummy AND NOT bot.is_deleted AND bot.role<>600
+                       AND ($3 OR bot.id=ANY($4))
+                     ORDER BY bot.id",
+                    &[&mentioned, &realm, &(public || web_public), &members],
+                ).await?.iter().map(|row| row.try_get(0)).collect::<Result<_, Error>>()?;
+                if outgoing_webhooks.len() != mentions.len() {
+                    return Ok(None);
+                }
             }
         }
         let filters = tx.query(

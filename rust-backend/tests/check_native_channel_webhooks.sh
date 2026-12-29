@@ -149,4 +149,41 @@ SELECT count(*) FROM zulip.zerver_submessage WHERE message_id=:message AND msg_t
 SQL
 )" = 1
     printf 'Native HTTP and Generic webhook replies preserved choice widgets.\n'
+
+    query --set=channel="$channel" --set=bot="$bot" <<'SQL'
+UPDATE zulip.zerver_subscription subscription SET active=false
+FROM zulip.zerver_stream channel
+WHERE channel.id=:channel AND channel.recipient_id=subscription.recipient_id
+  AND subscription.user_profile_id=:bot;
+UPDATE zulip.zerver_service SET base_url='http://webhook-fixture.test/mention', interface=1
+WHERE user_profile_id=:bot;
+SQL
+    public_trigger=$(send "@**Native webhook bot|$bot** a public channel mention while unsubscribed")
+    for attempt in {1..100}; do
+        handled=$(query --set=message="$public_trigger" <<'SQL'
+SELECT handled AND payload='' FROM zulip.native_outgoing_webhook WHERE message_id=:message;
+SQL
+)
+        if [ "$handled" = t ]; then break; fi
+        sleep .2
+    done
+    test "$handled" = t
+    test "$(query --set=channel="$channel" --set=bot="$bot" --set=trigger="$public_trigger" <<'SQL'
+SELECT count(*) = 1 AND NOT EXISTS (
+    SELECT FROM zulip.zerver_usermessage WHERE message_id=:trigger AND user_profile_id=:bot
+) AND NOT EXISTS (
+    SELECT FROM zulip.zerver_subscription subscription JOIN zulip.zerver_stream channel
+        ON channel.recipient_id=subscription.recipient_id
+    WHERE channel.id=:channel AND subscription.user_profile_id=:bot AND subscription.active
+)
+FROM zulip.zerver_message message JOIN zulip.zerver_stream channel ON channel.recipient_id=message.recipient_id
+WHERE channel.id=:channel AND message.is_channel_message AND message.sender_id=:bot
+  AND message.id>:trigger AND message.subject='webhook topic' AND message.content='Channel **reply**';
+SQL
+)" = t
+    webhook_fixture_log | jq -se --argjson message "$public_trigger" --argjson member "$member" '
+        any(.[]; .trigger == "mention" and .message.id == $message and .message.sender_id == $member
+            and .message.display_recipient == "Native webhook channel" and .message.subject == "webhook topic")
+    ' >/dev/null
+    printf 'Native public channel mentions delivered webhooks and kept the bot unsubscribed.\n'
 )

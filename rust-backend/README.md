@@ -9015,9 +9015,9 @@ configured Generic webhook bots. Group conversations follow the organization's
 direct-message permissions. It queues service calls alongside the
 message transaction and sends supported text replies to the same conversation.
 It returns the standard failure message for direct messages to Slack webhook
-bots. Generic and Slack webhook bots receive explicit mentions in channels to which
-they are subscribed. The worker sends supported text replies to the original
-topic after rechecking posting access. Use the Django worker for rich
+bots. Generic and Slack webhook bots receive explicit mentions in public
+channels and in private channels they subscribe to. The worker sends
+supported text replies to the original topic after rechecking posting access. Use the Django worker for rich
 webhook responses. Configure webhook bot services in the existing Django
 deployment before enabling this native worker.
 

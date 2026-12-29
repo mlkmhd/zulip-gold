@@ -106,13 +106,13 @@ async fn pending(tx: &Transaction<'_>) -> Result<Option<Row>, DatabaseError> {
                 (NOT realm.deactivated
                  AND bot.realm_id=realm.id AND bot.is_active AND bot.is_bot AND bot.bot_type=3
                  AND sender.realm_id=realm.id AND NOT sender.is_bot AND sender.is_active
-                 AND EXISTS (SELECT FROM zulip.zerver_usermessage receipt
-                    WHERE receipt.message_id=message.id AND receipt.user_profile_id=bot.id)
+                 AND (public_channel.visible OR EXISTS (SELECT FROM zulip.zerver_usermessage receipt
+                      WHERE receipt.message_id=message.id AND receipt.user_profile_id=bot.id))
                  AND (recipient.type=1
                    OR (recipient.type=2 AND channel.id IS NOT NULL AND NOT channel.deactivated
-                       AND EXISTS (SELECT FROM zulip.zerver_subscription subscription
-                           WHERE subscription.recipient_id=recipient.id AND subscription.active
-                             AND subscription.is_user_active AND subscription.user_profile_id=bot.id))
+                       AND (public_channel.visible OR EXISTS (SELECT FROM zulip.zerver_subscription subscription
+                            WHERE subscription.recipient_id=recipient.id AND subscription.active
+                              AND subscription.is_user_active AND subscription.user_profile_id=bot.id)))
                    OR (recipient.type=3 AND (SELECT count(*) FROM zulip.zerver_subscription subscription
                       WHERE subscription.recipient_id=recipient.id AND subscription.active
                         AND subscription.user_profile_id IN (bot.id,sender.id)) = 2
@@ -132,6 +132,8 @@ async fn pending(tx: &Transaction<'_>) -> Result<Option<Row>, DatabaseError> {
          JOIN zulip.zerver_realm realm ON realm.id=message.realm_id
          JOIN zulip.zerver_userprofile bot ON bot.id=service.user_profile_id
          JOIN zulip.zerver_userprofile sender ON sender.id=message.sender_id
+         CROSS JOIN LATERAL (SELECT channel.id IS NOT NULL AND bot.role<>600
+                AND (NOT channel.invite_only OR channel.is_web_public) AS visible) public_channel
          WHERE NOT q.handled AND q.next_attempt<=statement_timestamp()
          ORDER BY q.next_attempt,q.message_id,q.service_id LIMIT 1 FOR UPDATE OF q SKIP LOCKED",
         &[],
