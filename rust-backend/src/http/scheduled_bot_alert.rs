@@ -284,6 +284,7 @@ impl BotAlert {
             recipient,
             body: &self.body,
             has_attachment: false,
+            widget: None,
             client: self.client,
             client_name: "Internal",
         }

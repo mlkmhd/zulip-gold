@@ -241,6 +241,7 @@ CREATE TABLE IF NOT EXISTS zulip.native_outgoing_webhook (
     reply text,
     PRIMARY KEY (message_id, service_id)
 );
+ALTER TABLE zulip.native_outgoing_webhook ADD COLUMN IF NOT EXISTS reply_widget text;
 CREATE INDEX IF NOT EXISTS native_outgoing_webhook_pending
     ON zulip.native_outgoing_webhook (next_attempt, message_id, service_id) WHERE NOT handled;
 GRANT SELECT, INSERT, UPDATE ON zulip.native_outgoing_webhook TO zulip_listener;

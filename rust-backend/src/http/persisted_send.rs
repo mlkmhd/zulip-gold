@@ -43,6 +43,7 @@ pub(super) struct MessageWrite<'a> {
     pub recipient: i32,
     pub body: &'a Body,
     pub has_attachment: bool,
+    pub widget: Option<&'a Widget>,
     pub client: i32,
     pub client_name: &'a str,
 }
@@ -93,7 +94,14 @@ impl<'a> MessageWrite<'a> {
             )
             .await?;
         let id = message.try_get(0)?;
-        let widget = Widget::from_content(&self.body.content);
+        let shorthand;
+        let widget = match self.widget {
+            Some(widget) => Some(widget),
+            None => {
+                shorthand = Widget::from_content(&self.body.content);
+                shorthand.as_ref()
+            }
+        };
         let submessages = if let Some(widget) = widget {
             vec![widget.save(tx, id, self.sender).await?]
         } else {
@@ -120,7 +128,7 @@ impl<'a> MessageWrite<'a> {
 }
 
 #[derive(Serialize)]
-struct Widget {
+pub(super) struct Widget {
     widget_type: &'static str,
     extra_data: Value,
 }
@@ -135,6 +143,29 @@ struct WidgetRow {
 }
 
 impl Widget {
+    pub(super) fn choices(value: &Value) -> Option<Self> {
+        if value.get("widget_type")?.as_str()? != "zform" {
+            return None;
+        }
+        let extra_data = value.get("extra_data")?;
+        if extra_data.get("type")?.as_str()? != "choices" {
+            return None;
+        }
+        extra_data.get("heading")?.as_str()?;
+        let choices = extra_data.get("choices")?.as_array()?;
+        if !choices.iter().all(|choice| {
+            ["short_name", "long_name", "reply"]
+                .into_iter()
+                .all(|field| choice.get(field).is_some_and(Value::is_string))
+        }) {
+            return None;
+        }
+        Some(Self {
+            widget_type: "zform",
+            extra_data: extra_data.clone(),
+        })
+    }
+
     fn from_content(content: &str) -> Option<Self> {
         let (widget_type, extra_data) = match parse_shorthand(content) {
             WidgetShorthand::NotWidget => return None,

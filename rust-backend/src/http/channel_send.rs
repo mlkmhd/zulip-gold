@@ -30,6 +30,7 @@ const FIELDS_TOPIC: &[&str] = &[
     "type",
     "to",
     "content",
+    "widget_content",
     "read_by_sender",
     "local_id",
     "queue_id",
@@ -40,6 +41,7 @@ const FIELDS_SUBJECT: &[&str] = &[
     "type",
     "to",
     "content",
+    "widget_content",
     "read_by_sender",
     "local_id",
     "queue_id",
@@ -544,6 +546,7 @@ impl Prepared<'_> {
             recipient: self.recipient,
             body: &self.body,
             has_attachment: !self.attachments.is_empty(),
+            widget: input.widget.as_ref(),
             client: client.0,
             client_name: client.1,
         }

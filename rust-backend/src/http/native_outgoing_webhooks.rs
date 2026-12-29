@@ -10,6 +10,7 @@ use super::{
     activity::{ActivityPublisher, resolve_client},
     channel_send,
     message_send::{AttachmentUse, DirectMode, Input, Target, prepare_send_body},
+    persisted_send::Widget,
     scheduled_permissions::{self, Decision},
 };
 use crate::{
@@ -92,7 +93,7 @@ fn validate_url(value: &str) -> Option<url::Url> {
 
 async fn pending(tx: &Transaction<'_>) -> Result<Option<Row>, DatabaseError> {
     tx.query_opt(
-        "SELECT q.message_id,q.service_id,q.payload,q.attempts,q.reply,
+        "SELECT q.message_id,q.service_id,q.payload,q.attempts,q.reply,q.reply_widget,
                 service.interface,service.base_url,service.token,
                 message.realm_id,message.subject,channel.id AS channel,
                 bot.id AS bot,bot.email AS bot_email,bot.full_name AS bot_name,
@@ -177,7 +178,25 @@ async fn process(
         return Ok(true);
     }
     if let Some(reply) = job.try_get::<_, Option<String>>("reply")? {
-        reply_to_message(tx, activity, config, &job, ids, &reply, response_client).await?;
+        let widget = job
+            .try_get::<_, Option<&str>>("reply_widget")?
+            .map(serde_json::from_str::<Value>)
+            .transpose()?
+            .as_ref()
+            .and_then(Widget::choices);
+        reply_to_message(
+            tx,
+            activity,
+            config,
+            &job,
+            ids,
+            Reply {
+                content: reply,
+                widget,
+            },
+            response_client,
+        )
+        .await?;
         return Ok(true);
     }
     let interface: i16 = job.try_get("interface")?;
@@ -186,17 +205,17 @@ async fn process(
     };
     let outcome = match (interface, channel) {
         (2, None) => {
-            Outcome::Reply("Failure! Slack outgoing webhooks don't support direct messages.".into())
+            Outcome::text("Failure! Slack outgoing webhooks don't support direct messages.")
         }
         (1 | 2, _) => request(&job, proxy, origin, interface).await?,
         _ => Outcome::Done,
     };
     match outcome {
-        Outcome::Reply(content) => set_reply(&tx, ids, &content).await?,
+        Outcome::Reply(reply) => set_reply(&tx, ids, &reply).await?,
         Outcome::Done => finish(&tx, ids, job.try_get("bot")?).await?,
         Outcome::Retry => {
             if job.try_get::<_, i16>("attempts")? + 1 >= MAX_ATTEMPTS {
-                set_reply(&tx, ids, "Failure! Bot is unavailable").await?;
+                set_reply(&tx, ids, &Reply::text("Failure! Bot is unavailable")).await?;
             } else {
                 tx.execute(
                     "UPDATE zulip.native_outgoing_webhook SET attempts=attempts+1,
@@ -213,9 +232,29 @@ async fn process(
 }
 
 enum Outcome {
-    Reply(String),
+    Reply(Reply),
     Done,
     Retry,
+}
+
+struct Reply {
+    content: String,
+    widget: Option<Widget>,
+}
+
+impl Reply {
+    fn text(content: impl Into<String>) -> Self {
+        Self {
+            content: content.into(),
+            widget: None,
+        }
+    }
+}
+
+impl Outcome {
+    fn text(content: impl Into<String>) -> Self {
+        Self::Reply(Reply::text(content))
+    }
 }
 
 async fn request(
@@ -225,8 +264,8 @@ async fn request(
     interface: i16,
 ) -> Result<Outcome, WorkerError> {
     let Some(url) = validate_url(job.try_get("base_url")?) else {
-        return Ok(Outcome::Reply(
-            "Failure! The outgoing webhook URL is invalid.".into(),
+        return Ok(Outcome::text(
+            "Failure! The outgoing webhook URL is invalid.",
         ));
     };
     let mut message: Value = serde_json::from_str(job.try_get("payload")?)?;
@@ -328,19 +367,19 @@ async fn request(
         return Ok(Outcome::Retry);
     };
     if !(200..300).contains(&response.status) {
-        return Ok(Outcome::Reply(format!(
+        return Ok(Outcome::text(format!(
             "Failure! Third party responded with {}",
             response.status
         )));
     }
     let Some(result) = serde_json::from_slice::<Value>(&response.body).ok() else {
-        return Ok(Outcome::Reply("Failure! Invalid JSON in response".into()));
+        return Ok(Outcome::text("Failure! Invalid JSON in response"));
     };
     if result == "" || result["response_not_required"] == true {
         return Ok(Outcome::Done);
     }
     if !result.is_object() {
-        return Ok(Outcome::Reply("Failure! Invalid response format".into()));
+        return Ok(Outcome::text("Failure! Invalid response format"));
     }
     let content = if slack {
         result.get("text")
@@ -349,23 +388,43 @@ async fn request(
             .get("response_string")
             .or_else(|| result.get("content"))
     };
-    match content
+    let Some(content) = content
         .and_then(Value::as_str)
         .filter(|content| !content.trim().is_empty())
+    else {
+        return Ok(Outcome::Done);
+    };
+    let widget = match result
+        .get("widget_content")
+        .filter(|value| !slack && !value.is_null())
     {
-        Some(content) => Ok(Outcome::Reply(content.to_owned())),
-        None => Ok(Outcome::Done),
-    }
+        Some(value) => {
+            let Some(widget) = Widget::choices(value) else {
+                return Ok(Outcome::text("Failure! Invalid widget content"));
+            };
+            Some(widget)
+        }
+        None => None,
+    };
+    Ok(Outcome::Reply(Reply {
+        content: content.to_owned(),
+        widget,
+    }))
 }
 
 async fn set_reply(
     tx: &Transaction<'_>,
     ids: (i32, i64),
-    reply: &str,
+    reply: &Reply,
 ) -> Result<(), DatabaseError> {
+    let widget = reply
+        .widget
+        .as_ref()
+        .map(|value| serde_json::to_string(value).expect("widget serializes"));
     tx.execute(
-        "UPDATE zulip.native_outgoing_webhook SET reply=$3 WHERE message_id=$1 AND service_id=$2",
-        &[&ids.0, &ids.1, &reply],
+        "UPDATE zulip.native_outgoing_webhook SET reply=$3, reply_widget=$4
+         WHERE message_id=$1 AND service_id=$2",
+        &[&ids.0, &ids.1, &reply.content, &widget],
     )
     .await?;
     Ok(())
@@ -373,7 +432,7 @@ async fn set_reply(
 
 async fn finish(tx: &Transaction<'_>, ids: (i32, i64), bot: i32) -> Result<(), DatabaseError> {
     tx.execute(
-        "UPDATE zulip.native_outgoing_webhook SET handled=true,payload='',reply=NULL WHERE message_id=$1 AND service_id=$2",
+        "UPDATE zulip.native_outgoing_webhook SET handled=true,payload='',reply=NULL,reply_widget=NULL WHERE message_id=$1 AND service_id=$2",
         &[&ids.0, &ids.1],
     ).await?;
     tx.execute(
@@ -392,7 +451,7 @@ async fn reply_to_message(
     config: &ScheduledWriteConfig,
     job: &Row,
     ids: (i32, i64),
-    reply: &str,
+    reply: Reply,
     response_client: i32,
 ) -> Result<(), WorkerError> {
     let bot: i32 = job.try_get("bot")?;
@@ -400,7 +459,7 @@ async fn reply_to_message(
     let Some(origin) = config.realm_urls.get(&realm) else {
         return Err("Missing realm URL for outgoing webhook reply".into());
     };
-    let normalized = normalize_body(reply, config.max_message_length).ok();
+    let normalized = normalize_body(&reply.content, config.max_message_length).ok();
     let mut content = normalized
         .as_deref()
         .unwrap_or("Failure! Invalid message content in response");
@@ -440,12 +499,14 @@ async fn reply_to_message(
             .prepare_webhook_reply(tx, config, bot, realm, rendered.body)
             .await?
             .ok_or("Outgoing webhook response lost access to the channel")?;
-        let input = Input::internal(content.to_owned(), Target::Channel(target));
+        let mut input = Input::internal(content.to_owned(), Target::Channel(target));
+        input.widget = reply.widget;
         prepared.send(&input, client, cache, activity).await?;
         return Ok(());
     }
     let recipients: Vec<i32> = job.try_get("recipients")?;
-    let input = Input::internal_direct_to(content.to_owned(), recipients.clone());
+    let mut input = Input::internal_direct_to(content.to_owned(), recipients.clone());
+    input.widget = reply.widget;
     let prepared = input
         .prepare_direct(
             tx,

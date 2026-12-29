@@ -13,7 +13,7 @@ use super::{
     message_alert_words,
     message_render::Snapshot,
     native_outgoing_webhooks,
-    persisted_send::{MessageWrite, write_receipts},
+    persisted_send::{MessageWrite, Widget, write_receipts},
     scheduled_body::{Body, external_image_link, video_path},
     scheduled_permissions::{self, Decision, DirectPolicy},
     scheduled_previews::{self, Thumbnail},
@@ -29,6 +29,7 @@ pub(super) const FIELDS: &[&str] = &[
     "type",
     "to",
     "content",
+    "widget_content",
     "read_by_sender",
     "local_id",
     "queue_id",
@@ -104,6 +105,7 @@ pub(super) enum AttachmentUse {
 pub(super) struct Input {
     pub(super) content: String,
     pub(super) attachment_use: AttachmentUse,
+    pub(super) widget: Option<Widget>,
     target: Target,
     read: Option<bool>,
     local_id: Option<String>,
@@ -117,7 +119,7 @@ impl Input {
         native_attachments: bool,
         channel_webhooks: bool,
     ) -> Option<Self> {
-        if ["method", "sender", "forged", "time", "widget_content"]
+        if ["method", "sender", "forged", "time"]
             .iter()
             .any(|field| form.value(field).is_some())
         {
@@ -141,9 +143,14 @@ impl Input {
         {
             return None;
         }
+        let widget = match form.value("widget_content") {
+            Some(raw) => Some(Widget::choices(&serde_json::from_str::<Value>(raw).ok()?)?),
+            None => None,
+        };
         let content = content.into_owned();
         Some(Self {
             content,
+            widget,
             attachment_use: if native_attachments {
                 AttachmentUse::Native
             } else {
@@ -168,6 +175,7 @@ impl Input {
         Self {
             content,
             attachment_use: AttachmentUse::Disabled,
+            widget: None,
             target,
             read: Some(false),
             local_id: None,
@@ -189,6 +197,7 @@ impl Input {
         }
         Some(Self {
             content: content.into_owned(),
+            widget: None,
             attachment_use: if native_attachments {
                 AttachmentUse::Native
             } else {
@@ -917,6 +926,7 @@ impl<'a> PreparedDirect<'a> {
             recipient,
             body: &self.body,
             has_attachment: !self.attachments.is_empty(),
+            widget: input.widget.as_ref(),
             client: client.0,
             client_name: client.1,
         }

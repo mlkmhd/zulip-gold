@@ -21,6 +21,20 @@ fn request(mut socket: TcpStream) -> std::io::Result<()> {
         "POST http://webhook-fixture.test/mention HTTP/1.1" => {
             (b"{\"content\":\"Channel **reply**\"}", false)
         }
+        "POST http://webhook-fixture.test/widget HTTP/1.1" => (
+            br#"{
+                "content":"Channel **choice**",
+                "widget_content":{
+                    "widget_type":"zform",
+                    "extra_data":{
+                        "type":"choices",
+                        "heading":"Choose an action",
+                        "choices":[{"short_name":"yes","long_name":"Proceed","reply":"Proceed"}]
+                    }
+                }
+            }"#,
+            false,
+        ),
         "POST http://webhook-fixture.test/slack HTTP/1.1" => {
             (b"{\"text\":\"Slack channel **reply**\"}", true)
         }

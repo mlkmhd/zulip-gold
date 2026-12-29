@@ -104,4 +104,49 @@ SQL
             and contains("trigger_word=mention") and contains("a+Slack+channel+webhook"))
     ' >/dev/null
     printf 'Native channel webhooks treated only active bot mentions as triggers and delivered Generic and Slack replies in the original topic.\n'
+
+    query --set=bot="$bot" <<'SQL'
+UPDATE zulip.zerver_service SET base_url='http://webhook-fixture.test/widget', interface=1
+WHERE user_profile_id=:bot;
+SQL
+    widget_trigger=$(send "@**Native webhook bot|$bot** a message with choices")
+    wait_handled "$widget_trigger"
+    widget_reply=$(query --set=channel="$channel" --set=bot="$bot" <<'SQL'
+SELECT message.id FROM zulip.zerver_message message
+JOIN zulip.zerver_stream channel ON channel.recipient_id=message.recipient_id
+WHERE channel.id=:channel AND message.sender_id=:bot AND message.subject='webhook topic'
+  AND message.content='Channel **choice**';
+SQL
+)
+    test -n "$widget_reply"
+    test "$(query --set=message="$widget_trigger" <<'SQL'
+SELECT handled AND reply IS NULL AND reply_widget IS NULL
+FROM zulip.native_outgoing_webhook WHERE message_id=:message;
+SQL
+)" = t
+    status=$(native_test_request "$scratch/channel-webhook-headers" "$scratch/native-channel-webhook-response" \
+        --silent --show-error --max-time 35 --noproxy '*' --cacert "$certificate" \
+        --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" --config "$scratch/webhook-member-auth" \
+        "$ZULIP_NATIVE_BROWSER_ORIGIN/api/v1/messages/$widget_reply")
+    test "$status" = 200
+    jq -e --argjson bot "$bot" '.message | .sender_id == $bot and
+        (.submessages | length == 1 and (.[0] | .msg_type == "widget" and
+            (.content | fromjson) == {"widget_type":"zform","extra_data":{"type":"choices",
+              "heading":"Choose an action","choices":[{"short_name":"yes","long_name":"Proceed","reply":"Proceed"}]}}))' \
+        "$scratch/native-channel-webhook-response" >/dev/null
+
+    status=$(native_test_request "$scratch/channel-webhook-headers" "$scratch/native-channel-webhook-response" \
+        --silent --show-error --max-time 35 --noproxy '*' --cacert "$certificate" \
+        --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" --config "$scratch/webhook-member-auth" \
+        --data-urlencode type=channel --data-urlencode "to=$channel" --data-urlencode 'topic=webhook topic' \
+        --data-urlencode 'content=Choose a color' \
+        --data-urlencode 'widget_content={"widget_type":"zform","extra_data":{"type":"choices","heading":"Pick","choices":[{"short_name":"blue","long_name":"Blue","reply":"Blue"}]}}' \
+        "$ZULIP_NATIVE_BROWSER_ORIGIN/api/v1/messages")
+    test "$status" = 200
+    widget_message=$(jq -er 'select((.ignored_parameters // []) | length == 0) | .id | numbers' "$scratch/native-channel-webhook-response")
+    test "$(query --set=message="$widget_message" <<'SQL'
+SELECT count(*) FROM zulip.zerver_submessage WHERE message_id=:message AND msg_type='widget';
+SQL
+)" = 1
+    printf 'Native HTTP and Generic webhook replies preserved choice widgets.\n'
 )
