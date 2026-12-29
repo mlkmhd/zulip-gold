@@ -13006,6 +13006,21 @@ option. Django validates the form, sends the email and uses the confirmed
 request to create the organization or start an import.
 Unset the switch and restart Django to roll back.
 
+### Unpack a Slack export with Rust
+
+Use the database utility to inspect and extract the JSON files from a Slack
+ZIP export into a new directory. The extractor preserves UTF-8 names and
+publishes the directory after checking and extracting the entire archive.
+
+```sh
+zulip-db unpack-slack-export slack-export.zip slack-export
+```
+
+Set `ZULIP_RUST_SLACK_ARCHIVE_BIN` to the path to `zulip-db` on the Slack
+import worker or the `convert_slack_data` command. The existing importer
+reads the extracted directory, then the worker removes it. The importer
+uses its Python extractor if the executable cannot open an archive.
+
 ### Stage realm import status
 
 Set `ZULIP_RUST_REALM_IMPORT_STATUS_POLICY` to a JSON file that names the

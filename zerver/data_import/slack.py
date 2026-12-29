@@ -53,6 +53,7 @@ from zerver.data_import.import_util import (
     validate_user_emails_for_import,
     write_response_file_stream_to_path,
 )
+from zerver.data_import.native_slack_archive import native_slack_archive
 from zerver.data_import.sequencer import NEXT_ID
 from zerver.data_import.slack_message_conversion import (
     convert_to_zulip_markdown,
@@ -1791,6 +1792,11 @@ def do_convert_zipfile(
     convert_slack_threads: bool = False,
 ) -> None:
     assert original_path.endswith(".zip")
+    with native_slack_archive(original_path) as extracted:
+        if extracted is not None:
+            do_convert_directory(extracted, output_dir, token, processes, convert_slack_threads)
+            return
+
     slack_data_dir = original_path.removesuffix(".zip")
     try:
         os.makedirs(slack_data_dir, exist_ok=True)
