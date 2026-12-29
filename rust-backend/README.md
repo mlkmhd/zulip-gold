@@ -13102,8 +13102,9 @@ to the existing Django secret file to issue the initial-password link with
 its normal reset format. The native password recovery route can consume the
 signed link on deployments sharing the configured secret. The account must
 be eligible for local email authentication. Without the secret file, the Django
-import handler still issues it. Invalid-address reports and attachment progress
-without local storage also use that handler.
+import handler still issues it. Set `support_email` to the same address used
+by Django to return invalid Slack email reports from the Rust listener.
+Attachment progress without local storage uses the Django handler.
 
 The listener database role needs read access to the confirmation,
 content type, preregistration, organization, message, user profile, and

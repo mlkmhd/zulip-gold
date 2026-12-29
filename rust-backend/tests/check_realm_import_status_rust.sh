@@ -42,10 +42,11 @@ SQL
     }
     get_status() {
         local label=$1 expected=$2 status
+        shift 2
         status=$(native_test_request "$fixture/headers" "$fixture/body" \
             --silent --show-error --noproxy '*' --max-time 35 --cacert "$certificate" \
             --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \
-            "$ZULIP_NATIVE_BROWSER_ORIGIN/json/realm/import/status/$(key "$label")")
+            "$@" "$ZULIP_NATIVE_BROWSER_ORIGIN/json/realm/import/status/$(key "$label")")
         if [ "$status" != "$expected" ]; then
             printf 'Expected HTTP %s for realm import case %s, received %s\n' "$expected" "$label" "$status" >&2
             return 1
@@ -108,7 +109,36 @@ SELECT count(*)=3 AND bool_and(NOT (data_import_metadata ? 'unexpected_import_fa
 FROM zulip.zerver_preregistrationrealm WHERE data_import_metadata->>'fixture_label' IN ('7','8','10');
 SQL
     get_status 12 200
-    grep -Fxq 'Legacy realm import status handler' "$fixture/body"
+    if [ -n "${ZULIP_TEST_REALM_IMPORT_SUPPORT_EMAIL:-}" ]; then
+        expect_json --arg key "$(key 12)" --arg support "$ZULIP_TEST_REALM_IMPORT_SUPPORT_EMAIL" \
+            '.redirect==("/accounts/do_confirm/"+$key) and .status==(
+                "1 Slack user has an invalid email address. Correct it in Slack, then start the import again. If you can\u0027t correct it, contact "+$support+" for help. Invalid address: test-invalid"
+            )'
+        if [ "${ZULIP_TEST_REALM_IMPORT_PERSIAN:-0}" = 1 ]; then
+            get_status 12 200 --header 'Accept-Language: fa'
+            expect_json --arg support "$ZULIP_TEST_REALM_IMPORT_SUPPORT_EMAIL" \
+                '.status==("نشانی ایمیل 1 کاربر اسلک نامعتبر است. آن را در اسلک اصلاح کنید و دوباره وارد کردن را آغاز کنید. اگر نتوانستید نشانی را اصلاح کنید، برای راهنمایی با "+$support+" تماس بگیرید. نشانی نامعتبر: test-invalid")'
+        fi
+        query <<'SQL'
+UPDATE zulip.zerver_preregistrationrealm SET string_id='released-slug',
+    data_import_metadata=data_import_metadata || '{"invalid_user_emails":["first-invalid","second-invalid"],"subdomain_unavailable":true}'::jsonb
+WHERE data_import_metadata ->> 'fixture_label'='12';
+SQL
+        get_status 12 200
+        expect_json --arg key "$(key 12)" --arg support "$ZULIP_TEST_REALM_IMPORT_SUPPORT_EMAIL" \
+            '.redirect==("/accounts/do_confirm/"+$key) and .status==(
+                "2 Slack users have invalid email addresses. Correct them in Slack, then start the import again. If you can\u0027t correct them, contact "+$support+" for help. Invalid addresses: first-invalid, second-invalid"
+            )'
+        if [ "${ZULIP_TEST_REALM_IMPORT_PERSIAN:-0}" = 1 ]; then
+            get_status 12 200 --header 'Accept-Language: fa'
+            expect_json --arg support "$ZULIP_TEST_REALM_IMPORT_SUPPORT_EMAIL" \
+                '.status==("نشانی ایمیل 2 کاربر اسلک نامعتبر است. آن‌ها را در اسلک اصلاح کنید و دوباره وارد کردن را آغاز کنید. اگر نتوانستید نشانی‌ها را اصلاح کنید، برای راهنمایی با "+$support+" تماس بگیرید. نشانی‌های نامعتبر: first-invalid, second-invalid")'
+        fi
+        test "$(query -c "SELECT NOT (data_import_metadata ? 'subdomain_unavailable')
+            FROM zulip.zerver_preregistrationrealm WHERE data_import_metadata ->> 'fixture_label'='12'")" = t
+    else
+        grep -Fxq 'Legacy realm import status handler' "$fixture/body"
+    fi
 
     root=$(query -c "SELECT id FROM zulip.zerver_realm WHERE string_id=''")
     query -c "UPDATE zulip.zerver_realm SET deactivated=true WHERE string_id=''"

@@ -4,7 +4,7 @@ use std::{
     collections::HashMap,
     error::Error,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, LazyLock},
 };
 
 use axum::{
@@ -14,6 +14,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
+use regex::{Captures, Regex};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_postgres::Transaction;
@@ -32,6 +33,11 @@ const CONFIRMATION: &str = "SELECT r.id, r.string_id, r.email, r.created_realm_i
     WHERE c.confirmation_key=$1 AND c.type=7 AND t.app_label='zerver' AND t.model='preregistrationrealm'
         AND (c.expiry_date IS NULL OR c.expiry_date >= statement_timestamp()) AND r.status<>2
     FOR NO KEY UPDATE OF r";
+static ADDRESS_ERROR_FIELDS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\{(count|support_email|emails)\}").expect("valid import error placeholders")
+});
+const ADDRESS_ERROR: &str = "{count} Slack user has an invalid email address. Correct it in Slack, then start the import again. If you can't correct it, contact {support_email} for help. Invalid address: {emails}";
+const ADDRESSES_ERROR: &str = "{count} Slack users have invalid email addresses. Correct them in Slack, then start the import again. If you can't correct them, contact {support_email} for help. Invalid addresses: {emails}";
 const CONVERTING: &str = "Converting Slack data… This may take a while. If you close this tab, you can return here from the “Complete registration” link in your email.";
 
 #[derive(Deserialize)]
@@ -42,6 +48,7 @@ struct Config {
     organization_origins: HashMap<i32, String>,
     local_uploads: Option<PathBuf>,
     password_reset_secret_file: Option<PathBuf>,
+    support_email: Option<String>,
 }
 
 struct ImportStatus {
@@ -50,6 +57,7 @@ struct ImportStatus {
     local_uploads: Option<Arc<LocalStorage>>,
     locales: Locales,
     password_reset_key: Option<[u8; 32]>,
+    support_email: Option<String>,
     database: Database,
 }
 
@@ -105,6 +113,13 @@ pub async fn router(
     {
         return Err("Realm import status requires canonical HTTPS origins".into());
     }
+    if config
+        .support_email
+        .as_deref()
+        .is_some_and(|email| !super::invite_resend::simple_address(email))
+    {
+        return Err("Expected a valid realm import support email address".into());
+    }
     let local_uploads = config
         .local_uploads
         .as_deref()
@@ -131,6 +146,7 @@ pub async fn router(
         local_uploads,
         locales: Locales::load(locale_dir)?,
         password_reset_key,
+        support_email: config.support_email,
         database: Database::connect(database, false).await?,
     });
     Ok(Router::new()
@@ -162,7 +178,7 @@ async fn status(
     }
     let language = Locales::for_request(&headers);
     let result = if super::user_reads::native_signup::valid_key(&key) {
-        current_status(&state, &key)
+        current_status(&state, &key, language)
             .await
             .unwrap_or(ResultStatus::Fallback)
     } else if matches!(key.len(), 24 | 40) {
@@ -208,6 +224,7 @@ async fn status(
 async fn current_status(
     state: &ImportStatus,
     key: &str,
+    language: &str,
 ) -> Result<ResultStatus, Box<dyn Error + Send + Sync>> {
     let mut connection = state.database.writer().await?;
     let tx = connection.transaction().await?;
@@ -248,7 +265,7 @@ async fn current_status(
         }
     } else {
         let id: i64 = import.try_get("id")?;
-        failed(&tx, id, &metadata, realm, key).await?
+        failed(&tx, state, id, &metadata, realm, key, language).await?
     };
     tx.commit().await?;
     Ok(result)
@@ -288,10 +305,12 @@ async fn progress(
 
 async fn failed(
     tx: &Transaction<'_>,
+    state: &ImportStatus,
     id: i64,
     metadata: &Value,
     realm: &str,
     key: &str,
+    language: &str,
 ) -> Result<ResultStatus, tokio_postgres::Error> {
     let registration = format!("/accounts/do_confirm/{key}");
     let unavailable = metadata["subdomain_unavailable"]
@@ -311,19 +330,24 @@ async fn failed(
             registration,
         ));
     }
-    if metadata
-        .get("invalid_user_emails")
-        .is_some_and(|value| value.as_array().is_none_or(|items| !items.is_empty()))
-    {
-        return Ok(ResultStatus::Fallback);
-    }
-    let invalid_file = match metadata.get("invalid_file_error_message") {
-        Some(Value::String(message)) if !message.is_empty() => Some(message),
-        None | Some(Value::String(_)) => None,
+    let data_error = match metadata.get("invalid_user_emails") {
+        Some(Value::Array(addresses)) if !addresses.is_empty() => {
+            let Some(message) = invalid_addresses(state, language, addresses) else {
+                return Ok(ResultStatus::Fallback);
+            };
+            Some(message)
+        }
+        None | Some(Value::Null | Value::Array(_)) => {
+            match metadata.get("invalid_file_error_message") {
+                Some(Value::String(message)) if !message.is_empty() => Some(message.clone()),
+                None | Some(Value::String(_)) => None,
+                Some(_) => return Ok(ResultStatus::Fallback),
+            }
+        }
         Some(_) => return Ok(ResultStatus::Fallback),
     };
 
-    if let Some(message) = invalid_file {
+    if let Some(message) = data_error {
         if unavailable {
             tx.execute("UPDATE zulip.zerver_preregistrationrealm SET data_import_metadata=data_import_metadata-'subdomain_unavailable' WHERE id=$1", &[&id]).await?;
         }
@@ -338,6 +362,31 @@ async fn failed(
     )
     .await?;
     Ok(ResultStatus::stored("unexpected_import_failure", None))
+}
+
+fn invalid_addresses(state: &ImportStatus, language: &str, addresses: &[Value]) -> Option<String> {
+    let support = state.support_email.as_deref()?;
+    let emails = addresses
+        .iter()
+        .map(Value::as_str)
+        .collect::<Option<Vec<_>>>()?
+        .join(", ");
+    let translated = state.locales.ngettext(
+        language,
+        ADDRESS_ERROR,
+        ADDRESSES_ERROR,
+        addresses.len() as u64,
+    );
+    let count = addresses.len().to_string();
+    Some(
+        ADDRESS_ERROR_FIELDS
+            .replace_all(translated, |parts: &Captures<'_>| match &parts[1] {
+                "count" => count.as_str(),
+                "support_email" => support,
+                _ => emails.as_str(),
+            })
+            .into_owned(),
+    )
 }
 
 async fn completed(

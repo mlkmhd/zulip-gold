@@ -95,6 +95,20 @@ impl Locales {
         self.0.gettext(language, message)
     }
 
+    pub(super) fn ngettext<'a>(
+        &'a self,
+        language: &str,
+        singular: &'a str,
+        plural: &'a str,
+        count: u64,
+    ) -> &'a str {
+        self.0
+            .catalog(language)
+            .map_or(if count == 1 { singular } else { plural }, |catalog| {
+                catalog.ngettext(singular, plural, count)
+            })
+    }
+
     #[cfg(unix)]
     pub(super) fn translated<'a>(&'a self, language: &str, message: &'a str) -> Option<&'a str> {
         if language == "en" {
