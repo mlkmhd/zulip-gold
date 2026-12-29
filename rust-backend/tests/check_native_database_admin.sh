@@ -1547,6 +1547,9 @@ SQL
     createdb --template=upgrade_0509 upgrade_0508
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0508 \
         -f "$(dirname "$0")/seed_native_upgrade_0508.sql"
+    createdb --template=upgrade_0508 upgrade_0504
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0504 \
+        -f "$(dirname "$0")/seed_native_upgrade_0504.sql"
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         createdb --template=upgrade_0543_empty upgrade_0543
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0543 <<'SQL'
@@ -3114,6 +3117,24 @@ SQL
     psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0508 <<'SQL' | grep -Fx t
 SELECT count(*) = 1 FROM zulip.django_migrations
 WHERE app = 'zerver' AND name = '0509_fix_emoji_metadata';
+SQL
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0504 \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0504 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0504 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0504-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0504-status.json"
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0504 <<'SQL' | diff -u <(printf '%s\n' t t t t t) -
+SELECT count(*)=4 FROM zulip.django_migrations WHERE app='zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0505' AND '0508';
+SELECT count(*)>0 AND bool_and(receives_typing_notifications
+    AND web_font_size_px=16 AND web_line_height_percent=140) FROM zulip.zerver_realmuserdefault;
+SELECT count(*)>0 AND bool_and(receives_typing_notifications
+    AND web_font_size_px=16 AND web_line_height_percent=140) FROM zulip.zerver_userprofile;
+SELECT count(*)=1 AND bool_and(NOT require_unique_names AND custom_upload_quota_gb IS NULL)
+FROM zulip.zerver_realm WHERE string_id='';
+SELECT NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema='zulip'
+    AND table_name='zerver_realm' AND column_name='upload_quota_gb');
 SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         upgrade_avatars="$scratch/upgrade-0543-avatars"
