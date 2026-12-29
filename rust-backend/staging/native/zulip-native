@@ -963,6 +963,9 @@ case "$1" in
 esac
 
 runtime_capabilities=()
+if [ "${ZULIP_NATIVE_ENABLE_BROWSER_TWO_FACTOR:-0}" = 1 ]; then
+    runtime_capabilities+=(browser-two-factor)
+fi
 if [ -n "${ZULIP_NATIVE_CHANNEL_EMAIL_GATEWAY:-}" ]; then
     runtime_capabilities+=(channel-email)
 fi

@@ -41,6 +41,7 @@ mod native_password_recovery;
 mod native_server_settings;
 mod native_uploads;
 mod native_web;
+mod second_factor;
 pub(super) use native_web::available_languages;
 
 #[derive(Clone, Copy)]
@@ -58,6 +59,7 @@ pub struct NativeAssets<'a> {
     pub thumbnail_renderer: Option<super::thumbnail_worker::OnDemand>,
     pub recovery_activity: Option<ActivityConfig<'a>>,
     pub logout_events: Option<(ActivityConfig<'a>, &'a Path)>,
+    pub verify_two_factor: bool,
     pub public_signup: bool,
     pub signup_disposable_domains: bool,
     pub signup_generated_avatars: bool,
@@ -75,7 +77,13 @@ const LOGIN: &str = "/accounts/login/";
 const SHORT_LOGIN: &str = "/login/";
 const LOGOUT: &str = "/accounts/logout/";
 pub(super) const DEFAULT_SESSION_AGE: u32 = 14 * 24 * 60 * 60;
-const FIELDS: &[&str] = &["username", "password", "next", "csrfmiddlewaretoken"];
+const FIELDS: &[&str] = &[
+    "username",
+    "password",
+    "next",
+    "csrfmiddlewaretoken",
+    "otp_token",
+];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -112,6 +120,7 @@ struct Login {
     native_version: Option<native_server_settings::Version>,
     native_password_recovery: Option<native_password_recovery::Recovery>,
     logout_signals: Option<LogoutSignals>,
+    verify_two_factor: bool,
     public_signup: bool,
     signup_disposable_domains: bool,
     signup_generated_avatars: bool,
@@ -180,6 +189,7 @@ pub async fn router(
         native_version: None,
         native_password_recovery: None,
         logout_signals: None,
+        verify_two_factor: false,
         public_signup: false,
         signup_disposable_domains: false,
         signup_generated_avatars: false,
@@ -374,6 +384,7 @@ pub async fn native_router(
         native_version,
         native_password_recovery,
         logout_signals,
+        verify_two_factor: assets.verify_two_factor,
         public_signup: assets.public_signup,
         signup_disposable_domains: assets.signup_disposable_domains,
         signup_generated_avatars: assets.signup_generated_avatars,
@@ -458,7 +469,9 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
     let Ok(form) = Form::from_urlencoded(None, &body) else {
         return reject(StatusCode::BAD_REQUEST);
     };
-    if !form.ignored_parameters(FIELDS).is_empty() {
+    if !form.ignored_parameters(FIELDS).is_empty()
+        || (!state.verify_two_factor && form.post_value("otp_token").is_some())
+    {
         return reject(StatusCode::BAD_REQUEST);
     }
     let csrf_cookie = if standalone {
@@ -639,6 +652,33 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
         Ok(None) => return reject(StatusCode::UNAUTHORIZED),
         Err(_) => return unavailable(),
     };
+    let device = if state.verify_two_factor {
+        match second_factor::verify(&tx, account.id, form.post_value("otp_token")).await {
+            Ok(second_factor::Verification::NotEnrolled) => None,
+            Ok(second_factor::Verification::Verified(device)) => Some(device),
+            Ok(second_factor::Verification::Required) => {
+                return second_factor_form(&state, &parts.headers, StatusCode::OK, location);
+            }
+            Ok(second_factor::Verification::Invalid) => {
+                if tx.commit().await.is_err() {
+                    return unavailable();
+                }
+                return second_factor_form(
+                    &state,
+                    &parts.headers,
+                    StatusCode::UNAUTHORIZED,
+                    location,
+                );
+            }
+            Ok(second_factor::Verification::Unavailable) => return unavailable(),
+            Err(error) => {
+                eprintln!("Could not verify a browser authentication device: {error}");
+                return unavailable();
+            }
+        }
+    } else {
+        None
+    };
     let (Ok(email), Ok(delivery), Ok(key), Ok(email_enabled)) = (
         row.try_get::<_, &str>("email"),
         row.try_get::<_, &str>("delivery_email"),
@@ -689,18 +729,35 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
     {
         return unavailable();
     }
-    let Ok(Some(session)) = state
-        .sessions
-        .new_authenticated_session(
-            &tx,
-            account.id,
-            &account.password_hash,
-            backend,
-            state.session_age,
-            state.session_cache.as_ref(),
-        )
-        .await
-    else {
+    let session = match device {
+        Some(device) => {
+            state
+                .sessions
+                .new_verified_session(
+                    &tx,
+                    account.id,
+                    &account.password_hash,
+                    backend,
+                    state.session_age,
+                    &device,
+                )
+                .await
+        }
+        None => {
+            state
+                .sessions
+                .new_authenticated_session(
+                    &tx,
+                    account.id,
+                    &account.password_hash,
+                    backend,
+                    state.session_age,
+                    state.session_cache.as_ref(),
+                )
+                .await
+        }
+    };
+    let Ok(Some(session)) = session else {
         return unavailable();
     };
     if tx.commit().await.is_err() || invalidate_cache(&state.cache, &cache).await.is_err() {
@@ -1094,6 +1151,35 @@ fn native_login_form(
         <label>{username_label} <input type="{username_type}" name="username" autocomplete="username" required></label>
         <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
         <button type="submit">Sign in</button></form>{oidc}{saml}{github}{gitlab}{google}{reset}{signup}"#
+        ),
+        cookie,
+    )
+}
+
+fn second_factor_form(
+    state: &Login,
+    headers: &HeaderMap,
+    status: StatusCode,
+    next: &str,
+) -> Response {
+    let (token, cookie) = csrf_for_page(&state.sessions, headers);
+    let next = super::website_preview_metadata::escaped_text(next).replace('"', "&quot;");
+    let message = if status == StatusCode::UNAUTHORIZED {
+        r#"<p role="alert">The verification code was incorrect or has expired.</p>"#
+    } else {
+        "<p>Enter your authenticator code or a backup code to finish signing in.</p>"
+    };
+    native_page(
+        status,
+        "Verify your sign-in",
+        &format!(
+            r#"{message}<form method="post" action="{LOGIN}">
+        <input type="hidden" name="csrfmiddlewaretoken" value="{token}">
+        <input type="hidden" name="next" value="{next}">
+        <label>Email or username <input name="username" autocomplete="username" required></label>
+        <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
+        <label>Verification code <input name="otp_token" autocomplete="one-time-code" required></label>
+        <button type="submit">Sign in</button></form>"#
         ),
         cookie,
     )

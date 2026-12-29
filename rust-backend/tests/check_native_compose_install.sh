@@ -14,6 +14,7 @@ id=${scratch##*.}
 export COMPOSE_PROJECT_NAME="zulip-native-fixture-${id,,}"
 export ZULIP_NATIVE_HOST=example.test
 export ZULIP_NATIVE_ENABLE_ATTACHMENTS=1
+export ZULIP_NATIVE_ENABLE_BROWSER_TWO_FACTOR=1
 export ZULIP_NATIVE_PORT=${ZULIP_NATIVE_TEST_HTTP_PORT:-18119}
 export ZULIP_NATIVE_HTTPS_PORT=${ZULIP_NATIVE_TEST_HTTPS_PORT:-18460}
 export ZULIP_NATIVE_BROWSER_ORIGIN="https://$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT"
@@ -137,7 +138,7 @@ native() {
         --env ZULIP_NATIVE_CHANNEL_IMAP_POLICY \
         --env ZULIP_NATIVE_WEBSITE_PREVIEW_PROXY --env ZULIP_NATIVE_WEBSITE_MEDIA_POLICY \
         --env ZULIP_NATIVE_BOT_CREATION_CONFIG --env ZULIP_NATIVE_OUTGOING_WEBHOOK_PROXY \
-        --env ZULIP_NATIVE_ENABLE_EMBEDDED_BOTS \
+        --env ZULIP_NATIVE_ENABLE_EMBEDDED_BOTS --env ZULIP_NATIVE_ENABLE_BROWSER_TWO_FACTOR \
         --env ZULIP_NATIVE_PORT --env ZULIP_NATIVE_HTTPS_PORT --env ZULIP_NATIVE_BROWSER_ORIGIN \
         debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 \
         bash -euc '
@@ -215,6 +216,7 @@ SQL
 )" = t
 
 test_arguments=("$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$password")
+source rust-backend/tests/check_native_browser_two_factor.sh
 source rust-backend/tests/check_native_email_unsubscribe.sh
 permalink_transport=(--silent --show-error --max-time 30 --noproxy '*' --cacert "$certificate"
     --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1")

@@ -12707,6 +12707,16 @@ registration form. An eligible email or reusable invitation can be used
 to register in an organization that requires invitations. Native
 registration checks the invitation again when creating the account.
 
+### Use existing authentication devices in native Compose
+
+Set `ZULIP_NATIVE_ENABLE_BROWSER_TWO_FACTOR=1` and run the native installer
+or start command with the browser authentication overlay. Native password
+and LDAP browser login then verify an enrolled authenticator device or a
+backup code. An accepted code and its browser session are recorded in
+one PostgreSQL transaction. The same backup code cannot be used for another
+sign-in. Phone-based verification and enrollment management use the Django
+runtime.
+
 ### Enable SAML browser sign-in in native Compose
 
 Add `compose.browser-saml.yaml` to the native browser profile and set

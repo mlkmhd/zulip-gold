@@ -1146,6 +1146,7 @@ async fn native_browser_login_router(
             ldap_policy: ldap_policy.as_deref(),
             ldap_email_profile: ldap_email_profile.as_deref().map(Path::new),
             serve_server_settings: env::var_os("ZULIP_RUST_PUBLIC_SETTINGS_POLICY").is_none(),
+            verify_two_factor: enabled("ZULIP_RUST_NATIVE_BROWSER_TWO_FACTOR")?,
             public_signup: enabled("ZULIP_RUST_NATIVE_SIGNUP")?,
             signup_disposable_domains: env::var_os("ZULIP_RUST_NATIVE_SIGNUP_DISPOSABLE_DOMAINS")
                 .is_some(),

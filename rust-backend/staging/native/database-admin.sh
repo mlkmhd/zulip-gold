@@ -118,7 +118,7 @@ SQL
             case "$capability" in
                 scim-lifecycle | scim-profile-names | scim-profile-roles | scim-profile-emails | \
                     missed-mail | attachment-storage | scheduled-messaging | \
-                    account-creation | welcome-delivery | public-signup | invitations | message-summary | push-test | bot-creation | digest-delivery | digest-enqueue | outgoing-webhooks | embedded-bots | website-previews | browser-ldap | ldap-avatars | browser-oidc | browser-saml | channel-email) ;;
+                    account-creation | welcome-delivery | public-signup | invitations | message-summary | push-test | bot-creation | digest-delivery | digest-enqueue | outgoing-webhooks | embedded-bots | website-previews | browser-two-factor | browser-ldap | ldap-avatars | browser-oidc | browser-saml | channel-email) ;;
                 *)
                     printf 'Unknown runtime capability: %s\n' "$capability" >&2
                     exit 2
@@ -716,6 +716,19 @@ GRANT SELECT (user_profile_id, query, last_visit) ON zulip.zerver_useractivity T
 -- Revocation locks the session row before checking and deleting it.
 GRANT INSERT (session_key, session_data, expire_date), UPDATE (expire_date), DELETE
     ON zulip.django_session TO zulip_listener;
+SQL
+        ;;
+    configure-browser-two-factor)
+        exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
+GRANT SELECT (id,key,step,t0,digits,tolerance,drift,last_t,user_id,confirmed,name,
+              throttling_failure_count,throttling_failure_timestamp),
+    UPDATE (last_t,drift,last_used_at,throttling_failure_count,throttling_failure_timestamp)
+    ON zulip.otp_totp_totpdevice TO zulip_listener;
+GRANT SELECT (id,user_id,confirmed,throttling_failure_count,throttling_failure_timestamp),
+    UPDATE (last_used_at,throttling_failure_count,throttling_failure_timestamp)
+    ON zulip.otp_static_staticdevice TO zulip_listener;
+GRANT SELECT (id,device_id,token), DELETE ON zulip.otp_static_statictoken TO zulip_listener;
+GRANT SELECT (user_id,confirmed) ON zulip.two_factor_phonedevice TO zulip_listener;
 SQL
         ;;
     configure-password-auth)

@@ -352,6 +352,31 @@ impl Sessions {
         age: u32,
         cache: Option<&SessionCache>,
     ) -> Result<Option<NewSession>, tokio_postgres::Error> {
+        self.create_session(tx, user_id, (password, backend), (age, cache), None)
+            .await
+    }
+
+    pub(super) async fn new_verified_session(
+        &self,
+        tx: &tokio_postgres::Transaction<'_>,
+        user_id: i32,
+        password: &str,
+        backend: &str,
+        age: u32,
+        device: &str,
+    ) -> Result<Option<NewSession>, tokio_postgres::Error> {
+        self.create_session(tx, user_id, (password, backend), (age, None), Some(device))
+            .await
+    }
+
+    async fn create_session(
+        &self,
+        tx: &tokio_postgres::Transaction<'_>,
+        user_id: i32,
+        (password, backend): (&str, &str),
+        (age, cache): (u32, Option<&SessionCache>),
+        device: Option<&str>,
+    ) -> Result<Option<NewSession>, tokio_postgres::Error> {
         use std::fmt::Write as _;
 
         const SESSION_CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
@@ -373,12 +398,13 @@ impl Sessions {
             ("_auth_user_backend", backend),
             ("_auth_user_hash", auth.as_str()),
         ];
-        let data = serde_json::to_vec(
-            &fields
-                .into_iter()
-                .collect::<std::collections::BTreeMap<_, _>>(),
-        )
-        .expect("session fields serialize");
+        let mut data = fields
+            .into_iter()
+            .collect::<std::collections::BTreeMap<_, _>>();
+        if let Some(device) = device {
+            data.insert("otp_device_id", device);
+        }
+        let data = serde_json::to_vec(&data).expect("session fields serialize");
         let data = sign_session_payload(&self.signing_key, &data, timestamp.as_secs(), false);
         let expiry = now + Duration::from_secs(u64::from(age));
         for _ in 0..8 {
