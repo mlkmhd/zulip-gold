@@ -11,4 +11,8 @@ fi
 if [ -n "${ZULIP_RUST_NATIVE_WEBSITE_MEDIA_POLICY:-}" ]; then
     install -m 400 -o nobody -g nogroup /run/secrets/website-media-policy "$ZULIP_RUST_NATIVE_WEBSITE_MEDIA_POLICY"
 fi
+if [ "${1:-}" = --sync-ldap-names ]; then
+    install -m 400 -o nobody -g nogroup /run/secrets/browser-ldap-policy "$ZULIP_RUST_NATIVE_LDAP_POLICY"
+    install -m 400 -o nobody -g nogroup /run/secrets/messaging-cache "$ZULIP_RUST_USER_SETTINGS_CACHE_MANIFEST"
+fi
 exec setpriv --reuid=nobody --regid=nogroup --clear-groups /opt/zulip/zulip-scheduled-worker "${1:---watch-native}"

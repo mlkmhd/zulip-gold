@@ -1810,6 +1810,18 @@ if [ -n "${relay:-}" ] && [ -n "${mail_checks:-}" ]; then
 fi
 source rust-backend/tests/check_native_ldap_login.sh "$ldap_fixture/person-password" "$ldap_fixture/wrong-password"
 
+query <<'SQL'
+UPDATE zulip.zerver_userprofile SET full_name='Old directory fixture name'
+WHERE delivery_email='ldap-fixture@example.test' AND is_active;
+SQL
+native sync-ldap-names | grep -Fxq 'Synchronized 1 directory profile names.'
+test "$(query -c "SELECT full_name FROM zulip.zerver_userprofile
+                 WHERE delivery_email='ldap-fixture@example.test' AND is_active")" = 'LDAP Fixture'
+test "$(query -c "SELECT count(*) FROM zulip.zerver_realmauditlog audit JOIN zulip.zerver_userprofile account
+                   ON audit.modified_user_id=account.id WHERE account.delivery_email='ldap-fixture@example.test'
+                   AND audit.acting_user_id IS NULL AND audit.event_type=124")" = 1
+native sync-ldap-names | grep -Fxq 'Synchronized 0 directory profile names.'
+
 # Exercise the website worker through the same HTTP proxy role as production.
 rustc --edition=2024 rust-backend/tests/fixtures/native_website_proxy.rs -o "$scratch/website-proxy"
 website_proxy="$COMPOSE_PROJECT_NAME-website-proxy"

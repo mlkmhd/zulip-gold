@@ -133,6 +133,7 @@ mod invite_create;
 pub mod invite_resend;
 pub mod local_images;
 mod local_storage;
+pub mod native_ldap_names;
 pub mod native_outgoing_webhooks;
 pub mod native_website_previews;
 pub mod oauth_video_call;

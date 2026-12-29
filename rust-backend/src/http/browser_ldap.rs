@@ -26,6 +26,7 @@ struct Policy {
     user_filter: String,
     email_attribute: String,
     username_attribute: Option<String>,
+    full_name_attribute: Option<String>,
     identity_attribute: Option<String>,
     bind: Option<Bind>,
     certificate_authority_pem: Option<String>,
@@ -92,6 +93,10 @@ impl Directory {
                 .as_deref()
                 .is_some_and(|name| !attribute_name(name))
             || policy
+                .full_name_attribute
+                .as_deref()
+                .is_some_and(|name| !attribute_name(name))
+            || policy
                 .identity_attribute
                 .as_deref()
                 .is_some_and(|name| !attribute_name(name))
@@ -125,6 +130,69 @@ impl Directory {
 
     pub(super) fn allows_usernames(&self) -> bool {
         self.policy.username_attribute.is_some()
+    }
+
+    pub(super) fn maps_full_name(&self) -> bool {
+        self.policy.full_name_attribute.is_some()
+    }
+
+    pub(super) async fn profile_full_name(
+        &self,
+        email: &str,
+        linked_id: Option<&str>,
+    ) -> Result<Option<String>, Box<dyn Error + Send + Sync>> {
+        let Some(name_attribute) = self.policy.full_name_attribute.as_deref() else {
+            return Ok(None);
+        };
+        let _slot = self.slots.try_acquire()?;
+        let mut ldap = self.connect().await?;
+        let mut attributes = vec![self.policy.email_attribute.as_str(), name_attribute];
+        if let Some(identity) = self.policy.identity_attribute.as_deref()
+            && !identity.eq_ignore_ascii_case("dn")
+            && !attributes
+                .iter()
+                .any(|name| identity.eq_ignore_ascii_case(name))
+        {
+            attributes.push(identity);
+        }
+        let search = self
+            .search(
+                &mut ldap,
+                &self.policy.email_attribute,
+                email,
+                attributes,
+                2,
+            )
+            .await?;
+        let _ = ldap.with_timeout(REQUEST_TIMEOUT).unbind().await;
+        if search.1.rc == 4 {
+            return Ok(None);
+        }
+        let (mut entries, result) = search.success().map_err(directory_error)?;
+        if entries.len() != 1 || !result.refs.is_empty() {
+            return Ok(None);
+        }
+        let entry = SearchEntry::construct(entries.pop().expect("single LDAP search entry"));
+        if !one_attribute(&entry, &self.policy.email_attribute)
+            .is_some_and(|address| address.eq_ignore_ascii_case(email))
+        {
+            return Ok(None);
+        }
+        let identity = self
+            .policy
+            .identity_attribute
+            .as_deref()
+            .and_then(|attribute| {
+                if attribute.eq_ignore_ascii_case("dn") {
+                    Some(entry.dn.as_str())
+                } else {
+                    one_attribute(&entry, attribute)
+                }
+            });
+        if identity != linked_id || self.policy.identity_attribute.is_some() && identity.is_none() {
+            return Ok(None);
+        }
+        Ok(one_attribute(&entry, name_attribute).map(str::to_owned))
     }
 
     pub(super) async fn session_email(
