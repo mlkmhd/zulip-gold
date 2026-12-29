@@ -1,0 +1,6 @@
+services:
+  channel-email-smtp:
+    environment:
+      ZULIP_RUST_CHANNEL_EMAIL_ATTACHMENT_CONFIG: /run/zulip-channel-email-attachment-storage.json
+    volumes:
+      - attachments:/opt/zulip/native-uploads

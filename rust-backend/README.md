@@ -3337,6 +3337,17 @@ An invalid address, revoked permission, or unsupported attachment returns
 status 65. Attachments can be delivered to organization channels with
 attachment storage enabled.
 
+Set `ZULIP_NATIVE_CHANNEL_SMTP_POLICY` to an owner-only JSON file to accept
+the same deliveries from a local SMTP relay. Use `listen` with
+`"0.0.0.0:8025"` and a `server_name` for the SMTP greeting. The installer
+publishes the listener on `127.0.0.1:8025`. Use
+`ZULIP_NATIVE_CHANNEL_SMTP_BIND` and `ZULIP_NATIVE_CHANNEL_SMTP_PORT` to
+change the host address and port. The optional `tls` object supplies
+`certificate_pem` and `private_key_pem` strings for STARTTLS.
+Send a separate SMTP transaction for each recipient. The worker uses the
+same channel permissions, quotas, and attachment storage as the command
+that reads mail from standard input.
+
 When native missed-message email is enabled, notifications about one
 conversation include a reply address. Replies reuse the original channel
 topic or direct conversation. Automated mail responses are ignored.

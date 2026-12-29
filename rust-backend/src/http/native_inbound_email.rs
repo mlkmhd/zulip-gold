@@ -1,6 +1,7 @@
 //! Deliver channel email and notification replies from a trusted mail relay.
 
 mod notification_reply;
+pub mod smtp;
 pub(super) mod uploads;
 mod wire;
 

@@ -1,0 +1,23 @@
+services:
+  gateway:
+    ports:
+      - target: 8025
+        published: "${ZULIP_NATIVE_CHANNEL_SMTP_PORT:-8025}"
+        host_ip: "${ZULIP_NATIVE_CHANNEL_SMTP_BIND:-127.0.0.1}"
+        protocol: tcp
+
+  channel-email-smtp:
+    extends:
+      file: compose.scheduled-worker.yaml
+      service: scheduled-worker
+    command: ["--listen-channel-email"]
+    environment:
+      ZULIP_RUST_NATIVE_CHANNEL_SMTP_POLICY: /run/zulip-channel-smtp-policy.json
+      ZULIP_RUST_CHANNEL_EMAIL_GATEWAY: "${ZULIP_NATIVE_CHANNEL_EMAIL_GATEWAY:?Configure the channel email gateway}"
+      ZULIP_RUST_CHANNEL_EMAIL_RATE_LIMIT_RULES: "${ZULIP_NATIVE_CHANNEL_EMAIL_RATE_LIMIT_RULES:-}"
+      ZULIP_LOCALE_DIR: /opt/zulip/locale
+    secrets:
+      - password_redis_password
+    volumes:
+      - ${ZULIP_NATIVE_CHANNEL_SMTP_POLICY:?Configure the channel SMTP policy}:/run/secrets/channel-smtp-policy:ro
+      - ${ZULIP_NATIVE_FILES}/locale:/opt/zulip/locale:ro

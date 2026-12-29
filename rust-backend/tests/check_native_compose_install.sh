@@ -129,6 +129,7 @@ native() {
         --env ZULIP_NATIVE_VIDEO_CALL_CONFIG --env ZULIP_NATIVE_SUMMARY_POLICY \
         --env ZULIP_NATIVE_PUSH_TEST_POLICY --env ZULIP_NATIVE_REALM_SUBDOMAIN_POLICY \
         --env ZULIP_NATIVE_BROWSER_LDAP_POLICY --env ZULIP_NATIVE_CHANNEL_EMAIL_GATEWAY \
+        --env ZULIP_NATIVE_CHANNEL_SMTP_POLICY --env ZULIP_NATIVE_CHANNEL_SMTP_PORT \
         --env ZULIP_NATIVE_WEBSITE_PREVIEW_PROXY --env ZULIP_NATIVE_WEBSITE_MEDIA_POLICY \
         --env ZULIP_NATIVE_BOT_CREATION_CONFIG --env ZULIP_NATIVE_OUTGOING_WEBHOOK_PROXY \
         --env ZULIP_NATIVE_PORT --env ZULIP_NATIVE_HTTPS_PORT --env ZULIP_NATIVE_BROWSER_ORIGIN \
@@ -1966,6 +1967,18 @@ native start
 test "$(query -c "SELECT count(*) FROM zulip.zerver_attachment_messages link
     JOIN zulip.zerver_message message ON message.id=link.message_id
     WHERE message.subject='Channel email attachments' AND message.has_attachment")" = 2
+
+export ZULIP_NATIVE_CHANNEL_SMTP_POLICY="$scratch/channel-smtp.json"
+export ZULIP_NATIVE_CHANNEL_SMTP_PORT="${ZULIP_NATIVE_TEST_SMTP_PORT:-19625}"
+openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj '/CN=example.test' \
+    -addext 'subjectAltName=DNS:example.test' -keyout "$scratch/smtp-listener-key.pem" \
+    -out "$scratch/smtp-listener-cert.pem" >/dev/null 2>&1
+jq -n --rawfile cert "$scratch/smtp-listener-cert.pem" --rawfile key "$scratch/smtp-listener-key.pem" '{
+    listen:"0.0.0.0:8025", server_name:"example.test",
+    tls:{certificate_pem:$cert,private_key_pem:$key}
+}' >"$ZULIP_NATIVE_CHANNEL_SMTP_POLICY"
+native start
+source rust-backend/tests/check_native_channel_smtp.sh
 
 # Exercise the website worker through the same HTTP proxy role as production.
 rustc --edition=2024 rust-backend/tests/fixtures/native_website_proxy.rs -o "$scratch/website-proxy"
