@@ -118,7 +118,7 @@ SQL
             case "$capability" in
                 scim-lifecycle | scim-profile-names | scim-profile-roles | scim-profile-emails | \
                     missed-mail | attachment-storage | scheduled-messaging | \
-                    account-creation | welcome-delivery | public-signup | invitations | message-summary | push-test | bot-creation | digest-delivery | digest-enqueue | outgoing-webhooks | website-previews | browser-ldap | channel-email) ;;
+                    account-creation | welcome-delivery | public-signup | invitations | message-summary | push-test | bot-creation | digest-delivery | digest-enqueue | outgoing-webhooks | website-previews | browser-ldap | browser-oidc | channel-email) ;;
                 *)
                     printf 'Unknown runtime capability: %s\n' "$capability" >&2
                     exit 2
@@ -244,7 +244,7 @@ GRANT INSERT (object_id, date_sent, confirmation_key, content_type_id, type, rea
 GRANT USAGE ON SEQUENCE zulip.confirmation_confirmation_id_seq TO zulip_listener;
 SQL
         ;;
-    configure-browser-ldap)
+    configure-browser-ldap | configure-browser-oidc)
         exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
 GRANT SELECT (realm_id, user_id, external_auth_method_name, external_auth_id)
     ON zulip.zerver_externalauthid TO zulip_listener;

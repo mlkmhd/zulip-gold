@@ -11,9 +11,8 @@ use super::{
     browser_ldap::{Directory, Identity},
     database::Database,
     own_profile::ProfileReadRehearsal,
-    own_profile_presentation::{BotAsset, BotAssetCheck},
     password_api_key::Account,
-    scim_reads::user_email::{self, AddressAuthority, AvatarPolicy, EmailUpdate},
+    scim_reads::user_email::{self, AddressAuthority, AvatarPolicy, EmailUpdate, avatar_policy},
 };
 
 type WorkerError = Box<dyn Error + Send + Sync>;
@@ -151,31 +150,6 @@ struct DeliveryAddress<'a> {
     directory_id: &'a str,
     email: &'a str,
     require_ldap_sign_in: bool,
-}
-
-fn avatar_policy(profile: &ProfileReadRehearsal, realm: i32) -> Option<AvatarPolicy> {
-    if profile
-        .gravatar_overrides
-        .get(&realm)
-        .copied()
-        .unwrap_or(profile.gravatar_enabled)
-    {
-        Some(AvatarPolicy::Gravatar { medium_size: 500 })
-    } else {
-        profile
-            .default_avatar_uri
-            .clone()
-            .or_else(|| {
-                match profile
-                    .assets
-                    .lookup("images/default-avatar.png", BotAssetCheck::Unchecked)?
-                {
-                    BotAsset::Url(url) => Some(url),
-                    BotAsset::Missing => None,
-                }
-            })
-            .map(|url| AvatarPolicy::Default { url })
-    }
 }
 
 async fn apply(

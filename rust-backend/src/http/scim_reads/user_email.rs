@@ -12,7 +12,8 @@ use super::{Resource, scim_error_response, user_audiences::profile_audiences};
 pub(super) use crate::http::email_domain_policy::{DisposableDomains, DomainCheck, check_domain};
 use crate::http::{
     api_key_write::CacheManifest,
-    own_profile_presentation::{gravatar_url, version_default_url},
+    own_profile::ProfileReadRehearsal,
+    own_profile_presentation::{BotAsset, BotAssetCheck, gravatar_url, version_default_url},
     password_api_key::standard_email,
     user_name_write::display_recipient_keys,
     user_settings_write::UserCache,
@@ -83,6 +84,34 @@ pub(super) fn conflict_response(email: &str, active: bool, headers: &HeaderMap) 
 pub(in crate::http) enum AvatarPolicy {
     Gravatar { medium_size: u32 },
     Default { url: String },
+}
+
+pub(in crate::http) fn avatar_policy(
+    profile: &ProfileReadRehearsal,
+    realm: i32,
+) -> Option<AvatarPolicy> {
+    if profile
+        .gravatar_overrides
+        .get(&realm)
+        .copied()
+        .unwrap_or(profile.gravatar_enabled)
+    {
+        Some(AvatarPolicy::Gravatar { medium_size: 500 })
+    } else {
+        profile
+            .default_avatar_uri
+            .clone()
+            .or_else(|| {
+                match profile
+                    .assets
+                    .lookup("images/default-avatar.png", BotAssetCheck::Unchecked)?
+                {
+                    BotAsset::Url(url) => Some(url),
+                    BotAsset::Missing => None,
+                }
+            })
+            .map(|url| AvatarPolicy::Default { url })
+    }
 }
 
 impl AvatarPolicy {

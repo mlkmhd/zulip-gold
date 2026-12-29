@@ -36,6 +36,11 @@ pub(super) enum EmailVerification {
     RequireVerified,
 }
 
+pub(super) struct Identity {
+    pub email: String,
+    pub subject: String,
+}
+
 pub(super) struct Authorization {
     pub location: String,
     pub state: String,
@@ -116,7 +121,7 @@ impl Provider {
         nonce: String,
         pkce_verifier: String,
         email_verification: EmailVerification,
-    ) -> Result<String> {
+    ) -> Result<Identity> {
         let client = self.discover(callback)?;
         let http_client = |request| self.request(request);
         let tokens = client
@@ -164,7 +169,10 @@ impl Provider {
         {
             return Err("Invalid OpenID Connect identity".into());
         }
-        Ok(email)
+        Ok(Identity {
+            email,
+            subject: subject.as_str().to_owned(),
+        })
     }
 
     fn request(&self, request: HttpRequest) -> io::Result<HttpResponse> {

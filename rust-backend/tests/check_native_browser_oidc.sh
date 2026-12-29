@@ -13,8 +13,9 @@ if [[ ! $origin =~ ^https://([a-z0-9.-]+)(:([0-9]+))?$ ]]; then
 fi
 host=${BASH_REMATCH[1]}
 port=${BASH_REMATCH[3]:-443}
-issuer=https://oidc-provider:19443
+issuer=$(jq -er '.issuer | select(startswith("https://"))' "$provider/public/openid-configuration.json")
 identity_provider=${5:-oidc}
+identity_mode=${6:-email}
 case "$identity_provider" in
     oidc)
         title='OpenID Connect'
@@ -77,8 +78,8 @@ issue_token() {
     now=$(date +%s)
     signed=$(printf '%s' '{"alg":"RS256","kid":"fixture"}' | base64url).$(
         jq -cn --arg issuer "$issuer" --arg nonce "$1" --arg email "${4:-$owner}" \
-            --arg audience "${3:-zulip-native-fixture}" --argjson now "$now" --argjson verified "$2" '{
-                iss:$issuer, sub:"fixture-subject", aud:$audience,
+            --arg subject "${5:-fixture-subject}" --arg audience "${3:-zulip-native-fixture}" --argjson now "$now" --argjson verified "$2" '{
+                iss:$issuer, sub:$subject, aud:$audience,
                 iat:$now, exp:($now + 180), nonce:$nonce, email:$email
             } + if $verified == null then {} else {email_verified:$verified} end' | base64url
     )
@@ -138,3 +139,39 @@ request 302 /accounts/logout/ --cookie "$scratch/session" --header "Origin: $ori
     --data-urlencode "csrfmiddlewaretoken=$csrf"
 request 401 /json/users/me/alert_words --cookie "$scratch/session" --header 'X-Requested-With: XMLHttpRequest'
 printf 'Native HTTPS verified %s login, consumed callback state, and revoked the browser session.\n' "$title"
+
+if [ "$identity_mode" = linked ]; then
+    test "$identity_provider" = oidc
+    new_flow
+    issue_token "$nonce" true
+    request 302 "$callback" --cookie "$scratch/flow" --cookie-jar "$scratch/session" \
+        --get --data-urlencode code=fixture --data-urlencode "state=$state"
+    request 200 /json/users/me --cookie "$scratch/session"
+    user=$(jq -er '.user_id | numbers' "$scratch/body")
+    alias=$(jq -er '.email | strings' "$scratch/body")
+    new_email=changed-oidc-fixture@example.test
+    if [ "$alias" = "$owner" ]; then expected_email=$new_email; else expected_email=$alias; fi
+
+    new_flow
+    issue_token "$nonce" true zulip-native-fixture "$new_email"
+    request 302 "$callback" --cookie "$scratch/flow" --cookie-jar "$scratch/session" \
+        --get --data-urlencode code=fixture --data-urlencode "state=$state"
+    request 200 /json/users/me --cookie "$scratch/session"
+    jq -e --argjson user "$user" --arg email "$new_email" --arg profile "$expected_email" \
+        '.user_id == $user and .delivery_email == $email and .email == $profile' "$scratch/body" >/dev/null
+
+    new_flow
+    issue_token "$nonce" true zulip-native-fixture "$new_email" different-fixture-subject
+    request 403 "$callback" --cookie "$scratch/flow" \
+        --get --data-urlencode code=fixture --data-urlencode "state=$state"
+    if grep -qi '^set-cookie: __Host-zulip-session=' "$scratch/headers"; then exit 1; fi
+
+    new_flow
+    issue_token "$nonce" true
+    request 302 "$callback" --cookie "$scratch/flow" --cookie-jar "$scratch/session" \
+        --get --data-urlencode code=fixture --data-urlencode "state=$state"
+    request 200 /json/users/me --cookie "$scratch/session"
+    jq -e --argjson user "$user" --arg email "$owner" --arg profile "$alias" \
+        '.user_id == $user and .delivery_email == $email and .email == $profile' "$scratch/body" >/dev/null
+    printf 'OpenID Connect kept the same account as its email changed and rejected a conflicting subject.\n'
+fi

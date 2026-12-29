@@ -1567,6 +1567,9 @@ export ZULIP_NATIVE_BROWSER_OIDC_POLICY="$scratch/browser-oidc-policy.json"
 oidc_fixture="$scratch/oidc-provider"
 bash rust-backend/tests/prepare_native_oidc_provider.sh "$oidc_fixture" "$ZULIP_NATIVE_BROWSER_OIDC_POLICY" \
     "$ZULIP_NATIVE_BROWSER_ORIGIN" "$jwt_realm_id"
+jq '.enable_external_auth_id_auth=true' "$ZULIP_NATIVE_BROWSER_OIDC_POLICY" >"$scratch/oidc-linked-policy.json"
+chmod 600 "$scratch/oidc-linked-policy.json"
+export ZULIP_NATIVE_BROWSER_OIDC_POLICY="$scratch/oidc-linked-policy.json"
 oidc_candidate="$COMPOSE_PROJECT_NAME-oidc"
 docker run --detach --name "$oidc_candidate" --network "${COMPOSE_PROJECT_NAME}_default" \
     --network-alias oidc-provider \
@@ -1576,7 +1579,7 @@ docker run --detach --name "$oidc_candidate" --network "${COMPOSE_PROJECT_NAME}_
 oidc_provider=$oidc_candidate
 COMPOSE_FILE+=:rust-backend/staging/native/compose.browser-oidc.yaml
 native start
-bash rust-backend/tests/check_native_browser_oidc.sh "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$oidc_fixture"
+bash rust-backend/tests/check_native_browser_oidc.sh "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$oidc_fixture" oidc linked
 
 export ZULIP_NATIVE_PUSH_TEST_POLICY="$scratch/push-test-policy.json"
 jq -cn --arg origin "$ZULIP_NATIVE_BROWSER_ORIGIN" --argjson realm "$jwt_realm_id" '{
@@ -1760,7 +1763,7 @@ WHERE alert.user_profile_id=account.id AND alert.realm_id=:realm
   AND account.realm_id=:realm AND account.delivery_email=:'owner' AND alert.word='gitlab-primary-fixture';
 SQL
 export ZULIP_NATIVE_BROWSER_GOOGLE_POLICY="$scratch/browser-google-policy.json"
-jq 'del(.idp)' "$ZULIP_NATIVE_BROWSER_OIDC_POLICY" >"$ZULIP_NATIVE_BROWSER_GOOGLE_POLICY"
+jq 'del(.idp, .enable_external_auth_id_auth)' "$ZULIP_NATIVE_BROWSER_OIDC_POLICY" >"$ZULIP_NATIVE_BROWSER_GOOGLE_POLICY"
 COMPOSE_FILE+=:rust-backend/staging/native/compose.browser-google.yaml
 native start
 query --set=realm="$jwt_realm_id" <<'SQL'

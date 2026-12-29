@@ -17,7 +17,7 @@ use super::{
     ActivityConfig, Credential, ExternalSignIn, Form, Policy, SessionConfig, complete, configure,
     handoff_location, native_sign_in_error,
 };
-use super::{github_provider, gitlab_provider, oidc_provider};
+use super::{github_provider, gitlab_provider, oidc_identity, oidc_provider};
 
 const CALLBACK: &str = "/complete/oidc/";
 const COOKIE: &str = "__Host-zulip-oidc";
@@ -38,6 +38,8 @@ const STATE_AGE: u32 = 300;
 #[serde(deny_unknown_fields)]
 struct Settings {
     idp: String,
+    #[serde(default)]
+    enable_external_auth_id_auth: bool,
     provider: oidc_provider::Provider,
     session: Policy,
 }
@@ -193,6 +195,7 @@ impl Provider {
 
 struct Login {
     sign_in: ExternalSignIn,
+    identity_policy: Option<oidc_identity::Policy>,
     provider: Provider,
     pending: ConnectionManager,
     callback: String,
@@ -217,15 +220,28 @@ pub async fn router(
     redis_url: &str,
     policy: &Path,
     native_browser: (&str, &str),
+    profiles: Option<&Path>,
 ) -> Result<Router, Box<dyn Error>> {
     let settings = Settings::read(policy)?;
     let login_path = settings.login_path();
+    let identity_policy = if settings.enable_external_auth_id_auth {
+        let profiles =
+            profiles.ok_or("OpenID Connect external identity requires native profiles")?;
+        Some(oidc_identity::Policy::load(
+            &settings.idp,
+            settings.provider.issuer(),
+            profiles,
+        )?)
+    } else {
+        None
+    };
     let sign_in = configure(
         database,
         session,
         activity,
         settings.session,
         Some(native_browser),
+        identity_policy.is_some(),
     )
     .await?;
     provider_router(
@@ -233,6 +249,7 @@ pub async fn router(
         &login_path,
         Provider::Oidc(settings.provider),
         redis_url,
+        identity_policy,
     )
     .await
 }
@@ -259,6 +276,7 @@ pub async fn github_router(
         activity,
         settings.session,
         Some(native_browser),
+        false,
     )
     .await?;
     provider_router(
@@ -266,6 +284,7 @@ pub async fn github_router(
         GITHUB_LOGIN,
         Provider::Github(settings.provider),
         redis_url,
+        None,
     )
     .await
 }
@@ -292,6 +311,7 @@ pub async fn gitlab_router(
         activity,
         settings.session,
         Some(native_browser),
+        false,
     )
     .await?;
     provider_router(
@@ -299,6 +319,7 @@ pub async fn gitlab_router(
         GITLAB_LOGIN,
         Provider::Gitlab(settings.provider),
         redis_url,
+        None,
     )
     .await
 }
@@ -325,6 +346,7 @@ pub async fn google_router(
         activity,
         settings.session,
         Some(native_browser),
+        false,
     )
     .await?;
     provider_router(
@@ -332,6 +354,7 @@ pub async fn google_router(
         GOOGLE_LOGIN,
         Provider::Google(settings.provider),
         redis_url,
+        None,
     )
     .await
 }
@@ -341,6 +364,7 @@ async fn provider_router(
     login_path: &str,
     provider: Provider,
     redis_url: &str,
+    identity_policy: Option<oidc_identity::Policy>,
 ) -> Result<Router, Box<dyn Error>> {
     let pending = redis::Client::open(redis_url)?;
     if pending.get_connection_info().redis_settings().db() != 0 {
@@ -368,6 +392,7 @@ async fn provider_router(
         callback: format!("{}{}", sign_in.origin, provider.callback()),
         sign_in,
         provider,
+        identity_policy,
         pending,
         slots: Arc::new(Semaphore::new(8)),
     })))
@@ -514,11 +539,18 @@ async fn callback_login(State(state): State<Arc<Login>>, request: Request) -> Re
     })
     .await
     {
-        Ok(Ok(Identity::Oidc(email))) => {
+        Ok(Ok(Identity::Oidc(identity))) => {
             let credential = if matches!(state.provider, Provider::Google(_)) {
-                Credential::Google(&email)
+                Credential::Google(&identity.email)
             } else {
-                Credential::Oidc(&email)
+                let bound = state
+                    .identity_policy
+                    .as_ref()
+                    .map(|policy| oidc_identity::Bound {
+                        policy,
+                        subject: &identity.subject,
+                    });
+                Credential::Oidc(&identity.email, bound)
             };
             complete(&state.sign_in, request.headers(), &redirect, credential).await
         }
@@ -615,7 +647,7 @@ fn cookie(name: &str, token: &str, age: u32) -> String {
 }
 
 enum Identity {
-    Oidc(String),
+    Oidc(oidc_provider::Identity),
     Github(Vec<String>),
     Gitlab(String),
 }

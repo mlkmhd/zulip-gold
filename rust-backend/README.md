@@ -12656,9 +12656,12 @@ organization selected for native browser sign-in.
 The browser login page links to `/accounts/login/social/oidc/<idp>`.
 The listener discovers the provider over HTTPS and uses its verified ID
 token and account email to sign active users into the configured
-organization. This profile covers existing browser accounts with the
-email-based identity policy. Account provisioning and profile
-synchronization are available through the native SCIM overlays.
+organization. Set `enable_external_auth_id_auth` in the policy to link an
+existing account to the verified OpenID Connect subject on first sign-in.
+Later sign-ins follow that subject within the configured provider and issuer.
+The listener synchronizes changed delivery addresses, preserves private
+profile aliases and leaves conflicting addresses assigned to their owners.
+Account provisioning is available through the native SCIM overlays.
 
 ### Enable GitHub browser sign-in in native Compose
 

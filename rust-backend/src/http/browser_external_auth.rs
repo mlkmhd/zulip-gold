@@ -27,6 +27,7 @@ use super::{
     database::Database,
     form::Form,
     locale::Locales,
+    scim_reads::user_email::EmailUpdate,
     session::{SessionCache, Sessions},
     user_settings_write::UserCache,
     video_call_create::origin,
@@ -36,6 +37,7 @@ mod github_provider;
 mod gitlab_provider;
 mod oauth_https;
 mod oidc;
+mod oidc_identity;
 mod oidc_provider;
 
 pub use oidc::{
@@ -96,7 +98,7 @@ struct HandoffSignIn {
 enum Credential<'a> {
     Jwt(&'a str),
     Handoff(HandoffClaim),
-    Oidc(&'a str),
+    Oidc(&'a str, Option<oidc_identity::Bound<'a>>),
     Github(&'a str),
     Gitlab(&'a str),
     Google(&'a str),
@@ -161,7 +163,7 @@ async fn jwt_router_with_browser(
     if policy.handoff {
         return Err("Browser JWT and handoff policies are separate".into());
     }
-    let sign_in = configure(database, session, activity, policy, native_browser).await?;
+    let sign_in = configure(database, session, activity, policy, native_browser, false).await?;
     Ok(Router::new()
         .route(JWT_PATH, post(jwt))
         .with_state(Arc::new(JwtSignIn { sign_in, key })))
@@ -179,7 +181,7 @@ pub async fn handoff_router(
     if !policy.handoff || policy.jwt_key.is_some() {
         return Err("Browser handoff requires its own sign-in policy".into());
     }
-    let sign_in = configure(database, session, activity, policy, native_browser).await?;
+    let sign_in = configure(database, session, activity, policy, native_browser, false).await?;
     let pending = HandoffStore::connect(redis_url).await?;
     Ok(Router::new()
         .route(HANDOFF_PATH, get(handoff))
@@ -192,6 +194,7 @@ async fn configure(
     activity: ActivityConfig<'_>,
     policy: Policy,
     native_browser: Option<(&str, &str)>,
+    publishes_profile_updates: bool,
 ) -> Result<ExternalSignIn, Box<dyn Error>> {
     let Some(host) = policy.origin.strip_prefix("https://") else {
         return Err("External browser login requires a canonical HTTPS organization origin".into());
@@ -221,7 +224,7 @@ async fn configure(
         session_cache: policy.session_cache,
         activity: ActivityPublisher::connect(
             activity,
-            false,
+            publishes_profile_updates,
             false,
             false,
             None,
@@ -354,9 +357,9 @@ async fn complete(
     location: &str,
     credential: Credential<'_>,
 ) -> Response {
-    let (email, query, fallback_location) = match &credential {
+    let (verified_email, query, fallback_location) = match &credential {
         Credential::Jwt(email) => (*email, "remote_user_jwt", JWT_FALLBACK),
-        Credential::Oidc(email)
+        Credential::Oidc(email, _)
         | Credential::Github(email)
         | Credential::Gitlab(email)
         | Credential::Google(email) => (*email, "log_into_subdomain", HANDOFF_FALLBACK),
@@ -376,8 +379,16 @@ async fn complete(
         Credential::Google(_) => Some("Google"),
         _ => None,
     };
-    let account = tx
-        .query_opt(
+    let bound = match &credential {
+        Credential::Oidc(_, bound) => *bound,
+        _ => None,
+    };
+    let account = if let Some(bound) = bound {
+        bound
+            .account(&tx, state.realm_id, &state.realm_subdomain, verified_email)
+            .await
+    } else {
+        tx.query_opt(
             "SELECT u.id,u.email,u.delivery_email,u.api_key,u.password,u.enable_login_emails
          FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id = u.realm_id
          WHERE r.id = $1 AND r.string_id = $2 AND NOT r.deactivated AND r.default_language = 'en'
@@ -391,18 +402,19 @@ async fn complete(
             &[
                 &state.realm_id,
                 &state.realm_subdomain,
-                &email,
+                &verified_email,
                 &required_method,
             ],
         )
-        .await;
+        .await
+    };
     let account = match account {
         Ok(Some(account)) => account,
         Ok(None) if state.native => {
             let message = match credential {
                 Credential::Jwt(_) => "An active account is required for JWT sign-in.",
                 Credential::Handoff(_) => "An active account is required for browser sign-in.",
-                Credential::Oidc(_) => "An active account is required for OpenID Connect sign-in.",
+                Credential::Oidc(..) => "An active account is required for OpenID Connect sign-in.",
                 Credential::Github(_) => "An active account is required for GitHub sign-in.",
                 Credential::Gitlab(_) => "An active account is required for GitLab sign-in.",
                 Credential::Google(_) => "An active account is required for Google sign-in.",
@@ -425,12 +437,35 @@ async fn complete(
     if state.send_login_emails && login_emails {
         return fallback(fallback_location);
     }
+    let email_update = if let Some(bound) = bound {
+        match bound
+            .email_update(
+                &tx,
+                state.realm_id,
+                id,
+                verified_email,
+                delivery,
+                &state.cache,
+            )
+            .await
+        {
+            Ok(update) => update,
+            Err(_) => return unavailable(),
+        }
+    } else {
+        None
+    };
     if let Credential::Handoff(claim) = credential {
         match claim.take().await {
             Ok(true) => {}
             Ok(false) => return handoff_error(state),
             Err(_) => return unavailable(),
         }
+    }
+    if let Some(EmailUpdate::Changed { keys, .. }) = &email_update
+        && state.cache.invalidate(keys).await.is_err()
+    {
+        return unavailable();
     }
     let cache = UserCache::from_keys(UserCache::profile_keys(
         id,
@@ -479,6 +514,20 @@ async fn complete(
 
     if tx.commit().await.is_err() || state.cache.invalidate(&cache).await.is_err() {
         return unavailable();
+    }
+    if let Some(EmailUpdate::Changed { keys, events }) = email_update {
+        if let Err(error) = state.cache.invalidate(&keys).await {
+            eprintln!("Could not invalidate the OpenID Connect account cache: {error}");
+        }
+        for (recipients, event) in events {
+            if let Err(error) = state
+                .activity
+                .notify_event(state.realm_id, &recipients, event)
+                .await
+            {
+                eprintln!("Could not publish an OpenID Connect profile update: {error}");
+            }
+        }
     }
 
     let mut response = (
