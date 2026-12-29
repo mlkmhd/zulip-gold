@@ -9945,6 +9945,11 @@ env -u ZULIP_RUST_DISPLAY_MENTIONS ./tools/test-backend zerver.tests.test_displa
 
 ### Parse poll and todo commands through Rust
 
+Native direct and channel messages save a poll or to-do widget when the
+message begins with the corresponding command. The message and widget share
+a database transaction and appear together in the message event. Poll and
+to-do updates validate the supported operations and publish submessage events.
+
 On Ubuntu 24.04 x86-64, a wheel exporting `WIDGET_PARSER_API = 1`
 makes Rust the default for `/poll` and `/todo`. It recognizes commands and
 extracts titles, options, tasks, and descriptions. Python still handles

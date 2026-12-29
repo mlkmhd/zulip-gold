@@ -65,6 +65,63 @@ if [ "$check_mode" = avatar_fallback ]; then
     exit 0
 fi
 
+if [ "$check_mode" = widgets ]; then
+    owner_id=$(jq -er '.user_id | numbers' "$scratch/credentials.json")
+    expect_status "$(request registered /api/v1/register "${auth[@]}" \
+        --data-urlencode 'event_types=["message","submessage"]')" 200
+    queue=$(jq -er '.queue_id | strings' "$scratch/registered.json")
+    cursor=$(jq -er '.last_event_id | numbers' "$scratch/registered.json")
+
+    check_widget() {
+        local body=$1 expected=$2 update=$3 message
+        shift 3
+        expect_status "$(request sent /api/v1/messages "${auth[@]}" \
+            --data-urlencode "content=$body" "$@")" 200
+        message=$(jq -er '.id | numbers' "$scratch/sent.json")
+        expect_status "$(request stored "/api/v1/messages/$message" "${auth[@]}")" 200
+        jq -e --argjson message "$message" --argjson owner "$owner_id" --argjson expected "$expected" '
+            .message.submessages | length == 1 and (.[0] | .msg_type == "widget"
+                and .message_id == $message and .sender_id == $owner and (.id | numbers)
+                and (.content | fromjson) == $expected)
+        ' "$scratch/stored.json" >/dev/null
+        expect_status "$(request events /api/v1/events "${auth[@]}" --get \
+            --data-urlencode "queue_id=$queue" --data-urlencode "last_event_id=$cursor")" 200
+        jq -e --argjson message "$message" --slurpfile stored "$scratch/stored.json" '
+            .events | any(.type == "message" and .message.id == $message
+                and .message.submessages == $stored[0].message.submessages)
+        ' "$scratch/events.json" >/dev/null
+        cursor=$(jq -er '.events[-1].id | numbers' "$scratch/events.json")
+        expect_status "$(request invalid /api/v1/submessage "${auth[@]}" \
+            --data-urlencode "message_id=$message" --data-urlencode 'msg_type=vote' \
+            --data-urlencode 'content={"type":"unknown"}')" 400
+        expect_status "$(request updated /api/v1/submessage "${auth[@]}" \
+            --data-urlencode "message_id=$message" --data-urlencode 'msg_type=vote' \
+            --data-urlencode "content=$update")" 200
+        expect_status "$(request update_events /api/v1/events "${auth[@]}" --get \
+            --data-urlencode "queue_id=$queue" --data-urlencode "last_event_id=$cursor")" 200
+        jq -e --argjson message "$message" --arg update "$update" '
+            .events | any(.type == "submessage" and .message_id == $message and .content == $update)
+        ' "$scratch/update_events.json" >/dev/null
+        cursor=$(jq -er '.events[-1].id | numbers' "$scratch/update_events.json")
+        expect_status "$(request stored_updated "/api/v1/messages/$message" "${auth[@]}")" 200
+        jq -e --arg update "$update" '.message.submessages | length == 2 and .[1].content == $update' \
+            "$scratch/stored_updated.json" >/dev/null
+    }
+
+    check_widget $'/poll Which option?\n- First\n* Second' \
+        '{"widget_type":"poll","extra_data":{"question":"Which option?","options":["First","Second"]}}' \
+        '{"type":"vote","key":"c1","vote":1}' \
+        --data-urlencode type=direct --data-urlencode "to=[$owner_id]"
+    check_widget $'/todo برنامه\n- Review: Check messages\n- Ship' \
+        '{"widget_type":"todo","extra_data":{"task_list_title":"برنامه","tasks":[{"task":"Review","desc":"Check messages"},{"task":"Ship","desc":""}]}}' \
+        '{"type":"strike","key":"1"}' \
+        --data-urlencode type=channel --data-urlencode to=general --data-urlencode 'topic=Native widget fixture'
+    expect_status "$(request queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
+        --data-urlencode "queue_id=$queue")" 200
+    echo 'Native HTTPS saved poll and to-do widgets with their messages and synchronized them in message events.'
+    exit 0
+fi
+
 if [ "$check_mode" = interactions ]; then
     owner_id=$(jq -er '.user_id | numbers' "$scratch/credentials.json")
     expect_status "$(request sent /api/v1/messages "${auth[@]}" \

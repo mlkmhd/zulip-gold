@@ -9520,6 +9520,9 @@ async fn respond_with_target(
                     message_interaction_write::Preparation::ReactionDoesNotExist => {
                         return Err(ApiError::ReactionDoesNotExist);
                     }
+                    message_interaction_write::Preparation::InvalidSubmessage(message) => {
+                        return Err(ApiError::BadRequest(message));
+                    }
                     message_interaction_write::Preparation::Delegate => {
                         unreachable!("delegation precedes recording activity");
                     }

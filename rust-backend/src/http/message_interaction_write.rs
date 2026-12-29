@@ -87,6 +87,7 @@ pub(super) enum Preparation<T> {
     Ready(T),
     ReactionAlreadyExists,
     ReactionDoesNotExist,
+    InvalidSubmessage(&'static str),
     Delegate,
 }
 
@@ -238,10 +239,17 @@ impl Change {
                 }
             }
             Interaction::Submessage { kind, content } => {
-                if row.try_get::<_, bool>("changes_topic_visibility")?
-                    || !can_add_submessage(&transaction, self.message, sender, actor).await?
-                {
+                if row.try_get::<_, bool>("changes_topic_visibility")? {
                     return Ok(Preparation::Delegate);
+                }
+                let allowed =
+                    check_submessage(&transaction, self.message, sender, actor, content).await?;
+                if let Err(message) = allowed {
+                    return Ok(if native {
+                        Preparation::InvalidSubmessage(message)
+                    } else {
+                        Preparation::Delegate
+                    });
                 }
                 Resolved::Submessage {
                     kind: kind.clone(),
@@ -353,20 +361,22 @@ impl EmojiChange {
     }
 }
 
-async fn can_add_submessage(
+async fn check_submessage(
     tx: &Transaction<'_>,
     message: i32,
     sender: i32,
     actor: i32,
-) -> Result<bool, Error> {
+    content: &str,
+) -> Result<Result<(), &'static str>, Error> {
     let row = tx.query_one(
         "SELECT EXISTS(SELECT 1 FROM zulip.zerver_submessage WHERE message_id = $1 AND sender_id = $2),
          (SELECT content FROM zulip.zerver_submessage WHERE message_id = $1 AND msg_type = 'widget'
           ORDER BY id LIMIT 1)",
         &[&message, &sender],
     ).await?;
-    if sender != actor && !row.try_get::<_, bool>(0)? {
-        return Ok(false);
+    let author = sender == actor;
+    if !author && !row.try_get::<_, bool>(0)? {
+        return Ok(Err("You cannot attach a submessage to this message."));
     }
     let widget: Option<&str> = row.try_get(1)?;
     let value = widget.and_then(|content| serde_json::from_str::<Value>(content).ok());
@@ -374,7 +384,44 @@ async fn can_add_submessage(
         .as_ref()
         .and_then(|value| value.get("widget_type"))
         .and_then(Value::as_str);
-    Ok(!matches!(kind, Some("poll" | "todo")))
+    Ok(match kind {
+        Some(widget @ ("poll" | "todo")) => check_widget_update(widget, content, author),
+        _ => Ok(()),
+    })
+}
+
+fn check_widget_update(widget: &str, content: &str, author: bool) -> Result<(), &'static str> {
+    const INVALID: &str = "Invalid widget update.";
+    let value: Value = serde_json::from_str(content).map_err(|_| INVALID)?;
+    let data = value.as_object().ok_or(INVALID)?;
+    let operation = data.get("type").and_then(Value::as_str).ok_or(INVALID)?;
+    let string = |field| data.get(field).is_some_and(Value::is_string);
+    let integer = |field| data.get(field).and_then(Value::as_i64);
+    let index = |field| integer(field).is_some_and(|value| (0..=1000).contains(&value));
+    let valid = match (widget, operation) {
+        ("poll", "vote") => {
+            data.len() == 3 && string("key") && matches!(integer("vote"), Some(1 | -1))
+        }
+        ("poll", "question") if !author => {
+            return Err("You can't edit a question unless you are the author.");
+        }
+        ("poll", "question") => data.len() == 2 && string("question"),
+        ("poll", "new_option") => data.len() == 3 && string("option") && index("idx"),
+        ("todo", "new_task") => {
+            data.len() == 5
+                && index("key")
+                && string("task")
+                && string("desc")
+                && data.get("completed").is_some_and(Value::is_boolean)
+        }
+        ("todo", "strike") => data.len() == 2 && string("key"),
+        ("todo", "new_task_list_title") if !author => {
+            return Err("You can't edit the task list title unless you are the author.");
+        }
+        ("todo", "new_task_list_title") => data.len() == 2 && string("title"),
+        _ => false,
+    };
+    valid.then_some(()).ok_or(INVALID)
 }
 
 impl Prepared<'_> {

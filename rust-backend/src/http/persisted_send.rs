@@ -3,7 +3,10 @@ use serde_json::{Value, json};
 use tokio_postgres::{Error, Row, Transaction};
 
 use super::{scheduled_body::Body, scheduled_recipients::set_order};
-use crate::markdown_topic_links::Payload;
+use crate::{
+    markdown_topic_links::Payload,
+    widget_text::{WidgetShorthand, parse_shorthand},
+};
 
 type EncodeError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -89,8 +92,15 @@ impl<'a> MessageWrite<'a> {
                 ],
             )
             .await?;
+        let id = message.try_get(0)?;
+        let widget = Widget::from_content(&self.body.content);
+        let submessages = if let Some(widget) = widget {
+            vec![widget.save(tx, id, self.sender).await?]
+        } else {
+            Vec::new()
+        };
         Ok(CachedMessage {
-            id: message.try_get(0)?,
+            id,
             sender_id: self.sender,
             content: &self.body.content,
             recipient_type_id: message.try_get(2)?,
@@ -104,7 +114,68 @@ impl<'a> MessageWrite<'a> {
             rendered_content: &self.body.html,
             is_me_message: self.body.content.starts_with("/me "),
             reactions: [],
-            submessages: [],
+            submessages,
+        })
+    }
+}
+
+#[derive(Serialize)]
+struct Widget {
+    widget_type: &'static str,
+    extra_data: Value,
+}
+
+#[derive(Serialize)]
+struct WidgetRow {
+    id: i64,
+    message_id: i32,
+    sender_id: i32,
+    msg_type: &'static str,
+    content: String,
+}
+
+impl Widget {
+    fn from_content(content: &str) -> Option<Self> {
+        let (widget_type, extra_data) = match parse_shorthand(content) {
+            WidgetShorthand::NotWidget => return None,
+            WidgetShorthand::Poll((question, options)) => {
+                ("poll", json!({ "question": question, "options": options }))
+            }
+            WidgetShorthand::Todo((title, tasks)) => (
+                "todo",
+                json!({
+                    "task_list_title": title,
+                    "tasks": tasks.into_iter().map(|(task, desc)| json!({ "task": task, "desc": desc })).collect::<Vec<_>>(),
+                }),
+            ),
+        };
+        Some(Self {
+            widget_type,
+            extra_data,
+        })
+    }
+
+    async fn save(
+        &self,
+        tx: &Transaction<'_>,
+        message: i32,
+        sender: i32,
+    ) -> Result<WidgetRow, Error> {
+        let content = serde_json::to_string(self).expect("widget data serializes");
+        let id = tx
+            .query_one(
+                "INSERT INTO zulip.zerver_submessage (message_id, sender_id, msg_type, content)
+             VALUES ($1, $2, 'widget', $3) RETURNING id",
+                &[&message, &sender, &content],
+            )
+            .await?
+            .try_get(0)?;
+        Ok(WidgetRow {
+            id,
+            message_id: message,
+            sender_id: sender,
+            msg_type: "widget",
+            content,
         })
     }
 }
@@ -127,7 +198,7 @@ pub(super) struct CachedMessage<'a> {
     rendered_content: &'a str,
     is_me_message: bool,
     reactions: [(); 0],
-    submessages: [(); 0],
+    submessages: Vec<WidgetRow>,
 }
 
 impl CachedMessage<'_> {

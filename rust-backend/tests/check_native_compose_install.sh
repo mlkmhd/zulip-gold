@@ -1777,6 +1777,8 @@ webhook_fixture_log() {
 }
 source rust-backend/tests/check_native_outgoing_webhooks.sh
 source rust-backend/tests/check_native_channel_webhooks.sh
+bash rust-backend/tests/check_native_messaging_events.sh \
+    "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$password" widgets
 
 # Verify the existing-account directory sign-in with a disposable LDAPS server.
 ldap_fixture="$scratch/ldap-fixture"
