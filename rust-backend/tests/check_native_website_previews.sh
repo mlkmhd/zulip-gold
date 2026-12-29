@@ -109,6 +109,23 @@ SQL
     http "/api/v1/messages/$video"
     jq -e '.message.content == "<p>Video link removed</p>"' "$scratch/website-preview-body" >/dev/null
 
+    vimeo_url=http://vimeo.com/246801357
+    : >"$scratch/website-preview-events"
+    vimeo=$(send "$vimeo_url")
+    collect_preview_events "$vimeo" '
+        map(select(.message.id == $message or .message_id == $message)) as $matching
+        | select(($matching | length) == 2 and $matching[0].id < $matching[1].id)
+        | select($matching[1].rendered_content
+            | contains("vimeo-video message_inline_image")
+              and contains("data-id=\"246801357\"")
+              and contains("Vimeo - A local Vimeo lesson")
+              and contains("https://camo.example.test/"))
+        | $cursor
+    ' "$cursor" >/dev/null
+    http "/api/v1/messages/$vimeo" --request PATCH --data-urlencode 'content=Vimeo link removed'
+    http "/api/v1/messages/$vimeo"
+    jq -e '.message.content == "<p>Vimeo link removed</p>"' "$scratch/website-preview-body" >/dev/null
+
     http /api/v1/register --data-urlencode 'event_types=["url_embed_data"]'
     draft_queue=$(jq -er '.queue_id | strings' "$scratch/website-preview-body")
     draft='See http://website-fixture.test/draft'
@@ -145,6 +162,35 @@ SQL
         "$scratch/website-preview-body" >/dev/null
     http /api/v1/events --request DELETE --data-urlencode "queue_id=$draft_queue"
 
+    http /api/v1/register --data-urlencode 'event_types=["url_embed_data"]'
+    draft_queue=$(jq -er '.queue_id | strings' "$scratch/website-preview-body")
+    draft="[Training video]($vimeo_url)"
+    render_draft
+    jq -e '.rendered | contains("Training video") and (contains("vimeo-video") | not)' \
+        "$scratch/website-preview-body" >/dev/null
+    http /api/v1/events --get --data-urlencode "queue_id=$draft_queue" --data-urlencode last_event_id=-1
+    jq -e --arg draft "$draft" '
+        any(.events[]; .type == "url_embed_data" and .content == $draft
+            and (.rendered_content | contains("vimeo-video") and contains("Training video")
+                and (contains("Vimeo - A local Vimeo lesson") | not)))
+    ' "$scratch/website-preview-body" >/dev/null
+    vimeo_cursor=$(jq -er '[.events[].id] | max' "$scratch/website-preview-body")
+    render_draft
+    jq -e '.rendered | contains("vimeo-video") and contains("Training video")' \
+        "$scratch/website-preview-body" >/dev/null
+    query -c "UPDATE zulip.zerver_realm SET inline_image_preview=false WHERE string_id=''"
+    render_draft
+    jq -e '.rendered | contains("Training video") and (contains("vimeo-video") | not)' \
+        "$scratch/website-preview-body" >/dev/null
+    http /api/v1/events --get --data-urlencode "queue_id=$draft_queue" --data-urlencode "last_event_id=$vimeo_cursor"
+    jq -e --arg draft "$draft" '
+        any(.events[]; .type == "url_embed_data" and .content == $draft
+            and (.rendered_content | contains("message_embed") and contains("Training video")
+                and (contains("vimeo-video") | not)))
+    ' "$scratch/website-preview-body" >/dev/null
+    http /api/v1/events --request DELETE --data-urlencode "queue_id=$draft_queue"
+    query -c "UPDATE zulip.zerver_realm SET inline_image_preview=true WHERE string_id=''"
+
     query -c "UPDATE zulip.zerver_realm SET inline_url_embed_preview=false WHERE string_id=''"
     http /api/v1/messages/render --data-urlencode "content=[A local lesson]($youtube_url)"
     jq -e '.rendered | contains("A local lesson") and contains("youtube-video")
@@ -163,7 +209,8 @@ SQL
     test "$(grep -Fc 'GET http://website-fixture.test/edited HTTP/1.1' "$scratch/website-preview-wire")" = 1
     test "$(grep -Fc 'GET http://website-fixture.test/draft HTTP/1.1' "$scratch/website-preview-wire")" = 1
     test "$(grep -Fc "GET $youtube_url HTTP/1.1" "$scratch/website-preview-wire")" = 2
-    test "$(grep -c '^GET ' "$scratch/website-preview-wire")" = 6
+    test "$(grep -Fc "GET $vimeo_url HTTP/1.1" "$scratch/website-preview-wire")" = 3
+    test "$(grep -c '^GET ' "$scratch/website-preview-wire")" = 9
     test "$(query --set=own="$own" --set=quoted="$quoted" <<'SQL'
 SELECT count(*) FROM zulip.native_website_preview WHERE message_id IN (:own,:quoted);
 SQL
@@ -173,5 +220,5 @@ SQL
 UPDATE zulip.zerver_realm SET inline_url_embed_preview=:'enabled', inline_image_preview=:'enabled_images'
 WHERE string_id='';
 SQL
-    printf 'Native website previews delivered cards and YouTube thumbnails with titles on messages and drafts.\n'
+    printf 'Native website previews delivered cards and YouTube and Vimeo thumbnails with titles.\n'
 )

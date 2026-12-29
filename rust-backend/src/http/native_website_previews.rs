@@ -14,7 +14,9 @@ use serde_json::Value;
 use tokio_postgres::{Client, Error as DatabaseError, Transaction};
 use url::Url;
 
-use crate::{markdown_media::VideoPreviewProxy, postgres_connection};
+use crate::{
+    markdown_media::VideoPreviewProxy, markdown_preview_urls::vimeo_id, postgres_connection,
+};
 
 use super::{
     ActivityConfig,
@@ -23,7 +25,7 @@ use super::{
     message_thumbnail_preview::{rendering_event, rendering_recipients},
     native_website_drafts,
     scheduled_body::{Body, attribute},
-    website_preview_metadata::{card, escaped_text, web_url, youtube_title},
+    website_preview_metadata::{card, escaped_text, vimeo_preview, web_url, youtube_title},
 };
 
 pub(super) type WorkerError = Box<dyn Error + Send + Sync>;
@@ -110,6 +112,7 @@ pub struct Config {
 pub(super) struct Rendering {
     cards: String,
     titles: Vec<(String, String)>,
+    has_video: bool,
 }
 
 impl Rendering {
@@ -141,6 +144,7 @@ impl Config {
         realm: i32,
         urls: Vec<String>,
         html: &str,
+        images_enabled: bool,
     ) -> Result<Rendering, WorkerError> {
         let Some(origin) = self.origins.get(&realm).cloned() else {
             return Ok(Rendering::default());
@@ -161,6 +165,20 @@ impl Config {
                 if youtube.contains(&href) {
                     if let Some(title) = youtube_title(url, &proxy, &agent) {
                         rendering.titles.push((href, title));
+                    }
+                } else if images_enabled
+                    && matches!(url.host_str(), Some("vimeo.com" | "www.vimeo.com"))
+                    && let Ok(Some(id)) = vimeo_id(&href)
+                {
+                    if let Some(preview) = vimeo_preview(url, &id, &proxy, &origin, &agent, &media)
+                    {
+                        if let Some(title) = preview.title {
+                            rendering.titles.push((href, title));
+                        }
+                        if let Some(thumbnail) = preview.thumbnail {
+                            rendering.cards.push_str(&thumbnail);
+                            rendering.has_video = true;
+                        }
                     }
                 } else if let Some(card) = card(url, &proxy, &origin, &agent, &media) {
                     rendering.cards.push_str(&card);
@@ -231,7 +249,7 @@ async fn process(
          WHERE q.message_id=pending.message_id AND q.message_id=m.id
          RETURNING q.message_id, q.version, m.realm_id, q.content, q.urls, q.notice, q.generation,
                    q.fallback_at<=statement_timestamp() AS recovery_due,
-                   m.rendered_content AS html,
+                   m.rendered_content AS html, realm.inline_image_preview,
                    m.content=q.content AND realm.inline_url_embed_preview AND NOT realm.deactivated AS eligible",
         &[],
     ).await? else {
@@ -263,7 +281,12 @@ async fn process(
             }
             let html: Option<&str> = job.try_get("html")?;
             let previews = config
-                .previews(realm, job.try_get("urls")?, html.unwrap_or_default())
+                .previews(
+                    realm,
+                    job.try_get("urls")?,
+                    html.unwrap_or_default(),
+                    job.try_get("inline_image_preview")?,
+                )
                 .await?;
             stage_update(
                 connection,
@@ -379,8 +402,8 @@ async fn stage_update(
     };
     transaction
         .execute(
-            "UPDATE zulip.zerver_message SET rendered_content=$2 WHERE id=$1",
-            &[&id, &rendered],
+            "UPDATE zulip.zerver_message SET rendered_content=$2, has_image=has_image OR $3 WHERE id=$1",
+            &[&id, &rendered, &previews.has_video],
         )
         .await?;
     transaction

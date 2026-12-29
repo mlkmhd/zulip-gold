@@ -257,6 +257,7 @@ CREATE TABLE IF NOT EXISTS zulip.native_website_draft (
     ready_at timestamptz NOT NULL DEFAULT statement_timestamp(),
     expires_at timestamptz NOT NULL DEFAULT (statement_timestamp() + interval '10 minutes')
 );
+ALTER TABLE zulip.native_website_draft ADD COLUMN IF NOT EXISTS images_enabled boolean NOT NULL DEFAULT false;
 CREATE INDEX IF NOT EXISTS native_website_draft_pending
     ON zulip.native_website_draft (ready_at, user_id) WHERE NOT sent;
 CREATE INDEX IF NOT EXISTS native_website_draft_expiration

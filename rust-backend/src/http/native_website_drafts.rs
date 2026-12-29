@@ -35,13 +35,17 @@ pub(super) async fn request(
     }
     let replaced = database
         .execute(
-            "INSERT INTO zulip.native_website_draft AS draft (user_id,content,html,urls)
-         VALUES ($1,$2,$3,$4)
+            "INSERT INTO zulip.native_website_draft AS draft (user_id,content,html,urls,images_enabled)
+         SELECT $1,$2,$3,$4,realm.inline_image_preview
+         FROM zulip.zerver_userprofile account JOIN zulip.zerver_realm realm ON account.realm_id=realm.id
+         WHERE account.id=$1
          ON CONFLICT (user_id) DO UPDATE SET content=EXCLUDED.content, html=EXCLUDED.html,
-           urls=EXCLUDED.urls, cards=NULL, sent=false, generation=EXCLUDED.generation,
+           urls=EXCLUDED.urls, images_enabled=EXCLUDED.images_enabled,
+           cards=NULL, sent=false, generation=EXCLUDED.generation,
            ready_at=EXCLUDED.ready_at, expires_at=EXCLUDED.expires_at
          WHERE draft.content<>EXCLUDED.content OR draft.urls<>EXCLUDED.urls
-            OR draft.html<>EXCLUDED.html OR draft.expires_at<=statement_timestamp()",
+            OR draft.html<>EXCLUDED.html OR draft.images_enabled<>EXCLUDED.images_enabled
+            OR draft.expires_at<=statement_timestamp()",
             &[&user, &content, &html, &urls],
         )
         .await?;
@@ -50,8 +54,11 @@ pub(super) async fn request(
     }
     let stored: Option<String> = database
         .query_opt(
-            "SELECT cards FROM zulip.native_website_draft
-         WHERE user_id=$1 AND content=$2 AND urls=$3 AND expires_at>statement_timestamp()",
+            "SELECT draft.cards FROM zulip.native_website_draft draft
+         JOIN zulip.zerver_userprofile account ON account.id=draft.user_id
+         JOIN zulip.zerver_realm realm ON realm.id=account.realm_id
+         WHERE draft.user_id=$1 AND draft.content=$2 AND draft.urls=$3 AND draft.expires_at>statement_timestamp()
+           AND draft.images_enabled=realm.inline_image_preview",
             &[&user, &content, &urls],
         )
         .await?
@@ -88,8 +95,9 @@ pub(super) async fn process(
          FROM pending, zulip.zerver_userprofile account JOIN zulip.zerver_realm realm ON account.realm_id=realm.id
          WHERE draft.user_id=pending.user_id AND account.id=draft.user_id
          RETURNING draft.user_id,draft.generation,draft.version,draft.content,draft.html,draft.urls,draft.cards,
-            realm.id AS realm_id, account.is_active AND NOT account.is_bot AND NOT account.is_deleted
-               AND NOT realm.deactivated AND realm.inline_url_embed_preview AS eligible",
+            realm.id AS realm_id, realm.inline_image_preview, account.is_active AND NOT account.is_bot AND NOT account.is_deleted
+               AND NOT realm.deactivated AND realm.inline_url_embed_preview
+               AND draft.images_enabled=realm.inline_image_preview AS eligible",
         &[],
     ).await? else {
         return Ok(false);
@@ -105,7 +113,12 @@ pub(super) async fn process(
         cached_rendering(html, stored)
     } else {
         config
-            .previews(realm, row.try_get("urls")?, html)
+            .previews(
+                realm,
+                row.try_get("urls")?,
+                html,
+                row.try_get("inline_image_preview")?,
+            )
             .await?
             .apply(html)
     };

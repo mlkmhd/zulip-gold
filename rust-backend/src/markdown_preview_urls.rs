@@ -1,10 +1,8 @@
 //! Pure URL decisions for the external image and video preview processor.
 
 use std::borrow::Cow;
-#[cfg(any(feature = "python", test))]
 use std::sync::LazyLock;
 
-#[cfg(any(feature = "python", test))]
 use regex::Regex;
 
 #[cfg(any(feature = "python", test))]
@@ -110,7 +108,6 @@ pub fn youtube_id(url: &str) -> Result<Option<String>, Unsupported> {
         .map(Cow::into_owned))
 }
 
-#[cfg(any(feature = "python", test))]
 static VIMEO: LazyLock<Regex> = LazyLock::new(|| {
     // The historical pattern does not escape the dot in vimeo.com.
     Regex::new(
@@ -119,7 +116,6 @@ static VIMEO: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-#[cfg(any(feature = "python", test))]
 pub fn vimeo_id(url: &str) -> Result<Option<String>, Unsupported> {
     if !url.is_ascii() {
         // Python's Unicode \w and \d are not the Rust regex character classes.

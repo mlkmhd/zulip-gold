@@ -196,6 +196,43 @@ pub(super) fn youtube_title(url: Url, proxy: &str, user_agent: &str) -> Option<S
     (!title.is_empty()).then(|| format!("YouTube - {title}"))
 }
 
+pub(super) struct VimeoPreview {
+    pub title: Option<String>,
+    pub thumbnail: Option<String>,
+}
+
+pub(super) fn vimeo_preview(
+    url: Url,
+    id: &str,
+    proxy: &str,
+    origin: &str,
+    user_agent: &str,
+    media: &VideoPreviewProxy,
+) -> Option<VimeoPreview> {
+    let href = attribute("href", url.as_str());
+    let (page, body) = fetch(url, proxy, user_agent)?;
+    let Metadata { title, image, .. } = extract(&page, &body);
+    let title: Option<String> = title
+        .map(|title| title.trim().chars().take(1024).collect::<String>())
+        .filter(|title| !title.is_empty());
+    let thumbnail = image
+        .and_then(|image| media.source(image.as_str(), origin).ok())
+        .map(|source| {
+            let label = title.as_deref().map_or_else(String::new, |title| {
+                format!(" {}", attribute("title", title))
+            });
+            format!(
+                r#"<div class="vimeo-video message_inline_image"><a {} {href}{label}><img {}></a></div>"#,
+                attribute("data-id", id),
+                attribute("src", &source),
+            )
+        });
+    Some(VimeoPreview {
+        title: title.map(|title| format!("Vimeo - {title}")),
+        thumbnail,
+    })
+}
+
 pub(super) fn card(
     url: Url,
     proxy: &str,

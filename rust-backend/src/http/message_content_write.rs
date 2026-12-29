@@ -127,7 +127,8 @@ impl Change {
                  AND (
                      (NOT m.has_attachment AND NOT m.has_image AND (NOT m.has_link OR $6))
                      OR ($6 AND NOT m.has_attachment AND m.has_image
-                         AND m.rendered_content LIKE '%<div class=\"youtube-video message_inline_image\">%')
+                         AND (m.rendered_content LIKE '%<div class=\"youtube-video message_inline_image\">%'
+                              OR m.rendered_content LIKE '%<div class=\"vimeo-video message_inline_image\">%'))
                      OR ($5 AND m.has_attachment AND channel.is_web_public IS DISTINCT FROM true)
                  )
                  AND NOT EXISTS(SELECT 1 FROM zulip.zerver_submessage w WHERE w.message_id=m.id)
