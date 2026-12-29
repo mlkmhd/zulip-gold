@@ -1595,6 +1595,9 @@ SQL
     createdb --template=upgrade_0461 upgrade_0460
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0460 \
         -f "$(dirname "$0")/seed_native_upgrade_0460.sql"
+    createdb --template=upgrade_0460 upgrade_0459
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0459 \
+        -f "$(dirname "$0")/seed_native_upgrade_0459.sql"
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         createdb --template=upgrade_0543_empty upgrade_0543
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0543 <<'SQL'
@@ -3446,6 +3449,25 @@ SELECT count(*)=1 FROM zulip.django_migrations WHERE app='zerver'
     AND name='0461_alter_realm_default_code_block_language';
 SELECT count(*)>1 AND bool_and(default_code_block_language=CASE WHEN string_id='' THEN '' ELSE 'python' END)
 FROM zulip.zerver_realm;
+SQL
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0459 \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0459 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0459 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0459-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0459-status.json"
+    psql -XAtq -v ON_ERROR_STOP=1 -d upgrade_0459 <<'SQL' | diff -u <(printf '%s\n' t t t t t t) -
+SELECT count(*)=1 FROM zulip.django_migrations WHERE app='zerver'
+    AND name='0460_backfill_realmauditlog_extradata_to_json_field';
+SELECT count(*)=1 FROM zulip.zerver_realmauditlog WHERE extra_data @> '{"fixture_kind":"plain-json","value":7}';
+SELECT count(*)=1 FROM zulip.zerver_realmauditlog
+    WHERE extra_data @> '{"fixture_kind":"python-literal","tuple":[1,null,true],"delta":-17}';
+SELECT count(*)=1 FROM zulip.zerver_realmauditlog WHERE extra_data @> '{"fixture_kind":"conflict","flag":true,
+    "inconsistent_old_extra_data_json":{"flag":false}}' AND extra_data ? 'inconsistent_old_extra_data';
+SELECT count(*)=1 FROM zulip.zerver_realmauditlog WHERE event_type=124
+    AND extra_data @> '{"1":"Former Fixture Name","2":null}';
+SELECT count(*)=1 FROM zulip.zerver_realmauditlog WHERE event_type=209
+    AND extra_data @> '{"fixture_kind":"existing-discount"}';
 SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         upgrade_avatars="$scratch/upgrade-0543-avatars"

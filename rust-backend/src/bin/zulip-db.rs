@@ -64,6 +64,8 @@ mod subscriber_counts;
 mod table_export;
 #[path = "zulip-db/upgrade_attachment_images.rs"]
 mod upgrade_attachment_images;
+#[path = "zulip-db/upgrade_audit_metadata.rs"]
+mod upgrade_audit_metadata;
 #[path = "zulip-db/upgrade_avatar_copy.rs"]
 mod upgrade_avatar_copy;
 #[path = "zulip-db/upgrade_emoji.rs"]
@@ -131,7 +133,7 @@ Set libpq connection parameters via PGHOST, PGPORT, PGUSER and other PG variable
 Initialize installs the staged PostgreSQL baseline in an empty database.
 Initialize-server also creates the internal organization and system bots.
 Restore into a separately provisioned database using a trusted PostgreSQL archive.
-Upgrade applies zerver migrations 0461 through 0822 to an existing database.";
+Upgrade applies zerver migrations 0460 through 0822 to an existing database.";
 
 const EARLY_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0803_to_0812.sql");
 const DATA_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0800_to_0803.sql");
@@ -434,6 +436,7 @@ fn upgrade_database(location: upgrade_emoji::Location<'_>) -> Result<()> {
         "SET LOCAL zulip.realm_creation_link_validity_days = '{link_validity_days}';\n\
          SET LOCAL zulip.legacy_push_notification_redact_content = '{redact_push}';\n"
     );
+    upgrade_audit_metadata::migrate(&database)?;
     run_sql(
         &database,
         &[
