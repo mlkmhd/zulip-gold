@@ -3,7 +3,10 @@
 use serde::Deserialize;
 use tokio_postgres::{Error, Transaction};
 
-use crate::{native_mail_job::TextEmail, url_fragments::decode_hash_component_valid_utf8};
+use crate::{
+    message_catalogs::MessageCatalogs, native_mail_job::TextEmail,
+    url_fragments::decode_hash_component_valid_utf8,
+};
 
 #[derive(Deserialize)]
 struct Scheduled {
@@ -82,10 +85,46 @@ pub(super) struct Recipient<'a> {
     pub allows_message_content: bool,
 }
 
+struct Translation<'a> {
+    catalogs: &'a MessageCatalogs,
+    language: &'a str,
+}
+
+impl Translation<'_> {
+    fn get<'a>(&'a self, message: &'a str) -> &'a str {
+        self.catalogs.gettext(self.language, message)
+    }
+
+    fn interpolate(&self, message: &str, values: &[(&str, &str)]) -> String {
+        substitute(self.get(message), values)
+            .or_else(|| substitute(message, values))
+            .expect("digest template substitutions are defined")
+    }
+}
+
+// Catalogs use named Python-style placeholders, which translators can reorder.
+fn substitute(mut template: &str, values: &[(&str, &str)]) -> Option<String> {
+    let mut output = String::new();
+    while let Some((literal, suffix)) = template.split_once('%') {
+        output.push_str(literal);
+        if let Some(after) = suffix.strip_prefix('%') {
+            output.push('%');
+            template = after;
+            continue;
+        }
+        let (key, after) = suffix.strip_prefix('(')?.split_once(")s")?;
+        output.push_str(values.iter().find(|(name, _)| *name == key)?.1);
+        template = after;
+    }
+    output.push_str(template);
+    Some(output)
+}
+
 pub(super) async fn render(
     tx: &Transaction<'_>,
     raw: &str,
     user: Recipient<'_>,
+    catalogs: &MessageCatalogs,
 ) -> Result<Option<(TextEmail, Option<String>)>, Error> {
     let Ok(Scheduled {
         template_prefix,
@@ -95,13 +134,17 @@ pub(super) async fn render(
     else {
         return Ok(None);
     };
+    let language = language.as_deref().unwrap_or(user.language);
     if template_prefix != "zerver/emails/digest"
-        || language.as_deref().unwrap_or(user.language) != "en"
+        || !(language == "en"
+            || language.starts_with("en-")
+            || catalogs.catalog(language).is_some())
         || context.corporate_enabled
         || !context.valid_links()
     {
         return Ok(None);
     }
+    let translation = Translation { catalogs, language };
     let body = if context.show_message_content {
         if !user.allows_message_content {
             return Ok(None);
@@ -115,18 +158,21 @@ pub(super) async fn render(
         {
             return Ok(None);
         }
-        content.conversations()
+        content.conversations(&translation)
     } else {
-        context.summary()
+        context.summary(&translation)
     };
     Ok(body.map(|body| {
         let origin = context.realm_url;
         let unsubscribe = context.unsubscribe_link;
         let mail = TextEmail {
             recipient: user.email,
-            subject: format!("Zulip digest for {}", context.realm_name),
+            subject: translation.interpolate("Zulip digest for %(realm_name)s", &[("realm_name", &context.realm_name)]),
             body: format!(
-                "{body}\n\nLog in to Zulip to catch up: {origin}.\n\n--\nManage email preferences:\n\n{origin}/#settings/notifications\n\nUnsubscribe from digest emails:\n\n{unsubscribe}\n"
+                "{body}\n\n{}\n\n--\n{}\n\n{origin}/#settings/notifications\n\n{}\n\n{unsubscribe}\n",
+                translation.interpolate("Log in to Zulip to catch up: %(organization_url)s.", &[("organization_url", &origin)]),
+                translation.get("Manage email preferences:"),
+                translation.get("Unsubscribe from digest emails:"),
             ),
         };
         (mail, Some(unsubscribe))
@@ -157,24 +203,34 @@ impl Context {
         }
     }
 
-    fn summary(&self) -> Option<String> {
+    fn summary(&self, translation: &Translation<'_>) -> Option<String> {
         let realm = &self.realm_name;
         let origin = &self.realm_url;
         let summary = match (self.new_messages_count, self.new_streams_count) {
             (0, 0) => return None,
-            (0, channels) => format!("There are {channels} new channels in {realm}."),
-            (messages, 0) => format!("You have {messages} new messages in {realm}."),
-            (messages, channels) => format!(
-                "You have {messages} new messages, and there are {channels} new channels in {realm}."
-            ),
+            (0, _) => "There are %(new_streams_count)s new channels in %(realm_name)s.",
+            (_, 0) => "You have %(new_messages_count)s new messages in %(realm_name)s.",
+            _ => {
+                "You have %(new_messages_count)s new messages, and there are %(new_streams_count)s new channels in %(realm_name)s."
+            }
         };
+        let summary = translation.interpolate(
+            summary,
+            &[
+                ("realm_name", realm),
+                ("new_messages_count", &self.new_messages_count.to_string()),
+                ("new_streams_count", &self.new_streams_count.to_string()),
+            ],
+        );
         let privacy = if self.message_content_disabled_by_realm {
-            format!(
-                "This email does not include message content because your organization hides message content in email notifications. See {origin}/help/hide-message-content-in-emails for more details."
+            translation.interpolate(
+                "This email does not include message content because your organization hides message content in email notifications. See %(hide_content_url)s for more details.",
+                &[("hide_content_url", &format!("{origin}/help/hide-message-content-in-emails"))],
             )
         } else if self.message_content_disabled_by_user {
-            format!(
-                "This email does not include message content because you have chosen to hide message content in email notifications. See {origin}/help/email-notifications#hide-message-content for more details."
+            translation.interpolate(
+                "This email does not include message content because you have chosen to hide message content in email notifications. See %(help_url)s for more details.",
+                &[("help_url", &format!("{origin}/help/email-notifications#hide-message-content"))],
             )
         } else {
             return None;
@@ -202,7 +258,7 @@ impl Context {
 }
 
 impl Content {
-    fn conversations(&self) -> Option<String> {
+    fn conversations(&self, translation: &Translation<'_>) -> Option<String> {
         let mut sections = Vec::new();
         for conversation in &self.hot_conversations {
             let mut lines = vec![conversation.first_few_messages.header.plain.clone()];
@@ -223,7 +279,8 @@ impl Content {
             && !channels.plain.is_empty()
         {
             sections.push(format!(
-                "** New channels **\n    {}.",
+                "** {} **\n    {}.",
+                translation.get("New channels"),
                 display_list(&channels.plain, 1000)?
             ));
         }

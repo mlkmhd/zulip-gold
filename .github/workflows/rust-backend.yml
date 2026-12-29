@@ -138,7 +138,7 @@ jobs:
       - name: Test database, site and organization data tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends hunspell-en-us
+          sudo apt-get install -y --no-install-recommends hunspell-en-us gettext
           install -m 644 /usr/share/hunspell/en_US.dic "$RUNNER_TEMP/en_us.dict"
           install -m 644 /usr/share/hunspell/en_US.aff "$RUNNER_TEMP/en_us.affix"
           install -m 644 puppet/zulip/files/postgresql/zulip_english.stop "$RUNNER_TEMP/zulip_english.stop"

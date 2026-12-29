@@ -7,8 +7,8 @@ use tokio::time::{Instant, sleep};
 use tokio_postgres::{Client, Transaction};
 
 use crate::{
-    native_digest_delivery, native_digest_enqueue, native_mail_job::TextEmail,
-    native_mail_worker::ScheduledMail, postgres_connection,
+    message_catalogs::MessageCatalogs, native_digest_delivery, native_digest_enqueue,
+    native_mail_job::TextEmail, native_mail_worker::ScheduledMail, postgres_connection,
 };
 
 #[derive(Deserialize)]
@@ -129,12 +129,20 @@ pub(super) async fn watch(
     support: &str,
     mail: ScheduledMail,
     digest_origins: Option<&HashMap<i32, String>>,
+    catalogs: &MessageCatalogs,
     deliver: impl AsyncFn(TextEmail, Option<String>) -> Result<(), Box<dyn Error>>,
 ) -> Result<(), Box<dyn Error>> {
     let configuration = postgres_connection::local_config(dsn, "native scheduled mail")?;
     loop {
-        if let Err(error) =
-            watch_connection(&configuration, support, mail, digest_origins, &deliver).await
+        if let Err(error) = watch_connection(
+            &configuration,
+            support,
+            mail,
+            digest_origins,
+            catalogs,
+            &deliver,
+        )
+        .await
         {
             eprintln!("Native scheduled mail delivery will retry: {error}");
         }
@@ -147,6 +155,7 @@ async fn watch_connection(
     support: &str,
     mail: ScheduledMail,
     digest_origins: Option<&HashMap<i32, String>>,
+    catalogs: &MessageCatalogs,
     deliver: &impl AsyncFn(TextEmail, Option<String>) -> Result<(), Box<dyn Error>>,
 ) -> Result<(), Box<dyn Error>> {
     let mut connection = postgres_connection::open(configuration, false).await?;
@@ -155,11 +164,13 @@ async fn watch_connection(
         if let Some(origins) = digest_origins
             && Instant::now() >= next_digest_check
         {
-            native_digest_enqueue::enqueue(&mut connection, origins).await?;
+            native_digest_enqueue::enqueue(&mut connection, origins, catalogs).await?;
             next_digest_check = Instant::now() + Duration::from_secs(15 * 60);
         }
         let mut after_id = 0;
-        while let Some(id) = deliver_one(&mut connection, after_id, support, mail, deliver).await? {
+        while let Some(id) =
+            deliver_one(&mut connection, after_id, support, mail, catalogs, deliver).await?
+        {
             after_id = id;
         }
         sleep(Duration::from_secs(10)).await;
@@ -171,6 +182,7 @@ async fn deliver_one(
     after_id: i64,
     support: &str,
     mail: ScheduledMail,
+    catalogs: &MessageCatalogs,
     deliver: &impl AsyncFn(TextEmail, Option<String>) -> Result<(), Box<dyn Error>>,
 ) -> Result<Option<i64>, Box<dyn Error>> {
     let tx = client.transaction().await?;
@@ -237,6 +249,7 @@ async fn deliver_one(
                             .try_get::<_, bool>("message_content_allowed_in_email_notifications")?
                             && recipient.try_get("message_content_in_email_notifications")?,
                     },
+                    catalogs,
                 )
                 .await?
             } else {

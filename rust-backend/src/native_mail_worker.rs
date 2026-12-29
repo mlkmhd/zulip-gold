@@ -13,6 +13,7 @@ use serde::Deserialize;
 use tokio::time::{sleep, timeout};
 
 use crate::{
+    message_catalogs::MessageCatalogs,
     native_mail_job::{QUEUE, TextEmail},
     native_missed_mail, native_scheduled_email, queue_worker,
     smtp_delivery::{DeliveryError, SmtpSettings, send},
@@ -63,6 +64,7 @@ pub async fn run_with_database(
         },
         None,
         None,
+        None,
     )
     .await
 }
@@ -74,6 +76,7 @@ pub async fn run_selected(
     mail: ScheduledMail,
     missed_origins: Option<&HashMap<i32, String>>,
     digest_origins: Option<&HashMap<i32, String>>,
+    locale_dir: Option<&Path>,
 ) -> Result<(), Box<dyn Error>> {
     let config: Config = serde_json::from_reader(File::open(configuration)?)?;
     if !config.from_address.is_ascii()
@@ -120,6 +123,10 @@ pub async fn run_selected(
     } else {
         None
     };
+    let catalogs = match locale_dir.filter(|_| mail.digests) {
+        Some(directory) => MessageCatalogs::load(directory)?,
+        None => MessageCatalogs::default(),
+    };
     let scheduled = async {
         match database.filter(|_| mail.welcome || mail.invitations || mail.digests) {
             Some(dsn) => {
@@ -128,6 +135,7 @@ pub async fn run_selected(
                     support,
                     mail,
                     digest_origins,
+                    &catalogs,
                     async |job, unsubscribe| {
                         deliver(
                             &config.smtp,

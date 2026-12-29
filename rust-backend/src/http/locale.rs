@@ -1,14 +1,13 @@
 use std::{
-    collections::HashMap,
     error::Error,
-    fs, io,
     path::Path,
     sync::{Arc, LazyLock},
 };
 
 use axum::http::{HeaderMap, header};
-use gettext::Catalog;
 use regex::Regex;
+
+use crate::message_catalogs::MessageCatalogs;
 
 // The existing endpoint uses Django's default LANGUAGES, including languages
 // for which Zulip does not yet have its own translated message.
@@ -27,38 +26,11 @@ static LANGUAGE_RANGE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 #[derive(Clone, Default)]
-pub(super) struct Locales(Arc<HashMap<String, Catalog>>);
+pub(super) struct Locales(Arc<MessageCatalogs>);
 
 impl Locales {
     pub(super) fn load(directory: &Path) -> Result<Self, Box<dyn Error>> {
-        let mut messages = HashMap::new();
-        for entry in fs::read_dir(directory)? {
-            let entry = entry?;
-            if !entry.file_type()?.is_dir() {
-                continue;
-            }
-            let path = entry.path().join("LC_MESSAGES/django.mo");
-            let file = match fs::File::open(&path) {
-                Ok(file) => file,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(error.into()),
-            };
-            let locale = entry
-                .file_name()
-                .to_string_lossy()
-                .replace('_', "-")
-                .to_ascii_lowercase();
-            let locale = match locale.as_str() {
-                // Zulip's catalog names for these predate Django's current language codes.
-                "pt" => "pt-br".to_owned(),
-                "pt-pt" => "pt".to_owned(),
-                _ => locale,
-            };
-            let catalog =
-                Catalog::parse(file).map_err(|error| format!("{}: {error}", path.display()))?;
-            messages.insert(locale, catalog);
-        }
-        Ok(Self(Arc::new(messages)))
+        Ok(Self(Arc::new(MessageCatalogs::load(directory)?)))
     }
 
     pub(super) fn for_request(headers: &HeaderMap) -> &'static str {
@@ -120,8 +92,7 @@ impl Locales {
     }
 
     pub(super) fn gettext<'a>(&'a self, language: &str, message: &'a str) -> &'a str {
-        self.catalog(language)
-            .map_or(message, |catalog| catalog.gettext(message))
+        self.0.gettext(language, message)
     }
 
     #[cfg(unix)]
@@ -129,16 +100,9 @@ impl Locales {
         if language == "en" {
             return Some(message);
         }
-        let translated = self.catalog(language)?.gettext(message);
+        let translated = self.0.catalog(language)?.gettext(message);
         // A missing entry returns the original reference, even when a catalog exists.
         (!std::ptr::eq(translated, message)).then_some(translated)
-    }
-
-    fn catalog(&self, language: &str) -> Option<&Catalog> {
-        self.0.get(language).or_else(|| {
-            let (base, _) = language.rsplit_once('-')?;
-            self.0.get(base)
-        })
     }
 }
 

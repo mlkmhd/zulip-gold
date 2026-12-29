@@ -1,21 +1,25 @@
-//! Queue weekly English digests for accounts that hide message content.
+//! Queue weekly digests for accounts that hide message content.
 
 use std::collections::HashMap;
 
 use tokio_postgres::{Client, Error};
+
+use crate::message_catalogs::MessageCatalogs;
 
 const ENQUEUE: &str = "
 WITH settings AS MATERIALIZED (
     SELECT statement_timestamp() - interval '5 days' AS cutoff,
            least(date_trunc('day', statement_timestamp(), 'UTC'), statement_timestamp() - interval '12 hours') AS last_run
 ), eligible AS MATERIALIZED (
-    SELECT u.id, u.role, r.name, r.message_content_allowed_in_email_notifications AS content_by_realm,
+    SELECT u.id, u.role, u.default_language, r.name, r.message_content_allowed_in_email_notifications AS content_by_realm,
            u.message_content_in_email_notifications AS content_by_user
     FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id = u.realm_id
     CROSS JOIN settings
     WHERE r.id = $1 AND NOT r.deactivated AND r.digest_emails_enabled
       AND r.digest_weekday = extract(isodow FROM statement_timestamp() AT TIME ZONE 'UTC') - 1
-      AND u.is_active AND NOT u.is_bot AND u.enable_digest_emails AND u.default_language = 'en'
+      AND u.is_active AND NOT u.is_bot AND u.enable_digest_emails
+      AND EXISTS (SELECT FROM unnest($3::text[]) language(code)
+          WHERE u.default_language = language.code OR starts_with(u.default_language, language.code || '-'))
       AND NOT (r.message_content_allowed_in_email_notifications AND u.message_content_in_email_notifications)
       AND NOT EXISTS (SELECT 1 FROM zulip.zerver_useractivityinterval activity
           WHERE activity.user_profile_id = u.id AND activity.\"end\" > settings.cutoff)
@@ -50,7 +54,7 @@ WITH settings AS MATERIALIZED (
 ), scheduled AS (
     INSERT INTO zulip.zerver_scheduledemail (realm_id, scheduled_timestamp, type, data)
     SELECT $1, statement_timestamp(), 2, jsonb_build_object(
-        'template_prefix', 'zerver/emails/digest', 'language', 'en',
+        'template_prefix', 'zerver/emails/digest', 'language', ready.default_language,
         'context', jsonb_build_object('realm_name', ready.name, 'realm_url', $2::text,
             'recipient_id', ready.id, 'show_message_content', false,
             'message_content_disabled_by_realm', NOT ready.content_by_realm,
@@ -72,7 +76,9 @@ FROM recipients";
 pub(crate) async fn enqueue(
     client: &mut Client,
     origins: &HashMap<i32, String>,
+    catalogs: &MessageCatalogs,
 ) -> Result<(), Error> {
+    let languages: Vec<_> = std::iter::once("en").chain(catalogs.languages()).collect();
     for (realm, origin) in origins {
         let tx = client.transaction().await?;
         let locked: bool = tx
@@ -81,7 +87,7 @@ pub(crate) async fn enqueue(
             .try_get(0)?;
         if locked {
             // A new statement observes the audit rows committed by any earlier scheduler.
-            tx.execute(ENQUEUE, &[realm, origin]).await?;
+            tx.execute(ENQUEUE, &[realm, origin, &languages]).await?;
             crate::native_rich_digest_enqueue::enqueue(&tx, *realm, origin).await?;
         }
         tx.commit().await?;

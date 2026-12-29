@@ -59,6 +59,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     {
         return Err("Scheduled native email requires a database connection".into());
     }
+    let locale_dir = env::var_os("ZULIP_LOCALE_DIR").map(PathBuf::from);
     native_mail_worker::run_selected(
         &config,
         &broker,
@@ -66,6 +67,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         mail,
         origins.as_ref().filter(|_| missed.as_deref() == Some("1")),
         origins.as_ref().filter(|_| digest_enqueue),
+        locale_dir.as_deref(),
     )
     .await
 }
