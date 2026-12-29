@@ -22,13 +22,13 @@ pub struct Matcher {
 }
 
 // The pinned tlds snapshot is checked against Django in check_autolink_parity.py.
-#[cfg(feature = "http")]
+#[cfg(any(feature = "http", feature = "database-admin"))]
 pub(crate) fn default_matcher() -> Option<&'static Matcher> {
     static LINKS: OnceLock<Option<Matcher>> = OnceLock::new();
     LINKS
         .get_or_init(|| {
             Matcher::new(&Spec {
-                tlds: include_str!("http/scheduled_body/tlds.txt")
+                tlds: include_str!("scheduled_body/tlds.txt")
                     .split_ascii_whitespace()
                     .map(str::to_owned)
                     .collect(),

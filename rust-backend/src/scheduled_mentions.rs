@@ -3,21 +3,26 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
+#[cfg(feature = "http")]
 use tokio_postgres::{Error, Transaction};
 
-use super::database::postgres_sql;
 use super::scheduled_channels::Channels;
+#[cfg(feature = "http")]
 use crate::{
     draft_recipients::is_cross_realm_bot,
-    markdown_code::escape_code,
-    markdown_inline_mentions::{
-        MentionNotification, MentionUser, UserPolicy, UserReference, group_mention_span,
-        prepare_user, user_reference,
-    },
-    markdown_mention_syntax::{Kind, find},
+    http::{database::postgres_sql, scheduled_permissions},
+    markdown_inline_mentions::user_reference,
     markdown_mentions::{possible_group_mentions, possible_user_mentions},
     mention_data::GROUP_MEMBERS_SQL,
     send_permissions::RECURSIVE_GROUP_IDS_SQL,
+};
+use crate::{
+    markdown_code::escape_code,
+    markdown_inline_mentions::{
+        MentionNotification, MentionUser, UserPolicy, UserReference, group_mention_span,
+        prepare_user,
+    },
+    markdown_mention_syntax::{Kind, find},
 };
 
 static POLICY: LazyLock<UserPolicy> = LazyLock::new(|| {
@@ -103,6 +108,7 @@ pub(super) struct NotificationEffects {
     pub(super) groups: BTreeSet<i32>,
 }
 
+#[cfg(feature = "http")]
 pub(super) async fn group_recipients(
     tx: &Transaction<'_>,
     realm: i32,
@@ -139,6 +145,7 @@ pub(super) async fn group_recipients(
 }
 
 impl Mentions {
+    #[cfg(any(feature = "http", test))]
     fn insert(&mut self, id: i32, name: String, active: bool) {
         // Django relies on database iteration order for duplicate names.
         // Leave ambiguous name-only mentions to its resolver.
@@ -149,6 +156,7 @@ impl Mentions {
         self.users.insert(id, User { name, active });
     }
 
+    #[cfg(feature = "http")]
     async fn load_groups(
         &mut self,
         tx: &Transaction<'_>,
@@ -220,6 +228,7 @@ impl Mentions {
         Ok(true)
     }
 
+    #[cfg(feature = "http")]
     pub(super) async fn load(
         tx: &Transaction<'_>,
         realm: i32,
@@ -298,7 +307,7 @@ impl Mentions {
                 .iter()
                 .map(|row| row.try_get("id"))
                 .collect::<Result<Vec<i32>, _>>()?;
-            hidden = super::scheduled_permissions::inaccessible_users(
+            hidden = scheduled_permissions::inaccessible_users(
                 tx,
                 sender,
                 first.try_get("can_access_all_users_group_id")?,
@@ -429,7 +438,7 @@ impl Mentions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::http::{scheduled_body::Body, scheduled_emoji::Emoji};
+    use crate::{scheduled_body::Body, scheduled_emoji::Emoji};
 
     fn render(mentions: &Mentions, text: &str) -> Option<String> {
         Body::render_message(text.into(), None, &Emoji::default(), "", mentions)

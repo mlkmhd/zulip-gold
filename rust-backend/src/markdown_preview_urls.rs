@@ -1,11 +1,15 @@
 //! Pure URL decisions for the external image and video preview processor.
 
 use std::borrow::Cow;
+#[cfg(any(feature = "http", feature = "python", test))]
 use std::sync::LazyLock;
 
-use regex::Regex;
-
 #[cfg(any(feature = "http", feature = "python", test))]
+use regex::Regex;
+#[cfg(any(feature = "http", feature = "database-admin"))]
+use url::Url;
+
+#[cfg(any(feature = "http", feature = "python", feature = "database-admin", test))]
 use crate::markdown_links::Parts;
 use crate::markdown_links::{Unsupported, clean_urlsplit_input, split};
 
@@ -49,6 +53,7 @@ fn form_pairs(query: &str) -> impl Iterator<Item = (&str, &str)> {
         .filter(|(_, value)| !value.is_empty())
 }
 
+#[cfg(any(feature = "http", feature = "python", test))]
 pub fn youtube_id(url: &str) -> Result<Option<String>, Unsupported> {
     let cleaned = clean_urlsplit_input(url);
     let url = split(&cleaned)?;
@@ -108,6 +113,7 @@ pub fn youtube_id(url: &str) -> Result<Option<String>, Unsupported> {
         .map(Cow::into_owned))
 }
 
+#[cfg(any(feature = "http", feature = "python", test))]
 static VIMEO: LazyLock<Regex> = LazyLock::new(|| {
     // The historical pattern does not escape the dot in vimeo.com.
     Regex::new(
@@ -116,6 +122,7 @@ static VIMEO: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
+#[cfg(any(feature = "http", feature = "python", test))]
 pub fn vimeo_id(url: &str) -> Result<Option<String>, Unsupported> {
     if !url.is_ascii() {
         // Python's Unicode \w and \d are not the Rust regex character classes.
@@ -126,7 +133,7 @@ pub fn vimeo_id(url: &str) -> Result<Option<String>, Unsupported> {
 }
 
 /// Return only rewrites; the caller keeps the original object when unmodified.
-#[cfg(any(feature = "http", feature = "python", test))]
+#[cfg(any(feature = "http", feature = "python", feature = "database-admin", test))]
 pub fn github_image_url(url: &str) -> Result<Option<String>, Unsupported> {
     let cleaned = clean_urlsplit_input(url);
     let url = split(&cleaned)?;
@@ -154,7 +161,7 @@ pub fn github_image_url(url: &str) -> Result<Option<String>, Unsupported> {
     )))
 }
 
-#[cfg(any(feature = "http", feature = "python", test))]
+#[cfg(any(feature = "http", feature = "python", feature = "database-admin", test))]
 fn recompose_authority(parts: &Parts<'_>, path: &str, query: &str) -> String {
     let mut out = String::new();
     if !parts.scheme.is_empty() {
@@ -175,7 +182,7 @@ fn recompose_authority(parts: &Parts<'_>, path: &str, query: &str) -> String {
     out
 }
 
-#[cfg(any(feature = "http", feature = "python", test))]
+#[cfg(any(feature = "http", feature = "python", feature = "database-admin", test))]
 pub fn corrected_image_source(url: &str) -> Result<Option<String>, Unsupported> {
     let cleaned = clean_urlsplit_input(url);
     let url = split(&cleaned)?;
@@ -194,7 +201,7 @@ pub fn corrected_image_source(url: &str) -> Result<Option<String>, Unsupported> 
     Ok(None)
 }
 
-#[cfg(any(feature = "http", feature = "python", test))]
+#[cfg(any(feature = "http", feature = "python", feature = "database-admin", test))]
 fn encode_form(out: &mut String, text: &str) {
     let digits = b"0123456789ABCDEF";
     for b in text.bytes() {
@@ -212,7 +219,7 @@ fn encode_form(out: &mut String, text: &str) {
     }
 }
 
-#[cfg(any(feature = "http", feature = "python", test))]
+#[cfg(any(feature = "http", feature = "python", feature = "database-admin", test))]
 fn dropbox_query(query: &str) -> Result<String, Unsupported> {
     use std::collections::HashMap;
 
@@ -245,14 +252,14 @@ fn dropbox_query(query: &str) -> Result<String, Unsupported> {
     Ok(out)
 }
 
-#[cfg(any(feature = "http", feature = "python", test))]
+#[cfg(any(feature = "http", feature = "python", feature = "database-admin", test))]
 pub struct DropboxPlan {
     pub is_album: bool,
     pub path: String,
     pub raw_url: Option<String>,
 }
 
-#[cfg(any(feature = "http", feature = "python", test))]
+#[cfg(any(feature = "http", feature = "python", feature = "database-admin", test))]
 pub fn dropbox_plan(url: &str) -> Result<Option<DropboxPlan>, Unsupported> {
     let cleaned = clean_urlsplit_input(url);
     let url = split(&cleaned)?;
@@ -277,6 +284,14 @@ pub fn dropbox_plan(url: &str) -> Result<Option<DropboxPlan>, Unsupported> {
             ))
         },
     }))
+}
+
+#[cfg(any(feature = "http", feature = "database-admin"))]
+pub(crate) fn web_url(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+        && url.has_host()
+        && url.username().is_empty()
+        && url.password().is_none()
 }
 
 #[cfg(test)]

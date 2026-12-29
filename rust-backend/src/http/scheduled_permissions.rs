@@ -96,7 +96,7 @@ impl DirectPolicy {
 
 // Mention lookup and DM addressing use the same visibility rules.
 // Check all candidates together before exposing names or identifiers.
-pub(super) async fn inaccessible_users(
+pub(crate) async fn inaccessible_users(
     tx: &Transaction<'_>,
     sender: i32,
     visibility: i64,
@@ -270,7 +270,7 @@ pub(super) async fn check(
     }))
 }
 
-pub(super) async fn channel_groups(tx: &Transaction<'_>, user: i32) -> Result<Vec<i64>, Error> {
+pub(crate) async fn channel_groups(tx: &Transaction<'_>, user: i32) -> Result<Vec<i64>, Error> {
     tx.query(&postgres_sql(RECURSIVE_GROUP_IDS_SQL), &[&user])
         .await?
         .iter()

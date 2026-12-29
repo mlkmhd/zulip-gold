@@ -13,6 +13,7 @@ use crate::{
     markdown_horizontal_rules::parse_horizontal_rule,
     markdown_lists::separator_positions,
     markdown_native_inline::inline_entity_length,
+    markdown_preview_urls::{dropbox_plan, web_url},
     markdown_tables::{check_table, plan_table},
     markdown_timestamp::{self, Rendered},
     markdown_upload::local_upload_path,
@@ -24,9 +25,37 @@ mod diff_code;
 mod json_code;
 mod linkifiers;
 mod list;
-pub(super) use linkifiers::{Linkifiers, supports_linkifier};
+pub(super) use linkifiers::Linkifiers;
+#[cfg(feature = "http")]
+pub(super) use linkifiers::supports_linkifier;
 
 const MAX_NESTING: usize = 16;
+
+#[cfg(feature = "database-admin")]
+pub fn render_archive_text(content: &str, language: &str) -> Option<String> {
+    // A missing archive renderer context cannot be used to resolve channel links.
+    if content.contains("#**") {
+        return None;
+    }
+    let body = Body::render_with_rules(
+        content.to_owned(),
+        None,
+        &Emoji::default(),
+        language,
+        &Mentions::default(),
+        &Linkifiers::default(),
+    )?;
+    // Import cannot reproduce link/image previews and their flags without
+    // the destination realm and sender configuration.
+    if !body.uploads.is_empty()
+        || body.html.contains("<a ")
+        || body.html.contains("<img ")
+        || body.html.contains("<span ")
+    {
+        return None;
+    }
+    Some(body.html)
+}
 
 // Python-Markdown emits only the attribute name when the escaped value
 // equals the name. These labels and URLs contain no stashed entities.
@@ -36,6 +65,30 @@ pub(super) fn attribute(name: &str, value: &str) -> String {
     }
     let escaped = escape_code(value).replace('"', "&quot;");
     format!(r#"{name}="{escaped}""#)
+}
+
+#[cfg_attr(not(feature = "http"), allow(dead_code))]
+pub(super) enum DropboxMedia {
+    Inline { raw_url: String, video: bool },
+    Deferred { folder: bool },
+}
+
+pub(super) fn dropbox_media(href: &str) -> Option<DropboxMedia> {
+    let href = href.replace("&amp;", "&");
+    let plan = dropbox_plan(&href).ok()??;
+    if !web_url(&url::Url::parse(&href).ok()?) {
+        return None;
+    }
+    let video = video_path(&plan.path);
+    if plan.is_album || !(video || image_path(&plan.path)) {
+        return Some(DropboxMedia::Deferred {
+            folder: plan.is_album,
+        });
+    }
+    Some(DropboxMedia::Inline {
+        raw_url: plan.raw_url?,
+        video,
+    })
 }
 
 fn word_char(ch: char) -> bool {
@@ -467,12 +520,15 @@ fn document<'a>(
 }
 
 pub(super) struct Body {
+    #[cfg(any(feature = "http", test))]
     pub content: String,
     pub html: String,
     pub uploads: BTreeSet<String>,
+    #[cfg(feature = "http")]
     pub website_previews: Option<Box<[String]>>,
     // The final indented code block regains its trailing newline when
     // an automatic preview is appended to the root.
+    #[cfg(feature = "http")]
     pub ends_in_indented_code: bool,
     // Block markers disappear before Django applies inline linkifiers.
     markers: Markers,
@@ -836,6 +892,7 @@ fn join_paragraph_code<'line, 'source>(
 }
 
 impl Body {
+    #[cfg(feature = "http")]
     pub(super) fn without_uploads(content: String, html: String) -> Self {
         Self {
             content,
@@ -847,10 +904,12 @@ impl Body {
         }
     }
 
+    #[cfg(any(feature = "http", test))]
     pub fn denied_group(&self) -> Option<&str> {
         self.markers.mentions.as_deref()?.denied_group.as_deref()
     }
 
+    #[cfg(any(feature = "http", test))]
     pub fn wildcards(&self) -> super::scheduled_mentions::Wildcards {
         self.markers
             .mentions
@@ -858,6 +917,7 @@ impl Body {
             .map_or_else(Default::default, |mentions| mentions.wildcards)
     }
 
+    #[cfg(feature = "http")]
     pub(super) fn individual_mentions(&self) -> &BTreeSet<i32> {
         static EMPTY: BTreeSet<i32> = BTreeSet::new();
         self.markers
@@ -866,6 +926,7 @@ impl Body {
             .map_or(&EMPTY, |mentions| &mentions.users)
     }
 
+    #[cfg(feature = "http")]
     pub(super) fn group_mentions(&self) -> &BTreeSet<i32> {
         static EMPTY: BTreeSet<i32> = BTreeSet::new();
         self.markers
@@ -944,11 +1005,14 @@ impl Body {
             html.pop();
         }
         let body = Self {
+            #[cfg(any(feature = "http", test))]
             content,
             html,
             uploads,
+            #[cfg(feature = "http")]
             website_previews: None,
             markers,
+            #[cfg(feature = "http")]
             ends_in_indented_code,
         };
         rules.covered(&body).then_some(body)

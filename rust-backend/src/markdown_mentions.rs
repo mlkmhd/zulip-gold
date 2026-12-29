@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+#[cfg(any(feature = "python", feature = "http", test))]
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -17,6 +18,7 @@ fn visit_mentions(content: &str, stars: &str, mut visit: impl FnMut(Range<usize>
     }
 }
 
+#[cfg(any(feature = "python", feature = "http", test))]
 fn visit_user_candidates(content: &str, mut remember: impl FnMut(&str)) -> (bool, bool) {
     let mut topic_wildcard = false;
     let mut channel_wildcard = false;
@@ -28,6 +30,7 @@ fn visit_user_candidates(content: &str, mut remember: impl FnMut(&str)) -> (bool
     (topic_wildcard, channel_wildcard)
 }
 
+#[cfg(any(feature = "python", feature = "http", test))]
 pub(crate) fn possible_user_mentions(content: &str) -> (HashSet<String>, bool, bool) {
     let mut names = HashSet::new();
     let (topic_wildcard, channel_wildcard) = visit_user_candidates(content, |name| {
@@ -53,6 +56,7 @@ fn ordered_scan_keeps_first_encounter_and_duplicate_events() {
     );
 }
 
+#[cfg(any(feature = "python", feature = "http", test))]
 pub(crate) fn possible_group_mentions(content: &str) -> HashMap<String, &'static str> {
     let mut names = HashMap::new();
     visit_mentions(content, "*", |_range, name, silent| {

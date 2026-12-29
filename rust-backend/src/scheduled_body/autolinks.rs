@@ -7,7 +7,8 @@ use crate::markdown_autolinks::default_matcher;
 use crate::markdown_links::{self, Policy};
 
 use super::{
-    Inline, document_extension, external_image_link, external_video_link, video_path, word_char,
+    DropboxMedia, Inline, document_extension, dropbox_media, external_image_link,
+    external_video_link, video_path, word_char,
 };
 
 static POLICY: LazyLock<Policy> = LazyLock::new(|| Policy {
@@ -54,11 +55,8 @@ fn anchor(
         return None;
     }
     let parts = markdown_links::split(href).ok()?;
-    let dropbox = crate::http::scheduled_previews::dropbox_media(href);
-    let dropbox_inline = matches!(
-        dropbox,
-        Some(crate::http::scheduled_previews::DropboxMedia::Inline { .. })
-    );
+    let dropbox = dropbox_media(href);
+    let dropbox_inline = matches!(dropbox, Some(DropboxMedia::Inline { .. }));
     // The preview processor guesses video types from the entire URL,
     // but checks image extensions on the path alone.
     if parts.scheme == "mailto" {

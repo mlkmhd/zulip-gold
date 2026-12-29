@@ -5,21 +5,25 @@
 use std::{collections::HashMap, sync::LazyLock};
 
 use regex::Regex;
+#[cfg(feature = "http")]
 use tokio_postgres::{Error, Transaction};
 
-use super::{scheduled_body::attribute, scheduled_permissions::channel_groups};
+use super::scheduled_body::attribute;
+#[cfg(feature = "http")]
 use crate::{
-    markdown_channel_links::possible_references, markdown_channel_spans::channel_link,
-    markdown_code::escape_code, mention_data::TOPIC_ANCHORS_SQL,
-    message_topic::channel_topic_policy_violation,
+    http::scheduled_permissions::channel_groups, markdown_channel_links::possible_references,
+    mention_data::TOPIC_ANCHORS_SQL, message_topic::channel_topic_policy_violation,
 };
+use crate::{markdown_channel_spans::channel_link, markdown_code::escape_code};
 
 #[derive(Default)]
 pub(super) struct Channels(HashMap<String, Channel>);
 
 struct Channel {
     id: i64,
+    #[cfg(feature = "http")]
     recipient: i32,
+    #[cfg(feature = "http")]
     public_history: bool,
     empty_only: bool,
     anchors: HashMap<String, Option<i64>>,
@@ -38,6 +42,7 @@ fn split_topic(topic: &str) -> (&str, Option<&str>) {
 }
 
 impl Channels {
+    #[cfg(feature = "http")]
     pub(super) async fn load(
         tx: &Transaction<'_>,
         realm: i32,
@@ -199,7 +204,9 @@ mod tests {
             "Team chat".to_owned(),
             Channel {
                 id: 33,
+                #[cfg(feature = "http")]
                 recipient: 64,
+                #[cfg(feature = "http")]
                 public_history: false,
                 empty_only,
                 anchors: HashMap::from([("a & b".to_owned(), Some(104)), (String::new(), None)]),
@@ -231,9 +238,7 @@ mod tests {
 
     #[test]
     fn channel_links_continue_a_nested_quote() {
-        use crate::http::{
-            scheduled_body::Body, scheduled_emoji::Emoji, scheduled_mentions::Mentions,
-        };
+        use crate::{scheduled_body::Body, scheduled_emoji::Emoji, scheduled_mentions::Mentions};
         let mut mentions = Mentions::default();
         mentions.channels = fixture(false);
         let body = Body::render_message(
@@ -263,9 +268,7 @@ mod tests {
 
     #[test]
     fn unresolved_channel_links_preserve_only_emphasized_input() {
-        use crate::http::{
-            scheduled_body::Body, scheduled_emoji::Emoji, scheduled_mentions::Mentions,
-        };
+        use crate::{scheduled_body::Body, scheduled_emoji::Emoji, scheduled_mentions::Mentions};
         let mut mentions = Mentions::default();
         mentions.channels = fixture(true);
         let body = Body::render_message(

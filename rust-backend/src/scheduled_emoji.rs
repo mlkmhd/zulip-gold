@@ -1,7 +1,11 @@
-use std::{collections::HashMap, fmt::Write, path::Path, sync::LazyLock};
+#[cfg(feature = "http")]
+use std::path::Path;
+use std::{collections::HashMap, fmt::Write, sync::LazyLock};
 
 use regex::Regex;
+#[cfg(any(feature = "http", test))]
 use serde::Deserialize;
+#[cfg(feature = "http")]
 use tokio_postgres::{Error, Transaction};
 
 use crate::markdown_native_inline::{EMOTICON_CONVERSIONS, emoticon_terminal};
@@ -10,6 +14,7 @@ use crate::markdown_unicode_emoji::{self, UnicodeEmoji};
 static SHORTCODE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r":[\p{L}\p{N}_+-]+:").expect("valid emoji pattern"));
 
+#[cfg(any(feature = "http", test))]
 #[derive(Deserialize)]
 struct Codes {
     emoticon_conversions: HashMap<String, String>,
@@ -17,6 +22,7 @@ struct Codes {
     name_to_codepoint: HashMap<String, String>,
 }
 
+#[cfg(feature = "http")]
 #[derive(Deserialize)]
 struct Names {
     canonical_name: String,
@@ -26,18 +32,22 @@ struct Names {
 pub struct ScheduledEmoji {
     unicode: UnicodeEmoji,
     names: HashMap<String, String>,
+    #[cfg(feature = "http")]
     url_base: Option<String>,
 }
 
 impl ScheduledEmoji {
+    #[cfg(feature = "http")]
     pub(super) fn code_for_name(&self, name: &str) -> Option<&str> {
         self.names.get(name).map(String::as_str)
     }
 
+    #[cfg(feature = "http")]
     pub(super) fn contains_code(&self, code: &str) -> bool {
         self.unicode.names.contains_key(code)
     }
 
+    #[cfg(feature = "http")]
     pub fn load(path: &Path, url_base: Option<&str>) -> Result<Self, Box<dyn std::error::Error>> {
         let codes: Codes = serde_json::from_slice(&std::fs::read(path)?)?;
         if codes.emoticon_conversions.len() != EMOTICON_CONVERSIONS.len()
@@ -53,9 +63,10 @@ impl ScheduledEmoji {
         Self::new(codes, url_base).map_err(Into::into)
     }
 
+    #[cfg(feature = "http")]
     pub fn builtin() -> Result<Self, Box<dyn std::error::Error>> {
         let catalog: HashMap<String, Names> =
-            serde_json::from_str(include_str!("../../data/emoji_names.json"))?;
+            serde_json::from_str(include_str!("../data/emoji_names.json"))?;
         let mut codepoint_to_name = HashMap::with_capacity(catalog.len());
         let mut name_to_codepoint = HashMap::new();
         for (code, entry) in catalog {
@@ -76,7 +87,10 @@ impl ScheduledEmoji {
         .map_err(Into::into)
     }
 
+    #[cfg(any(feature = "http", test))]
     fn new(codes: Codes, url_base: Option<&str>) -> Result<Self, &'static str> {
+        #[cfg(not(feature = "http"))]
+        let _ = (url_base, &codes.emoticon_conversions);
         // The catalog supplies text and class names in generated HTML.
         if codes.codepoint_to_name.is_empty()
             || codes.name_to_codepoint.is_empty()
@@ -100,10 +114,12 @@ impl ScheduledEmoji {
                 names: codes.codepoint_to_name,
             },
             names: codes.name_to_codepoint,
+            #[cfg(feature = "http")]
             url_base: url_base.map(str::to_owned),
         })
     }
 
+    #[cfg(feature = "http")]
     pub(super) async fn for_message<'a>(
         &'a self,
         tx: &Transaction<'_>,
@@ -321,7 +337,7 @@ fn unicode(html: &mut String, input: &str, catalog: &UnicodeEmoji) -> Option<()>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::http::scheduled_body::Body;
+    use crate::scheduled_body::Body;
 
     fn codes() -> Codes {
         Codes {

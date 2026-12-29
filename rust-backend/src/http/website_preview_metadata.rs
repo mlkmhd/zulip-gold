@@ -28,12 +28,7 @@ struct Metadata {
     image: Option<Url>,
 }
 
-pub(super) fn web_url(url: &Url) -> bool {
-    matches!(url.scheme(), "http" | "https")
-        && url.has_host()
-        && url.username().is_empty()
-        && url.password().is_none()
-}
+pub(super) use crate::markdown_preview_urls::web_url;
 
 fn fetch(mut url: Url, proxy: &str, user_agent: &str) -> Option<(Url, String)> {
     let started = Instant::now();

@@ -3,6 +3,7 @@
 //! when passed to a different engine.
 
 use super::{Emoji, autolinks};
+#[cfg(feature = "http")]
 use crate::markdown_topic_links::{MAX_CANDIDATES, WireCandidate};
 
 #[derive(Default)]
@@ -19,11 +20,13 @@ struct Rule<'a> {
     template: &'a str,
 }
 
+#[cfg(feature = "http")]
 pub(in super::super) fn supports_linkifier(pattern: &str, template: &str) -> bool {
     Rule::parse(pattern, template).is_some()
 }
 
 impl<'a> Rule<'a> {
+    #[cfg(any(feature = "http", test))]
     fn parse(pattern: &'a str, template: &'a str) -> Option<Self> {
         let (prefix, rest) = pattern.split_once("(?P<")?;
         let repo = rest.strip_prefix("repo>[a-zA-Z-_0-9]+)#(?P<");
@@ -99,6 +102,7 @@ impl<'a> Rule<'a> {
 }
 
 impl<'a> Linkifiers<'a> {
+    #[cfg(any(feature = "http", test))]
     pub(in super::super) fn add(&mut self, pattern: &'a str, template: &'a str) {
         if self.rules.len() < 32
             && let Some(rule) = Rule::parse(pattern, template)
@@ -113,6 +117,7 @@ impl<'a> Linkifiers<'a> {
         self.other.iter().all(|pattern| body.unaffected_by(pattern))
     }
 
+    #[cfg(feature = "http")]
     pub(in super::super) fn topic_candidates(&self, topic: &str) -> Option<Vec<WireCandidate>> {
         if !self.other.is_empty() {
             return None;
@@ -195,7 +200,7 @@ fn is_linkifier_boundary(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::http::{scheduled_body::Body, scheduled_mentions::Mentions};
+    use crate::{scheduled_body::Body, scheduled_mentions::Mentions};
 
     #[test]
     fn linkifiers_obey_realm_order_and_skip_stashed_text() {

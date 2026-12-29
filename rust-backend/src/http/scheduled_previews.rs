@@ -7,13 +7,13 @@ use tokio_postgres::{Error, Transaction};
 use super::{
     ScheduledWriteConfig,
     scheduled_body::{
-        Body, attribute, external_image_link, external_video_link, image_path, video_path,
+        Body, DropboxMedia, attribute, dropbox_media, external_image_link, external_video_link,
+        video_path,
     },
-    website_preview_metadata::web_url,
 };
 use crate::{
     markdown_media::VideoPreviewProxy,
-    markdown_preview_urls::{corrected_image_source, dropbox_plan, github_image_url, youtube_id},
+    markdown_preview_urls::{corrected_image_source, github_image_url, youtube_id},
     mime_types::bare_content_type,
 };
 
@@ -153,29 +153,6 @@ fn youtube(href: &str) -> Option<String> {
     } else {
         youtube_id(href).ok().flatten()
     }
-}
-
-pub(super) enum DropboxMedia {
-    Inline { raw_url: String, video: bool },
-    Deferred { folder: bool },
-}
-
-pub(super) fn dropbox_media(href: &str) -> Option<DropboxMedia> {
-    let href = href.replace("&amp;", "&");
-    let plan = dropbox_plan(&href).ok()??;
-    if !web_url(&url::Url::parse(&href).ok()?) {
-        return None;
-    }
-    let video = video_path(&plan.path);
-    if plan.is_album || !(video || image_path(&plan.path)) {
-        return Some(DropboxMedia::Deferred {
-            folder: plan.is_album,
-        });
-    }
-    Some(DropboxMedia::Inline {
-        raw_url: plan.raw_url?,
-        video,
-    })
 }
 
 fn contains_inline_external_link(href: &str) -> bool {

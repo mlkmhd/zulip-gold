@@ -145,7 +145,7 @@ def main() -> None:
     root = Path(__file__).resolve().parents[2]
     source = root / "zerver/lib/markdown/__init__.py"
     tlds, schemes, regexes = patterns(source)
-    snapshot = root / "rust-backend/src/http/scheduled_body/tlds.txt"
+    snapshot = root / "rust-backend/src/scheduled_body/tlds.txt"
     ordered = sorted(tlds, key=lambda value: (-len(value), value))
     if args.update_scheduled_tlds:
         snapshot.write_text(

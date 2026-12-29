@@ -1247,7 +1247,7 @@ fn find_not_strong(data: &str) -> Option<(usize, usize)> {
     None
 }
 
-#[cfg(any(feature = "http", feature = "python"))]
+#[cfg(any(feature = "http", feature = "python", feature = "database-admin"))]
 pub(crate) const EMOTICON_CONVERSIONS: &[(&str, &str)] = &[
     (":)", ":slight_smile:"),
     ("(:", ":slight_smile:"),

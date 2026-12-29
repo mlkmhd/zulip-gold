@@ -61,17 +61,22 @@ pub(super) fn import(
     prepare_realm_settings(&mut data, report.realm_id)?;
     import_conversations::restore_recipient_links(&mut data)?;
     let created_system_groups = import_system_groups::prepare(&mut data, report.realm_id)?;
-    let render_plain = data
+    let render_without_linkifiers = data
         .get("zerver_realmfilter")
         .is_none_or(|filters| filters.as_array().is_some_and(Vec::is_empty));
-    restore_channel_descriptions(&mut data, render_plain);
-    if render_plain
+    restore_channel_descriptions(&mut data, render_without_linkifiers);
+    let code_language = data["zerver_realm"][0]["default_code_block_language"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let message_code_language = render_without_linkifiers.then_some(code_language.as_str());
+    if let Some(language) = message_code_language
         && let Some(scheduled) = data
             .get_mut("zerver_scheduledmessage")
             .and_then(Value::as_array_mut)
     {
         for row in scheduled.iter_mut().filter_map(Value::as_object_mut) {
-            render_plain_message(row, false);
+            render_message_if_missing(row, language, false);
         }
     }
     let has_direct_groups = match data.get("zerver_huddle") {
@@ -202,7 +207,7 @@ COPY pg_temp.zulip_import_rows FROM STDIN;
         }
         let analytics = directory.join("analytics.json");
         match analytics.symlink_metadata() {
-            Ok(_) => copy_tables(&mut writer, &analytics, false)?,
+            Ok(_) => copy_tables(&mut writer, &analytics, None)?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
@@ -219,7 +224,7 @@ COPY pg_temp.zulip_import_rows FROM STDIN;
             copy_tables(
                 &mut writer,
                 &directory.join(format!("messages-{number:06}.json")),
-                render_plain,
+                message_code_language,
             )?;
         }
         writer.write_all(b"\\.\n")?;
@@ -381,12 +386,14 @@ fn prepare_realm_settings(data: &mut Map<String, Value>, realm_id: i64) -> Resul
     Ok(())
 }
 
-fn copy_tables(writer: &mut impl Write, path: &Path, render_plain: bool) -> Result<()> {
+fn copy_tables(writer: &mut impl Write, path: &Path, code_language: Option<&str>) -> Result<()> {
     let tables: BTreeMap<String, Vec<Map<String, Value>>> = realm::read_json(path)?;
     for (table, rows) in tables {
         for mut row in rows {
-            if render_plain && table == "zerver_message" {
-                render_plain_message(&mut row, true);
+            if let Some(language) = code_language
+                && table == "zerver_message"
+            {
+                render_message_if_missing(&mut row, language, true);
             }
             write_copy_line(writer, &table, &serde_json::to_string(&row)?)?;
         }
@@ -394,7 +401,7 @@ fn copy_tables(writer: &mut impl Write, path: &Path, render_plain: bool) -> Resu
     Ok(())
 }
 
-fn render_plain_message(row: &mut Map<String, Value>, keep_version: bool) {
+fn render_message_if_missing(row: &mut Map<String, Value>, language: &str, keep_version: bool) {
     if row
         .get("rendered_content")
         .is_some_and(|value| !value.is_null())
@@ -404,7 +411,9 @@ fn render_plain_message(row: &mut Map<String, Value>, keep_version: bool) {
     let Some(content) = row.get("content").and_then(Value::as_str) else {
         return;
     };
-    let Some(html) = plain_html(content) else {
+    let Some(html) =
+        plain_html(content).or_else(|| _zulip_backend::render_archive_text(content, language))
+    else {
         return;
     };
     row.insert("rendered_content".into(), html.into());
@@ -499,4 +508,62 @@ pub(super) fn system_profile_ids(
         }
     }
     Ok(system_profiles)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn restores_context_free_markdown_without_replacing_existing_html() {
+        let mut message = json!({
+            "content": "An **important** note.\n\nSecond paragraph.",
+            "rendered_content": null,
+        });
+        let row = message.as_object_mut().unwrap();
+        render_message_if_missing(row, "", true);
+        assert_eq!(
+            row["rendered_content"],
+            "<p>An <strong>important</strong> note.</p>\n<p>Second paragraph.</p>"
+        );
+        assert_eq!(row["rendered_content_version"], 1);
+        assert_eq!(row["has_image"], false);
+        assert_eq!(row["has_link"], false);
+
+        let html = row["rendered_content"].clone();
+        row.insert("content".into(), "Changed content".into());
+        render_message_if_missing(row, "", true);
+        assert_eq!(row["rendered_content"], html);
+    }
+
+    #[test]
+    fn restores_scheduled_markup_without_changing_existing_link_or_mention_flags() {
+        let mut scheduled = json!({"content": "Compare `a < b`", "has_attachment": true});
+        let row = scheduled.as_object_mut().unwrap();
+        render_message_if_missing(row, "", false);
+        assert_eq!(
+            row["rendered_content"],
+            "<p>Compare <code>a &lt; b</code></p>"
+        );
+        assert_eq!(row["has_attachment"], true);
+        assert!(!row.contains_key("rendered_content_version"));
+
+        for content in [
+            "@**everyone**",
+            "#**general**",
+            "Visit https://example.com/",
+        ] {
+            let mut message = json!({
+                "content": content,
+                "rendered_content": null,
+                "has_link": true,
+            });
+            let row = message.as_object_mut().unwrap();
+            render_message_if_missing(row, "", true);
+            assert_eq!(row["rendered_content"], Value::Null, "{content}");
+            assert_eq!(row["has_link"], true, "{content}");
+        }
+    }
 }

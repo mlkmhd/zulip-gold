@@ -110,6 +110,21 @@ mod draft_recipients;
 #[cfg(feature = "http")]
 pub mod http;
 
+#[cfg(any(feature = "http", feature = "database-admin"))]
+mod scheduled_body;
+
+#[cfg(any(feature = "http", feature = "database-admin"))]
+mod scheduled_channels;
+
+#[cfg(any(feature = "http", feature = "database-admin"))]
+mod scheduled_emoji;
+
+#[cfg(any(feature = "http", feature = "database-admin"))]
+mod scheduled_mentions;
+
+#[cfg(feature = "database-admin")]
+pub use scheduled_body::render_archive_text;
+
 #[cfg(any(
     feature = "http",
     feature = "password-verification",
@@ -171,7 +186,7 @@ mod markdown_alerts;
 #[cfg(feature = "python")]
 mod markdown_blocks;
 
-#[cfg(any(feature = "http", feature = "python"))]
+#[cfg(any(feature = "http", feature = "database-admin", feature = "python"))]
 mod markdown_blockquotes;
 
 #[cfg(any(feature = "python", feature = "http", test))]
@@ -186,7 +201,7 @@ pub mod markdown_channel_syntax;
 #[cfg(feature = "native-markdown")]
 mod markdown_code;
 
-#[cfg(any(feature = "python", feature = "http"))]
+#[cfg(any(feature = "python", feature = "http", feature = "database-admin"))]
 mod markdown_code_blocks;
 
 #[cfg(feature = "native-markdown")]
@@ -198,13 +213,13 @@ mod markdown_emoji_data;
 #[cfg(feature = "native-markdown")]
 pub mod markdown_unicode_emoji;
 
-#[cfg(any(feature = "python", feature = "http"))]
+#[cfg(any(feature = "python", feature = "http", feature = "database-admin"))]
 mod markdown_fences;
 
-#[cfg(any(feature = "python", feature = "http"))]
+#[cfg(any(feature = "python", feature = "http", feature = "database-admin"))]
 mod markdown_headings;
 
-#[cfg(any(feature = "python", feature = "http"))]
+#[cfg(any(feature = "python", feature = "http", feature = "database-admin"))]
 mod markdown_horizontal_rules;
 
 #[cfg(feature = "native-markdown")]
@@ -234,7 +249,7 @@ pub mod markdown_media;
 #[cfg(feature = "native-markdown")]
 pub mod markdown_native_inline;
 
-#[cfg(any(feature = "python", feature = "http"))]
+#[cfg(any(feature = "python", feature = "http", feature = "database-admin"))]
 mod markdown_preview_urls;
 
 #[cfg(any(feature = "python", feature = "http"))]
@@ -261,7 +276,7 @@ pub mod markdown_tex_syntax;
 #[cfg(feature = "native-markdown")]
 pub mod markdown_code_header;
 
-#[cfg(any(feature = "http", feature = "python"))]
+#[cfg(any(feature = "http", feature = "database-admin", feature = "python"))]
 mod markdown_list_blocks;
 
 #[cfg(feature = "python")]
@@ -273,10 +288,10 @@ mod markdown_list_indent_layout;
 #[cfg(feature = "python")]
 mod markdown_list_layout;
 
-#[cfg(any(feature = "python", feature = "http"))]
+#[cfg(any(feature = "python", feature = "http", feature = "database-admin"))]
 mod markdown_lists;
 
-#[cfg(any(feature = "python", feature = "http", test))]
+#[cfg(any(feature = "python", feature = "http", feature = "database-admin", test))]
 mod markdown_mentions;
 
 #[cfg(any(feature = "native-markdown", test))]
@@ -294,16 +309,16 @@ mod markdown_prettify;
 #[cfg(feature = "python")]
 mod markdown_serialization;
 
-#[cfg(any(feature = "python", feature = "http"))]
+#[cfg(any(feature = "python", feature = "http", feature = "database-admin"))]
 mod markdown_tables;
 
 #[cfg(feature = "python")]
 mod markdown_unescape;
 
-#[cfg(any(feature = "http", feature = "python", test))]
+#[cfg(any(feature = "http", feature = "database-admin", feature = "python", test))]
 mod markdown_upload;
 
-#[cfg(any(feature = "python", feature = "http", test))]
+#[cfg(any(feature = "python", feature = "http", feature = "database-admin", test))]
 mod markdown_whitespace;
 
 #[cfg(any(feature = "http", feature = "python", feature = "activity-worker"))]

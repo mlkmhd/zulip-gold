@@ -27,7 +27,7 @@ use super::{
     message_thumbnail_preview::{rendering_event, rendering_recipients},
     native_website_drafts,
     scheduled_body::{Body, attribute},
-    scheduled_previews::{DropboxMedia, dropbox_media},
+    scheduled_body::{DropboxMedia, dropbox_media},
     website_preview_metadata::{card, escaped_text, vimeo_preview, web_url, youtube_title},
 };
 

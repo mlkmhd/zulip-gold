@@ -8,7 +8,7 @@ use crate::postgres_connection::{CONNECT_TIMEOUT, local_config, open};
 const MESSAGE_SNAPSHOT_CONNECTIONS: usize = 4;
 
 // Shared SQL uses the Python driver's positional placeholders.
-pub(super) fn postgres_sql(query: &str) -> String {
+pub(crate) fn postgres_sql(query: &str) -> String {
     let mut parts = query.split("%s");
     let mut sql = parts.next().unwrap_or_default().to_owned();
     for (index, part) in parts.enumerate() {
