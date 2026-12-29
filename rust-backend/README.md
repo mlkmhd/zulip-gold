@@ -13086,10 +13086,11 @@ For local storage, set `local_uploads` to the directory that contains
 `files`. The listener uses the registration confirmation and the
 organization linked to that registration. Set `password_reset_secret_file`
 to the existing Django secret file to issue the initial-password link with
-its normal reset format. The existing password confirmation route consumes
-that link. Without the secret file, the Django import handler still issues
-it. Invalid-address reports and attachment progress without local storage
-also use that handler.
+its normal reset format. The native password recovery route can consume the
+signed link on deployments sharing the configured secret. The account must
+be eligible for local email authentication. Without the secret file, the Django
+import handler still issues it. Invalid-address reports and attachment progress
+without local storage also use that handler.
 
 The listener database role needs read access to the confirmation,
 content type, preregistration, organization, message, user profile, and

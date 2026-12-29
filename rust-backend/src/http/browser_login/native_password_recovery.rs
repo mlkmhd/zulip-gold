@@ -35,7 +35,7 @@ const ACCOUNT: &str = "SELECT u.id, u.email, u.delivery_email, u.password,
     coalesce(to_char(u.last_login AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'), '') AS last_login
     FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id=u.realm_id
     WHERE r.id=$1 AND NOT r.deactivated AND u.is_active AND NOT u.is_bot
-      AND NOT u.is_deleted AND NOT u.is_mirror_dummy AND u.password <> '' AND u.password NOT LIKE '!%'
+      AND NOT u.is_deleted AND NOT u.is_mirror_dummy AND u.password <> ''
       AND EXISTS (SELECT 1 FROM zulip.zerver_realmauthenticationmethod m
         WHERE m.realm_id=r.id AND m.name='Email')";
 
@@ -135,7 +135,7 @@ async fn send_link(
     };
     let Ok(account) = db
         .query_opt(
-            &format!("{ACCOUNT} AND upper(u.delivery_email::text)=upper($2::text)"),
+            &format!("{ACCOUNT} AND u.password NOT LIKE '!%' AND upper(u.delivery_email::text)=upper($2::text)"),
             &[&state.realm_id, &email],
         )
         .await
