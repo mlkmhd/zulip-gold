@@ -113,3 +113,12 @@ if [ "$mode" = signup ]; then
     jq -e --argjson id "$id" '.user_id==$id' "$scratch/body" >/dev/null
     printf 'SAML registration used the latest asserted name, created a passwordless account, and consumed its checkpoint.\n'
 fi
+
+# A provider configured for one organization must not advertise registration elsewhere.
+if [ "$#" -ge 7 ]; then
+    other_host=$7
+    denied=$(curl --silent --show-error --max-time 20 --noproxy '*' --cacert "$certificate" \
+        --resolve "$other_host:$port:127.0.0.1" --output /dev/null --write-out '%{http_code}' \
+        "https://$other_host:$port/register/")
+    test "$denied" = 404
+fi

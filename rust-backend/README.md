@@ -12724,7 +12724,9 @@ Set `permanent_id_attribute` to a stable provider attribute, or to
 Sign-in follows the linked identity when the email address changes and
 preserves a private profile alias. Enable native public signup to offer
 SAML on the registration page, or use an eligible reusable invitation link
-to register in an organization that requires invitations.
+to register in an organization that requires invitations. For an existing
+subdomain organization, set `ZULIP_NATIVE_BROWSER_REALM` and configure the
+provider callback and policy for that subdomain's HTTPS origin.
 Set `full_name_attribute` to use an asserted full name during registration.
 When the signed assertion contains one valid name, the registration
 page displays that name and carries it into the new account.

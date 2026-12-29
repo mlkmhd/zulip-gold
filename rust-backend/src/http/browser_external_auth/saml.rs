@@ -110,6 +110,7 @@ pub fn signup_policy(path: &Path) -> Result<oidc_signup::Policy, Box<dyn Error>>
     Ok(oidc_signup::Policy::saml(
         &settings.idp,
         settings.links_subject(),
+        settings.session.realm_id,
     ))
 }
 
@@ -149,8 +150,13 @@ pub async fn router(
 ) -> Result<Router, Box<dyn Error>> {
     let settings = Settings::read(policy)?;
     let login_path = settings.path();
-    let signup = (signup_enabled && native_browser.1.is_empty())
-        .then(|| oidc_signup::Policy::saml(&settings.idp, settings.links_subject()));
+    let signup = signup_enabled.then(|| {
+        oidc_signup::Policy::saml(
+            &settings.idp,
+            settings.links_subject(),
+            settings.session.realm_id,
+        )
+    });
     let permanent_id_attribute = settings
         .permanent_id_attribute
         .filter(|name| *name != settings.email_attribute);

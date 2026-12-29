@@ -52,6 +52,7 @@ pub use oidc::{
     gitlab_router as native_gitlab_router, google_router as native_google_router,
     login_path as native_oidc_login_path, router as native_oidc_router,
     signup_policy as native_oidc_signup_policy,
+    social_signup_policy as native_social_signup_policy,
 };
 
 pub use oidc_signup::Policy as OidcSignupPolicy;

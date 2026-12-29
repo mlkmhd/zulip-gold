@@ -245,8 +245,8 @@ pub async fn native_router(
     let (canonical_origin, host) = if realm.is_empty() {
         (canonical_origin.to_owned(), host.to_owned())
     } else {
-        if !valid_realm_dns_label(realm) || assets.public_signup {
-            return Err("Select a valid native browser organization without root signup".into());
+        if !valid_realm_dns_label(realm) {
+            return Err("Select a valid native browser organization".into());
         }
         let host = format!("{realm}.{host}");
         let candidate = format!("https://{host}");

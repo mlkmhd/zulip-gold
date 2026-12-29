@@ -338,10 +338,16 @@ if [ -n "$browser_realm" ]; then
         echo "Expected an organization subdomain for native browser sign-in" >&2
         exit 1
     fi
-    if [ "$1" = install ] || [ "${ZULIP_NATIVE_ENABLE_SIGNUP:-0}" = 1 ]; then
-        echo "Select a browser subdomain after installation and use the root organization for signup" >&2
+    if [ "$1" = install ]; then
+        echo "Select a browser subdomain after installation" >&2
         exit 1
     fi
+fi
+
+messaging_origin=$ZULIP_NATIVE_BROWSER_ORIGIN
+realm_prefix="https://$browser_realm."
+if [ -n "$browser_realm" ] && [[ "$messaging_origin" = "$realm_prefix"* ]]; then
+    messaging_origin="https://${messaging_origin#"$realm_prefix"}"
 fi
 
 export ZULIP_NATIVE_FILES
@@ -835,7 +841,7 @@ if [[ "$1" = sync-ldap-names || "$1" = sync-ldap-profile-fields || "$1" = sync-l
         *) admin configure-runtime browser-ldap scim-profile-names ;;
     esac
     if [ "$1" != sync-ldap-names ] && [ -z "$configured_urls" ]; then
-        ZULIP_NATIVE_MESSAGE_REALM_URLS=$(admin messaging-realm-urls "$ZULIP_NATIVE_BROWSER_ORIGIN")
+        ZULIP_NATIVE_MESSAGE_REALM_URLS=$(admin messaging-realm-urls "$messaging_origin")
     fi
     "${compose[@]}" -f "$directory/compose.ldap-name-sync.yaml" run --rm --no-deps -T ldap-profile-sync "--$1" </dev/null
     exit 0
@@ -844,7 +850,7 @@ if [ "$1" = poll-channel-email ]; then
     : "${ZULIP_NATIVE_CHANNEL_EMAIL_GATEWAY:?Configure the native channel email gateway}"
     : "${ZULIP_NATIVE_CHANNEL_IMAP_POLICY:?Configure the native channel IMAP policy}"
     if [ -z "$configured_urls" ]; then
-        ZULIP_NATIVE_MESSAGE_REALM_URLS=$(admin messaging-realm-urls "$ZULIP_NATIVE_BROWSER_ORIGIN" </dev/null)
+        ZULIP_NATIVE_MESSAGE_REALM_URLS=$(admin messaging-realm-urls "$messaging_origin" </dev/null)
     fi
     "${compose[@]}" -f "$directory/compose.channel-imap.yaml" run --rm --no-deps -T scheduled-worker --poll-channel-email </dev/null
     exit 0
@@ -852,7 +858,7 @@ fi
 if [ "$1" = receive-channel-email ]; then
     : "${ZULIP_NATIVE_CHANNEL_EMAIL_GATEWAY:?Configure the native channel email gateway}"
     if [ -z "$configured_urls" ]; then
-        ZULIP_NATIVE_MESSAGE_REALM_URLS=$(admin messaging-realm-urls "$ZULIP_NATIVE_BROWSER_ORIGIN" </dev/null)
+        ZULIP_NATIVE_MESSAGE_REALM_URLS=$(admin messaging-realm-urls "$messaging_origin" </dev/null)
     fi
     "${compose[@]}" run --rm --no-deps -T scheduled-worker --receive-channel-email
     exit 0
@@ -1036,7 +1042,7 @@ if [ -n "$browser_realm" ] && [ "$ZULIP_NATIVE_ROOT_BROWSER_AUTH" != 1 ]; then
 fi
 export ZULIP_NATIVE_ROOT_BROWSER_AUTH
 if [ -z "$configured_urls" ]; then
-    ZULIP_NATIVE_MESSAGE_REALM_URLS=$(admin messaging-realm-urls "$ZULIP_NATIVE_BROWSER_ORIGIN")
+    ZULIP_NATIVE_MESSAGE_REALM_URLS=$(admin messaging-realm-urls "$messaging_origin")
     export ZULIP_NATIVE_MESSAGE_REALM_URLS
 fi
 "${compose[@]}" up -d --build --wait --wait-timeout 90

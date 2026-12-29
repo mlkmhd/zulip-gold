@@ -1785,9 +1785,9 @@ async fn user_read_router(
     let ldap_policy = env::var_os("ZULIP_RUST_NATIVE_LDAP_POLICY");
     let ldap_realm = optional_env("ZULIP_RUST_NATIVE_BROWSER_REALM")?.unwrap_or_default();
     let mut external_signup = Vec::new();
-    if enabled("ZULIP_RUST_NATIVE_SIGNUP")? && ldap_realm.is_empty() {
+    if enabled("ZULIP_RUST_NATIVE_SIGNUP")? {
         use _zulip_backend::http::browser_external_auth::{
-            OidcSignupPolicy, native_oidc_signup_policy, native_saml_signup_policy,
+            native_oidc_signup_policy, native_saml_signup_policy, native_social_signup_policy,
         };
         if let Some(policy) = env::var_os("ZULIP_RUST_BROWSER_OIDC_POLICY") {
             external_signup.push(native_oidc_signup_policy(Path::new(&policy))?);
@@ -1795,14 +1795,14 @@ async fn user_read_router(
         if let Some(policy) = env::var_os("ZULIP_RUST_BROWSER_SAML_POLICY") {
             external_signup.push(native_saml_signup_policy(Path::new(&policy))?);
         }
-        if env::var_os("ZULIP_RUST_BROWSER_GOOGLE_POLICY").is_some() {
-            external_signup.push(OidcSignupPolicy::google());
-        }
-        if env::var_os("ZULIP_RUST_BROWSER_GITHUB_POLICY").is_some() {
-            external_signup.push(OidcSignupPolicy::github());
-        }
-        if env::var_os("ZULIP_RUST_BROWSER_GITLAB_POLICY").is_some() {
-            external_signup.push(OidcSignupPolicy::gitlab());
+        for (provider, key) in [
+            ("google", "ZULIP_RUST_BROWSER_GOOGLE_POLICY"),
+            ("github", "ZULIP_RUST_BROWSER_GITHUB_POLICY"),
+            ("gitlab", "ZULIP_RUST_BROWSER_GITLAB_POLICY"),
+        ] {
+            if let Some(policy) = env::var_os(key) {
+                external_signup.push(native_social_signup_policy(Path::new(&policy), provider)?);
+            }
         }
     }
     router_with_signup_policy(

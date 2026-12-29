@@ -193,9 +193,10 @@ struct Realm<'a> {
 
 impl Realm<'_> {
     fn allows(&self, policy: &OidcSignupPolicy) -> bool {
-        policy
-            .auth_method
-            .is_none_or(|method| self.auth_methods.iter().any(|enabled| enabled == method))
+        self.id == policy.realm
+            && policy
+                .auth_method
+                .is_none_or(|method| self.auth_methods.iter().any(|enabled| enabled == method))
     }
 }
 
@@ -214,9 +215,9 @@ pub(in crate::http) async fn public_signup_available(
     };
     db.query_opt(
         &format!(
-            "SELECT 1 FROM zulip.zerver_realm r WHERE r.id=$1 AND r.string_id=''
+            "SELECT 1 FROM zulip.zerver_realm r WHERE r.id=$1
                   AND {VALID_REALM} AND NOT r.invite_required
-                  AND ({methods} OR $5 OR EXISTS (
+                  AND ((r.string_id='' AND {methods}) OR $5 OR EXISTS (
                     SELECT FROM zulip.zerver_realmauthenticationmethod m
                     WHERE m.realm_id=r.id AND m.name=ANY($6)))
                   AND (r.emails_restricted_to_domains OR NOT r.disallow_disposable_email_addresses OR $2)
@@ -246,9 +247,10 @@ async fn realm_for<'a>(
     let Some(policy) = &state.user_create_policy else {
         return Err(StatusCode::SERVICE_UNAVAILABLE);
     };
-    if !policy.public_signup_enabled()
-        || subdomain(headers, &state.external_host).as_deref() != Some("")
-    {
+    let Some(realm_subdomain) = subdomain(headers, &state.external_host) else {
+        return Ok(None);
+    };
+    if !policy.public_signup_enabled() || (!oidc && !realm_subdomain.is_empty()) {
         return Ok(None);
     }
     let urls = &state
@@ -274,12 +276,13 @@ async fn realm_for<'a>(
             &format!(
                 "SELECT r.id, ARRAY(SELECT m.name::text FROM zulip.zerver_realmauthenticationmethod m
                                     WHERE m.realm_id=r.id) AS auth_methods
-                 FROM zulip.zerver_realm r WHERE r.string_id='' AND {VALID_REALM} AND {methods}
+                 FROM zulip.zerver_realm r WHERE r.string_id=$5 AND {VALID_REALM} AND {methods}
                    AND (NOT $1 OR NOT r.invite_required)
                    AND (r.emails_restricted_to_domains OR NOT r.disallow_disposable_email_addresses OR $2)
                    AND (r.default_avatar_source='G' OR $3) AND (NOT r.send_welcome_emails OR $4)"
             ),
-            &[&public, &policy.checks_disposable_domains(), &policy.supports_generated_avatars(), &policy.supports_welcome_delivery()],
+            &[&public, &policy.checks_disposable_domains(), &policy.supports_generated_avatars(),
+              &policy.supports_welcome_delivery(), &realm_subdomain],
         )
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
@@ -1021,6 +1024,9 @@ async fn finish_signup(
         return Ok(None);
     };
     let row = if let Some(oidc) = oidc {
+        if oidc.realm != realm {
+            return Ok(None);
+        }
         tx.query_opt(
             &format!("{OIDC_SIGNUP} FOR UPDATE OF c,p"),
             &[&realm, &key, &oidc.method, &oidc.linked, &oidc.auth_method],
@@ -1383,6 +1389,9 @@ async fn external_registration_name(
     key: &str,
     oidc: &OidcSignupPolicy,
 ) -> Option<String> {
+    if oidc.realm != realm {
+        return None;
+    }
     let db = state.database.client().await.ok()?;
     let row = db
         .query_opt(

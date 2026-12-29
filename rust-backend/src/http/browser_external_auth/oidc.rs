@@ -224,7 +224,26 @@ pub fn signup_policy(policy: &Path) -> Result<oidc_signup::Policy, Box<dyn Error
         &settings.idp,
         settings.provider.issuer(),
         settings.enable_external_auth_id_auth,
+        settings.session.realm_id,
     ))
+}
+
+pub fn social_signup_policy(
+    policy: &Path,
+    provider: &str,
+) -> Result<oidc_signup::Policy, Box<dyn Error>> {
+    #[derive(Deserialize)]
+    struct BrowserPolicy {
+        session: Policy,
+    }
+    let policy: BrowserPolicy = serde_json::from_slice(&fs::read(policy)?)?;
+    let realm = policy.session.realm_id;
+    match provider {
+        "google" => Ok(oidc_signup::Policy::google(realm)),
+        "github" => Ok(oidc_signup::Policy::github(realm)),
+        "gitlab" => Ok(oidc_signup::Policy::gitlab(realm)),
+        _ => Err("Unsupported native signup provider".into()),
+    }
 }
 
 pub async fn router(
@@ -238,11 +257,12 @@ pub async fn router(
 ) -> Result<Router, Box<dyn Error>> {
     let settings = Settings::read(policy)?;
     let login_path = settings.login_path();
-    let signup = (signup_enabled && native_browser.1.is_empty()).then(|| {
+    let signup = signup_enabled.then(|| {
         oidc_signup::Policy::new(
             &settings.idp,
             settings.provider.issuer(),
             settings.enable_external_auth_id_auth,
+            settings.session.realm_id,
         )
     });
     let identity_policy = if settings.enable_external_auth_id_auth {
@@ -301,13 +321,14 @@ pub async fn github_router(
         false,
     )
     .await?;
+    let signup = signup_enabled.then(|| oidc_signup::Policy::github(sign_in.realm_id));
     provider_router(
         sign_in,
         GITHUB_LOGIN,
         Provider::Github(settings.provider),
         redis_url,
         None,
-        (signup_enabled && native_browser.1.is_empty()).then(oidc_signup::Policy::github),
+        signup,
     )
     .await
 }
@@ -338,13 +359,14 @@ pub async fn gitlab_router(
         false,
     )
     .await?;
+    let signup = signup_enabled.then(|| oidc_signup::Policy::gitlab(sign_in.realm_id));
     provider_router(
         sign_in,
         GITLAB_LOGIN,
         Provider::Gitlab(settings.provider),
         redis_url,
         None,
-        (signup_enabled && native_browser.1.is_empty()).then(oidc_signup::Policy::gitlab),
+        signup,
     )
     .await
 }
@@ -375,13 +397,14 @@ pub async fn google_router(
         false,
     )
     .await?;
+    let signup = signup_enabled.then(|| oidc_signup::Policy::google(sign_in.realm_id));
     provider_router(
         sign_in,
         GOOGLE_LOGIN,
         Provider::Google(settings.provider),
         redis_url,
         None,
-        (signup_enabled && native_browser.1.is_empty()).then(oidc_signup::Policy::google),
+        signup,
     )
     .await
 }

@@ -11,55 +11,59 @@ pub struct Policy {
     pub(in crate::http) path: String,
     pub(in crate::http) method: String,
     pub(in crate::http) linked: bool,
+    pub(in crate::http) realm: i32,
     pub(in crate::http) provider: &'static str,
     pub(in crate::http) auth_method: Option<&'static str>,
     pub(in crate::http) label: &'static str,
 }
 
 impl Policy {
-    pub(super) fn new(idp: &str, issuer: &str, linked: bool) -> Self {
+    pub(super) fn new(idp: &str, issuer: &str, linked: bool, realm: i32) -> Self {
         Self {
             path: format!("/accounts/register/social/oidc/{idp}"),
             method: external_identity::method_name(idp, issuer),
             linked,
+            realm,
             provider: "oidc",
             auth_method: None,
             label: "OpenID Connect",
         }
     }
 
-    fn for_provider(provider: &'static str, label: &'static str) -> Self {
+    fn for_provider(provider: &'static str, label: &'static str, realm: i32) -> Self {
         Self {
             path: format!("/accounts/register/social/{provider}"),
             method: provider.into(),
             linked: false,
+            realm,
             provider,
             auth_method: Some(label),
             label,
         }
     }
 
-    pub(super) fn saml(idp: &str, linked: bool) -> Self {
+    pub(super) fn saml(idp: &str, linked: bool, realm: i32) -> Self {
         Self {
             path: format!("/accounts/register/social/saml/{idp}"),
             method: format!("saml:{idp}"),
             linked,
+            realm,
             provider: "saml",
             auth_method: Some("SAML"),
             label: "SAML",
         }
     }
 
-    pub fn google() -> Self {
-        Self::for_provider("google", "Google")
+    pub(super) fn google(realm: i32) -> Self {
+        Self::for_provider("google", "Google", realm)
     }
 
-    pub fn github() -> Self {
-        Self::for_provider("github", "GitHub")
+    pub(super) fn github(realm: i32) -> Self {
+        Self::for_provider("github", "GitHub", realm)
     }
 
-    pub fn gitlab() -> Self {
-        Self::for_provider("gitlab", "GitLab")
+    pub(super) fn gitlab(realm: i32) -> Self {
+        Self::for_provider("gitlab", "GitLab", realm)
     }
 
     pub(super) async fn create(
@@ -71,7 +75,7 @@ impl Policy {
         invitation: Option<&str>,
         full_name: Option<&str>,
     ) -> Result<Option<Response>, Box<dyn std::error::Error + Send + Sync>> {
-        if !state.realm_subdomain.is_empty() || email.len() > 254 || !standard_email(email) {
+        if self.realm != state.realm_id || email.len() > 254 || !standard_email(email) {
             return Ok(None);
         }
         let mut writer = state.database.writer().await?;
@@ -86,7 +90,7 @@ impl Policy {
         let Some(eligibility) = tx.query_opt(
             &format!(
                 "SELECT t.id, r.invite_required FROM zulip.zerver_realm r CROSS JOIN zulip.django_content_type t
-                 WHERE r.id=$1 AND r.string_id='' AND {VALID_REALM}
+                 WHERE r.id=$1 AND r.string_id=$4 AND {VALID_REALM}
                    AND t.app_label='zerver' AND t.model='preregistrationuser'
                    AND ($3::text IS NULL OR EXISTS (
                        SELECT FROM zulip.zerver_realmauthenticationmethod m
@@ -95,7 +99,7 @@ impl Policy {
                                    WHERE u.realm_id=r.id AND upper(u.delivery_email)=upper($2))
                  FOR SHARE OF r"
             ),
-            &[&realm, &email, &self.auth_method],
+            &[&realm, &email, &self.auth_method, &state.realm_subdomain],
         ).await? else {
             return Ok(None);
         };
