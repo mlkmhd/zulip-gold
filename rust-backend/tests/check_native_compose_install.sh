@@ -1920,6 +1920,18 @@ test "$(query -c "SELECT count(*) FROM zulip.zerver_realmauditlog audit JOIN zul
                    AND audit.acting_user_id IS NULL AND audit.event_type=124")" = 1
 native sync-ldap-names | grep -Fxq 'Synchronized 0 directory profile names.'
 
+(
+    avatar_policy="$ldap_fixture/avatar-policy.json"
+    jq '.avatar_attribute="jpegPhoto"' "$ZULIP_NATIVE_BROWSER_LDAP_POLICY" >"$avatar_policy"
+    export ZULIP_NATIVE_BROWSER_LDAP_POLICY="$avatar_policy"
+    ldap_avatar_salt_path="$ZULIP_NATIVE_FILES/message-profile/avatar-salt"
+    ldap_avatar_sync() { native sync-ldap-avatars; }
+    ldap_avatar_file() {
+        docker compose exec -T listener cat "/opt/zulip/native-uploads/user_avatars/$1"
+    }
+    source rust-backend/tests/check_native_ldap_avatars.sh
+)
+
 ldap_full_name_policy="$ZULIP_NATIVE_BROWSER_LDAP_POLICY"
 jq 'del(.full_name_attribute) | .name_attributes={first:"givenName",last:"sn"}' \
     "$ldap_full_name_policy" >"$ldap_fixture/split-name-policy.json"

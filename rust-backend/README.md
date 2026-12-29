@@ -12845,6 +12845,12 @@ changes before the affected accounts sign in.
 The first verified LDAP sign-in can link an existing account with the same
 delivery address when both the account and directory identity are unlinked.
 
+Set `avatar_attribute` to the LDAP image attribute, for example
+`jpegPhoto`, and run `scripts/setup/install --native sync-ldap-avatars`
+with local attachment storage enabled. The command updates active
+accounts with a new JPEG or PNG, writes both avatar sizes, and publishes
+the profile update. Repeated runs keep the version for an unchanged image.
+
 Run `scripts/setup/install --native sync-ldap-groups` to reconcile direct
 memberships for active LDAP accounts. Add a `groups` object to the private
 LDAP policy with `base`, `filter`, `name_attribute`, `member_attribute`,

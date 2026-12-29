@@ -107,23 +107,7 @@ impl Input {
         ) {
             return Ok(None);
         }
-        let data = self.data.clone();
-        let Ok(Some(images)) = tokio::task::spawn_blocking(move || {
-            let [small, medium] = local_images::render_upload(
-                &data,
-                [
-                    local_images::Shape::Square(100),
-                    local_images::Shape::Square(500),
-                ],
-            )?;
-            Some(Rendered {
-                data,
-                small,
-                medium,
-            })
-        })
-        .await
-        else {
+        let Some(images) = Rendered::render(self.data.clone()).await else {
             return Ok(None);
         };
         let mut keys = UserCache::profile_keys(
@@ -165,7 +149,36 @@ impl Input {
 }
 
 impl Rendered {
+    pub(super) async fn render(data: Bytes) -> Option<Self> {
+        tokio::task::spawn_blocking(move || {
+            let [small, medium] = local_images::render_upload(
+                &data,
+                [
+                    local_images::Shape::Square(100),
+                    local_images::Shape::Square(500),
+                ],
+            )?;
+            Some(Self {
+                data,
+                small,
+                medium,
+            })
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
     pub(super) async fn save(self, storage: Arc<LocalStorage>, relative: &str) -> io::Result<()> {
+        self.save_with_reuse(storage, relative, false).await
+    }
+
+    pub(super) async fn save_with_reuse(
+        self,
+        storage: Arc<LocalStorage>,
+        relative: &str,
+        reuse_identical: bool,
+    ) -> io::Result<()> {
         save_images(
             storage,
             relative.to_owned(),
@@ -174,7 +187,7 @@ impl Rendered {
                 ("small", self.small.into()),
                 ("medium", self.medium.into()),
             ],
-            false,
+            reuse_identical,
         )
         .await
     }

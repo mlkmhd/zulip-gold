@@ -138,7 +138,7 @@ pub(super) fn version_default_url(url: &str, version: i16) -> Option<String> {
     Some(value)
 }
 
-fn append_hex(output: &mut String, bytes: &[u8]) {
+pub(super) fn append_hex(output: &mut String, bytes: &[u8]) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     for &byte in bytes {
         output.push(char::from(HEX[usize::from(byte >> 4)]));

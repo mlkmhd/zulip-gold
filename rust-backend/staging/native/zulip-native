@@ -20,6 +20,7 @@ Usage:
   zulip-native sync-ldap-profile-fields
   zulip-native sync-ldap-account-status
   zulip-native sync-ldap-emails
+  zulip-native sync-ldap-avatars
   zulip-native sync-ldap-groups
   zulip-native receive-channel-email
   zulip-native poll-channel-email
@@ -271,7 +272,7 @@ case "${1:-}" in
         secret_file=$5
         ;;
     update-subscriber-counts) ;;
-    start | stop | upgrade | receive-channel-email | poll-channel-email | sync-ldap-names | sync-ldap-profile-fields | sync-ldap-account-status | sync-ldap-emails | sync-ldap-groups)
+    start | stop | upgrade | receive-channel-email | poll-channel-email | sync-ldap-names | sync-ldap-profile-fields | sync-ldap-account-status | sync-ldap-avatars | sync-ldap-emails | sync-ldap-groups)
         if [ "$#" -ne 1 ]; then
             usage >&2
             exit 2
@@ -813,7 +814,7 @@ if [ "$1" = set-user-password ]; then
     admin_with_secret "$password_file" set-user-password "$2" "$3"
     exit 0
 fi
-if [[ "$1" = sync-ldap-names || "$1" = sync-ldap-profile-fields || "$1" = sync-ldap-account-status || "$1" = sync-ldap-emails || "$1" = sync-ldap-groups ]]; then
+if [[ "$1" = sync-ldap-names || "$1" = sync-ldap-profile-fields || "$1" = sync-ldap-account-status || "$1" = sync-ldap-avatars || "$1" = sync-ldap-emails || "$1" = sync-ldap-groups ]]; then
     test -r "${ZULIP_NATIVE_BROWSER_LDAP_POLICY:?Set the LDAP policy}"
     if [ ! -x "$scheduled_worker" ]; then
         echo "Install zulip-scheduled-worker to synchronize LDAP profiles" >&2
@@ -821,6 +822,14 @@ if [[ "$1" = sync-ldap-names || "$1" = sync-ldap-profile-fields || "$1" = sync-l
     fi
     case "$1" in
         sync-ldap-account-status) admin configure-runtime browser-ldap scim-lifecycle ;;
+        sync-ldap-avatars)
+            if [ "${ZULIP_NATIVE_ENABLE_ATTACHMENTS:-0}" != 1 ]; then
+                echo "Enable native attachment storage to synchronize LDAP avatars" >&2
+                exit 1
+            fi
+            admin configure-runtime browser-ldap ldap-avatars
+            compose+=(-f "$directory/compose.ldap-avatar-sync.yaml")
+            ;;
         sync-ldap-emails) admin configure-runtime browser-ldap scim-profile-emails ;;
         sync-ldap-groups) admin configure-runtime browser-ldap ;;
         *) admin configure-runtime browser-ldap scim-profile-names ;;

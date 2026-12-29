@@ -4,6 +4,7 @@ set -Eeuo pipefail
 umask 077
 scratch=${1:?Pass a new LDAP fixture directory}
 url=${2:?Pass the LDAP fixture URL}
+avatar=$(tr -d '\n' <"$(dirname "$0")/fixtures/ldap_avatar.jpeg.base64")
 mkdir "$scratch"
 mkdir "$scratch/data"
 openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj '/CN=Native LDAP fixture authority' \
@@ -71,6 +72,7 @@ roomNumber: 512
 mail: ldap-fixture@example.test
 employeeType: active
 employeeNumber: fixture-id
+jpegPhoto:: $avatar
 userPassword: $(cat "$scratch/person-password")
 
 dn: uid=new-fixture,ou=People,dc=example,dc=test

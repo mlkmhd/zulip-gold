@@ -36,6 +36,7 @@ struct Policy {
     email_attribute: String,
     username_attribute: Option<String>,
     full_name_attribute: Option<String>,
+    avatar_attribute: Option<String>,
     name_attributes: Option<NameAttributes>,
     #[serde(default)]
     custom_profile_fields: BTreeMap<String, String>,
@@ -170,6 +171,10 @@ impl Directory {
                 .is_some_and(|name| !attribute_name(name))
             || policy
                 .full_name_attribute
+                .as_deref()
+                .is_some_and(|name| !attribute_name(name))
+            || policy
+                .avatar_attribute
                 .as_deref()
                 .is_some_and(|name| !attribute_name(name))
             || policy.name_attributes.as_ref().is_some_and(|names| {
@@ -369,6 +374,36 @@ impl Directory {
         Ok(entry
             .filter(|entry| self.allowed_by_status(entry))
             .and_then(|entry| self.full_name(&entry)))
+    }
+
+    pub(super) fn maps_avatar(&self) -> bool {
+        self.policy.avatar_attribute.is_some()
+    }
+
+    pub(super) async fn profile_avatar(
+        &self,
+        email: &str,
+        linked_id: Option<&str>,
+    ) -> Result<Option<Vec<u8>>, Box<dyn Error + Send + Sync>> {
+        let Some(attribute) = self.policy.avatar_attribute.as_deref() else {
+            return Ok(None);
+        };
+        let entry = match linked_id {
+            Some(linked_id) => {
+                self.linked_profile_entry(linked_id, vec![attribute])
+                    .await?
+            }
+            None => self.profile_entry(email, None, vec![attribute]).await?,
+        };
+        Ok(entry
+            .filter(|entry| self.allowed_by_status(entry))
+            .and_then(|entry| {
+                entry
+                    .bin_attrs
+                    .into_iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case(attribute))
+                    .and_then(|(_, values)| values.into_iter().next())
+            }))
     }
 
     pub(super) fn synchronized_group_names(&self) -> Option<&BTreeSet<String>> {

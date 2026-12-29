@@ -49,6 +49,7 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
         Some(first) if first == "--sync-ldap-account-status" && args.next().is_none() => {
             Mode::LdapAccountStatus
         }
+        Some(first) if first == "--sync-ldap-avatars" && args.next().is_none() => Mode::LdapAvatars,
         Some(first) if first == "--sync-ldap-emails" && args.next().is_none() => Mode::LdapEmails,
         Some(first) if first == "--sync-ldap-groups" && args.next().is_none() => Mode::LdapGroups,
         Some(first) if first == "--receive-channel-email" && args.next().is_none() => {
@@ -71,7 +72,7 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
         }
         _ => {
             return Err(
-                "Use --watch-native, --watch-outgoing-webhooks, --watch-embedded-bots, --watch-website-previews, --sync-ldap-names, --sync-ldap-profile-fields, --sync-ldap-account-status, --sync-ldap-emails, --sync-ldap-groups, --receive-channel-email, --listen-channel-email, --poll-channel-email or --watch -- DJANGO_COMMAND".into(),
+                "Use --watch-native, --watch-outgoing-webhooks, --watch-embedded-bots, --watch-website-previews, --sync-ldap-names, --sync-ldap-profile-fields, --sync-ldap-account-status, --sync-ldap-avatars, --sync-ldap-emails, --sync-ldap-groups, --receive-channel-email, --listen-channel-email, --poll-channel-email or --watch -- DJANGO_COMMAND".into(),
             );
         }
     };
@@ -263,6 +264,18 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
             .await?;
             println!("LDAP group membership updates: {updated}");
         }
+        Mode::LdapAvatars => {
+            let realm = optional_env("ZULIP_RUST_NATIVE_BROWSER_REALM")?.unwrap_or_default();
+            let policy = PathBuf::from(env::var("ZULIP_RUST_NATIVE_LDAP_POLICY")?);
+            let cache = PathBuf::from(env::var("ZULIP_RUST_USER_SETTINGS_CACHE_MANIFEST")?);
+            let profile = PathBuf::from(env::var("ZULIP_RUST_OWN_PROFILE_PILOT_DIR")?);
+            let uploads = PathBuf::from(env::var("ZULIP_RUST_AVATAR_UPLOAD_CONFIG")?);
+            let updated = _zulip_backend::http::native_ldap_avatars::synchronize(
+                &database, &realm, &policy, &cache, &profile, &uploads, broker,
+            )
+            .await?;
+            println!("Synchronized {updated} directory avatars.");
+        }
         Mode::LdapEmails => {
             let policy = PathBuf::from(env::var("ZULIP_RUST_NATIVE_LDAP_POLICY")?);
             let cache = PathBuf::from(env::var("ZULIP_RUST_USER_SETTINGS_CACHE_MANIFEST")?);
@@ -391,6 +404,7 @@ enum Mode {
         fields: bool,
     },
     LdapAccountStatus,
+    LdapAvatars,
     LdapEmails,
     LdapGroups,
     ChannelEmail(ChannelEmailMode),

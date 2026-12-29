@@ -1,0 +1,7 @@
+services:
+  ldap-profile-sync:
+    environment:
+      ZULIP_RUST_AVATAR_UPLOAD_CONFIG: /run/zulip-ldap-avatar-storage.json
+    volumes:
+      - attachments:/opt/zulip/native-uploads
+      - ./avatar-storage.json:/run/secrets/ldap-avatar-storage:ro

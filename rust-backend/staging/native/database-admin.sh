@@ -118,7 +118,7 @@ SQL
             case "$capability" in
                 scim-lifecycle | scim-profile-names | scim-profile-roles | scim-profile-emails | \
                     missed-mail | attachment-storage | scheduled-messaging | \
-                    account-creation | welcome-delivery | public-signup | invitations | message-summary | push-test | bot-creation | digest-delivery | digest-enqueue | outgoing-webhooks | embedded-bots | website-previews | browser-ldap | browser-oidc | browser-saml | channel-email) ;;
+                    account-creation | welcome-delivery | public-signup | invitations | message-summary | push-test | bot-creation | digest-delivery | digest-enqueue | outgoing-webhooks | embedded-bots | website-previews | browser-ldap | ldap-avatars | browser-oidc | browser-saml | channel-email) ;;
                 *)
                     printf 'Unknown runtime capability: %s\n' "$capability" >&2
                     exit 2
@@ -207,6 +207,12 @@ GRANT USAGE ON SEQUENCE zulip.zerver_userprofile_id_seq TO zulip_listener;
 GRANT SELECT ON zulip.zerver_realmuserdefault TO zulip_listener;
 GRANT INSERT (name, base_url, token, interface, user_profile_id) ON zulip.zerver_service TO zulip_listener;
 GRANT USAGE ON SEQUENCE zulip.zerver_service_id_seq TO zulip_listener;
+SQL
+        ;;
+    configure-ldap-avatars)
+        exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
+GRANT SELECT (avatar_hash), UPDATE (avatar_source, avatar_version, avatar_hash)
+    ON zulip.zerver_userprofile TO zulip_listener;
 SQL
         ;;
     configure-attachment-storage)
