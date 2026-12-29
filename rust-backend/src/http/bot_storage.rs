@@ -89,7 +89,7 @@ pub(super) async fn read(
     Ok(Some(storage))
 }
 
-async fn lock_owner(transaction: &Transaction<'_>, user_id: i32) -> Result<(), Error> {
+pub(super) async fn lock_owner(transaction: &Transaction<'_>, user_id: i32) -> Result<(), Error> {
     // Django and Rust must take the same lock before changing a bot's storage.
     transaction
         .query_one(
@@ -106,13 +106,28 @@ pub(super) async fn update(
     storage: BTreeMap<String, String>,
     limit: u64,
 ) -> Result<Option<i128>, Error> {
+    let transaction = database.transaction().await?;
+    lock_owner(&transaction, user_id).await?;
+    let excess = store_locked(&transaction, user_id, storage, limit).await?;
+    if excess.is_some() {
+        transaction.rollback().await?;
+    } else {
+        transaction.commit().await?;
+    }
+    Ok(excess)
+}
+
+pub(super) async fn store_locked(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    storage: BTreeMap<String, String>,
+    limit: u64,
+) -> Result<Option<i128>, Error> {
     let input_size: i128 = storage
         .iter()
         .map(|(key, value)| key.chars().count() as i128 + value.chars().count() as i128)
         .sum();
     let (keys, values): (Vec<_>, Vec<_>) = storage.into_iter().unzip();
-    let transaction = database.transaction().await?;
-    lock_owner(&transaction, user_id).await?;
     let remaining: i64 = transaction
         .query_one(
             "SELECT COALESCE(SUM(length(key) + length(value)), 0)
@@ -124,7 +139,6 @@ pub(super) async fn update(
         .try_get(0)?;
     let excess = i128::from(remaining) + input_size - i128::from(limit);
     if excess > 0 {
-        transaction.rollback().await?;
         return Ok(Some(excess));
     }
 
@@ -139,7 +153,6 @@ pub(super) async fn update(
             )
             .await?;
     }
-    transaction.commit().await?;
     Ok(None)
 }
 

@@ -1,12 +1,15 @@
+use std::collections::BTreeMap;
+
 use serde_json::Value;
 use tokio_postgres::{Row, Transaction};
 
 use crate::draft_text::{is_python_whitespace, normalize_topic};
 
+use super::super::bot_storage;
 use super::{
     ActivityPublisher, AttachmentUse, Decision, Input, Reply, ScheduledWriteConfig, Target,
     WorkerError, channel_send, finish, normalize_body, prepare_send_body, reply_to_message,
-    scheduled_permissions,
+    scheduled_permissions, virtual_fs::VirtualFs,
 };
 
 const FOLLOWUP_HELP: &str = "This plugin will allow users to flag messages as being follow-up items. \
@@ -21,6 +24,7 @@ pub(super) async fn dispatch(
     job: &Row,
     ids: (i32, i64),
     client: (i32, &'static str),
+    storage_limit: u64,
 ) -> Result<(), WorkerError> {
     let bot: i32 = job.try_get("bot")?;
     match job.try_get::<_, &str>("name")? {
@@ -35,6 +39,37 @@ pub(super) async fn dispatch(
                 client,
             )
             .await;
+        }
+        "virtual_fs" => {
+            let payload: Value = serde_json::from_str(job.try_get("payload")?)?;
+            let source = payload["content"].as_str().unwrap_or_default();
+            let content = if job.try_get::<_, Option<i64>>("channel")?.is_some() {
+                strip_initial_mention(source, bot, job.try_get("bot_name")?)
+            } else {
+                Some(source)
+            };
+            if let Some(content) = content
+                && let Some(sender) = payload["sender_email"].as_str()
+                && let Some(key) = conversation_key(&payload["display_recipient"])
+            {
+                let Some(response) =
+                    run_filesystem(&tx, bot, key, sender, content, storage_limit).await?
+                else {
+                    finish(&tx, ids, bot).await?;
+                    tx.commit().await?;
+                    return Ok(());
+                };
+                return reply_to_message(
+                    tx,
+                    activity,
+                    config,
+                    job,
+                    ids,
+                    Reply::text(response),
+                    client,
+                )
+                .await;
+            }
         }
         "followup" => {
             let payload: Value = serde_json::from_str(job.try_get("payload")?)?;
@@ -92,6 +127,48 @@ pub(super) async fn dispatch(
     finish(&tx, ids, bot).await?;
     tx.commit().await?;
     Ok(())
+}
+
+fn conversation_key(recipient: &Value) -> Option<String> {
+    if let Some(channel) = recipient.as_str() {
+        return Some(channel.to_owned());
+    }
+    let participants = recipient.as_array()?;
+    let emails = participants
+        .iter()
+        .map(|participant| participant["email"].as_str())
+        .collect::<Option<Vec<_>>>()?;
+    Some(emails.join(" "))
+}
+
+async fn run_filesystem(
+    tx: &Transaction<'_>,
+    bot: i32,
+    key: String,
+    sender: &str,
+    content: &str,
+    limit: u64,
+) -> Result<Option<String>, WorkerError> {
+    bot_storage::lock_owner(tx, bot).await?;
+    let row = tx
+        .query_opt(
+            "SELECT value FROM zulip.zerver_botstoragedata WHERE bot_profile_id=$1 AND key=$2",
+            &[&bot, &key],
+        )
+        .await?;
+    let mut filesystem = match row {
+        Some(row) => serde_json::from_str::<VirtualFs>(row.try_get(0)?)?,
+        None => VirtualFs::default(),
+    };
+    let response = filesystem.command(sender, content);
+    let storage = BTreeMap::from([(key, filesystem.to_storage()?)]);
+    if bot_storage::store_locked(tx, bot, storage, limit)
+        .await?
+        .is_some()
+    {
+        return Ok(None);
+    }
+    Ok(Some(format!("{sender}:\n{response}")))
 }
 
 fn strip_initial_mention<'a>(text: &'a str, bot: i32, name: &str) -> Option<&'a str> {

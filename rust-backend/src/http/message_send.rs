@@ -359,7 +359,7 @@ impl Input {
                        AND (u.bot_type = 1 OR (((u.bot_type = 3 AND $6::boolean)
                            OR (u.bot_type = 4 AND $8::boolean AND EXISTS (
                                SELECT FROM zulip.zerver_service service
-                               WHERE service.user_profile_id=u.id AND service.name IN ('helloworld','followup')
+                               WHERE service.user_profile_id=u.id AND service.name IN ('helloworld','followup','virtual_fs')
                            ))) AND u.id <> $3)))))
                         OR ($4::boolean AND u.id = $3 AND u.is_bot))
                  ORDER BY u.id",

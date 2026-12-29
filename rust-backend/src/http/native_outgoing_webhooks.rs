@@ -1,6 +1,7 @@
 //! Dispatch native embedded bots and outgoing webhooks.
 
 mod embedded;
+mod virtual_fs;
 
 use std::{error::Error, future::Future, time::Duration};
 
@@ -39,7 +40,7 @@ pub(super) async fn enqueue(
          SELECT $1,service.id,CASE WHEN bot.bot_type=4 AND service.name='helloworld' THEN '' ELSE $3 END
          FROM zulip.zerver_service service JOIN zulip.zerver_userprofile bot ON bot.id=service.user_profile_id
          WHERE service.user_profile_id=ANY($2::integer[])
-           AND ((bot.bot_type=3 AND service.interface IN (1,2)) OR (bot.bot_type=4 AND service.name IN ('helloworld','followup')))
+           AND ((bot.bot_type=3 AND service.interface IN (1,2)) OR (bot.bot_type=4 AND service.name IN ('helloworld','followup','virtual_fs')))
          ON CONFLICT DO NOTHING",
         &[&message, &bots, &payload.to_string()],
     )
@@ -59,23 +60,37 @@ pub async fn watch(
     if proxy_url.scheme() != "http" || proxy_url.path() != "/" || proxy_url.query().is_some() {
         return Err("The outgoing webhook proxy must be a plain HTTP proxy origin".into());
     }
-    watch_bot_jobs(dsn, config, activity, Some(proxy), shutdown).await
+    watch_bot_jobs(dsn, config, activity, WorkerMode::Webhook(proxy), shutdown).await
 }
 
 pub async fn watch_embedded_bots(
     dsn: &str,
     config: &ScheduledWriteConfig,
     activity: ActivityConfig<'_>,
+    storage_limit: u64,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), WorkerError> {
-    watch_bot_jobs(dsn, config, activity, None, shutdown).await
+    watch_bot_jobs(
+        dsn,
+        config,
+        activity,
+        WorkerMode::Embedded(storage_limit),
+        shutdown,
+    )
+    .await
+}
+
+#[derive(Clone, Copy)]
+enum WorkerMode<'a> {
+    Webhook(&'a str),
+    Embedded(u64),
 }
 
 async fn watch_bot_jobs(
     dsn: &str,
     config: &ScheduledWriteConfig,
     activity: ActivityConfig<'_>,
-    proxy: Option<&str>,
+    mode: WorkerMode<'_>,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), WorkerError> {
     let configuration = postgres_connection::local_config(dsn, "native message-triggered bot")
@@ -85,16 +100,14 @@ async fn watch_bot_jobs(
             .await
             .map_err(|error| error.to_string())?;
     let mut connection = postgres_connection::open(&configuration, false).await?;
-    let name = if proxy.is_some() {
-        RESPONSE_CLIENT
-    } else {
-        "Internal"
+    let name = match mode {
+        WorkerMode::Webhook(_) => RESPONSE_CLIENT,
+        WorkerMode::Embedded(_) => "Internal",
     };
     let response_client = (resolve_client(&connection, name).await?, name);
     tokio::pin!(shutdown);
     loop {
-        let pause = match process(&mut connection, &activity, config, proxy, response_client).await
-        {
+        let pause = match process(&mut connection, &activity, config, mode, response_client).await {
             Ok(true) => Duration::ZERO,
             Ok(false) => Duration::from_secs(1),
             Err(error) => {
@@ -173,11 +186,14 @@ async fn process(
     connection: &mut Client,
     activity: &ActivityPublisher,
     config: &ScheduledWriteConfig,
-    proxy: Option<&str>,
+    mode: WorkerMode<'_>,
     response_client: (i32, &'static str),
 ) -> Result<bool, WorkerError> {
     let tx = connection.transaction().await?;
-    let bot_type = if proxy.is_some() { 3 } else { 4 };
+    let bot_type = match mode {
+        WorkerMode::Webhook(_) => 3,
+        WorkerMode::Embedded(_) => 4,
+    };
     let Some(job) = pending(&tx, bot_type).await? else {
         return Ok(false);
     };
@@ -231,9 +247,21 @@ async fn process(
         .await?;
         return Ok(true);
     }
-    let Some(proxy) = proxy else {
-        embedded::dispatch(tx, activity, config, &job, ids, response_client).await?;
-        return Ok(true);
+    let proxy = match mode {
+        WorkerMode::Webhook(proxy) => proxy,
+        WorkerMode::Embedded(storage_limit) => {
+            embedded::dispatch(
+                tx,
+                activity,
+                config,
+                &job,
+                ids,
+                response_client,
+                storage_limit,
+            )
+            .await?;
+            return Ok(true);
+        }
     };
     let interface: i16 = job.try_get("interface")?;
     let Some(origin) = config.realm_urls.get(&realm) else {

@@ -8,3 +8,5 @@ services:
       file: compose.scheduled-worker.yaml
       service: scheduled-worker
     entrypoint: ["/bin/sh", "/opt/zulip/start-scheduled-worker.sh", "--watch-embedded-bots"]
+    environment:
+      ZULIP_RUST_USER_STATE_SIZE_LIMIT: "10000000"

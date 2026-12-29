@@ -216,10 +216,13 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
             }
         }
         Mode::EmbeddedBots => {
+            let storage_limit = optional_env("ZULIP_RUST_USER_STATE_SIZE_LIMIT")?
+                .map_or(Ok(10_000_000), |limit| limit.parse())?;
             _zulip_backend::http::native_outgoing_webhooks::watch_embedded_bots(
                 &database,
                 &config,
                 broker,
+                storage_limit,
                 shutdown_signal()?,
             )
             .await?;

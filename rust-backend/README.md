@@ -9111,7 +9111,7 @@ supported text replies to the original topic after rechecking posting access. Us
 webhook responses. Configure webhook bot services in the existing Django
 deployment before enabling this native worker.
 
-### Run Hello World and Followup bots in native Compose
+### Run embedded bots in native Compose
 
 Set `ZULIP_NATIVE_ENABLE_EMBEDDED_BOTS=1` and run the native installer's
 `start` command to enable the embedded bot worker. It uses the existing
@@ -9119,8 +9119,9 @@ Hello World service definitions and sends its reply in the same private
 conversation or channel topic. Personal and group direct messages and
 explicit channel mentions trigger replies. With native bot creation
 enabled, members allowed to create bots can create Hello World and
-Followup through the standard bot settings or API. Followup posts to its
-configured channel, using the original sender's address as the topic. Other installed embedded bot
+Followup and VirtualFs through the standard bot settings or API. Followup
+posts to its configured channel, using the original sender's address as
+the topic. VirtualFs uses the existing bot storage for each conversation. Other installed embedded bot
 services still require their Python worker.
 
 ### Enable message summaries in native Compose

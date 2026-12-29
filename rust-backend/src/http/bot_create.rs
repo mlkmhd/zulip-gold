@@ -158,6 +158,7 @@ pub(super) struct Input {
 enum EmbeddedService {
     HelloWorld,
     Followup(String),
+    VirtualFs,
 }
 
 impl EmbeddedService {
@@ -169,6 +170,7 @@ impl EmbeddedService {
             .unwrap_or_default();
         match service {
             "helloworld" if config.is_empty() => Some(Self::HelloWorld),
+            "virtual_fs" if config.is_empty() => Some(Self::VirtualFs),
             "followup" => {
                 let stream = config.remove("stream").unwrap_or_else(|| "followup".into());
                 (config.is_empty()
@@ -184,13 +186,14 @@ impl EmbeddedService {
     fn name(&self) -> &'static str {
         match self {
             Self::HelloWorld => "helloworld",
+            Self::VirtualFs => "virtual_fs",
             Self::Followup(_) => "followup",
         }
     }
 
     fn configuration(&self) -> Value {
         match self {
-            Self::HelloWorld => json!([]),
+            Self::HelloWorld | Self::VirtualFs => json!([]),
             Self::Followup(stream) => {
                 json!([{"service_name":self.name(), "config_data":{"stream":stream}}])
             }
