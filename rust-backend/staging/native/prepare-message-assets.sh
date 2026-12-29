@@ -20,6 +20,8 @@ install -d -m 755 "$staging/static" "$static" "$static/static_avatars" "$static/
 install -m 644 "$source_root/static/images/default-avatar.png" \
     "$source_root/static/images/unknown-user-avatar.png" "$static/"
 install -m 644 "$source_root/static/images/logo/zulip-org-logo.svg" "$static/logo/"
+install -D -m 644 "$source_root/static/images/interactive-bot/giphy/powered-by-giphy.png" \
+    "$static/interactive-bot/giphy/powered-by-giphy.png"
 for bot in emailgateway notification-bot welcome-bot; do
     install -m 644 "$source_root/static/images/static_avatars/$bot.png" "$static/static_avatars/"
 done

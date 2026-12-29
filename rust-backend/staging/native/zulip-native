@@ -903,6 +903,10 @@ default_logo="$profile_images/logo/zulip-org-logo.svg"
 if [ -d "$profile_images" ] && [ ! -e "$default_logo" ] && [ ! -L "$default_logo" ]; then
     install -D -m 644 "$directory/../../../static/images/logo/zulip-org-logo.svg" "$default_logo"
 fi
+giphy_attribution="$profile_images/interactive-bot/giphy/powered-by-giphy.png"
+if [ -d "$profile_images" ] && [ ! -e "$giphy_attribution" ] && [ ! -L "$giphy_attribution" ]; then
+    install -D -m 644 "$directory/../../../static/images/interactive-bot/giphy/powered-by-giphy.png" "$giphy_attribution"
+fi
 "${compose[@]}" config --quiet </dev/null
 "${compose[@]}" up -d --wait database </dev/null
 

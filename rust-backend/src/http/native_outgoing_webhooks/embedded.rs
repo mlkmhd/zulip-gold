@@ -7,9 +7,9 @@ use crate::draft_text::{is_python_whitespace, normalize_topic};
 
 use super::super::bot_storage;
 use super::{
-    ActivityPublisher, AttachmentUse, Decision, Input, Reply, ScheduledWriteConfig, Target,
-    WorkerError, channel_send, finish, normalize_body, prepare_send_body, reply_to_message,
-    scheduled_permissions, virtual_fs::VirtualFs,
+    ActivityPublisher, AttachmentUse, Decision, EmbeddedBotSettings, Input, Reply,
+    ScheduledWriteConfig, Target, WorkerError, channel_send, finish, normalize_body,
+    prepare_send_body, reply_to_message, scheduled_permissions, virtual_fs::VirtualFs,
 };
 
 const FOLLOWUP_HELP: &str = "This plugin will allow users to flag messages as being follow-up items. \
@@ -24,7 +24,7 @@ pub(super) async fn dispatch(
     job: &Row,
     ids: (i32, i64),
     client: (i32, &'static str),
-    storage_limit: u64,
+    settings: &EmbeddedBotSettings,
 ) -> Result<(), WorkerError> {
     let bot: i32 = job.try_get("bot")?;
     match job.try_get::<_, &str>("name")? {
@@ -53,7 +53,7 @@ pub(super) async fn dispatch(
                 && let Some(key) = conversation_key(&payload["display_recipient"])
             {
                 let Some(response) =
-                    run_filesystem(&tx, bot, key, sender, content, storage_limit).await?
+                    run_filesystem(&tx, bot, key, sender, content, settings.storage_limit).await?
                 else {
                     finish(&tx, ids, bot).await?;
                     tx.commit().await?;
@@ -69,6 +69,25 @@ pub(super) async fn dispatch(
                     client,
                 )
                 .await;
+            }
+        }
+        "giphy" => {
+            let payload: Value = serde_json::from_str(job.try_get("payload")?)?;
+            let source = payload["content"].as_str().unwrap_or_default();
+            let content = if job.try_get::<_, Option<i64>>("channel")?.is_some() {
+                strip_initial_mention(source, bot, job.try_get("bot_name")?)
+            } else {
+                Some(source)
+            };
+            if let Some(keyword) = content
+                && let Some(field) = tx.query_opt(
+                    "SELECT value FROM zulip.zerver_botconfigdata WHERE bot_profile_id=$1 AND key='key'",
+                    &[&bot],
+                ).await?
+                && let Some(response) = settings.giphy.reply(field.try_get(0)?, keyword.to_owned()).await?
+            {
+                return reply_to_message(tx, activity, config, job, ids, Reply::giphy(response), client)
+                    .await;
             }
         }
         "followup" => {

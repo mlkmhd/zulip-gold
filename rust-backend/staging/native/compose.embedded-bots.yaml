@@ -10,3 +10,4 @@ services:
     entrypoint: ["/bin/sh", "/opt/zulip/start-scheduled-worker.sh", "--watch-embedded-bots"]
     environment:
       ZULIP_RUST_USER_STATE_SIZE_LIMIT: "10000000"
+      ZULIP_RUST_NATIVE_GIPHY_ORIGIN: "${ZULIP_NATIVE_GIPHY_ORIGIN:-https://api.giphy.com}"

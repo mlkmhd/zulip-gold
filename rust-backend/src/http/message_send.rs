@@ -126,6 +126,7 @@ pub(super) enum Target {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum AttachmentUse {
     Disabled,
+    GiphyReply,
     ScheduledDocument,
     Native,
 }
@@ -359,7 +360,7 @@ impl Input {
                        AND (u.bot_type = 1 OR (((u.bot_type = 3 AND $6::boolean)
                            OR (u.bot_type = 4 AND $8::boolean AND EXISTS (
                                SELECT FROM zulip.zerver_service service
-                               WHERE service.user_profile_id=u.id AND service.name IN ('helloworld','followup','virtual_fs')
+                               WHERE service.user_profile_id=u.id AND service.name IN ('helloworld','followup','virtual_fs','giphy')
                            ))) AND u.id <> $3)))))
                         OR ($4::boolean AND u.id = $3 AND u.is_bot))
                  ORDER BY u.id",
@@ -572,6 +573,7 @@ pub(super) async fn prepare_send_body(
         return Ok(None);
     };
     let paths = body.uploads.iter().map(String::as_str).collect::<Vec<_>>();
+    let giphy_reply = attachment_use == AttachmentUse::GiphyReply;
     let inline_external =
         config.inline_image_preview.is_some() && config.video_preview_proxy.is_some();
     let preview_source = ((attachment_use == AttachmentUse::Native
@@ -639,10 +641,10 @@ pub(super) async fn prepare_send_body(
             images: row.try_get(2)?,
         };
         let urls = native_website_previews::candidates(&body.html, origin, settings);
-        if !config.native_website_previews && (link_embeds || !urls.is_empty()) {
+        if !config.native_website_previews && !giphy_reply && (link_embeds || !urls.is_empty()) {
             return Ok(None);
         }
-        if !urls.is_empty() {
+        if config.native_website_previews && !urls.is_empty() {
             body.website_previews = Some(urls.into_boxed_slice());
         }
     }
@@ -677,9 +679,10 @@ fn plain_links(
             }
             linked_files.insert(path);
         } else if href.starts_with("https://") || href.starts_with("http://") {
-            if (video_path(href) || external_image_link(href))
-                && !(inline_external && (external_video_link(href) || external_image_link(href)))
-            {
+            let image_link = external_image_link(href);
+            let inline_allowed = inline_external && (external_video_link(href) || image_link);
+            let giphy_link = attachment_use == AttachmentUse::GiphyReply && image_link;
+            if (video_path(href) || image_link) && !(inline_allowed || giphy_link) {
                 return None;
             }
             has_web_links = true;

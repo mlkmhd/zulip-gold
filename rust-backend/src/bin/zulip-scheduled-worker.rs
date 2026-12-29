@@ -10,7 +10,8 @@ use std::{
 
 use _zulip_backend::{
     http::{
-        ActivityConfig, ClientIpSource, RateLimitConfig, ScheduledWriteConfig, SessionConfig,
+        ActivityConfig, ClientIpSource, RateLimitConfig, ScheduledEmoji, ScheduledWriteConfig,
+        SessionConfig,
         scheduled_delivery::{Outcome, deliver_one, watch, watch_native},
     },
     worker_signal::shutdown_signal,
@@ -129,7 +130,11 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
             "ZULIP_RUST_SCHEDULED_REALM_URLS",
         )?)?
         .into(),
-        emoji: None,
+        emoji: matches!(mode, Mode::EmbeddedBots)
+            .then(ScheduledEmoji::builtin)
+            .transpose()
+            .map_err(|error| error.to_string())?
+            .map(Into::into),
     };
     let broker = ActivityConfig {
         url: &broker,
@@ -218,11 +223,21 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
         Mode::EmbeddedBots => {
             let storage_limit = optional_env("ZULIP_RUST_USER_STATE_SIZE_LIMIT")?
                 .map_or(Ok(10_000_000), |limit| limit.parse())?;
+            let giphy_origin = optional_env("ZULIP_RUST_NATIVE_GIPHY_ORIGIN")?
+                .unwrap_or_else(|| "https://api.giphy.com".to_owned());
+            let ca_bundle = optional_env("ZULIP_RUST_NATIVE_GIPHY_CA_BUNDLE")?
+                .unwrap_or_else(|| "/etc/ssl/certs/ca-certificates.crt".to_owned());
+            let settings =
+                _zulip_backend::http::native_outgoing_webhooks::EmbeddedBotSettings::new(
+                    storage_limit,
+                    &giphy_origin,
+                    ca_bundle,
+                )?;
             _zulip_backend::http::native_outgoing_webhooks::watch_embedded_bots(
                 &database,
                 &config,
                 broker,
-                storage_limit,
+                settings,
                 shutdown_signal()?,
             )
             .await?;

@@ -2,10 +2,11 @@
 # Verify that preflight Compose commands cannot consume an owner's password.
 set -euo pipefail
 
-installer=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)/scripts/setup/install
+repository=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+installer="$repository/scripts/setup/install"
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
-mkdir "$scratch/message-profile"
+mkdir -p "$scratch/message-profile/static/images"
 cat >"$scratch/docker" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -34,3 +35,5 @@ printf 'disposable installer password\n' >"$scratch/expected"
 cmp "$scratch/expected" "$scratch/received-password"
 "$installer" --native install 'Example organization' owner@example.test 'Test Owner' "$scratch/expected" </dev/null
 cmp "$scratch/expected" "$scratch/received-password"
+attribution=interactive-bot/giphy/powered-by-giphy.png
+cmp "$repository/static/images/$attribution" "$scratch/message-profile/static/images/$attribution"

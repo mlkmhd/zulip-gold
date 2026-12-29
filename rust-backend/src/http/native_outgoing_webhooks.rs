@@ -1,6 +1,7 @@
 //! Dispatch native embedded bots and outgoing webhooks.
 
 mod embedded;
+mod giphy;
 mod virtual_fs;
 
 use std::{error::Error, future::Future, time::Duration};
@@ -40,7 +41,7 @@ pub(super) async fn enqueue(
          SELECT $1,service.id,CASE WHEN bot.bot_type=4 AND service.name='helloworld' THEN '' ELSE $3 END
          FROM zulip.zerver_service service JOIN zulip.zerver_userprofile bot ON bot.id=service.user_profile_id
          WHERE service.user_profile_id=ANY($2::integer[])
-           AND ((bot.bot_type=3 AND service.interface IN (1,2)) OR (bot.bot_type=4 AND service.name IN ('helloworld','followup','virtual_fs')))
+           AND ((bot.bot_type=3 AND service.interface IN (1,2)) OR (bot.bot_type=4 AND service.name IN ('helloworld','followup','virtual_fs','giphy')))
          ON CONFLICT DO NOTHING",
         &[&message, &bots, &payload.to_string()],
     )
@@ -67,23 +68,41 @@ pub async fn watch_embedded_bots(
     dsn: &str,
     config: &ScheduledWriteConfig,
     activity: ActivityConfig<'_>,
-    storage_limit: u64,
+    settings: EmbeddedBotSettings,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), WorkerError> {
     watch_bot_jobs(
         dsn,
         config,
         activity,
-        WorkerMode::Embedded(storage_limit),
+        WorkerMode::Embedded(&settings),
         shutdown,
     )
     .await
 }
 
+pub struct EmbeddedBotSettings {
+    storage_limit: u64,
+    giphy: giphy::Provider,
+}
+
+impl EmbeddedBotSettings {
+    pub fn new(
+        storage_limit: u64,
+        giphy_origin: &str,
+        ca_bundle: String,
+    ) -> Result<Self, WorkerError> {
+        Ok(Self {
+            storage_limit,
+            giphy: giphy::Provider::new(giphy_origin, ca_bundle)?,
+        })
+    }
+}
+
 #[derive(Clone, Copy)]
 enum WorkerMode<'a> {
     Webhook(&'a str),
-    Embedded(u64),
+    Embedded(&'a EmbeddedBotSettings),
 }
 
 async fn watch_bot_jobs(
@@ -241,6 +260,7 @@ async fn process(
             Reply {
                 content: reply,
                 widget,
+                giphy_media: false,
             },
             response_client,
         )
@@ -249,17 +269,8 @@ async fn process(
     }
     let proxy = match mode {
         WorkerMode::Webhook(proxy) => proxy,
-        WorkerMode::Embedded(storage_limit) => {
-            embedded::dispatch(
-                tx,
-                activity,
-                config,
-                &job,
-                ids,
-                response_client,
-                storage_limit,
-            )
-            .await?;
+        WorkerMode::Embedded(settings) => {
+            embedded::dispatch(tx, activity, config, &job, ids, response_client, settings).await?;
             return Ok(true);
         }
     };
@@ -304,6 +315,7 @@ enum Outcome {
 struct Reply {
     content: String,
     widget: Option<Widget>,
+    giphy_media: bool,
 }
 
 impl Reply {
@@ -311,6 +323,16 @@ impl Reply {
         Self {
             content: content.into(),
             widget: None,
+            giphy_media: false,
+        }
+    }
+
+    fn giphy(content: String) -> Self {
+        let giphy_media = content.ends_with(giphy::ATTRIBUTION);
+        Self {
+            content,
+            widget: None,
+            giphy_media,
         }
     }
 }
@@ -473,6 +495,7 @@ async fn request(
     Ok(Outcome::Reply(Reply {
         content: content.to_owned(),
         widget,
+        giphy_media: false,
     }))
 }
 
@@ -527,16 +550,30 @@ async fn reply_to_message(
     let mut content = normalized
         .as_deref()
         .unwrap_or("Failure! Invalid message content in response");
+    let media_link = reply
+        .giphy_media
+        .then_some(content.strip_suffix(giphy::ATTRIBUTION))
+        .flatten();
     let mut rendered = prepare_send_body(
         &tx,
         config,
         realm,
         bot,
-        content,
+        media_link.unwrap_or(content),
         origin,
-        AttachmentUse::Disabled,
+        if media_link.is_some() {
+            AttachmentUse::GiphyReply
+        } else {
+            AttachmentUse::Disabled
+        },
     )
     .await?;
+    if media_link.is_some()
+        && let Some(rendered) = rendered.as_mut()
+    {
+        content.clone_into(&mut rendered.body.content);
+        rendered.body.html.push_str(giphy::ATTRIBUTION_HTML);
+    }
     if rendered.is_none() {
         content = "Failure! Invalid message content in response";
         rendered = prepare_send_body(

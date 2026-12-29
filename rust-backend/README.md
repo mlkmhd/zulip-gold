@@ -9154,7 +9154,10 @@ explicit channel mentions trigger replies. With native bot creation
 enabled, members allowed to create bots can create Hello World and
 Followup and VirtualFs through the standard bot settings or API. Followup
 posts to its configured channel, using the original sender's address as
-the topic. VirtualFs uses the existing bot storage for each conversation. Other installed embedded bot
+the topic. VirtualFs uses the existing bot storage for each conversation.
+Existing Giphy bots use their saved API keys to request GIFs over HTTPS.
+Set `ZULIP_NATIVE_GIPHY_ORIGIN` to use a deployment-managed HTTPS Giphy
+endpoint. Other installed embedded bot
 services still require their Python worker.
 
 ### Enable message summaries in native Compose
