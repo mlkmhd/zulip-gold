@@ -159,7 +159,7 @@ SQL
         ;;
     configure-missed-mail)
         exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
-GRANT INSERT (user_profile_id, message_id, trigger, scheduled_timestamp), UPDATE (scheduled_timestamp), DELETE
+GRANT INSERT (user_profile_id, message_id, trigger, mentioned_user_group_id, scheduled_timestamp), UPDATE (scheduled_timestamp), DELETE
     ON zulip.zerver_scheduledmessagenotificationemail TO zulip_listener;
 GRANT USAGE ON SEQUENCE zulip.zerver_scheduledmessagenotificationemail_id_seq TO zulip_listener;
 SQL

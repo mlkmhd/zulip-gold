@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde_json::{Value, json};
 use tokio_postgres::{Error, Row, Transaction};
 
@@ -8,13 +10,14 @@ use super::{
     form::Form,
     message_alert_words,
     message_send::{
-        AttachmentUse, Input, MessageSendCache, PreparedBody, Sent, WildcardReceipts,
+        AttachmentUse, Input, MentionReceipts, MessageSendCache, PreparedBody, Sent,
         prepare_send_body,
     },
     native_inbound_email::uploads::{self, Uploads},
     persisted_send::{MessageWrite, write_receipts},
     read_message::topic_links,
     scheduled_body::Body,
+    scheduled_mentions,
     scheduled_permissions::{self, Decision},
     scheduled_previews::Thumbnail,
     scheduled_recipients::set_order,
@@ -411,14 +414,15 @@ impl Target {
         } else {
             Vec::new()
         };
-        let mentioned: Vec<i32> = if internal || webhook_reply {
+        if !internal && !webhook_reply && rendered.body.denied_group().is_some() {
+            return Ok(None);
+        }
+        let individual_mentions = rendered.body.individual_mentions();
+        let mut mentioned: Vec<i32> = if internal || webhook_reply {
             Vec::new()
         } else {
-            rendered
-                .body
-                .individual_mentions()
-                .into_iter()
-                .flatten()
+            individual_mentions
+                .iter()
                 .copied()
                 .filter(|id| members.binary_search(id).is_ok())
                 .collect()
@@ -429,9 +433,7 @@ impl Target {
             && !webhook_reply
             && rendered.body.content.contains('@')
         {
-            let Some(mentions) = rendered.body.individual_mentions() else {
-                return Ok(None);
-            };
+            let mentions = individual_mentions;
             if !mentions.is_empty() {
                 if profiles[sender_index].try_get::<_, bool>("is_bot")? {
                     return Ok(None);
@@ -452,6 +454,20 @@ impl Target {
                 }
             }
         }
+        let mentioned_groups = if internal || webhook_reply {
+            BTreeMap::new()
+        } else {
+            scheduled_mentions::group_recipients(
+                &tx,
+                realm,
+                rendered.body.group_mentions(),
+                &members,
+                individual_mentions,
+            )
+            .await?
+        };
+        mentioned.extend(mentioned_groups.keys().copied());
+        mentioned.sort_unstable();
         let filters = tx.query(
             r#"SELECT pattern, url_template FROM zulip.zerver_realmfilter WHERE realm_id=$1 ORDER BY "order""#,
             &[&realm],
@@ -491,6 +507,7 @@ impl Target {
             threshold,
             automatic_visibility,
             mentioned,
+            mentioned_groups,
             channel_wildcard: wildcards.channel,
             topic_participants,
             outgoing_webhooks,
@@ -566,6 +583,7 @@ pub(super) struct Prepared<'a> {
     threshold: i32,
     automatic_visibility: Option<i16>,
     mentioned: Vec<i32>,
+    mentioned_groups: BTreeMap<i32, i64>,
     channel_wildcard: bool,
     topic_participants: Vec<i32>,
     outgoing_webhooks: Vec<i32>,
@@ -929,9 +947,10 @@ impl Prepared<'_> {
             &muted,
             &self.alerts,
             &self.mentioned,
-            WildcardReceipts {
+            MentionReceipts {
                 channel: self.channel_wildcard,
                 topic_participants: &self.topic_participants,
+                groups: Some(&self.mentioned_groups),
             },
         )
         .await?;

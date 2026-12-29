@@ -850,12 +850,20 @@ impl Body {
             .map_or_else(Default::default, |mentions| mentions.wildcards)
     }
 
-    pub(super) fn individual_mentions(&self) -> Option<&BTreeSet<i32>> {
+    pub(super) fn individual_mentions(&self) -> &BTreeSet<i32> {
         static EMPTY: BTreeSet<i32> = BTreeSet::new();
-        let Some(mentions) = &self.markers.mentions else {
-            return Some(&EMPTY);
-        };
-        (!mentions.group).then_some(&mentions.users)
+        self.markers
+            .mentions
+            .as_deref()
+            .map_or(&EMPTY, |mentions| &mentions.users)
+    }
+
+    pub(super) fn group_mentions(&self) -> &BTreeSet<i32> {
+        static EMPTY: BTreeSet<i32> = BTreeSet::new();
+        self.markers
+            .mentions
+            .as_deref()
+            .map_or(&EMPTY, |mentions| &mentions.groups)
     }
 
     pub fn unaffected_by(&self, pattern: &str) -> bool {
@@ -1165,7 +1173,7 @@ impl Body {
                     let mentions = markers.mention_effects();
                     mentions.wildcards.channel |= effects.wildcards.channel;
                     mentions.wildcards.topic |= effects.wildcards.topic;
-                    mentions.group |= effects.group;
+                    mentions.groups.extend(effects.groups);
                     mentions.users.extend(effects.users);
                 }
                 markers.hash |= used.hash;

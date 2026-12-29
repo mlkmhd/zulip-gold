@@ -788,7 +788,7 @@ impl DirectNotice {
             &self.message.muted,
             &self.alerts,
             &[],
-            WildcardReceipts::default(),
+            MentionReceipts::default(),
         )
         .await
     }
@@ -903,7 +903,7 @@ impl<'a> PreparedDirect<'a> {
             &stored.muted,
             &self.alerts,
             &[],
-            WildcardReceipts::default(),
+            MentionReceipts::default(),
         )
         .await?;
         cache
@@ -1115,9 +1115,10 @@ impl<'a> PreparedDirect<'a> {
 }
 
 #[derive(Default)]
-pub(super) struct WildcardReceipts<'a> {
+pub(super) struct MentionReceipts<'a> {
     pub channel: bool,
     pub topic_participants: &'a [i32],
+    pub groups: Option<&'a BTreeMap<i32, i64>>,
 }
 
 pub(super) async fn publish(
@@ -1127,7 +1128,7 @@ pub(super) async fn publish(
     muted: &[i32],
     alerts: &[i32],
     mentioned: &[i32],
-    wildcards: WildcardReceipts<'_>,
+    mentions: MentionReceipts<'_>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     for (queue, recipients) in queues {
         let users = recipients
@@ -1137,16 +1138,17 @@ pub(super) async fn publish(
                     (muted.contains(&id), "read"),
                     (alerts.contains(&id), "has_alert_word"),
                     (mentioned.contains(&id), "mentioned"),
-                    (wildcards.channel, "stream_wildcard_mentioned"),
+                    (mentions.channel, "stream_wildcard_mentioned"),
                     (
-                        wildcards.topic_participants.binary_search(&id).is_ok(),
+                        mentions.topic_participants.binary_search(&id).is_ok(),
                         "topic_wildcard_mentioned",
                     ),
                 ]
                 .into_iter()
                 .filter_map(|(present, label)| present.then_some(label))
                 .collect::<Vec<_>>();
-                json!({"id": id, "flags": flags, "mentioned_user_group_id": null})
+                let group = mentions.groups.and_then(|groups| groups.get(&id));
+                json!({"id": id, "flags": flags, "mentioned_user_group_id": group})
             })
             .collect::<Vec<_>>();
         activity

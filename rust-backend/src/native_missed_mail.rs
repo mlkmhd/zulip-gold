@@ -13,9 +13,26 @@ fn users(value: &serde_json::Value) -> impl Iterator<Item = i32> + '_ {
 }
 
 #[cfg(feature = "http")]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct RecipientNotification {
+    trigger: &'static str,
+    group: Option<i64>,
+}
+
+#[cfg(feature = "http")]
+impl RecipientNotification {
+    fn new(trigger: &'static str) -> Self {
+        Self {
+            trigger,
+            group: None,
+        }
+    }
+}
+
+#[cfg(feature = "http")]
 pub(crate) fn due_recipients(
     notice: &serde_json::Value,
-) -> Option<(i32, BTreeMap<i32, &'static str>)> {
+) -> Option<(i32, BTreeMap<i32, RecipientNotification>)> {
     let event = notice.get("event")?;
     if event["type"].as_str()? != "message" || event["disable_external_notifications"].as_bool()? {
         return None;
@@ -33,7 +50,7 @@ pub(crate) fn due_recipients(
             let disabled: HashSet<_> =
                 users(&event["dm_mention_email_disabled_user_ids"]).collect();
             idle.filter(|id| !disabled.contains(id))
-                .map(|id| (id, "direct_message"))
+                .map(|id| (id, RecipientNotification::new("direct_message")))
                 .collect()
         }
         "stream" => {
@@ -47,7 +64,8 @@ pub(crate) fn due_recipients(
                 .flatten()
                 .filter_map(|recipient| {
                     let id = i32::try_from(recipient["id"].as_i64()?).ok()?;
-                    Some((id, recipient["flags"].as_array()?))
+                    let group = recipient["mentioned_user_group_id"].as_i64();
+                    Some((id, (recipient["flags"].as_array()?, group)))
                 })
                 .collect();
             let wildcard_triggers = [
@@ -79,7 +97,7 @@ pub(crate) fn due_recipients(
                 let has_flag = |label| {
                     notification_flags
                         .get(&id)
-                        .is_some_and(|flags| flags.iter().any(|flag| flag == label))
+                        .is_some_and(|(flags, _)| flags.iter().any(|flag| flag == label))
                 };
                 let mention = if disabled.contains(&id) {
                     None
@@ -93,11 +111,19 @@ pub(crate) fn due_recipients(
                         })
                 };
                 if let Some(trigger) = mention {
-                    Some((id, trigger))
+                    let group = if trigger == "mentioned" {
+                        notification_flags.get(&id).and_then(|(_, group)| *group)
+                    } else {
+                        None
+                    };
+                    Some((id, RecipientNotification { trigger, group }))
                 } else if followed.contains(&id) {
-                    Some((id, "followed_topic_email_notify"))
+                    Some((
+                        id,
+                        RecipientNotification::new("followed_topic_email_notify"),
+                    ))
                 } else if channel.contains(&id) {
-                    Some((id, "stream_email_notify"))
+                    Some((id, RecipientNotification::new("stream_email_notify")))
                 } else {
                     None
                 }
@@ -113,9 +139,16 @@ pub(crate) fn due_recipients(
 pub(crate) async fn schedule(
     database: &mut tokio_postgres::Client,
     message: i32,
-    due: BTreeMap<i32, &'static str>,
+    due: BTreeMap<i32, RecipientNotification>,
 ) -> Result<(), tokio_postgres::Error> {
-    let (users, triggers): (Vec<_>, Vec<_>) = due.into_iter().unzip();
+    let mut users = Vec::with_capacity(due.len());
+    let mut triggers = Vec::with_capacity(due.len());
+    let mut groups = Vec::with_capacity(due.len());
+    for (user, notification) in due {
+        users.push(user);
+        triggers.push(notification.trigger);
+        groups.push(notification.group);
+    }
     let tx = database.transaction().await?;
     // Share the per-user batching order with the legacy ingress worker.
     tx.query(
@@ -125,18 +158,22 @@ pub(crate) async fn schedule(
     .await?;
     tx.execute(
         "INSERT INTO zulip.zerver_scheduledmessagenotificationemail
-             (user_profile_id,message_id,trigger,scheduled_timestamp)
-         SELECT u.id,m.id,w.trigger,COALESCE((SELECT scheduled_timestamp
+             (user_profile_id,message_id,trigger,mentioned_user_group_id,scheduled_timestamp)
+         SELECT u.id,m.id,w.trigger,w.group_id,COALESCE((SELECT scheduled_timestamp
              FROM zulip.zerver_scheduledmessagenotificationemail existing
              WHERE existing.user_profile_id=u.id ORDER BY existing.id LIMIT 1),
              statement_timestamp()+u.email_notifications_batching_period_seconds*interval '1 second')
-         FROM unnest($1::integer[],$2::text[]) AS w(user_id,trigger)
+         FROM unnest($1::integer[],$2::text[],$3::bigint[]) AS w(user_id,trigger,group_id)
          JOIN zulip.zerver_userprofile u ON u.id=w.user_id
-         JOIN zulip.zerver_message m ON m.id=$3 AND m.realm_id=u.realm_id
+         JOIN zulip.zerver_message m ON m.id=$4 AND m.realm_id=u.realm_id
          JOIN zulip.zerver_realm r ON r.id=m.realm_id
          JOIN zulip.zerver_recipient recipient ON recipient.id=m.recipient_id
          JOIN zulip.zerver_usermessage um ON um.message_id=m.id AND um.user_profile_id=u.id
          WHERE u.is_active AND NOT u.is_bot AND NOT r.deactivated AND (um.flags&1)=0
+           AND (w.group_id IS NULL OR EXISTS (
+               SELECT FROM zulip.zerver_namedusergroup named
+               WHERE named.usergroup_ptr_id=w.group_id AND named.realm_id=r.id AND NOT named.deactivated
+           ))
            AND ((w.trigger='direct_message' AND recipient.type IN (1,3) AND u.enable_offline_email_notifications)
                 OR (recipient.type=2 AND w.trigger<>'direct_message'
                     AND (w.trigger IN ('stream_email_notify','followed_topic_email_notify')
@@ -145,8 +182,9 @@ pub(crate) async fn schedule(
                            WHERE muted.user_profile_id=u.id AND muted.muted_user_id=m.sender_id)
            AND NOT EXISTS (SELECT 1 FROM zulip.zerver_scheduledmessagenotificationemail existing
                            WHERE existing.user_profile_id=u.id AND existing.message_id=m.id
-                             AND existing.trigger=w.trigger AND existing.mentioned_user_group_id IS NULL)",
-        &[&users,&triggers,&message],
+                             AND existing.trigger=w.trigger
+                             AND existing.mentioned_user_group_id IS NOT DISTINCT FROM w.group_id)",
+        &[&users,&triggers,&groups,&message],
     ).await?;
     tx.commit().await?;
     Ok(())
@@ -222,7 +260,7 @@ mod delivery {
         let user: i32 = next.try_get(0)?;
         let rows = tx.query(
             "SELECT n.id,n.message_id,u.delivery_email::text,r.id AS realm,r.name AS realm_name,
-                    u.default_language, m.content,m.subject,recipient.type,
+                    u.default_language, m.content,m.subject,recipient.type,named.name AS mentioned_group,
                     m.recipient_id,stream.id AS channel,stream.name AS channel_name,
                     ARRAY(SELECT s.user_profile_id::bigint FROM zulip.zerver_subscription s
                           WHERE s.recipient_id=m.recipient_id ORDER BY s.user_profile_id) AS members,
@@ -241,6 +279,8 @@ mod delivery {
              JOIN zulip.zerver_message m ON m.id=n.message_id
              JOIN zulip.zerver_recipient recipient ON recipient.id=m.recipient_id
              LEFT JOIN zulip.zerver_usermessage um ON um.message_id=m.id AND um.user_profile_id=u.id
+             LEFT JOIN zulip.zerver_namedusergroup named ON named.usergroup_ptr_id=n.mentioned_user_group_id
+                  AND named.realm_id=r.id
              LEFT JOIN zulip.zerver_stream stream ON stream.recipient_id=m.recipient_id
              LEFT JOIN zulip.zerver_subscription subscription ON subscription.recipient_id=m.recipient_id
                  AND subscription.user_profile_id=u.id
@@ -325,6 +365,9 @@ mod delivery {
                 _ => {}
             }
             if row.try_get("preview")? {
+                if let Some(group) = row.try_get::<_, Option<&str>>("mentioned_group")? {
+                    writeln!(body, "You were mentioned in the {group} user group.")?;
+                }
                 let content: &str = row.try_get("content")?;
                 let preview: String = content.chars().take(500).collect();
                 writeln!(body, "{preview}")?;
@@ -418,7 +461,44 @@ mod tests {
 
     use serde_json::json;
 
-    use super::due_recipients;
+    use super::{RecipientNotification, due_recipients as scheduled_recipients};
+
+    fn due_recipients(notice: &serde_json::Value) -> Option<(i32, BTreeMap<i32, &'static str>)> {
+        scheduled_recipients(notice).map(|(message, due)| {
+            (
+                message,
+                due.into_iter()
+                    .map(|(user, notification)| (user, notification.trigger))
+                    .collect(),
+            )
+        })
+    }
+
+    #[test]
+    fn group_mention_preserves_the_notification_group() {
+        let notice = json!({
+            "event":{"type":"message","message":71,"disable_external_notifications":false,
+                "message_dict":{"type":"stream","sender_id":1},"presence_idle_user_ids":[2,3]},
+            "users":[{"id":2,"flags":["mentioned"],"mentioned_user_group_id":19},
+                     {"id":3,"flags":["mentioned"],"mentioned_user_group_id":null}]
+        });
+        assert_eq!(
+            scheduled_recipients(&notice),
+            Some((
+                71,
+                BTreeMap::from([
+                    (
+                        2,
+                        RecipientNotification {
+                            trigger: "mentioned",
+                            group: Some(19)
+                        }
+                    ),
+                    (3, RecipientNotification::new("mentioned")),
+                ])
+            ))
+        );
+    }
 
     #[test]
     fn wildcard_emails_use_recipient_flags_and_prefer_followed_topics() {

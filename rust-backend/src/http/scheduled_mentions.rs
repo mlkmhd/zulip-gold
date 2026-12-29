@@ -16,6 +16,7 @@ use crate::{
     },
     markdown_mention_syntax::{Kind, find},
     markdown_mentions::{possible_group_mentions, possible_user_mentions},
+    mention_data::GROUP_MEMBERS_SQL,
     send_permissions::RECURSIVE_GROUP_IDS_SQL,
 };
 
@@ -99,7 +100,42 @@ pub(super) struct NotificationEffects {
     pub(super) wildcards: Wildcards,
     pub(super) denied_group: Option<String>,
     pub(super) users: BTreeSet<i32>,
-    pub(super) group: bool,
+    pub(super) groups: BTreeSet<i32>,
+}
+
+pub(super) async fn group_recipients(
+    tx: &Transaction<'_>,
+    realm: i32,
+    groups: &BTreeSet<i32>,
+    members: &[i32],
+    individual: &BTreeSet<i32>,
+) -> Result<std::collections::BTreeMap<i32, i64>, Error> {
+    use std::collections::BTreeMap;
+    if groups.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let groups = groups.iter().copied().collect::<Vec<_>>();
+    let rows = tx
+        .query(&postgres_sql(GROUP_MEMBERS_SQL), &[&groups, &realm])
+        .await?;
+    let mut membership = BTreeMap::<i64, BTreeSet<i32>>::new();
+    for row in rows {
+        let group = row.try_get::<_, i64>(0)?;
+        let user = row.try_get::<_, i32>(1)?;
+        membership.entry(group).or_default().insert(user);
+    }
+    let mut membership = membership.into_iter().collect::<Vec<_>>();
+    // The smallest mentioned group takes precedence for a member.
+    membership.sort_by_key(|(id, users)| (users.len(), *id));
+    let mut recipients = BTreeMap::new();
+    for (group, users) in membership {
+        for user in users {
+            if members.binary_search(&user).is_ok() && !individual.contains(&user) {
+                recipients.entry(user).or_insert(group);
+            }
+        }
+    }
+    Ok(recipients)
 }
 
 impl Mentions {
@@ -367,7 +403,9 @@ impl Mentions {
             Some(MentionNotification::User(id)) => {
                 effects.users.insert(id);
             }
-            Some(MentionNotification::Group(_)) => effects.group = true,
+            Some(MentionNotification::Group(id)) => {
+                effects.groups.insert(id);
+            }
             None => {}
         }
         if span.text.contains(['&', '<', '>']) || span.text.chars().any(char::is_control) {
