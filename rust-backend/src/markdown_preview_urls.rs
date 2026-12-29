@@ -175,7 +175,7 @@ fn recompose_authority(parts: &Parts<'_>, path: &str, query: &str) -> String {
     out
 }
 
-#[cfg(any(feature = "python", test))]
+#[cfg(any(feature = "http", feature = "python", test))]
 pub fn corrected_image_source(url: &str) -> Result<Option<String>, Unsupported> {
     let cleaned = clean_urlsplit_input(url);
     let url = split(&cleaned)?;

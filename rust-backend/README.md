@@ -9007,6 +9007,8 @@ Named Dropbox shared image and video links preview the original media URL with
 `raw=1`. The message keeps the link the author entered.
 GitHub repository image previews use the raw image host and keep the
 repository link in the message.
+Wikipedia file links and linx.li image links use their direct image URLs
+for the preview.
 Named Markdown links to supported external images and videos use Camo
 when the organization enables inline image previews.
 

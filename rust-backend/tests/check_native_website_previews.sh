@@ -245,6 +245,23 @@ SQL
         and contains("https://camo.example.test/") and (contains("message_embed") | not)
     ' "$scratch/website-preview-body" >/dev/null
 
+    wiki_url='https://en.wikipedia.org/wiki/File:Fixture.png'
+    wiki_raw='https://en.wikipedia.org/wiki/Special:FilePath/File:Fixture.png'
+    wiki_encoded=$(printf '%s' "$wiki_raw" | od -An -v -tx1 | tr -d '[:space:]')
+    wiki_image=$(send "[Encyclopedia fixture image]($wiki_url)")
+    http "/api/v1/messages/$wiki_image"
+    jq -e --arg url "$wiki_url" --arg raw "$wiki_raw" --arg source "$wiki_encoded" '
+        .message.content | contains($url) and contains($raw) and contains($source)
+        and contains("Encyclopedia fixture image") and contains("message_inline_image")
+    ' "$scratch/website-preview-body" >/dev/null
+    linx_url=https://linx.li/fixture.png
+    linx_raw=https://linx.li/s/fixture.png
+    linx_encoded=$(printf '%s' "$linx_raw" | od -An -v -tx1 | tr -d '[:space:]')
+    http /api/v1/messages/render --data-urlencode "content=[Hosted fixture image]($linx_url)"
+    jq -e --arg raw "$linx_raw" --arg source "$linx_encoded" '
+        .rendered | contains($raw) and contains($source) and contains("message_inline_image")
+    ' "$scratch/website-preview-body" >/dev/null
+
     query -c "UPDATE zulip.zerver_realm SET inline_url_embed_preview=false WHERE string_id=''"
     http /api/v1/messages/render --data-urlencode "content=[A local lesson]($youtube_url)"
     jq -e '.rendered | contains("A local lesson") and contains("youtube-video")

@@ -15,7 +15,9 @@ use tokio_postgres::{Client, Error as DatabaseError, Transaction};
 use url::Url;
 
 use crate::{
-    markdown_media::VideoPreviewProxy, markdown_preview_urls::vimeo_id, postgres_connection,
+    markdown_media::VideoPreviewProxy,
+    markdown_preview_urls::{corrected_image_source, vimeo_id},
+    postgres_connection,
 };
 
 use super::{
@@ -67,6 +69,8 @@ pub(super) fn candidates(html: &str, origin: &str) -> Vec<String> {
         if inline_media.contains(href)
             || matches!(dropbox_media(href), Some(DropboxMedia::Inline { raw_url, .. })
                 if inline_media.contains(raw_url.as_str()))
+            || corrected_image_source(href)
+                .is_ok_and(|image| image.is_some_and(|image| inline_media.contains(image.as_str())))
             || !unquoted.insert(href)
         {
             continue;

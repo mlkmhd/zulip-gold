@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     markdown_media::VideoPreviewProxy,
-    markdown_preview_urls::{dropbox_plan, github_image_url, youtube_id},
+    markdown_preview_urls::{corrected_image_source, dropbox_plan, github_image_url, youtube_id},
     mime_types::bare_content_type,
 };
 
@@ -460,8 +460,10 @@ fn render_media(
                 } else if external_image_link(href) {
                     let (proxy, realm) = external_proxy?;
                     let image = href.replace("&amp;", "&");
-                    let raw = github_image_url(&image).ok()?;
-                    let source = proxy.source(raw.as_deref().unwrap_or(&image), realm).ok()?;
+                    raw_href = corrected_image_source(&image).ok()?;
+                    let target = raw_href.as_deref().unwrap_or(&image);
+                    let raw = github_image_url(target).ok()?;
+                    let source = proxy.source(raw.as_deref().unwrap_or(target), realm).ok()?;
                     (
                         "message_inline_image",
                         format!("<img {}>", attribute("src", &source)),
