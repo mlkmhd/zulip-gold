@@ -7,7 +7,7 @@ use _zulip_backend::{
     avatar_storage,
     local_image_resize::{Shape, render_first_frame},
 };
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
 use super::{
@@ -28,7 +28,20 @@ struct Avatar {
     file: Record,
     user_profile_id: i32,
     avatar_version: i16,
-    size: u64,
+    #[serde(default, deserialize_with = "avatar_size")]
+    size: Option<u64>,
+}
+
+fn avatar_size<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<u64>, D::Error> {
+    match Value::deserialize(deserializer)? {
+        Value::Null => Ok(None),
+        Value::String(size) if size.is_empty() => Ok(None),
+        size => size.as_u64().map(Some).ok_or_else(|| {
+            serde::de::Error::custom("Expected an avatar size in bytes or an empty size")
+        }),
+    }
 }
 
 pub(super) struct Media {
@@ -112,7 +125,6 @@ impl Media {
         if !users.is_empty() || !avatars.is_empty() {
             let salt = read_salt(salt_file)?;
             let source = local_files::open_root(&directory.join("avatars"))?;
-            let mut s3_originals = BTreeSet::new();
             for avatar in avatars {
                 let name = relative_file(&avatar.file, source_realm)?;
                 local_files::check_component(name)?;
@@ -142,11 +154,9 @@ impl Media {
                     .split_once('/')
                     .expect("avatar base contains a realm component");
                 let target = storage.path().join(format!("{hash}{suffix}"));
-                if local_files::copy(&source, &avatar.file.path, &target)?.len() != avatar.size {
+                let length = local_files::copy(&source, &avatar.file.path, &target)?.len();
+                if length == 0 || avatar.size.is_some_and(|size| length != size) {
                     return Err("Avatar file size does not match its record".into());
-                }
-                if suffix == ".original" && avatar.file.bucket.is_some() {
-                    s3_originals.insert(avatar.user_profile_id);
                 }
             }
             for (id, version) in users {
@@ -158,11 +168,11 @@ impl Media {
                 let small = storage.path().join(format!("{hash}.png"));
                 let medium = storage.path().join(format!("{hash}-medium.png"));
                 // Some legacy S3 exports skipped the optimized avatar object.
-                if !small.is_file() && s3_originals.contains(&id) {
-                    render_image(&original, &small, Shape::Square(100))?;
+                if !original.is_file() {
+                    return Err(format!("Missing original avatar for user {id}").into());
                 }
-                if !original.is_file() || !small.is_file() {
-                    return Err(format!("Missing original or small avatar for user {id}").into());
+                if !small.is_file() {
+                    render_image(&original, &small, Shape::Square(100))?;
                 }
                 if !medium.is_file() {
                     render_image(&original, &medium, Shape::Square(500))?;

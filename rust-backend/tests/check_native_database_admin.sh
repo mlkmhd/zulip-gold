@@ -1589,6 +1589,30 @@ SQL
     fi
     test "$(find "$scratch/restored-media" -mindepth 1 -maxdepth 1 | wc -l)" = 1
     test "$(find "$scratch/restored-files" -mindepth 1 -maxdepth 1 | wc -l)" = 1
+    if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
+        cp -R "$scratch/import-media" "$scratch/import-avatar-original"
+        psql -XAt -v ON_ERROR_STOP=1 -v records="$scratch/import-media/avatars/records.json" <<'SQL' \
+            >"$scratch/import-avatar-original/avatars/records.json"
+SELECT jsonb_agg(item || '{"size":""}'::jsonb)
+FROM jsonb_array_elements(pg_read_file(:'records')::jsonb) AS item
+WHERE item->>'path' LIKE '%.original';
+SQL
+        rm -- "$scratch/import-avatar-original/avatars/21/$owner_hash.png"
+        mkdir "$scratch/restored-avatar-original" "$scratch/restored-avatar-original-files"
+        "$zulip_db" import-public-realm avatar-original "$scratch/import-avatar-original" \
+            "$scratch/restored-avatar-original-files" "$scratch/restored-avatar-original" "$scratch/import-media-salt"
+        read -r original_realm_id original_avatar_hash < <(
+            psql -XAt -F ' ' -v ON_ERROR_STOP=1 <<'SQL'
+SELECT realm.id, left(encode(sha256(convert_to(u.id || ':7:destination-avatar-salt', 'UTF8')), 'hex'), 40)
+FROM zulip.zerver_realm AS realm JOIN zulip.zerver_userprofile AS u ON u.realm_id = realm.id
+WHERE realm.string_id = 'avatar-original' AND u.avatar_source = 'U' AND u.avatar_version = 7;
+SQL
+        )
+        base="$scratch/restored-avatar-original/$original_realm_id/$original_avatar_hash"
+        cmp "$scratch/avatar-source/21/$owner_hash.original" "$base.original"
+        test "$(od -An -tx1 -j16 -N8 "$base.png" | tr -d ' \n')" = 0000006400000064
+        test "$(od -An -tx1 -j16 -N8 "$base-medium.png" | tr -d ' \n')" = 000001f4000001f4
+    fi
     unset PGDATABASE ZULIP_SYSTEM_BOT_REALM
 
     createdb --template=second_server upgrade_0803

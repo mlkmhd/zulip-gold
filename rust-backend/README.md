@@ -4081,6 +4081,8 @@ If conversation records omit recipient links, the importer restores them
 from the recipient table. It sets subscription activity from the imported
 accounts. Existing mentions in message bodies, revision history, and
 scheduled messages use the remapped user, channel, and group identifiers.
+The importer can regenerate missing avatar sizes from the original image.
+It also accepts the blank avatar byte counts used by converted archives.
 
 Initialize the destination server and unpack a trusted Zulip public archive.
 Pass the extracted directory and an unused subdomain to the importer.
