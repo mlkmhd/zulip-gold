@@ -12722,6 +12722,8 @@ by another account cannot be assigned by directory synchronization.
 A verified LDAP sign-in follows the stored account identity when a directory
 address changes. The delivery email on the Zulip account is updated by
 the synchronization command.
+The first verified LDAP sign-in can link an existing account with the same
+delivery address when both the account and directory identity are unlinked.
 
 Other LDAP attributes and lifecycle changes use the existing Django deployment.
 

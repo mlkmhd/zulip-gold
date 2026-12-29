@@ -8,10 +8,13 @@ use ldap3::{
 };
 use native_tls::{Certificate, Protocol, TlsConnector};
 use serde::Deserialize;
-use tokio_postgres::{Client, Error as DatabaseError, GenericClient};
+use tokio_postgres::{Client, Error as DatabaseError, GenericClient, Transaction};
 use url::Url;
 
-use super::password_api_key::{Account, standard_email};
+use super::{
+    database::Database,
+    password_api_key::{Account, standard_email},
+};
 
 pub(super) const BACKEND: &str = "zproject.backends.ZulipLDAPAuthBackend";
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(5);
@@ -453,6 +456,7 @@ impl Directory {
     pub(super) async fn authenticate_account(
         &self,
         database: &Client,
+        linking: Option<&Database>,
         realm: i32,
         username: &str,
         password: &str,
@@ -463,11 +467,24 @@ impl Directory {
         let Some(identity) = self.authenticate(username, password).await? else {
             return Ok(None);
         };
-        Ok(
-            account(database, realm, &self.policy.realm_subdomain, &identity)
+        let account = match (
+            account(database, realm, &self.policy.realm_subdomain, &identity).await?,
+            linking,
+            identity.directory_id.as_deref(),
+        ) {
+            (None, Some(database), Some(directory_id)) => {
+                link_account(
+                    database,
+                    realm,
+                    &self.policy.realm_subdomain,
+                    &identity,
+                    directory_id,
+                )
                 .await?
-                .map(|account| (account, identity)),
-        )
+            }
+            (account, _, _) => account,
+        };
+        Ok(account.map(|account| (account, identity)))
     }
 
     pub(super) async fn authenticate(
@@ -650,8 +667,63 @@ async fn enabled(database: &Client, realm: i32) -> Result<bool, DatabaseError> {
         .try_get(0)
 }
 
+pub(super) async fn insert_link(
+    transaction: &Transaction<'_>,
+    realm: i32,
+    user: i32,
+    directory_id: &str,
+) -> Result<bool, DatabaseError> {
+    Ok(transaction
+        .execute(
+            "INSERT INTO zulip.zerver_externalauthid
+             (date_created, external_auth_method_name, external_auth_id, realm_id, user_id)
+             VALUES (statement_timestamp(), 'ldap', $1, $2, $3) ON CONFLICT DO NOTHING",
+            &[&directory_id, &realm, &user],
+        )
+        .await?
+        == 1)
+}
+
+async fn link_account(
+    database: &Database,
+    realm: i32,
+    subdomain: &str,
+    identity: &Identity,
+    directory_id: &str,
+) -> Result<Option<Account>, Box<dyn Error + Send + Sync>> {
+    let mut writer = database.writer().await?;
+    let transaction = writer.transaction().await?;
+    let Some(row) = transaction
+        .query_opt(
+            "SELECT u.id FROM zulip.zerver_userprofile u
+             JOIN zulip.zerver_realm r ON r.id=u.realm_id
+             WHERE r.id=$1 AND r.string_id=$3 AND NOT r.deactivated
+               AND upper(u.delivery_email::text)=upper($2)
+               AND u.is_active AND NOT u.is_bot AND NOT u.is_mirror_dummy AND NOT u.is_deleted
+               AND EXISTS (SELECT FROM zulip.zerver_realmauthenticationmethod method
+                           WHERE method.realm_id=r.id AND method.name='LDAP')
+             FOR NO KEY UPDATE OF u",
+            &[&realm, &identity.email, &subdomain],
+        )
+        .await?
+    else {
+        return Ok(None);
+    };
+    let user: i32 = row.try_get(0)?;
+    insert_link(&transaction, realm, user, directory_id).await?;
+    // A concurrent login can create the same link. A conflicting link
+    // must never issue credentials for the account found by email.
+    let linked = account(&transaction, realm, subdomain, identity)
+        .await?
+        .filter(|account| account.id == user);
+    if linked.is_some() {
+        transaction.commit().await?;
+    }
+    Ok(linked)
+}
+
 async fn account(
-    database: &Client,
+    database: &(impl GenericClient + Sync),
     realm: i32,
     subdomain: &str,
     identity: &Identity,

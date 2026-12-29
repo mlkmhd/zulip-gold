@@ -1379,6 +1379,7 @@ impl UserReads {
             .transpose()?
             .map(Arc::new);
         let read_only = settings.activity.is_none()
+            && settings.ldap_policy.is_none()
             && !settings.bot_storage_deletes
             && settings.bot_storage_size_limit.is_none()
             && settings.message_summary.is_none();
@@ -3640,7 +3641,7 @@ pub(super) async fn fetch_password_key(
             Err(_) => return unavailable(),
         };
         fresh_account = match directory
-            .authenticate_account(&db, realm_id, username, password)
+            .authenticate_account(&db, Some(&state.database), realm_id, username, password)
             .await
         {
             Ok(Some((account, _))) => Some(account),
@@ -9460,7 +9461,7 @@ async fn respond_with_target(
                     None
                 };
                 if fresh.is_none() && let Some(directory) = directory {
-                    fresh = directory.authenticate_account(&database, realm_id, &email, password).await
+                    fresh = directory.authenticate_account(&database, None, realm_id, &email, password).await
                         .map_err(ApiError::database_unavailable)?
                         .map(|(account, _)| account)
                         .filter(|account| account.id == user_id);

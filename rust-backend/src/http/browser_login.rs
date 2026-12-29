@@ -542,7 +542,13 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
                 return reject(StatusCode::UNAUTHORIZED);
             };
             let (account, identity) = match directory
-                .authenticate_account(&database, state.realm_id, username, password)
+                .authenticate_account(
+                    &database,
+                    Some(&state.database),
+                    state.realm_id,
+                    username,
+                    password,
+                )
                 .await
             {
                 Ok(Some(account)) => account,

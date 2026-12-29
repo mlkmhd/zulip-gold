@@ -802,18 +802,10 @@ async fn finish_signup(
         .stage(config)
         .await?;
     let id = account.id;
-    if let Some(directory_id) = directory.and_then(|identity| identity.directory_id.as_ref()) {
-        let added = tx
-            .execute(
-                "INSERT INTO zulip.zerver_externalauthid
-                 (date_created, external_auth_method_name, external_auth_id, realm_id, user_id)
-             VALUES (statement_timestamp(), 'ldap', $1, $2, $3) ON CONFLICT DO NOTHING",
-                &[&directory_id, &realm, &id],
-            )
-            .await?;
-        if added == 0 {
-            return Ok(None);
-        }
+    if let Some(directory_id) = directory.and_then(|identity| identity.directory_id.as_ref())
+        && !browser_ldap::insert_link(&tx, realm, id, directory_id).await?
+    {
+        return Ok(None);
     }
     let (tx, mut inviter_notice) = match referrer {
         Some(referrer) if row.try_get::<_, bool>("notify_referrer_on_join")? => {
