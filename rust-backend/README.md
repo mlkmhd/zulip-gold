@@ -8984,6 +8984,10 @@ optional channel or topic, and a message range or explicit message IDs.
 
 ### Enable outgoing webhook direct messages in native Compose
 
+Generic replies can include a choice widget in `widget_content`. The worker
+saves it with the reply, and the same format is available when sending
+messages through the native API.
+
 Set `ZULIP_NATIVE_OUTGOING_WEBHOOK_PROXY` to the HTTP origin of a reachable
 Smokescreen proxy with the `webhook` role configured. Run the native
 installer's `start` command with that setting to enable the outgoing webhook
