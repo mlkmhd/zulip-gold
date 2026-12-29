@@ -12,8 +12,10 @@ from zipfile import ZipFile
 from zerver.data_import.native_slack_archive import (
     native_slack_archive,
     native_slack_conversation_plan,
+    native_slack_emojis,
     native_slack_idle_ids,
     native_slack_messages,
+    native_slack_present_uploads,
     native_slack_profile_fields,
     native_slack_profile_plan,
     native_slack_thread_summary,
@@ -512,6 +514,27 @@ def compare_profile_fields() -> None:
     assert native_slack_profile_fields([(0, {"field": {"value": 13}})]) is None
 
 
+def compare_media_records(directory: Path) -> None:
+    entries = {
+        "named": "https://emoji.slack-edge.com/image/named.png",
+        "alias": "alias:named",
+        "remote": "https://other.example.test/remote.png",
+        "جشن": "https://EMOJI.SLACK-EDGE.COM/image/party.png",
+    }
+    assert native_slack_emojis(entries) == [("named", entries["named"]), ("جشن", entries["جشن"])]
+    assert native_slack_emojis({"legacy": "//emoji.slack-edge.com/image/legacy.png"}) is None
+    nested = directory / "9" / "docs"
+    nested.mkdir(parents=True)
+    (nested / "available.txt").write_bytes(b"available")
+    paths = [
+        "9/docs/missing.txt",
+        "9/docs/available.txt",
+        "9/docs/available.txt",
+        "none/absent.bin",
+    ]
+    assert native_slack_present_uploads(str(directory), paths) == {"9/docs/available.txt"}
+
+
 def compare_message_text(binary: Path) -> None:
     source = FIXTURES.parent / "slack_message_conversion.json"
     fixtures = json.loads(source.read_text())["regular_tests"]
@@ -558,6 +581,7 @@ def main() -> None:
             compare_activity(scratch / "activity")
             compare_profile_plan()
             compare_profile_fields()
+            compare_media_records(scratch / "uploads")
             compare_thread_summary(scratch / "thread-summary")
 
         source = scratch / "unsupported.zip"

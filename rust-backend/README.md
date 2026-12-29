@@ -13067,6 +13067,8 @@ mappings across daily files before the worker renders message links.
 It formats supported Slack message blocks, preserving the raw message text
 when a rich-text block requires it. It also renders supported attachment
 headings, fields, images and timestamps after the body.
+The importer selects hosted custom emoji in export order and drops records
+whose attachment downloads failed before writing the archive.
 The Python extension also prepares each message’s recipient rows and flags
 from the current subscribers and activity state. Set `ZULIP_RUST_SLACK_USER_MESSAGES=1`
 to use that extension on other supported platforms. The worker assigns row

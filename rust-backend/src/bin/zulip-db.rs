@@ -60,6 +60,8 @@ mod slack_activity;
 mod slack_archive;
 #[path = "zulip-db/slack_conversations.rs"]
 mod slack_conversations;
+#[path = "zulip-db/slack_media.rs"]
+mod slack_media;
 #[path = "zulip-db/slack_messages.rs"]
 mod slack_messages;
 #[path = "zulip-db/slack_profile_fields.rs"]
@@ -102,6 +104,8 @@ const USAGE: &str = "Usage:
   zulip-db unpack-site ARCHIVE NEW_DIRECTORY
   zulip-db unpack-slack-export ZIP NEW_DIRECTORY
   zulip-db plan-slack-profile-fields < SLACK_PROFILE_FIELDS_JSON
+  zulip-db select-slack-emojis < EMOJI_ENTRIES_JSON
+  zulip-db check-slack-uploads UPLOAD_DIRECTORY < UPLOAD_PATHS_JSON
   zulip-db plan-slack-profiles < SLACK_PROFILES_JSON
   zulip-db summarize-slack-threads EXTRACTED_DIRECTORY < THREAD_INPUT_JSON
   zulip-db classify-slack-activity EXTRACTED_DIRECTORY < ACTIVITY_JSON
@@ -720,6 +724,10 @@ fn main() -> Result<()> {
             Ok(())
         }
         [action] if action == "plan-slack-profile-fields" => slack_profile_fields::plan(),
+        [action] if action == "select-slack-emojis" => slack_media::select_emojis(),
+        [action, directory] if action == "check-slack-uploads" => {
+            slack_media::present_uploads(Path::new(directory))
+        }
         [action] if action == "plan-slack-profiles" => slack_profiles::plan(),
         [action, directory] if action == "summarize-slack-threads" => {
             slack_threads::summarize(Path::new(directory))

@@ -23,6 +23,41 @@ def _run_native(args: list[str], *, input_data: bytes | None = None) -> bytes | 
     return result.stdout if result.returncode == 0 else None
 
 
+def _native_json_output(args: list[str], payload: object) -> Any | None:
+    if not os.environ.get("ZULIP_RUST_SLACK_ARCHIVE_BIN"):
+        return None
+    try:
+        input_data = json.dumps(payload).encode()
+    except (TypeError, ValueError):
+        return None
+    result = _run_native(args, input_data=input_data)
+    if result is None:
+        return None
+    try:
+        return json.loads(result)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+
+
+def native_slack_emojis(entries: dict[str, str]) -> list[tuple[str, str]] | None:
+    selected = _native_json_output(["select-slack-emojis"], list(entries.items()))
+    if not isinstance(selected, list) or any(
+        not isinstance(row, list)
+        or len(row) != 2
+        or any(not isinstance(value, str) for value in row)
+        for row in selected
+    ):
+        return None
+    return [(name, source) for name, source in selected]
+
+
+def native_slack_present_uploads(directory: str, paths: list[str]) -> set[str] | None:
+    present = _native_json_output(["check-slack-uploads", directory], paths)
+    if not isinstance(present, list) or any(not isinstance(path, str) for path in present):
+        return None
+    return set(present)
+
+
 @contextmanager
 def native_slack_archive(source: str) -> Iterator[str | None]:
     if not os.environ.get("ZULIP_RUST_SLACK_ARCHIVE_BIN"):

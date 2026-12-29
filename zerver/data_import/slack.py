@@ -58,8 +58,10 @@ from zerver.data_import.native_slack_api import native_slack_request, native_sla
 from zerver.data_import.native_slack_archive import (
     native_slack_archive,
     native_slack_conversation_plan,
+    native_slack_emojis,
     native_slack_idle_ids,
     native_slack_messages,
+    native_slack_present_uploads,
     native_slack_profile_fields,
     native_slack_profile_plan,
     native_slack_thread_summary,
@@ -236,24 +238,27 @@ def build_realmemoji(
 ) -> tuple[list[ZerverFieldsT], ZerverFieldsT]:
     zerver_realmemoji = []
     emoji_url_map = {}
-    emoji_id = 0
-    for emoji_name, url in custom_emoji_list.items():
-        split_url = urlsplit(url)
-        if split_url.hostname == "emoji.slack-edge.com":
-            realmemoji = RealmEmoji(
-                name=emoji_name,
-                id=emoji_id,
-                file_name=None,
-                deactivated=False,
-            )
+    selected = native_slack_emojis(custom_emoji_list)
+    if selected is None:
+        selected = [
+            (name, url)
+            for name, url in custom_emoji_list.items()
+            if urlsplit(url).hostname == "emoji.slack-edge.com"
+        ]
+    for emoji_id, (emoji_name, url) in enumerate(selected):
+        realmemoji = RealmEmoji(
+            name=emoji_name,
+            id=emoji_id,
+            file_name=None,
+            deactivated=False,
+        )
 
-            realmemoji_dict = model_to_dict(realmemoji, exclude=["realm", "author"])
-            realmemoji_dict["author"] = None
-            realmemoji_dict["realm"] = realm_id
+        realmemoji_dict = model_to_dict(realmemoji, exclude=["realm", "author"])
+        realmemoji_dict["author"] = None
+        realmemoji_dict["realm"] = realm_id
 
-            emoji_url_map[emoji_name] = url
-            zerver_realmemoji.append(realmemoji_dict)
-            emoji_id += 1
+        emoji_url_map[emoji_name] = url
+        zerver_realmemoji.append(realmemoji_dict)
     return zerver_realmemoji, emoji_url_map
 
 
@@ -2210,8 +2215,15 @@ def do_convert_directory(
     # so records for files whose download failed will be invalid.
     # This filters out such records after the download process has
     # completed.
+    available_uploads = None
+    if os.environ.get("ZULIP_RUST_SLACK_ARCHIVE_BIN"):
+        available_uploads = native_slack_present_uploads(
+            os.path.join(output_dir, "uploads"),
+            [record.path_id for record in zerver_attachment]
+            + [record.path for record in uploads_list],
+        )
     scrubbed_data = scrub_missing_upload_records_after_download(
-        output_dir, zerver_attachment, uploads_list
+        output_dir, zerver_attachment, uploads_list, available_uploads=available_uploads
     )
     zerver_attachment = scrubbed_data.zerver_attachments
     uploads_list = scrubbed_data.upload_records
