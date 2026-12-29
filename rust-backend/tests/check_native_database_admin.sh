@@ -1532,6 +1532,9 @@ SQL
     createdb --template=upgrade_0530 upgrade_0524
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0524 \
         -f "$(dirname "$0")/seed_native_upgrade_0524.sql"
+    createdb --template=upgrade_0524 upgrade_0518
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0518 \
+        -f "$(dirname "$0")/seed_native_upgrade_0518.sql"
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         createdb --template=upgrade_0543_empty upgrade_0543
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0543 <<'SQL'
@@ -2976,6 +2979,28 @@ WHERE (kind.app_label, kind.model) = ('zerver', 'presencesequence');
 SELECT count(*) = 3 FROM pg_indexes WHERE schemaname = 'zulip' AND indexname IN (
     'zerver_userpresence_last_update_id_63c97509', 'zerver_userpresence_realm_last_update_id_idx',
     'zerver_realmauditlog_user_activations_idx');
+SQL
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0518 \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0518 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0518 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0518-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0518-status.json"
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0518 <<'SQL' | diff -u <(printf '%s\n' t t t t t) -
+SELECT count(*) = 6 FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0519' AND '0524';
+SELECT count(*) = 4 AND bool_and(include_realm_default_subscriptions = (email = 'public-0518@example.test'))
+FROM zulip.zerver_preregistrationuser WHERE email IN (
+    'public-0518@example.test', 'direct-0518@example.test',
+    'reusable-0518@example.test', 'subscribed-0518@example.test');
+SELECT count(*) = 1 AND bool_and(NOT invite.include_realm_default_subscriptions)
+FROM zulip.zerver_multiuseinvite AS invite
+JOIN zulip.zerver_preregistrationuser AS preregistration ON preregistration.multiuse_invite_id = invite.id
+WHERE preregistration.email = 'reusable-0518@example.test';
+SELECT count(*) = 2 FROM pg_indexes WHERE schemaname = 'zulip' AND indexname IN (
+    'zerver_archivetransaction_restored_timestamp_7bf02066', 'zerver_attachment_realm_create_time');
+SELECT NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'zulip'
+    AND table_name = 'zerver_userprofile' AND column_name = 'onboarding_steps');
 SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         upgrade_avatars="$scratch/upgrade-0543-avatars"
