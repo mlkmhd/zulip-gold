@@ -9,7 +9,7 @@ use crate::account_creation_writes::{INSERT_AUDIT, INSERT_MEMBERSHIPS};
 pub(super) struct Identity {
     pub email: String,
     pub full_name: String,
-    pub password: String,
+    pub password: Option<String>,
 }
 
 impl Identity {
@@ -57,11 +57,24 @@ impl Identity {
         minimum_length: usize,
         maximum_length: usize,
     ) -> Option<Self> {
-        if email.len() > 254
-            || !super::password_api_key::standard_email(email)
-            || password.is_empty()
+        if password.is_empty()
             || !(minimum_length..=maximum_length).contains(&password.chars().count())
             || password.chars().any(char::is_control)
+        {
+            return None;
+        }
+        Self::with_credential(email, full_name, Some(password.to_owned()))
+    }
+
+    pub(super) fn from_directory(form: &Form, email: &str) -> Option<Self> {
+        let name = super::user_name_write::supported_name(form.post_value("full_name")?)?;
+        Self::with_credential(email, name, None)
+    }
+
+    fn with_credential(email: &str, full_name: &str, password: Option<String>) -> Option<Self> {
+        if email.len() > 254
+            || !super::password_api_key::standard_email(email)
+            || full_name.is_empty()
         {
             return None;
         }
@@ -69,7 +82,7 @@ impl Identity {
         Some(Self {
             email: format!("{local}@{}", domain.to_ascii_lowercase()),
             full_name: full_name.to_owned(),
-            password: password.to_owned(),
+            password,
         })
     }
 }

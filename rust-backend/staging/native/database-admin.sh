@@ -224,6 +224,9 @@ SQL
         exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
 GRANT SELECT (realm_id, user_id, external_auth_method_name, external_auth_id)
     ON zulip.zerver_externalauthid TO zulip_listener;
+GRANT INSERT (date_created, realm_id, user_id, external_auth_method_name, external_auth_id)
+    ON zulip.zerver_externalauthid TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.zerver_externalauthid_id_seq TO zulip_listener;
 SQL
         ;;
     configure-outgoing-webhooks)

@@ -69,6 +69,17 @@ employeeType: active
 employeeNumber: fixture-id
 userPassword: $(cat "$scratch/person-password")
 
+dn: uid=new-fixture,ou=People,dc=example,dc=test
+objectClass: top
+objectClass: inetOrgPerson
+uid: new-fixture
+cn: New LDAP Fixture
+sn: Fixture
+mail: new-ldap-fixture@example.test
+employeeType: active
+employeeNumber: new-fixture-id
+userPassword: $(cat "$scratch/person-password")
+
 dn: uid=disabled,ou=People,dc=example,dc=test
 objectClass: top
 objectClass: inetOrgPerson

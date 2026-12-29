@@ -692,16 +692,21 @@ impl<'a> PreparedCreation<'a> {
 
 impl<'a> Prepared<'a> {
     async fn with_password(mut self, policy: &Policy, identity: &Identity) -> Option<Self> {
+        let Some(password) = &identity.password else {
+            return Some(self);
+        };
         let slot = policy.slots.clone().try_acquire_owned().ok()?;
-        let password = identity.password.clone();
+        let candidate = password.clone();
         let guesses = policy.settings.minimum_guesses;
-        if !tokio::task::spawn_blocking(move || zxcvbn::zxcvbn(&password, &[]).guesses() >= guesses)
-            .await
-            .ok()?
+        if !tokio::task::spawn_blocking(move || {
+            zxcvbn::zxcvbn(&candidate, &[]).guesses() >= guesses
+        })
+        .await
+        .ok()?
         {
             return None;
         }
-        self.password = Some((identity.password.clone(), slot));
+        self.password = Some((password.clone(), slot));
         Some(self)
     }
 

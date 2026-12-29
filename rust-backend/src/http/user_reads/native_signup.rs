@@ -13,6 +13,7 @@ use serde_json::json;
 use crate::{
     account_identity::standard_email,
     http::{
+        browser_ldap,
         browser_login::{DEFAULT_SESSION_AGE, csrf_for_page, native_page, native_redirect},
         csrf::WebPostScheme,
         database::Database,
@@ -21,7 +22,7 @@ use crate::{
         message_send::{AttachmentUse, DirectMode, DirectNotice, Input, prepare_send_body},
         rate_limit::client_address,
         session::{EMAIL_BACKEND, cookie},
-        user_create_profile::AccountRole,
+        user_create_profile::{AccountRole, Identity},
     },
     native_mail_job::{self, TextEmail},
 };
@@ -513,10 +514,12 @@ async fn finish(State(state): State<UserReads>, headers: HeaderMap) -> Response 
     let Some(key) = cookie(&headers, CHECKPOINT).filter(|key| valid_key(key)) else {
         return invalid_link();
     };
-    if !key_exists(&state, realm.id, key).await {
-        return invalid_link();
-    }
-    password_form(&state, &headers, StatusCode::OK)
+    let directory_login = match signup_address(&state, realm.id, key).await {
+        Ok(Some((_, directory_login))) => directory_login,
+        Ok(None) => return invalid_link(),
+        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    };
+    password_form(&state, &headers, StatusCode::OK, directory_login)
 }
 
 async fn create(State(state): State<UserReads>, request: Request) -> Response {
@@ -531,7 +534,33 @@ async fn create(State(state): State<UserReads>, request: Request) -> Response {
     let Some(key) = cookie(&headers, CHECKPOINT).filter(|key| valid_key(key)) else {
         return invalid_link();
     };
-    match finish_signup(&state, realm.id, key, &form).await {
+    let directory = match check_directory_signup(&state, realm.id, key, &form).await {
+        Ok(DirectorySignup::Unmanaged) => None,
+        Ok(DirectorySignup::Authenticated(identity)) => Some(identity),
+        Ok(DirectorySignup::Invalid) => {
+            return if key_exists(&state, realm.id, key).await {
+                password_form(&state, &headers, StatusCode::BAD_REQUEST, true)
+            } else {
+                invalid_link()
+            };
+        }
+        Ok(DirectorySignup::RateLimited(seconds)) => {
+            let mut response = password_form(&state, &headers, StatusCode::TOO_MANY_REQUESTS, true);
+            response.headers_mut().insert(
+                header::RETRY_AFTER,
+                HeaderValue::from(seconds.ceil().max(1.0) as u64),
+            );
+            return response;
+        }
+        Err(error) => {
+            eprintln!(
+                "Could not verify directory signup for organization {}: {error}",
+                realm.id
+            );
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+    };
+    match finish_signup(&state, realm.id, key, &form, directory.as_ref()).await {
         Ok(Some(cookies)) => {
             let mut response = native_redirect("/");
             for cookie in cookies {
@@ -547,7 +576,12 @@ async fn create(State(state): State<UserReads>, request: Request) -> Response {
         }
         Ok(None) => {
             if key_exists(&state, realm.id, key).await {
-                password_form(&state, &headers, StatusCode::BAD_REQUEST)
+                password_form(
+                    &state,
+                    &headers,
+                    StatusCode::BAD_REQUEST,
+                    directory.is_some(),
+                )
             } else {
                 invalid_link()
             }
@@ -562,11 +596,79 @@ async fn create(State(state): State<UserReads>, request: Request) -> Response {
     }
 }
 
+enum DirectorySignup {
+    Unmanaged,
+    Authenticated(browser_ldap::Identity),
+    Invalid,
+    RateLimited(f64),
+}
+
+async fn signup_address(
+    state: &UserReads,
+    realm: i32,
+    key: &str,
+) -> Result<Option<(String, bool)>, Box<dyn std::error::Error + Send + Sync>> {
+    let db = state.database.client().await?;
+    let Some(row) = db.query_opt(SIGNUP, &[&realm, &key]).await? else {
+        return Ok(None);
+    };
+    let email: String = row.try_get("email")?;
+    let managed = match state.ldap_directory.as_ref() {
+        Some(directory) => directory.manages_password(&*db, realm, &email).await?,
+        None => false,
+    };
+    Ok(Some((email, managed)))
+}
+
+async fn check_directory_signup(
+    state: &UserReads,
+    realm: i32,
+    key: &str,
+    form: &Form,
+) -> Result<DirectorySignup, Box<dyn std::error::Error + Send + Sync>> {
+    let Some(directory) = state.ldap_directory.as_ref() else {
+        return Ok(DirectorySignup::Unmanaged);
+    };
+    let Some((email, managed)) = signup_address(state, realm, key).await? else {
+        return Ok(DirectorySignup::Invalid);
+    };
+    if !managed {
+        return Ok(DirectorySignup::Unmanaged);
+    }
+    let Some(password) = form
+        .post_value("password")
+        .filter(|password| !password.is_empty() && password.len() <= 4096)
+    else {
+        return Ok(DirectorySignup::Invalid);
+    };
+    let policy = state
+        .password_api_key_policy
+        .as_ref()
+        .ok_or("signup requires a password policy")?;
+    let limiter = state
+        .rate_limiter
+        .as_ref()
+        .ok_or("signup requires authentication rate limits")?;
+    let quota_email = email.to_ascii_lowercase();
+    let rate = limiter
+        .check_password_authentication(&quota_email, policy.rules())
+        .await?;
+    if let Some(seconds) = rate.retry_after {
+        return Ok(DirectorySignup::RateLimited(seconds));
+    }
+    let Some(identity) = directory.authenticate(&email, password).await? else {
+        return Ok(DirectorySignup::Invalid);
+    };
+    limiter.clear_password_authentication(&quota_email).await?;
+    Ok(DirectorySignup::Authenticated(identity))
+}
+
 async fn finish_signup(
     state: &UserReads,
     realm: i32,
     key: &str,
     form: &Form,
+    directory: Option<&browser_ldap::Identity>,
 ) -> Result<Option<[HeaderValue; 2]>, Box<dyn std::error::Error + Send + Sync>> {
     let config = state
         .scheduled_writes
@@ -618,7 +720,25 @@ async fn finish_signup(
     let Some(role) = AccountRole::from_id(row.try_get("invited_as")?) else {
         return Ok(None);
     };
-    let Some(input) = policy.signup_input(form, email) else {
+    let input = match directory {
+        Some(directory) if directory.email.eq_ignore_ascii_case(email) => {
+            let enabled: bool = tx
+                .query_one(
+                    "SELECT EXISTS(SELECT FROM zulip.zerver_realmauthenticationmethod
+                               WHERE realm_id=$1 AND name='LDAP')",
+                    &[&realm],
+                )
+                .await?
+                .try_get(0)?;
+            if !enabled {
+                return Ok(None);
+            }
+            Identity::from_directory(form, email)
+        }
+        Some(_) => return Ok(None),
+        None => policy.signup_input(form, email),
+    };
+    let Some(input) = input else {
         return Ok(None);
     };
     if referrer.is_some() {
@@ -654,6 +774,19 @@ async fn finish_signup(
         .stage(config)
         .await?;
     let id = account.id;
+    if let Some(directory_id) = directory.and_then(|identity| identity.directory_id.as_ref()) {
+        let added = tx
+            .execute(
+                "INSERT INTO zulip.zerver_externalauthid
+                 (date_created, external_auth_method_name, external_auth_id, realm_id, user_id)
+             VALUES (statement_timestamp(), 'ldap', $1, $2, $3) ON CONFLICT DO NOTHING",
+                &[&directory_id, &realm, &id],
+            )
+            .await?;
+        if added == 0 {
+            return Ok(None);
+        }
+    }
     let (tx, mut inviter_notice) = match referrer {
         Some(referrer) if row.try_get::<_, bool>("notify_referrer_on_join")? => {
             stage_inviter_notice(
@@ -674,8 +807,13 @@ async fn finish_signup(
         &[&id],
     ).await?;
     let password: &str = profile.try_get("password")?;
+    let backend = if directory.is_some() {
+        browser_ldap::BACKEND
+    } else {
+        EMAIL_BACKEND
+    };
     let Some(session) = sessions
-        .new_authenticated_session(&tx, id, password, EMAIL_BACKEND, DEFAULT_SESSION_AGE, None)
+        .new_authenticated_session(&tx, id, password, backend, DEFAULT_SESSION_AGE, None)
         .await?
     else {
         return Err("could not create registration session".into());
@@ -814,15 +952,32 @@ async fn stage_inviter_notice<'tx>(
     Ok((tx, Some(notice)))
 }
 
-fn password_form(state: &UserReads, headers: &HeaderMap, status: StatusCode) -> Response {
+fn password_form(
+    state: &UserReads,
+    headers: &HeaderMap,
+    status: StatusCode,
+    directory_login: bool,
+) -> Response {
     let Some(sessions) = &state.sessions else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     let (token, cookie) = csrf_for_page(sessions, headers);
-    let error = if status == StatusCode::BAD_REQUEST {
-        r#"<p role="alert">Enter a valid name and a password that is hard to guess.</p>"#
+    let error = match status {
+        StatusCode::TOO_MANY_REQUESTS => {
+            r#"<p role="alert">Too many attempts. Try again later.</p>"#
+        }
+        StatusCode::BAD_REQUEST if directory_login => {
+            r#"<p role="alert">Enter a valid name and password. If your email is managed by LDAP, use your directory password.</p>"#
+        }
+        StatusCode::BAD_REQUEST => {
+            r#"<p role="alert">Enter a valid name and a password that is hard to guess.</p>"#
+        }
+        _ => "",
+    };
+    let (label, minimum, maximum, autocomplete) = if directory_login {
+        ("Directory password", 1, 4096, "current-password")
     } else {
-        ""
+        ("Password", 8, 100, "new-password")
     };
     native_page(
         status,
@@ -831,7 +986,7 @@ fn password_form(state: &UserReads, headers: &HeaderMap, status: StatusCode) -> 
             r#"{error}<form method="post" action="{FINISH}">
                 <input type="hidden" name="csrfmiddlewaretoken" value="{token}">
                 <label>Full name <input name="full_name" autocomplete="name" maxlength="100" required></label>
-                <label>Password <input type="password" name="password" autocomplete="new-password" minlength="8" maxlength="100" required></label>
+                <label>{label} <input type="password" name="password" autocomplete="{autocomplete}" minlength="{minimum}" maxlength="{maximum}" required></label>
                 <button type="submit">Create account</button>
             </form>"#
         ),

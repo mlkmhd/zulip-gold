@@ -12641,8 +12641,11 @@ stable LDAP attribute stored in Zulip, or use `dn` for the distinguished name.
 Without that setting, native browser login matches active, unlinked accounts
 by their directory email address. Eligible users can sign in to the browser,
 exchange their directory credentials for an API key, or reauthenticate to
-retrieve the API key from an existing browser session. Account creation and
-LDAP synchronization use the existing Django deployment.
+retrieve the API key from an existing browser session. The native root
+organization signup flow can provision an account after email confirmation
+and verification of the LDAP password when Email and LDAP are enabled.
+The resulting account uses the directory credential for future sign-ins.
+LDAP synchronization uses the existing Django deployment.
 
 The local password settings and recovery routes use the same directory
 search to identify managed addresses. Recovery keeps the usual confirmation

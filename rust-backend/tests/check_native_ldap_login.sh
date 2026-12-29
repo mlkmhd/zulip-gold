@@ -176,6 +176,52 @@ SQL
 UPDATE zulip.zerver_userprofile SET password='!' WHERE delivery_email=:'email';
 SQL
 
+    if [ "${ZULIP_NATIVE_ENABLE_SIGNUP:-0}" = 1 ] && declare -F ldap_fixture_mail >/dev/null; then
+        new_account=new-ldap-fixture@example.test
+        : >"$scratch/ldap-cookies"
+        request 200 /register/
+        signup_token=$(sed -n 's/.*name="csrfmiddlewaretoken" value="\([A-Za-z0-9]*\)".*/\1/p' "$scratch/ldap-body")
+        test "${#signup_token}" = 64
+        request 302 /accounts/home/ --header "Origin: $ZULIP_NATIVE_BROWSER_ORIGIN" \
+            --data-urlencode "csrfmiddlewaretoken=$signup_token" --data-urlencode "email=$new_account"
+        grep -qi '^location: /accounts/send_confirm/' "$scratch/ldap-headers"
+        for _ in {1..25}; do
+            ldap_fixture_mail >"$scratch/ldap-mail"
+            if "$mail_checks" link "$scratch/ldap-mail" "$ZULIP_NATIVE_BROWSER_ORIGIN" \
+                "$new_account" 'Confirm your Zulip email address' /accounts/do_confirm/ >"$scratch/ldap-signup"; then
+                break
+            fi
+            sleep 1
+        done
+        signup_link=$(sed -n 's|^url = "https://[^/]*\(/accounts/do_confirm/[^"]*\)"$|\1|p' "$scratch/ldap-signup")
+        test -n "$signup_link"
+        request 302 "$signup_link"
+        request 200 /accounts/finish-registration/
+        signup_token=$(sed -n 's/.*name="csrfmiddlewaretoken" value="\([A-Za-z0-9]*\)".*/\1/p' "$scratch/ldap-body")
+        test "${#signup_token}" = 64
+        request 400 /accounts/finish-registration/ --header "Origin: $ZULIP_NATIVE_BROWSER_ORIGIN" \
+            --data-urlencode "csrfmiddlewaretoken=$signup_token" --data-urlencode 'full_name=New LDAP Fixture' \
+            --data-urlencode "password@$wrong_password"
+        test "$(query --set=email="$new_account" <<'SQL'
+SELECT count(*) FROM zulip.zerver_userprofile WHERE delivery_email=:'email';
+SQL
+)" = 0
+        request 302 /accounts/finish-registration/ --header "Origin: $ZULIP_NATIVE_BROWSER_ORIGIN" \
+            --data-urlencode "csrfmiddlewaretoken=$signup_token" --data-urlencode 'full_name=New LDAP Fixture' \
+            --data-urlencode "password@$directory_password"
+        grep -qi '^set-cookie: __Host-zulip-session=' "$scratch/ldap-headers"
+        test "$(query --set=email="$new_account" <<'SQL'
+SELECT EXISTS (
+    SELECT FROM zulip.zerver_userprofile account
+    JOIN zulip.zerver_externalauthid external ON account.id=external.user_id AND account.realm_id=external.realm_id
+    WHERE account.delivery_email=:'email' AND account.password LIKE '!%'
+      AND external.external_auth_method_name='ldap' AND external.external_auth_id='new-fixture-id'
+);
+SQL
+)" = t
+        sign_in 302 new-fixture "$directory_password"
+        printf 'Native LDAP signup verified email and the directory password and saved a linked account.\n'
+    fi
     if [ "$method_was_enabled" = 0 ]; then
         query <<'SQL'
 DELETE FROM zulip.zerver_realmauthenticationmethod method USING zulip.zerver_realm realm
