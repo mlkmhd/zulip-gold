@@ -1571,6 +1571,9 @@ SQL
     createdb --template=upgrade_0486 upgrade_0483
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0483 \
         -f "$(dirname "$0")/seed_native_upgrade_0483.sql"
+    createdb --template=upgrade_0483 upgrade_0480
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0480 \
+        -f "$(dirname "$0")/seed_native_upgrade_0480.sql"
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         createdb --template=upgrade_0543_empty upgrade_0543
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0543 <<'SQL'
@@ -3285,6 +3288,29 @@ JOIN zulip.zerver_realm AS realm ON realm.id=account.realm_id
 WHERE realm.string_id='' AND lower(account.delivery_email::text)='owner@example.test' AND user_message.message_id=1;
 SELECT count(*)=1 AND bool_and(indisvalid) FROM pg_catalog.pg_index
 WHERE indexrelid='zulip.zerver_usermessage_any_mentioned_message_id'::regclass;
+SQL
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0480 \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0480 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0480 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0480-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0480-status.json"
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0480 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+SELECT count(*)=3 FROM zulip.django_migrations WHERE app='zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0481' AND '0483';
+SELECT count(*)=1 AND bool_and(uuid='5b2234c4-6df1-4673-9a6d-20ce5637943f'::uuid
+    AND uuid_owner_secret='zuliprealm_abcdefghijklmnopqrstuvwx12345678')
+FROM zulip.zerver_realm WHERE string_id='';
+SELECT count(*)=1 AND bool_and(settings.automatically_follow_topics_policy=3
+    AND settings.automatically_unmute_topics_in_muted_streams_policy=2
+    AND settings.web_home_view='inbox' AND NOT settings.web_escape_navigates_to_home_view)
+FROM zulip.zerver_realmuserdefault AS settings JOIN zulip.zerver_realm AS realm ON realm.id=settings.realm_id
+WHERE realm.string_id='';
+SELECT count(*)=1 AND bool_and(profile.automatically_follow_topics_policy=3
+    AND profile.automatically_unmute_topics_in_muted_streams_policy=2
+    AND profile.web_home_view='inbox' AND NOT profile.web_escape_navigates_to_home_view)
+FROM zulip.zerver_userprofile AS profile JOIN zulip.zerver_realm AS realm ON realm.id=profile.realm_id
+WHERE realm.string_id='' AND lower(profile.delivery_email::text)='owner@example.test';
 SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         upgrade_avatars="$scratch/upgrade-0543-avatars"

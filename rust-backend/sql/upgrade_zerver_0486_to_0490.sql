@@ -63,5 +63,7 @@ BEGIN
     WHERE desktop_icon_count_display IN (2, 3);
     INSERT INTO zulip.django_migrations (app, name, applied)
     VALUES ('zerver', '0490_renumber_options_desktop_icon_count_display', clock_timestamp());
+    SET CONSTRAINTS ALL IMMEDIATE;
+    SET CONSTRAINTS ALL DEFERRED;
 END
 $upgrade$;
