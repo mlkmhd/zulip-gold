@@ -88,7 +88,8 @@ pub(crate) async fn enqueue(
         if locked {
             // A new statement observes the audit rows committed by any earlier scheduler.
             tx.execute(ENQUEUE, &[realm, origin, &languages]).await?;
-            crate::native_rich_digest_enqueue::enqueue(&tx, *realm, origin).await?;
+            crate::native_rich_digest_enqueue::enqueue(&tx, *realm, origin, catalogs, &languages)
+                .await?;
         }
         tx.commit().await?;
     }

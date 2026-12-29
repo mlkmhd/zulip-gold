@@ -6,14 +6,19 @@ use regex::{Captures, Regex};
 use serde_json::{Value, json};
 use tokio_postgres::{Error, Transaction};
 
-use crate::url_fragments::{encode_channel, encode_hash_component};
+use crate::{
+    message_catalogs::MessageCatalogs,
+    url_fragments::{encode_channel, encode_hash_component},
+};
 
 const ELIGIBLE: &str = "
-SELECT u.id, u.role, r.name
+SELECT u.id, u.role, r.name, u.default_language
 FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id = u.realm_id
 WHERE r.id = $1 AND NOT r.deactivated AND r.digest_emails_enabled
   AND r.digest_weekday = extract(isodow FROM statement_timestamp() AT TIME ZONE 'UTC') - 1
-  AND u.is_active AND NOT u.is_bot AND u.enable_digest_emails AND u.default_language = 'en'
+  AND u.is_active AND NOT u.is_bot AND u.enable_digest_emails
+  AND EXISTS (SELECT FROM unnest($2::text[]) language(code)
+      WHERE u.default_language=language.code OR starts_with(u.default_language, language.code || '-'))
   AND r.message_content_allowed_in_email_notifications AND u.message_content_in_email_notifications
   AND NOT EXISTS (SELECT 1 FROM zulip.zerver_useractivityinterval activity
       WHERE activity.user_profile_id = u.id AND activity.\"end\" > statement_timestamp() - interval '5 days')
@@ -74,7 +79,7 @@ WITH token AS MATERIALIZED (
 ), scheduled AS (
     INSERT INTO zulip.zerver_scheduledemail (realm_id,scheduled_timestamp,type,data)
     SELECT $1, statement_timestamp(), 2, jsonb_build_object(
-        'template_prefix', 'zerver/emails/digest', 'language', 'en',
+        'template_prefix', 'zerver/emails/digest', 'language', $5::text,
         'context', $4::text::jsonb || jsonb_build_object('unsubscribe_link',
             $3::text || '/accounts/unsubscribe/digest/' || confirmation_key))::text
     FROM confirmation RETURNING id
@@ -108,7 +113,7 @@ static FENCE: LazyLock<Regex> = LazyLock::new(|| {
     .expect("valid email fence regex")
 });
 
-fn excerpt_text(content: &str, sender: Option<&str>, origin: &str) -> String {
+fn excerpt_text(content: &str, sender: Option<&str>, origin: &str, spoiler_notice: &str) -> String {
     let links = TEXT_LINK.replace_all(content, "$1");
     let content = UPLOAD_LINK.replace_all(&links, |matched: &Captures<'_>| {
         format!("{origin}{}", &matched[0])
@@ -133,7 +138,7 @@ fn excerpt_text(content: &str, sender: Option<&str>, origin: &str) -> String {
             {
                 spoiler = Some(fence);
                 append(line);
-                append("(Open Zulip to see the spoiler content)");
+                append(spoiler_notice);
             } else if spoiler == Some(fence) {
                 spoiler = None;
                 append(line);
@@ -153,7 +158,7 @@ fn escape_html(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
-fn sender_blocks(excerpts: Vec<Excerpt>, origin: &str) -> Vec<Value> {
+fn sender_blocks(excerpts: Vec<Excerpt>, origin: &str, spoiler_notice: &str) -> Vec<Value> {
     let mut groups: Vec<(String, Vec<Value>)> = Vec::new();
     for excerpt in excerpts {
         let continuing = groups
@@ -163,6 +168,7 @@ fn sender_blocks(excerpts: Vec<Excerpt>, origin: &str) -> Vec<Value> {
             &excerpt.content,
             (!continuing).then_some(excerpt.sender.as_str()),
             origin,
+            spoiler_notice,
         );
         let item = json!({"plain": plain, "html": format!("<pre>{}</pre>", escape_html(&plain))});
         if continuing {
@@ -181,16 +187,27 @@ fn sender_blocks(excerpts: Vec<Excerpt>, origin: &str) -> Vec<Value> {
         .collect()
 }
 
-pub(super) async fn enqueue(tx: &Transaction<'_>, realm: i32, origin: &str) -> Result<(), Error> {
+pub(super) async fn enqueue(
+    tx: &Transaction<'_>,
+    realm: i32,
+    origin: &str,
+    catalogs: &MessageCatalogs,
+    languages: &[&str],
+) -> Result<(), Error> {
     let new_channels = tx.query(
         "SELECT id, name, is_web_public FROM zulip.zerver_stream WHERE realm_id=$1 AND NOT deactivated
            AND date_created > statement_timestamp() - interval '5 days' AND NOT invite_only ORDER BY id",
         &[&realm],
     ).await?;
-    for recipient in tx.query(ELIGIBLE, &[&realm]).await? {
+    for recipient in tx.query(ELIGIBLE, &[&realm, &languages]).await? {
         let user: i32 = recipient.try_get("id")?;
         let role: i16 = recipient.try_get("role")?;
         let realm_name: &str = recipient.try_get("name")?;
+        let language: &str = recipient.try_get("default_language")?;
+        let spoiler_notice = format!(
+            "({})",
+            catalogs.gettext(language, "Open Zulip to see the spoiler content")
+        );
         let mut channel_names = Vec::new();
         let mut channel_links = Vec::new();
         for channel in &new_channels {
@@ -227,7 +244,7 @@ pub(super) async fn enqueue(tx: &Transaction<'_>, realm: i32, origin: &str) -> R
                 .expect("the topic query generates the excerpt JSON");
             let count = topic.try_get::<_, i64>("length")? - excerpts.len() as i64;
             let participants: Vec<String> = topic.try_get("participants")?;
-            let senders = sender_blocks(excerpts, origin);
+            let senders = sender_blocks(excerpts, origin, &spoiler_notice);
             conversations.push(json!({
                 "participants": participants, "count": count,
                 "first_few_messages": {
@@ -244,7 +261,7 @@ pub(super) async fn enqueue(tx: &Transaction<'_>, realm: i32, origin: &str) -> R
             "realm_name": realm_name, "realm_url": origin, "show_message_content": true,
             "new_channels": {"plain": channel_names, "html": channel_links}, "hot_conversations": conversations,
         }).to_string();
-        tx.execute(INSERT, &[&realm, &user, &origin, &context])
+        tx.execute(INSERT, &[&realm, &user, &origin, &context, &language])
             .await?;
     }
     Ok(())

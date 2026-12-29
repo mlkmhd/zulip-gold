@@ -39,7 +39,8 @@ WITH inserted AS (
     INSERT INTO zulip.zerver_userprofile
     SELECT account.* FROM zulip.zerver_userprofile AS owner
     CROSS JOIN (VALUES ('eligible', false, true), ('active', false, true), ('rich', true, true),
-        ('disabled', false, false), ('french', false, true), ('unconfigured', false, true))
+        ('disabled', false, false), ('french', false, true), ('frenchrich', true, true),
+        ('unconfigured', false, true))
         AS fixture(email, show_content, enabled)
     CROSS JOIN LATERAL jsonb_populate_record(NULL::zulip.zerver_userprofile, to_jsonb(owner) || jsonb_build_object(
         'id', nextval('zulip.zerver_userprofile_id_seq'), 'uuid', gen_random_uuid(), 'recipient_id', NULL,
@@ -47,7 +48,7 @@ WITH inserted AS (
         'delivery_email', 'weekly-digest-' || fixture.email || '@example.test',
         'api_key', replace(gen_random_uuid()::text, '-', ''), 'role', 400, 'is_superuser', false,
         'message_content_in_email_notifications', fixture.show_content, 'enable_digest_emails', fixture.enabled,
-        'default_language', CASE fixture.email WHEN 'french' THEN 'fr' WHEN 'unconfigured' THEN 'eo' ELSE 'en' END)) AS account
+        'default_language', CASE WHEN fixture.email IN ('french', 'frenchrich') THEN 'fr' WHEN fixture.email='unconfigured' THEN 'eo' ELSE 'en' END)) AS account
     WHERE owner.delivery_email = :'owner' RETURNING id, delivery_email
 )
 INSERT INTO zulip.zerver_useractivityinterval (user_profile_id, start, "end")
@@ -55,7 +56,8 @@ SELECT id, now() - interval '1 minute', now() FROM inserted WHERE delivery_email
 INSERT INTO zulip.zerver_subscription (active,is_user_active,is_muted,color,pin_to_top,recipient_id,user_profile_id)
 SELECT true,true,false,'#76ce90',false,channel.recipient_id,u.id
 FROM zulip.zerver_userprofile u JOIN zulip.zerver_stream channel ON channel.realm_id=u.realm_id
-WHERE u.delivery_email='weekly-digest-rich@example.test' AND channel.id=:'digest_channel';
+WHERE u.delivery_email IN ('weekly-digest-rich@example.test', 'weekly-digest-frenchrich@example.test')
+    AND channel.id=:'digest_channel';
 INSERT INTO zulip.zerver_message (type, subject, content, rendered_content, rendered_content_version,
     date_sent, has_attachment, has_image, has_link, sender_id, sending_client_id, realm_id, recipient_id, is_channel_message)
 SELECT 2, 'Digest topic fixture', example.content, '', 1, now() - interval '1 minute',
@@ -81,27 +83,31 @@ SQL
 
     for _ in {1..30}; do
         docker logs "$relay" | tr -d '\r' > "$scratch/native-weekly-digest-mail"
-        if [ "$(grep -Ec '^To: <weekly-digest-[a-z]+@example\.test>$' "$scratch/native-weekly-digest-mail")" = 3 ] &&
+        if [ "$(grep -Ec '^To: <weekly-digest-[a-z]+@example\.test>$' "$scratch/native-weekly-digest-mail")" = 4 ] &&
             body=$(digest_body weekly-digest-rich@example.test 2>/dev/null) &&
             french_body=$(digest_body weekly-digest-french@example.test 2>/dev/null) &&
+            french_rich=$(digest_body weekly-digest-frenchrich@example.test 2>/dev/null) &&
             grep -Fq '/accounts/unsubscribe/digest/' <<< "$body" &&
-            grep -Fq '/accounts/unsubscribe/digest/' <<< "$french_body"; then
+            grep -Fq '/accounts/unsubscribe/digest/' <<< "$french_body" &&
+            grep -Fq '/accounts/unsubscribe/digest/' <<< "$french_rich"; then
             break
         fi
         sleep 1
     done
-    test "$(grep -Ec '^To: <weekly-digest-[a-z]+@example\.test>$' "$scratch/native-weekly-digest-mail")" = 3
+    test "$(grep -Ec '^To: <weekly-digest-[a-z]+@example\.test>$' "$scratch/native-weekly-digest-mail")" = 4
     grep -Fxq 'To: <weekly-digest-eligible@example.test>' "$scratch/native-weekly-digest-mail"
     test "$(query <<'SQL'
-SELECT count(*) = 3 AND bool_and(u.delivery_email IN (
-    'weekly-digest-eligible@example.test', 'weekly-digest-rich@example.test', 'weekly-digest-french@example.test'))
+SELECT count(*) = 4 AND bool_and(u.delivery_email IN (
+    'weekly-digest-eligible@example.test', 'weekly-digest-rich@example.test',
+    'weekly-digest-french@example.test', 'weekly-digest-frenchrich@example.test'))
 FROM zulip.zerver_realmauditlog audit JOIN zulip.zerver_userprofile u ON u.id = audit.modified_user_id
 WHERE audit.event_type = 133 AND u.delivery_email LIKE 'weekly-digest-%@example.test';
 SQL
     )" = t
     test "$(query <<'SQL'
-SELECT count(*) = 3 AND bool_and(u.delivery_email IN (
-    'weekly-digest-eligible@example.test', 'weekly-digest-rich@example.test', 'weekly-digest-french@example.test')
+SELECT count(*) = 4 AND bool_and(u.delivery_email IN (
+    'weekly-digest-eligible@example.test', 'weekly-digest-rich@example.test',
+    'weekly-digest-french@example.test', 'weekly-digest-frenchrich@example.test')
     AND length(confirmation.confirmation_key) = 40 AND confirmation.expiry_date IS NULL)
 FROM zulip.confirmation_confirmation confirmation JOIN zulip.zerver_userprofile u ON u.id = confirmation.object_id
 WHERE confirmation.type = 4 AND u.delivery_email LIKE 'weekly-digest-%@example.test';
@@ -114,13 +120,18 @@ SQL
     french_body=$(digest_body weekly-digest-french@example.test)
     grep -Fq 'Ce courriel ne contient pas le contenu du message' <<< "$french_body"
     grep -Fq 'Se désinscrire des résumés par courriel' <<< "$french_body"
+    french_rich=$(digest_body weekly-digest-frenchrich@example.test)
+    grep -Fq 'The public topic excerpt is included.' <<< "$french_rich"
+    grep -Fq 'Ouvrez Zulip pour afficher le contenu masqué' <<< "$french_rich"
+    grep -Fq 'Se désinscrire des résumés par courriel' <<< "$french_rich"
+    if grep -Fq 'The digest must never reveal this spoiler.' <<< "$french_rich"; then exit 1; fi
     docker compose restart mail-worker >/dev/null
     for _ in {1..20}; do
         if [ "$(docker compose logs --no-color mail-worker | grep -Fc 'Consuming native_transactional_email')" -ge 2 ]; then break; fi
         sleep 1
     done
     docker logs "$relay" | tr -d '\r' > "$scratch/native-weekly-digest-mail"
-    test "$(grep -Ec '^To: <weekly-digest-[a-z]+@example\.test>$' "$scratch/native-weekly-digest-mail")" = 3
+    test "$(grep -Ec '^To: <weekly-digest-[a-z]+@example\.test>$' "$scratch/native-weekly-digest-mail")" = 4
     query --set=previous="$previous" --set=digest_channel="$digest_channel" <<'SQL'
 UPDATE zulip.zerver_realm SET
     digest_emails_enabled = (:'previous'::jsonb->>0)::boolean,

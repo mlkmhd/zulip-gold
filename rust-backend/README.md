@@ -4709,9 +4709,9 @@ unsubscribe headers.
 Set `ZULIP_NATIVE_ENABLE_DIGEST_ENQUEUE=1` to queue digests on each
 organization's configured weekday. The scheduler checks
 recent activity, account preferences, and the digest audit log. It queues
-localized summaries for recipients who hide message content. It queues
-English digests with message content, ranks eligible channel topics by
-participation and message count, and redacts spoilers from their excerpts.
+digests in English or a language with a compiled catalog, using the
+recipient's message-content preference. Digests with excerpts rank eligible
+channel topics by participation and message count and redact spoilers.
 
 The overlay also exposes saved snippets over `/api/v1/saved_snippets` and
 `/json/saved_snippets`. Authenticated clients can list and create snippets
