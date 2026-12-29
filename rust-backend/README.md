@@ -13019,7 +13019,10 @@ zulip-db unpack-slack-export slack-export.zip slack-export
 Set `ZULIP_RUST_SLACK_ARCHIVE_BIN` to the path to `zulip-db` on the Slack
 import worker or the `convert_slack_data` command. The existing importer
 reads the extracted directory, then the worker removes it. The importer
-uses its Python extractor if the executable cannot open an archive.
+uses its Python extractor if the executable cannot open an archive. The
+same setting lets Rust read and order the channel and direct-message
+records for each day. The importer processes one day at a time and can
+read that day through Python if the executable rejects it.
 
 ### Stage realm import status
 

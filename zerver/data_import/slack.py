@@ -53,7 +53,7 @@ from zerver.data_import.import_util import (
     validate_user_emails_for_import,
     write_response_file_stream_to_path,
 )
-from zerver.data_import.native_slack_archive import native_slack_archive
+from zerver.data_import.native_slack_archive import native_slack_archive, native_slack_messages
 from zerver.data_import.sequencer import NEXT_ID
 from zerver.data_import.slack_message_conversion import (
     convert_to_zulip_markdown,
@@ -895,8 +895,26 @@ def get_messages_iterator(
             if json_name.endswith(".json"):
                 all_json_names[json_name].append(dir_path)
 
+    conversation_kinds = None
+    if os.environ.get("ZULIP_RUST_SLACK_ARCHIVE_BIN"):
+        conversation_kinds = {
+            **dict.fromkeys(added_dms, "direct_message"),
+            **dict.fromkeys(added_mpims, "group_direct_message"),
+            **dict.fromkeys(added_channels, "channel"),
+        }
     # Sort json_name by date
     for json_name in sorted(all_json_names.keys()):
+        if conversation_kinds is not None:
+            names = [os.path.basename(path) for path in all_json_names[json_name]]
+            if all(name in conversation_kinds for name in names):
+                native = native_slack_messages(
+                    slack_data_dir,
+                    json_name,
+                    [(name, conversation_kinds[name]) for name in names],
+                )
+                if native is not None:
+                    yield from native
+                    continue
         messages_for_one_day: list[ZerverFieldsT] = []
         for dir_path in all_json_names[json_name]:
             message_dir = os.path.join(dir_path, json_name)

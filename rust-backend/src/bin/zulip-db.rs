@@ -56,6 +56,8 @@ mod scim;
 mod site;
 #[path = "zulip-db/slack_archive.rs"]
 mod slack_archive;
+#[path = "zulip-db/slack_messages.rs"]
+mod slack_messages;
 #[path = "zulip-db/subscriber_counts.rs"]
 mod subscriber_counts;
 #[path = "zulip-db/table_export.rs"]
@@ -87,6 +89,7 @@ const USAGE: &str = "Usage:
   PGDATABASE=NAME zulip-db backup-site ARCHIVE SETTINGS_DIR UPLOADS_DIR
   zulip-db unpack-site ARCHIVE NEW_DIRECTORY
   zulip-db unpack-slack-export ZIP NEW_DIRECTORY
+  zulip-db read-slack-export-day EXTRACTED_DIRECTORY DAY_FILE < CONVERSATIONS_JSON
   zulip-db unpack-local-site ARCHIVE NEW_DIRECTORY
   zulip-db pack-realm EXPORT_DIRECTORY ARCHIVE
   zulip-db unpack-realm ARCHIVE NEW_DIRECTORY
@@ -650,6 +653,10 @@ fn main() -> Result<()> {
         [action, input, directory] if action == "unpack-slack-export" => {
             slack_archive::unpack(Path::new(input), Path::new(directory))
         }
+        [action, directory, day] if action == "read-slack-export-day" => slack_messages::read_day(
+            Path::new(directory),
+            day.to_str().ok_or("Expected a UTF-8 filename")?,
+        ),
         [action, directory, archive] if action == "pack-realm" => {
             realm::pack(Path::new(directory), Path::new(archive))
         }

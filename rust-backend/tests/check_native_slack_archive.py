@@ -1,6 +1,7 @@
 # ruff: noqa: INP001
 """Compare Rust extraction with the existing Slack export filename and data handling."""
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -8,7 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from zerver.data_import.native_slack_archive import native_slack_archive
+from zerver.data_import.native_slack_archive import native_slack_archive, native_slack_messages
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "zerver/tests/fixtures/slack_fixtures"
@@ -43,6 +44,7 @@ def compare_archive(binary: Path, source: Path, destination: Path) -> None:
                 for path in extracted.rglob("*")
                 if path.is_file()
             } == expected
+            compare_message_days(extracted)
         assert not extracted.exists()
 
     repeated = subprocess.run(command, check=False, capture_output=True)
@@ -54,12 +56,68 @@ def compare_archive(binary: Path, source: Path, destination: Path) -> None:
     } == expected
 
 
+def compare_message_days(directory: Path) -> None:
+    days: dict[str, list[str]] = {}
+    for channel in sorted(directory.iterdir()):
+        if channel.is_dir():
+            for day in channel.glob("*.json"):
+                if day.stem[:1].isdigit():
+                    days.setdefault(day.name, []).append(channel.name)
+    for day, names in days.items():
+        expected = []
+        for name in names:
+            for item in json.loads((directory / name / day).read_text()):
+                if (
+                    item.get("user") == "U00"
+                    or item.get("mimetype") == "application/vnd.slack-docs"
+                ):
+                    continue
+                expected.append({**item, "channel_name": name})
+        expected.sort(key=lambda item: float(item["ts"]))
+        assert (
+            native_slack_messages(str(directory), day, [(name, "channel") for name in names])
+            == expected
+        )
+
+
+def compare_mixed_conversations(directory: Path) -> None:
+    file = "2015-11-05.json"
+    records = {
+        "first": [
+            {"ts": "10.250", "text": "first equal timestamp"},
+            {"ts": "11", "user": "U00"},
+        ],
+        "group": [
+            {"ts": "9", "text": "first message"},
+            {"ts": "19", "mimetype": "application/vnd.slack-docs"},
+        ],
+        "private": [{"ts": "10.25", "text": "second equal timestamp"}],
+    }
+    for name, messages in records.items():
+        (directory / name).mkdir()
+        (directory / name / file).write_text(json.dumps(messages))
+    conversations = [
+        ("first", "channel"),
+        ("group", "group_direct_message"),
+        ("private", "direct_message"),
+    ]
+    assert native_slack_messages(str(directory), file, conversations) == [
+        {**records["group"][0], "mpim_name": "group"},
+        {**records["first"][0], "channel_name": "first"},
+        {**records["private"][0], "pm_name": "private"},
+    ]
+    assert native_slack_messages(str(directory), "missing.json", conversations) is None
+
+
 def main() -> None:
     binary = Path(sys.argv[1]).resolve()
     with TemporaryDirectory() as work:
         scratch = Path(work)
         for name in ("test_slack_importer", "test_unicode_slack_importer"):
             compare_archive(binary, FIXTURES / f"{name}.zip", scratch / name)
+
+        with patch.dict("os.environ", {"ZULIP_RUST_SLACK_ARCHIVE_BIN": str(binary)}):
+            compare_mixed_conversations(scratch)
 
         source = scratch / "unsupported.zip"
         destination = scratch / "unsupported"

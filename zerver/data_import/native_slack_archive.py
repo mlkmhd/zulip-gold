@@ -1,5 +1,6 @@
-"""Use the staged Rust extractor for Slack imports when configured."""
+"""Use the staged Rust extractor and message reader for Slack imports when configured."""
 
+import json
 import logging
 import os
 import subprocess
@@ -9,25 +10,40 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 
-@contextmanager
-def native_slack_archive(source: str) -> Iterator[str | None]:
+def _run_native(args: list[str], *, input_data: bytes | None = None) -> bytes | None:
     binary = os.environ.get("ZULIP_RUST_SLACK_ARCHIVE_BIN")
     if not binary:
+        return None
+    try:
+        result = subprocess.run([binary, *args], input=input_data, capture_output=True, check=False)
+    except OSError:
+        logging.warning("Could not start the staged Slack import utility")
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
+@contextmanager
+def native_slack_archive(source: str) -> Iterator[str | None]:
+    if not os.environ.get("ZULIP_RUST_SLACK_ARCHIVE_BIN"):
         yield None
         return
 
     with TemporaryDirectory(dir=Path(source).absolute().parent, prefix="slack-export-") as scratch:
         extracted = Path(scratch) / "files"
-        try:
-            result = subprocess.run(
-                [binary, "unpack-slack-export", source, str(extracted)],
-                capture_output=True,
-                check=False,
-            )
-        except OSError:
-            logging.warning("Could not start the staged Slack archive extractor")
-        else:
-            if result.returncode == 0 and extracted.is_dir():
-                yield str(extracted)
-                return
-        yield None
+        result = _run_native(["unpack-slack-export", source, str(extracted)])
+        yield str(extracted) if result is not None and extracted.is_dir() else None
+
+
+def native_slack_messages(
+    directory: str, filename: str, conversations: list[tuple[str, str]]
+) -> list[dict[str, object]] | None:
+    entries = [{"name": name, "kind": kind} for name, kind in conversations]
+    records = _run_native(
+        ["read-slack-export-day", directory, filename], input_data=json.dumps(entries).encode()
+    )
+    if records is None:
+        return None
+    try:
+        return [json.loads(line) for line in records.splitlines()]
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
