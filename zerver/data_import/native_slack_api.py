@@ -18,8 +18,7 @@ def native_slack_request(
     *,
     pagination: tuple[str, int, bool] | None = None,
 ) -> requests.Response | None:
-    binary = os.environ.get("ZULIP_RUST_SLACK_API_BIN")
-    if not binary or not url.startswith(SLACK_API_PREFIX):
+    if not url.startswith(SLACK_API_PREFIX):
         return None
     endpoint = url.removeprefix(SLACK_API_PREFIX)
     request: dict[str, object] = {
@@ -34,19 +33,10 @@ def native_slack_request(
             "limit": limit,
             "stop_when_limited": stop_when_limited,
         }
-    try:
-        result = subprocess.run(
-            [binary],
-            input=json.dumps(request).encode(),
-            capture_output=True,
-            check=False,
-        )
-    except OSError:
+    raw = _run_native_slack_api(request)
+    if raw is None:
         return None
-    if result.returncode != 0:
-        return None
-
-    header, separator, body = result.stdout.partition(b"\n")
+    header, separator, body = raw.partition(b"\n")
     if not separator:
         return None
     try:
@@ -69,3 +59,32 @@ def native_slack_request(
             response.headers[name] = value
     response.encoding = requests.utils.get_encoding_from_headers(response.headers)
     return response
+
+
+def native_slack_token_scopes(token: str, required_scopes: set[str]) -> dict[str, object] | None:
+    raw = _run_native_slack_api(
+        {"token": token, "required": sorted(required_scopes)}, "validate-token"
+    )
+    if raw is None:
+        return None
+    try:
+        response = json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return response if isinstance(response, dict) else None
+
+
+def _run_native_slack_api(request: dict[str, object], *args: str) -> bytes | None:
+    binary = os.environ.get("ZULIP_RUST_SLACK_API_BIN")
+    if not binary:
+        return None
+    try:
+        result = subprocess.run(
+            [binary, *args],
+            input=json.dumps(request).encode(),
+            capture_output=True,
+            check=False,
+        )
+    except OSError:
+        return None
+    return result.stdout if result.returncode == 0 else None

@@ -54,7 +54,7 @@ from zerver.data_import.import_util import (
     validate_user_emails_for_import,
     write_response_file_stream_to_path,
 )
-from zerver.data_import.native_slack_api import native_slack_request
+from zerver.data_import.native_slack_api import native_slack_request, native_slack_token_scopes
 from zerver.data_import.native_slack_archive import native_slack_archive, native_slack_messages
 from zerver.data_import.sequencer import NEXT_ID
 from zerver.data_import.slack_message_conversion import (
@@ -2044,6 +2044,26 @@ class SlackTokenValidationError(Exception):
 
 
 def check_slack_token_access(token: str, required_scopes: set[str]) -> None:
+    match native_slack_token_scopes(token, required_scopes):
+        case {"result": "user_token"}:
+            logging.info("This is a Slack user token, which grants all rights the user has!")
+            return
+        case {"result": "authorized"}:
+            return
+        case {"result": "empty_scopes"}:
+            raise ValueError("required_scopes shouldn't be empty!")
+        case {"result": "invalid_token"}:
+            if token.startswith("xoxb-"):
+                raise SlackTokenValidationError("Invalid token.")
+            raise SlackTokenValidationError("Invalid token. Valid tokens start with xoxb-.")
+        case {"result": "http_error", "status": int(status)}:
+            raise SlackTokenValidationError(
+                f"Failed to validate the token with Slack (HTTP status {status})."
+            )
+        case {"result": "missing_scopes", "required": list(missing_scopes)}:
+            raise SlackTokenValidationError(
+                f"Slack token is missing the following required scopes: {missing_scopes}"
+            )
     if token.startswith("xoxp-"):
         logging.info("This is a Slack user token, which grants all rights the user has!")
     elif not required_scopes:

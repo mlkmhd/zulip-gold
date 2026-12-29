@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     env,
     error::Error,
     io::{self, BufWriter, Write},
@@ -41,8 +41,32 @@ struct Metadata {
     oauth_scopes: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScopeRequest {
+    token: String,
+    required: BTreeSet<String>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "result", rename_all = "snake_case")]
+enum ScopeResult {
+    UserToken,
+    Authorized,
+    EmptyScopes,
+    InvalidToken,
+    HttpError { status: u32 },
+    MissingScopes { required: Vec<String> },
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
-    if env::args_os().len() != 1 {
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    if matches!(args.as_slice(), [command] if command == "validate-token") {
+        let request = serde_json::from_reader(io::stdin().lock())?;
+        serde_json::to_writer(io::stdout().lock(), &check_scopes(request)?)?;
+        return Ok(());
+    }
+    if !args.is_empty() {
         return Err("Read one Slack API request as JSON on standard input".into());
     }
     let request: Request = serde_json::from_reader(io::stdin().lock())?;
@@ -59,17 +83,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         url.query_pairs_mut().extend_pairs(request.query);
     }
 
-    let mut client = Easy::new();
-    client.follow_location(false)?;
-    client.connect_timeout(Duration::from_secs(10))?;
-    client.timeout(Duration::from_secs(30))?;
-    client.accept_encoding("")?;
-    if let Some(ca_file) = env::var_os("CURL_CA_BUNDLE") {
-        client.cainfo(ca_file)?;
-    }
-    let mut headers = List::new();
-    headers.append(&format!("Authorization: Bearer {}", request.token))?;
-    client.http_headers(headers)?;
+    let mut client = slack_client(&request.token)?;
     let (metadata, body) = match request.pagination {
         Some(pagination) => pages(&mut client, url, pagination)?,
         None => fetch(&mut client, &url)?,
@@ -80,6 +94,62 @@ fn main() -> Result<(), Box<dyn Error>> {
     write.write_all(&body)?;
     write.flush()?;
     Ok(())
+}
+
+fn slack_client(token: &str) -> Result<Easy, Box<dyn Error>> {
+    let mut client = Easy::new();
+    client.follow_location(false)?;
+    client.connect_timeout(Duration::from_secs(10))?;
+    client.timeout(Duration::from_secs(30))?;
+    client.accept_encoding("")?;
+    if let Some(ca_file) = env::var_os("CURL_CA_BUNDLE") {
+        client.cainfo(ca_file)?;
+    }
+    let mut headers = List::new();
+    headers.append(&format!("Authorization: Bearer {}", token))?;
+    client.http_headers(headers)?;
+    Ok(client)
+}
+
+fn check_scopes(request: ScopeRequest) -> Result<ScopeResult, Box<dyn Error>> {
+    if request.token.starts_with("xoxp-") {
+        return Ok(ScopeResult::UserToken);
+    }
+    if request.required.is_empty() {
+        return Ok(ScopeResult::EmptyScopes);
+    }
+    if !request.token.starts_with("xoxb-") || request.token.chars().any(char::is_control) {
+        return Ok(ScopeResult::InvalidToken);
+    }
+    let mut client = slack_client(&request.token)?;
+    let url = Url::parse("https://slack.com/api/api.test")?;
+    let (metadata, body) = fetch(&mut client, &url)?;
+    if metadata.status != 200 {
+        return Ok(ScopeResult::HttpError {
+            status: metadata.status,
+        });
+    }
+    let response: Value = serde_json::from_slice(&body)?;
+    if response["ok"].as_bool() != Some(true) && response["error"].as_str() != Some("missing_scope")
+    {
+        return Ok(ScopeResult::InvalidToken);
+    }
+    let available: HashSet<_> = metadata
+        .oauth_scopes
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .collect();
+    let required: Vec<_> = request
+        .required
+        .into_iter()
+        .filter(|scope| !available.contains(scope.as_str()))
+        .collect();
+    if required.is_empty() {
+        Ok(ScopeResult::Authorized)
+    } else {
+        Ok(ScopeResult::MissingScopes { required })
+    }
 }
 
 fn pages(

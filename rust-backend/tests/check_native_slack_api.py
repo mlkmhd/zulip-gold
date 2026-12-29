@@ -190,8 +190,35 @@ def main() -> None:
                 header, _, body = limited.stdout.partition(b"\n")
                 assert json.loads(header)["status"] == 429
                 assert json.loads(body)["error"] == "ratelimited"
+                before = len(server.requests)
+                for token, required, expected in (
+                    (TOKEN, ["users:read.email"], {"result": "authorized"}),
+                    (
+                        TOKEN,
+                        ["team:read", "emoji:read"],
+                        {"result": "missing_scopes", "required": ["emoji:read", "team:read"]},
+                    ),
+                    (TOKEN, [], {"result": "empty_scopes"}),
+                    ("xoxp-synthetic", [], {"result": "user_token"}),
+                    ("invalid-fixture", ["users:read"], {"result": "invalid_token"}),
+                ):
+                    result = subprocess.run(
+                        [binary, "validate-token"],
+                        input=json.dumps({"token": token, "required": required}).encode(),
+                        check=True,
+                        capture_output=True,
+                        env=env,
+                    )
+                    assert json.loads(result.stdout) == expected
+                assert [path for path, _ in server.requests[before:]] == [
+                    b"/api/api.test",
+                    b"/api/api.test",
+                ]
                 if "--python-adapter" in sys.argv:
-                    from zerver.data_import.native_slack_api import native_slack_request
+                    from zerver.data_import.native_slack_api import (
+                        native_slack_request,
+                        native_slack_token_scopes,
+                    )
 
                     with patch.dict("os.environ", {**env, "ZULIP_RUST_SLACK_API_BIN": str(binary)}):
                         response = native_slack_request(
@@ -209,6 +236,9 @@ def main() -> None:
                         )
                         assert combined is not None
                         assert combined.json()["members"] == [{"id": "U1"}, {"id": "U2"}]
+                        assert native_slack_token_scopes(TOKEN, {"users:read"}) == {
+                            "result": "authorized"
+                        }
                 assert all(
                     headers[b"authorization"] == b"Bearer " + TOKEN.encode()
                     for _, headers in server.requests
@@ -216,7 +246,9 @@ def main() -> None:
             finally:
                 server.shutdown()
                 thread.join()
-    print("Rust verified Slack HTTPS, OAuth scopes, paginated results, and rate-limit recovery.")
+    print(
+        "Rust verified Slack HTTPS, OAuth scope validation, paginated results, and rate-limit recovery."
+    )
 
 
 if __name__ == "__main__":
