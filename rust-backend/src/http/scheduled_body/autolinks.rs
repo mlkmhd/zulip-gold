@@ -54,8 +54,9 @@ fn anchor(
         return None;
     }
     let parts = markdown_links::split(href).ok()?;
+    let dropbox = crate::http::scheduled_previews::dropbox_media(href);
     let dropbox_inline = matches!(
-        crate::http::scheduled_previews::dropbox_media(href),
+        dropbox,
         Some(crate::http::scheduled_previews::DropboxMedia::Inline { .. })
     );
     // The preview processor guesses video types from the entire URL,
@@ -99,7 +100,7 @@ fn anchor(
             return None;
         }
         let host = parts.netloc.split(':').next()?.to_ascii_lowercase();
-        if host.ends_with("dropbox.com") && !dropbox_inline {
+        if host.ends_with("dropbox.com") && dropbox.is_none() {
             return None;
         }
         if parts.path.starts_with("/user_uploads/") {

@@ -157,7 +157,7 @@ fn youtube(href: &str) -> Option<String> {
 
 pub(super) enum DropboxMedia {
     Inline { raw_url: String, video: bool },
-    Deferred,
+    Deferred { folder: bool },
 }
 
 pub(super) fn dropbox_media(href: &str) -> Option<DropboxMedia> {
@@ -168,7 +168,9 @@ pub(super) fn dropbox_media(href: &str) -> Option<DropboxMedia> {
     }
     let video = video_path(&plan.path);
     if plan.is_album || !(video || image_path(&plan.path)) {
-        return Some(DropboxMedia::Deferred);
+        return Some(DropboxMedia::Deferred {
+            folder: plan.is_album,
+        });
     }
     Some(DropboxMedia::Inline {
         raw_url: plan.raw_url?,

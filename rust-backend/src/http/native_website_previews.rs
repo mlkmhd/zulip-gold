@@ -46,7 +46,20 @@ static INLINE_MEDIA: LazyLock<Selector> = LazyLock::new(|| {
         .expect("inline media selector")
 });
 
-pub(super) fn candidates(html: &str, origin: &str) -> Vec<String> {
+#[derive(Clone, Copy)]
+pub(super) struct PreviewSettings {
+    pub cards: bool,
+    pub images: bool,
+}
+
+impl PreviewSettings {
+    fn allows(self, href: &str) -> bool {
+        self.cards
+            || (self.images && matches!(dropbox_media(href), Some(DropboxMedia::Deferred { .. })))
+    }
+}
+
+pub(super) fn candidates(html: &str, origin: &str, settings: PreviewSettings) -> Vec<String> {
     let Ok(origin) = Url::parse(origin) else {
         return Vec::new();
     };
@@ -79,6 +92,7 @@ pub(super) fn candidates(html: &str, origin: &str) -> Vec<String> {
             return Vec::new();
         }
         if href.len() <= MAX_URL_LENGTH
+            && settings.allows(href)
             && let Ok(url) = Url::parse(href)
             && web_url(&url)
             && (url.host(), url.port()) != (origin.host(), origin.port())
@@ -162,7 +176,7 @@ impl Config {
         realm: i32,
         urls: Vec<String>,
         html: &str,
-        images_enabled: bool,
+        settings: PreviewSettings,
     ) -> Result<Rendering, WorkerError> {
         let Some(origin) = self.origins.get(&realm).cloned() else {
             return Ok(Rendering::default());
@@ -180,11 +194,24 @@ impl Config {
                 let Ok(url) = Url::parse(&href) else {
                     continue;
                 };
-                if youtube.contains(&href) {
+                if settings.images
+                    && let Some(DropboxMedia::Deferred { folder }) = dropbox_media(&href)
+                {
+                    let labels = if folder {
+                        ("Dropbox folder", "Click to open folder.")
+                    } else {
+                        ("Dropbox file", "Click to open file.")
+                    };
+                    if let Some(card) = card(url, &proxy, &origin, &agent, &media, Some(labels)) {
+                        rendering.cards.push_str(&card);
+                    }
+                } else if !settings.cards {
+                    continue;
+                } else if youtube.contains(&href) {
                     if let Some(title) = youtube_title(url, &proxy, &agent) {
                         rendering.titles.push((href, title));
                     }
-                } else if images_enabled
+                } else if settings.images
                     && matches!(url.host_str(), Some("vimeo.com" | "www.vimeo.com"))
                     && let Ok(Some(id)) = vimeo_id(&href)
                 {
@@ -198,7 +225,7 @@ impl Config {
                             rendering.has_video = true;
                         }
                     }
-                } else if let Some(card) = card(url, &proxy, &origin, &agent, &media) {
+                } else if let Some(card) = card(url, &proxy, &origin, &agent, &media, None) {
                     rendering.cards.push_str(&card);
                 }
             }
@@ -263,12 +290,16 @@ async fn process(
          )
          UPDATE zulip.native_website_preview q
             SET version=q.version+1, expires_at=statement_timestamp()+interval '4 minutes'
-         FROM pending, zulip.zerver_message m JOIN zulip.zerver_realm realm ON realm.id=m.realm_id
+         FROM pending, zulip.zerver_message m
+         JOIN zulip.zerver_realm realm ON realm.id=m.realm_id
+         JOIN zulip.zerver_userprofile sender ON sender.id=m.sender_id
          WHERE q.message_id=pending.message_id AND q.message_id=m.id
          RETURNING q.message_id, q.version, m.realm_id, q.content, q.urls, q.notice, q.generation,
                    q.fallback_at<=statement_timestamp() AS recovery_due,
                    m.rendered_content AS html, realm.inline_image_preview,
-                   m.content=q.content AND realm.inline_url_embed_preview AND NOT realm.deactivated AS eligible",
+                   realm.inline_url_embed_preview AND NOT sender.is_bot AS cards_enabled,
+                   m.content=q.content AND NOT realm.deactivated
+                     AND (realm.inline_url_embed_preview OR realm.inline_image_preview) AS eligible",
         &[],
     ).await? else {
         return Ok(false);
@@ -298,12 +329,16 @@ async fn process(
                 return Ok(true);
             }
             let html: Option<&str> = job.try_get("html")?;
+            let settings = PreviewSettings {
+                cards: job.try_get("cards_enabled")?,
+                images: job.try_get("inline_image_preview")?,
+            };
             let previews = config
                 .previews(
                     realm,
                     job.try_get("urls")?,
                     html.unwrap_or_default(),
-                    job.try_get("inline_image_preview")?,
+                    settings,
                 )
                 .await?;
             stage_update(
@@ -312,6 +347,7 @@ async fn process(
                 (generation, version),
                 realm,
                 content,
+                settings,
                 &previews,
             )
             .await?
@@ -369,6 +405,7 @@ async fn stage_update(
     (generation, version): (i64, i64),
     realm: i32,
     content: &str,
+    settings: PreviewSettings,
     previews: &Rendering,
 ) -> Result<Option<Notice>, WorkerError> {
     if previews.is_empty() {
@@ -380,10 +417,11 @@ async fn stage_update(
         .query_opt(
             "SELECT m.rendered_content, m.recipient_id, m.is_channel_message
          FROM zulip.zerver_message m JOIN zulip.zerver_realm r ON r.id=m.realm_id
+         JOIN zulip.zerver_userprofile sender ON sender.id=m.sender_id
          WHERE m.id=$1 AND m.realm_id=$2 AND m.content=$3 AND NOT r.deactivated
-           AND r.inline_url_embed_preview
+           AND (r.inline_url_embed_preview AND NOT sender.is_bot)=$4 AND r.inline_image_preview=$5
          FOR NO KEY UPDATE OF m",
-            &[&id, &realm, &content],
+            &[&id, &realm, &content, &settings.cards, &settings.images],
         )
         .await?;
     let Some(message) = msg else {

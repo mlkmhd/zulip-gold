@@ -38,12 +38,17 @@ fn request(mut socket: TcpStream) -> std::io::Result<()> {
         | "GET http://website-fixture.test/edited HTTP/1.1"
         | "GET http://website-fixture.test/draft HTTP/1.1"
         | "GET http://www.youtube.com/watch?v=NativeFixture01&feature=fixture HTTP/1.1"
-        | "GET http://vimeo.com/246801357 HTTP/1.1" => {
+        | "GET http://vimeo.com/246801357 HTTP/1.1"
+        | "GET http://www.dropbox.com/scl/fo/fixture/shared HTTP/1.1" // codespell:ignore fo
+        | "GET http://www.dropbox.com/scl/fi/fixture/notes.pdf HTTP/1.1" => {
             let body: &[u8] = if path.contains("www.youtube.com/") {
                 br#"<!doctype html><title>Native &amp; local lesson</title>"#
             } else if path.contains("vimeo.com/") {
                 br#"<!doctype html><title>A local Vimeo lesson</title>
 <meta property="og:image" content="/vimeo-preview.png">"#
+            } else if path.contains("www.dropbox.com/") {
+                br#"<!doctype html><title>Metadata fixture title</title>
+<meta property="og:image" content="/metadata-fixture.png">"#
             } else if path.contains("/draft") {
                 br#"<!doctype html><title>Unsaved draft title</title>
 <h1>Draft page</h1><img src="/draft.png"><p>Draft description</p>"#

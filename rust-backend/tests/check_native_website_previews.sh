@@ -23,7 +23,11 @@ SQL
             --silent --show-error --max-time 35 --noproxy '*' --cacert "$certificate" \
             --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \
             --config "$scratch/website-preview-auth" "$@" "$ZULIP_NATIVE_BROWSER_ORIGIN$path")
-        test "$status" = 200
+        if [ "$status" != 200 ]; then
+            printf 'Website preview request %s returned HTTP %s\n' "$path" "$status" >&2
+            jq -r '.msg // empty' "$scratch/website-preview-body" >&2 || true
+            return 1
+        fi
     }
     send() {
         http /api/v1/messages --data-urlencode type=direct --data-urlencode "to=[$owner_id]" \
@@ -263,6 +267,34 @@ SQL
     ' "$scratch/website-preview-body" >/dev/null
 
     query -c "UPDATE zulip.zerver_realm SET inline_url_embed_preview=false WHERE string_id=''"
+    dropbox_folder=http://www.dropbox.com/scl/fo/fixture/shared # codespell:ignore fo
+    dropbox_file=http://www.dropbox.com/scl/fi/fixture/notes.pdf
+    http /api/v1/events --request DELETE --data-urlencode "queue_id=$queue"
+    http /api/v1/register --data-urlencode 'event_types=["message","update_message"]'
+    queue=$(jq -er '.queue_id | strings' "$scratch/website-preview-body")
+    cursor=$(jq -er '.last_event_id | numbers' "$scratch/website-preview-body")
+    : >"$scratch/website-preview-events"
+    folder=$(send "[Shared fixture folder]($dropbox_folder) http://website-fixture.test/no-card")
+    collect_preview_events "$folder" '
+        select(any(.[]; .type == "update_message" and .message_id == $message and .rendering_only
+            and (.rendered_content | contains("Shared fixture folder") and contains("Dropbox folder")
+                and contains("Click to open folder.") and contains("https://camo.example.test/")
+                and (contains("Metadata fixture title") | not))))
+        | $cursor
+    ' "$cursor" >/dev/null
+    http /api/v1/register --data-urlencode 'event_types=["url_embed_data"]'
+    draft_queue=$(jq -er '.queue_id | strings' "$scratch/website-preview-body")
+    draft="[Shared fixture document]($dropbox_file)"
+    render_draft
+    jq -e '.rendered | contains("Shared fixture document") and (contains("message_embed") | not)' \
+        "$scratch/website-preview-body" >/dev/null
+    http /api/v1/events --get --data-urlencode "queue_id=$draft_queue" --data-urlencode last_event_id=-1
+    jq -e --arg draft "$draft" '
+        any(.events[]; .type == "url_embed_data" and .content == $draft
+            and (.rendered_content | contains("Dropbox file") and contains("Click to open file.")
+                and (contains("Metadata fixture title") | not)))
+    ' "$scratch/website-preview-body" >/dev/null
+    http /api/v1/events --request DELETE --data-urlencode "queue_id=$draft_queue"
     http /api/v1/messages/render --data-urlencode "content=[A local lesson]($youtube_url)"
     jq -e '.rendered | contains("A local lesson") and contains("youtube-video")
         and (contains("YouTube - Native") | not)' "$scratch/website-preview-body" >/dev/null
@@ -281,7 +313,9 @@ SQL
     test "$(grep -Fc 'GET http://website-fixture.test/draft HTTP/1.1' "$scratch/website-preview-wire")" = 1
     test "$(grep -Fc "GET $youtube_url HTTP/1.1" "$scratch/website-preview-wire")" = 2
     test "$(grep -Fc "GET $vimeo_url HTTP/1.1" "$scratch/website-preview-wire")" = 3
-    test "$(grep -c '^GET ' "$scratch/website-preview-wire")" = 9
+    test "$(grep -Fc "GET $dropbox_folder HTTP/1.1" "$scratch/website-preview-wire")" = 1
+    test "$(grep -Fc "GET $dropbox_file HTTP/1.1" "$scratch/website-preview-wire")" = 1
+    test "$(grep -c '^GET ' "$scratch/website-preview-wire")" = 11
     test "$(query --set=own="$own" --set=quoted="$quoted" <<'SQL'
 SELECT count(*) FROM zulip.native_website_preview WHERE message_id IN (:own,:quoted);
 SQL

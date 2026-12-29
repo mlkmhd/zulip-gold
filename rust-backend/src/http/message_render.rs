@@ -86,14 +86,20 @@ pub(super) async fn preview(
         return Ok(None);
     };
     let website_draft = if input.populate_url_embed_data {
-        let eligible: bool = transaction.query_one(
-            "SELECT realm.inline_url_embed_preview AND NOT realm.deactivated AND NOT account.is_bot
+        let settings = transaction.query_one(
+            "SELECT realm.inline_url_embed_preview, realm.inline_image_preview,
+                NOT realm.deactivated AND NOT account.is_bot AS eligible
              FROM zulip.zerver_userprofile account JOIN zulip.zerver_realm realm ON account.realm_id=realm.id
              WHERE account.id=$1 AND realm.id=$2",
             &[&sender, &realm],
-        ).await?.try_get(0)?;
+        ).await?;
+        let eligible: bool = settings.try_get("eligible")?;
+        let settings = native_website_previews::PreviewSettings {
+            cards: settings.try_get("inline_url_embed_preview")?,
+            images: settings.try_get("inline_image_preview")?,
+        };
         let urls = origin.filter(|_| eligible).map_or_else(Vec::new, |origin| {
-            native_website_previews::candidates(&body.html, origin)
+            native_website_previews::candidates(&body.html, origin, settings)
         });
         Some((content.clone(), urls))
     } else {

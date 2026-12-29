@@ -618,22 +618,23 @@ pub(super) async fn prepare_send_body(
     if has_web_links {
         let row = tx
             .query_one(
-                "SELECT realm.inline_url_embed_preview, account.is_bot
+                "SELECT realm.inline_url_embed_preview, account.is_bot, realm.inline_image_preview
              FROM zulip.zerver_realm realm JOIN zulip.zerver_userprofile account ON account.id=$2
              WHERE realm.id=$1",
                 &[&realm, &sender],
             )
             .await?;
-        if row.try_get::<_, bool>(0)? {
-            if !config.native_website_previews {
-                return Ok(None);
-            }
-            if !row.try_get::<_, bool>(1)? {
-                let urls = native_website_previews::candidates(&body.html, origin);
-                if !urls.is_empty() {
-                    body.website_previews = Some(urls.into_boxed_slice());
-                }
-            }
+        let link_embeds: bool = row.try_get(0)?;
+        let settings = native_website_previews::PreviewSettings {
+            cards: link_embeds && !row.try_get::<_, bool>(1)?,
+            images: row.try_get(2)?,
+        };
+        let urls = native_website_previews::candidates(&body.html, origin, settings);
+        if !config.native_website_previews && (link_embeds || !urls.is_empty()) {
+            return Ok(None);
+        }
+        if !urls.is_empty() {
+            body.website_previews = Some(urls.into_boxed_slice());
         }
     }
     Ok(Some(PreparedBody {

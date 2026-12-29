@@ -95,8 +95,9 @@ pub(super) async fn process(
          FROM pending, zulip.zerver_userprofile account JOIN zulip.zerver_realm realm ON account.realm_id=realm.id
          WHERE draft.user_id=pending.user_id AND account.id=draft.user_id
          RETURNING draft.user_id,draft.generation,draft.version,draft.content,draft.html,draft.urls,draft.cards,
-            realm.id AS realm_id, realm.inline_image_preview, account.is_active AND NOT account.is_bot AND NOT account.is_deleted
-               AND NOT realm.deactivated AND realm.inline_url_embed_preview
+            realm.id AS realm_id, realm.inline_image_preview, realm.inline_url_embed_preview,
+            account.is_active AND NOT account.is_bot AND NOT account.is_deleted
+               AND NOT realm.deactivated AND (realm.inline_url_embed_preview OR realm.inline_image_preview)
                AND draft.images_enabled=realm.inline_image_preview AS eligible",
         &[],
     ).await? else {
@@ -117,7 +118,10 @@ pub(super) async fn process(
                 realm,
                 row.try_get("urls")?,
                 html,
-                row.try_get("inline_image_preview")?,
+                super::native_website_previews::PreviewSettings {
+                    cards: row.try_get("inline_url_embed_preview")?,
+                    images: row.try_get("inline_image_preview")?,
+                },
             )
             .await?
             .apply(html)

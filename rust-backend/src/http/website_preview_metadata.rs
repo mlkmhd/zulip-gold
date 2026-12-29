@@ -239,6 +239,7 @@ pub(super) fn card(
     origin: &str,
     user_agent: &str,
     media: &VideoPreviewProxy,
+    text_override: Option<(&str, &str)>,
 ) -> Option<String> {
     let href = attribute("href", url.as_str());
     let (page, body) = fetch(url, proxy, user_agent)?;
@@ -247,6 +248,10 @@ pub(super) fn card(
         description,
         image,
     } = extract(&page, &body);
+    let (title, description) = match text_override {
+        Some((title, description)) => (Some(title.to_owned()), Some(description.to_owned())),
+        None => (title, description),
+    };
     let source = media.source(image?.as_str(), origin).ok()?;
     let css = source
         .replace('\\', "\\\\")
