@@ -104,6 +104,7 @@ const USAGE: &str = "Usage:
   zulip-db classify-slack-activity EXTRACTED_DIRECTORY < ACTIVITY_JSON
   zulip-db plan-slack-conversations EXTRACTED_DIRECTORY < SLACK_TO_ZULIP_USERS_JSON
   zulip-db read-slack-export-day EXTRACTED_DIRECTORY DAY_FILE < CONVERSATIONS_JSON
+  zulip-db render-slack-attachments < SLACK_MESSAGE_JSON
   zulip-db render-slack-blocks < SLACK_MESSAGE_JSON
   zulip-db convert-slack-text < REQUESTS_JSONL
   zulip-db unpack-local-site ARCHIVE NEW_DIRECTORY
@@ -693,10 +694,14 @@ fn main() -> Result<()> {
         [action, input, directory] if action == "unpack-slack-export" => {
             slack_archive::unpack(Path::new(input), Path::new(directory))
         }
-        [action] if action == "render-slack-blocks" => {
+        [action] if action == "render-slack-attachments" || action == "render-slack-blocks" => {
             let source = std::io::read_to_string(std::io::stdin().lock())?;
-            let pieces = _zulip_backend::slack_markup::prepare_blocks(&source)
-                .ok_or("Unsupported Slack message blocks")?;
+            let pieces = if action == "render-slack-attachments" {
+                _zulip_backend::slack_markup::prepare_attachments(&source)
+            } else {
+                _zulip_backend::slack_markup::prepare_blocks(&source)
+            }
+            .ok_or("Unsupported Slack message content")?;
             println!("{}", serde_json::to_string(&pieces)?);
             Ok(())
         }

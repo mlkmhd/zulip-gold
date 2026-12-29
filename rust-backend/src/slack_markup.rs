@@ -95,7 +95,7 @@ pub(crate) fn format<E>(
 
 mod blocks;
 mod native;
-pub use blocks::prepare_blocks;
+pub use blocks::{prepare_attachments, prepare_blocks};
 #[cfg(feature = "python")]
 pub(crate) use native::DisplayContext;
 #[cfg(feature = "database-admin")]

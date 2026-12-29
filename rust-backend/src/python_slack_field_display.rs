@@ -15,6 +15,11 @@ pub(crate) fn prepare_slack_message_blocks(source: &str) -> Option<Vec<String>> 
     slack_markup::prepare_blocks(source)
 }
 
+#[pyfunction]
+pub(crate) fn prepare_slack_message_attachments(source: &str) -> Option<Vec<String>> {
+    slack_markup::prepare_attachments(source)
+}
+
 fn push_slack_table_cell(output: &mut Vec<u8>, cell: &Bound<'_, PyAny>, clean: bool) -> Option<()> {
     let text = python_string_bytes(cell.cast_exact::<PyString>().ok()?)?;
     if clean {

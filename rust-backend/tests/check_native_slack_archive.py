@@ -435,6 +435,42 @@ def compare_message_blocks(binary: Path) -> None:
     assert rejected.returncode != 0 and not rejected.stdout
 
 
+def compare_message_attachments(binary: Path) -> None:
+    message = {
+        "attachments": [
+            {
+                "title": "Summary",
+                "title_link": "https://notes.example.test/summary",
+                "pretext": " Intro ",
+                "text": "body",
+                "fields": [
+                    {"title": "Status", "value": "ready"},
+                    {"title": "Tag"},
+                    {"value": "only value"},
+                ],
+                "blocks": [{"type": "rich_text"}, {"type": "divider"}],
+                "image_url": "https://notes.example.test/file.png",
+                "footer": " Done ",
+                "ts": "0.75",
+            }
+        ]
+    }
+    result = subprocess.run(
+        [binary, "render-slack-attachments"],
+        input=json.dumps(message),
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert json.loads(result.stdout) == [
+        (
+            "## [Summary](https://notes.example.test/summary)\n\nIntro\n\nbody\n\n"
+            "*Status*: ready\n*Tag*\nonly value\n\n----\n\n"
+            "[](https://notes.example.test/file.png)\n\nDone\n\n<time:1970-01-01T00:00:00+00:00>"
+        )
+    ]
+
+
 def compare_message_text(binary: Path) -> None:
     source = FIXTURES.parent / "slack_message_conversion.json"
     fixtures = json.loads(source.read_text())["regular_tests"]
@@ -468,6 +504,7 @@ def compare_message_text(binary: Path) -> None:
 def main() -> None:
     binary = Path(sys.argv[1]).resolve()
     compare_message_blocks(binary)
+    compare_message_attachments(binary)
     compare_message_text(binary)
     with TemporaryDirectory() as work:
         scratch = Path(work)

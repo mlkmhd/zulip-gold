@@ -5,6 +5,8 @@ pub mod direct_message_group;
 mod django_signing;
 pub mod draft_text;
 pub mod draft_timestamp;
+#[cfg(any(feature = "database-admin", feature = "python"))]
+mod global_time;
 #[cfg(any(feature = "http", test))]
 mod mime_types;
 #[cfg(any(feature = "http", feature = "python"))]

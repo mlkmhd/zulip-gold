@@ -734,8 +734,18 @@ def prepare_native_slack_blocks(source: str) -> list[str] | None:
     return cast("list[str] | None", native(source))
 
 
+def prepare_native_slack_attachments(source: str) -> list[str] | None:
+    native = getattr(_rust_slack_field_display, "prepare_slack_message_attachments", None)
+    if not callable(native):
+        return None
+    return cast("list[str] | None", native(source))
+
+
 def process_slack_block_and_attachment(
-    message: WildValue, *, prepared_blocks: list[str] | None = None
+    message: WildValue,
+    *,
+    prepared_blocks: list[str] | None = None,
+    prepared_attachments: list[str] | None = None,
 ) -> str:
     raw_text = message["text"].tame(check_string)
     if prepared_blocks is None:
@@ -762,6 +772,8 @@ def process_slack_block_and_attachment(
 
     # The attachments typically don't have a corresponding raw value in
     # message["text"] and only add to it, so the output is appended unconditionally.
-    if message.get("attachments"):
+    if prepared_attachments is not None:
+        pieces += prepared_attachments
+    elif message.get("attachments"):
         pieces += map(render_attachment, message["attachments"])
     return _join_prepared_pieces(pieces, "\n")

@@ -3,6 +3,9 @@ use std::fmt::Write as _;
 use serde_json::Value;
 use url::{Host, Url};
 
+mod attachments;
+pub use attachments::prepare_attachments;
+
 pub fn prepare_blocks(source: &str) -> Option<Vec<String>> {
     let message: Value = serde_json::from_str(source).ok()?;
     let raw = message.get("text")?.as_str()?;
