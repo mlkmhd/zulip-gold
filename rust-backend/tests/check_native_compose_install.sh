@@ -1853,6 +1853,7 @@ WHERE sender.delivery_email='notification-bot@zulip.com' AND account.delivery_em
 SQL
 )" = 1
 native sync-ldap-profile-fields | grep -Fxq 'Synchronized custom fields for 0 directory profiles.'
+source rust-backend/tests/check_native_ldap_lifecycle.sh
 
 # Exercise the website worker through the same HTTP proxy role as production.
 rustc --edition=2024 rust-backend/tests/fixtures/native_website_proxy.rs -o "$scratch/website-proxy"

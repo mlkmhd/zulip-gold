@@ -1,0 +1,89 @@
+# Sourced after creating the linked users in the disposable LDAP directory.
+(
+    set -Eeuo pipefail
+    trap 'printf "Native LDAP account status fixture failed at line %s\n" "$LINENO" >&2' ERR
+    enabled_email=ldap-fixture@example.test
+    disabled_email=status-disabled@example.test
+    enabled_id=$(query --set=email="$enabled_email" <<'SQL'
+SELECT id FROM zulip.zerver_userprofile WHERE delivery_email=:'email' AND is_active;
+SQL
+)
+    disabled_id=$(query --set=email="$disabled_email" <<'SQL'
+SELECT id FROM zulip.zerver_userprofile WHERE delivery_email=:'email' AND is_active;
+SQL
+)
+    test -n "$enabled_id" && test -n "$disabled_id"
+    query --set=owner="$owner" --set=profile="$disabled_id" <<'SQL'
+UPDATE zulip.zerver_userprofile account SET password=owner.password
+FROM zulip.zerver_userprofile owner
+WHERE account.id=:profile AND owner.delivery_email=:'owner' AND owner.realm_id=account.realm_id;
+SQL
+    query --set=owner="$owner" <<'SQL' | jq -er '"user = " + ((.email + ":" + .key) | @json)' >"$scratch/ldap-lifecycle-auth"
+SELECT json_build_object('email', account.delivery_email, 'key', account.api_key)
+FROM zulip.zerver_userprofile account JOIN zulip.zerver_realm realm ON account.realm_id=realm.id
+WHERE account.delivery_email=:'owner' AND realm.string_id='';
+SQL
+    request() {
+        local expected=$1 url=$2 status
+        shift 2
+        status=$(native_test_request "$scratch/ldap-lifecycle-headers" "$scratch/ldap-lifecycle-body" \
+            --silent --show-error --max-time 35 --noproxy '*' --cacert "$certificate" \
+            --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \
+            "$@" "$ZULIP_NATIVE_BROWSER_ORIGIN$url")
+        test "$status" = "$expected"
+    }
+    cookies=(--cookie "$scratch/ldap-lifecycle-cookies" --cookie-jar "$scratch/ldap-lifecycle-cookies")
+    : >"$scratch/ldap-lifecycle-cookies"
+    request 200 /accounts/login/ "${cookies[@]}"
+    token=$(sed -n 's/.*name="csrfmiddlewaretoken" value="\([A-Za-z0-9]*\)".*/\1/p' "$scratch/ldap-lifecycle-body")
+    test "${#token}" = 64
+    printf '%s' "$(cat "$password")" | request 302 /accounts/login/ "${cookies[@]}" \
+        --header "Origin: $ZULIP_NATIVE_BROWSER_ORIGIN" --data-urlencode "username=$disabled_email" \
+        --data-urlencode "csrfmiddlewaretoken=$token" --data-urlencode 'password@-'
+    session_key=$(awk '$6 == "__Host-zulip-session" { print $7 }' "$scratch/ldap-lifecycle-cookies")
+    test -n "$session_key"
+
+    request 200 /api/v1/register --config "$scratch/ldap-lifecycle-auth" \
+        --data-urlencode 'event_types=["realm_user"]'
+    queue=$(jq -er '.queue_id | strings' "$scratch/ldap-lifecycle-body")
+    cursor=$(jq -er '.last_event_id | numbers' "$scratch/ldap-lifecycle-body")
+    query --set=profile="$enabled_id" <<'SQL'
+UPDATE zulip.zerver_userprofile SET is_active=false WHERE id=:profile;
+SQL
+    native sync-ldap-account-status | grep -Fxq 'LDAP account status updates: 2'
+    test "$(query --set=enabled="$enabled_id" --set=disabled="$disabled_id" --set=session_key="$session_key" <<'SQL'
+SELECT enabled.is_active AND NOT disabled.is_active
+   AND NOT EXISTS(SELECT 1 FROM zulip.django_session WHERE session_key=:'session_key')
+FROM zulip.zerver_userprofile enabled CROSS JOIN zulip.zerver_userprofile disabled
+WHERE enabled.id=:enabled AND disabled.id=:disabled;
+SQL
+)" = t
+    test "$(query --set=enabled="$enabled_id" --set=disabled="$disabled_id" <<'SQL'
+SELECT count(*) FROM zulip.zerver_realmauditlog WHERE acting_user_id IS NULL
+  AND ((modified_user_id=:enabled AND event_type=104) OR (modified_user_id=:disabled AND event_type=103));
+SQL
+)" = 2
+    request 200 /accounts/login/ "${cookies[@]}"
+    : >"$scratch/ldap-lifecycle-events"
+    for attempt in {1..15}; do
+        request 200 /api/v1/events --config "$scratch/ldap-lifecycle-auth" --get \
+            --data-urlencode "queue_id=$queue" --data-urlencode "last_event_id=$cursor" \
+            --data-urlencode dont_block=true
+        jq -c '.events[]' "$scratch/ldap-lifecycle-body" >>"$scratch/ldap-lifecycle-events"
+        cursor=$(jq -er --argjson previous "$cursor" '[.events[].id, $previous] | max' \
+            "$scratch/ldap-lifecycle-body")
+        if jq -es --argjson enabled "$enabled_id" --argjson disabled "$disabled_id" '
+            map(select(.type == "realm_user" and .op == "update") | .person)
+            | any(.[]; .user_id == $enabled and .is_active == true)
+                and any(.[]; .user_id == $disabled and .is_active == false)
+        ' "$scratch/ldap-lifecycle-events" >/dev/null; then
+            break
+        fi
+        test "$attempt" -lt 15
+        sleep 1
+    done
+    request 200 /api/v1/events --config "$scratch/ldap-lifecycle-auth" --request DELETE \
+        --data-urlencode "queue_id=$queue"
+    native sync-ldap-account-status | grep -Fxq 'LDAP account status updates: 0'
+    printf 'Native LDAP activated and deactivated linked users, revoked the old session and published both changes.\n'
+)

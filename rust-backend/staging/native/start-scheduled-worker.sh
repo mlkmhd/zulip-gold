@@ -14,8 +14,15 @@ fi
 if [ -n "${ZULIP_RUST_NATIVE_WEBSITE_MEDIA_POLICY:-}" ]; then
     install -m 400 -o nobody -g nogroup /run/secrets/website-media-policy "$ZULIP_RUST_NATIVE_WEBSITE_MEDIA_POLICY"
 fi
-if [ "${1:-}" = --sync-ldap-names ] || [ "${1:-}" = --sync-ldap-profile-fields ]; then
-    install -m 400 -o nobody -g nogroup /run/secrets/browser-ldap-policy "$ZULIP_RUST_NATIVE_LDAP_POLICY"
-    install -m 400 -o nobody -g nogroup /run/secrets/messaging-cache "$ZULIP_RUST_USER_SETTINGS_CACHE_MANIFEST"
-fi
+case "${1:-}" in
+    --sync-ldap-names | --sync-ldap-profile-fields | --sync-ldap-account-status)
+        install -m 400 -o nobody -g nogroup /run/secrets/browser-ldap-policy "$ZULIP_RUST_NATIVE_LDAP_POLICY"
+        if [ "$1" = --sync-ldap-account-status ]; then
+            export ZULIP_RUST_USER_SETTINGS_CACHE_MANIFEST="$ZULIP_RUST_SOFT_DEACTIVATION_CACHE_MANIFEST"
+            install -m 400 -o nobody -g nogroup /run/secrets/session_key "$ZULIP_RUST_DJANGO_SECRET_KEY_FILE"
+        else
+            install -m 400 -o nobody -g nogroup /run/secrets/messaging-cache "$ZULIP_RUST_USER_SETTINGS_CACHE_MANIFEST"
+        fi
+        ;;
+esac
 exec setpriv --reuid=nobody --regid=nogroup --clear-groups /opt/zulip/zulip-scheduled-worker "${1:---watch-native}"

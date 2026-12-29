@@ -12689,6 +12689,12 @@ account-disabled flag. Native LDAP authentication requires a valid enabled
 value from the configured attribute. Profile synchronization skips directory
 entries with a disabled or invalid account status.
 
+With both `account_status` and `identity_attribute` configured, run
+`scripts/setup/install --native sync-ldap-account-status` to activate or
+deactivate supported linked accounts from directory status. The command
+checks the linked identity again before writing and expires signed browser
+sessions for accounts it deactivates.
+
 Other LDAP attributes and lifecycle changes use the existing Django deployment.
 
 The local password settings and recovery routes use the same directory

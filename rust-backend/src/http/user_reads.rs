@@ -9766,7 +9766,7 @@ async fn respond_with_target(
                 let profiles = manifest.invalidate(&prepared.cache).await;
                 let realm_cache = manifest.invalidate(&prepared.realm_cache).await;
                 let notice = activity.notify_queues(queues, serde_json::json!({"type":"realm","op":"deactivated","realm_id":realm_id})).await;
-                let sessions = user_deactivate::delete_sessions(&database, signed, manifest, &prepared.users, state.user_deactivation_session_cache_prefix.as_deref()).await;
+                let sessions = user_deactivate::delete_sessions(database.as_ref(), signed, manifest, &prepared.users, state.user_deactivation_session_cache_prefix.as_deref()).await;
                 let mut email_failed = false;
                 for email in prepared.emails {
                     if let Err(error) = activity.publish(invite_resend::QUEUE, email).await {

@@ -50,13 +50,15 @@ enum StatusFormat {
 }
 
 impl StatusFormat {
-    fn is_enabled(&self, value: &str) -> bool {
+    fn enabled(&self, value: &str) -> Option<bool> {
         match self {
-            Self::Boolean => {
-                value.eq_ignore_ascii_case("false") || value.eq_ignore_ascii_case("no")
-            }
+            Self::Boolean => match value.to_ascii_lowercase().as_str() {
+                "false" | "no" => Some(true),
+                "true" | "yes" => Some(false),
+                _ => None,
+            },
             // Active Directory uses bit 1 for ACCOUNTDISABLE.
-            Self::ActiveDirectory => value.parse::<u32>().is_ok_and(|flags| flags & 2 == 0),
+            Self::ActiveDirectory => value.parse::<u32>().ok().map(|flags| flags & 2 == 0),
         }
     }
 }
@@ -189,11 +191,30 @@ impl Directory {
         }
     }
 
+    fn status(&self, entry: &SearchEntry) -> Option<bool> {
+        let status = self.policy.account_status.as_ref()?;
+        status
+            .format
+            .enabled(one_attribute(entry, &status.attribute)?)
+    }
+
     fn allowed_by_status(&self, entry: &SearchEntry) -> bool {
-        self.policy.account_status.as_ref().is_none_or(|status| {
-            one_attribute(entry, &status.attribute)
-                .is_some_and(|value| status.format.is_enabled(value))
-        })
+        self.policy.account_status.is_none() || self.status(entry) == Some(true)
+    }
+
+    pub(super) fn maps_linked_account_status(&self) -> bool {
+        self.policy.account_status.is_some() && self.policy.identity_attribute.is_some()
+    }
+
+    pub(super) async fn account_status(
+        &self,
+        email: &str,
+        linked_id: &str,
+    ) -> Result<Option<bool>, Box<dyn Error + Send + Sync>> {
+        Ok(self
+            .profile_entry(email, Some(linked_id), Vec::new())
+            .await?
+            .and_then(|entry| self.status(&entry)))
     }
 
     pub(super) async fn profile_full_name(
@@ -207,7 +228,9 @@ impl Directory {
         let entry = self
             .profile_entry(email, linked_id, vec![name_attribute])
             .await?;
-        Ok(entry.and_then(|entry| one_attribute(&entry, name_attribute).map(str::to_owned)))
+        Ok(entry
+            .filter(|entry| self.allowed_by_status(entry))
+            .and_then(|entry| one_attribute(&entry, name_attribute).map(str::to_owned)))
     }
 
     pub(super) fn maps_custom_profile_fields(&self) -> bool {
@@ -225,7 +248,11 @@ impl Directory {
             .values()
             .map(String::as_str)
             .collect();
-        let Some(entry) = self.profile_entry(email, linked_id, attributes).await? else {
+        let Some(entry) = self
+            .profile_entry(email, linked_id, attributes)
+            .await?
+            .filter(|entry| self.allowed_by_status(entry))
+        else {
             return Ok(Vec::new());
         };
         Ok(self
@@ -279,9 +306,8 @@ impl Directory {
             return Ok(None);
         }
         let entry = SearchEntry::construct(entries.pop().expect("single LDAP search entry"));
-        if !self.allowed_by_status(&entry)
-            || !one_attribute(&entry, &self.policy.email_attribute)
-                .is_some_and(|address| address.eq_ignore_ascii_case(email))
+        if !one_attribute(&entry, &self.policy.email_attribute)
+            .is_some_and(|address| address.eq_ignore_ascii_case(email))
         {
             return Ok(None);
         }

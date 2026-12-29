@@ -10,6 +10,9 @@ services:
       ZULIP_RUST_NATIVE_BROWSER_REALM: "${ZULIP_NATIVE_BROWSER_REALM:-}"
       ZULIP_RUST_NATIVE_LDAP_POLICY: /run/zulip-browser-ldap-policy.json
       ZULIP_RUST_USER_SETTINGS_CACHE_MANIFEST: /run/zulip-message-cache.json
+      ZULIP_RUST_DJANGO_SECRET_KEY_FILE: /run/zulip-ldap-session-key
+    secrets:
+      - session_key
     volumes:
       - ${ZULIP_NATIVE_FILES}/locale:/opt/zulip/locale:ro
       - ${ZULIP_NATIVE_BROWSER_LDAP_POLICY:?Set the LDAP policy}:/run/secrets/browser-ldap-policy:ro

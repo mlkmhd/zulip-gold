@@ -604,7 +604,7 @@ pub(super) async fn update(
                             .await
                             .map(|result| result.map(|update| (update.cache, update.events)))
                     } else {
-                        user_deactivate::apply_scim(&tx, policy.realm_id, id, cache)
+                        user_deactivate::apply_managed(&tx, policy.realm_id, id, cache)
                             .await
                             .map(|result| result.map(|update| (update.cache, update.events)))
                     };

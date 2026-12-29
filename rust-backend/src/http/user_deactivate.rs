@@ -3,7 +3,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
-use tokio_postgres::{Client, Error, Row, Transaction};
+use tokio_postgres::{Error, GenericClient, Row, Transaction};
 
 use super::{
     api_key_write::CacheManifest,
@@ -106,7 +106,7 @@ pub(super) async fn prepare<'tx>(
     }))
 }
 
-pub(super) async fn apply_scim(
+pub(super) async fn apply_managed(
     tx: &Transaction<'_>,
     realm: i32,
     id: i32,
@@ -238,7 +238,7 @@ async fn clear_scheduled_emails(tx: &Transaction<'_>, id: i32) -> Result<(), Err
 }
 
 pub(super) async fn delete_sessions(
-    database: &Client,
+    database: &impl GenericClient,
     auth: &Sessions,
     manifest: &CacheManifest,
     users: &std::collections::HashSet<i32>,
