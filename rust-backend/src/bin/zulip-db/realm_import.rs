@@ -3,7 +3,7 @@ use std::io::{BufWriter, Seek, Write};
 use std::path::Path;
 use std::{env, ffi::OsStr};
 
-use _zulip_backend::ArchiveMentions;
+use _zulip_backend::{ArchiveMentions, ArchiveRenderedText};
 use serde_json::{Map, Value};
 
 use super::{
@@ -66,7 +66,8 @@ pub(super) fn import(
         .get("zerver_realmfilter")
         .is_none_or(|filters| filters.as_array().is_some_and(Vec::is_empty));
     restore_channel_descriptions(&mut data, render_without_linkifiers);
-    let code_language = data["zerver_realm"][0]["default_code_block_language"]
+    let archived_realm = &data["zerver_realm"][0];
+    let code_language = archived_realm["default_code_block_language"]
         .as_str()
         .unwrap_or_default()
         .to_owned();
@@ -74,6 +75,8 @@ pub(super) fn import(
     let render_options = render_without_linkifiers.then_some(MessageRenderOptions {
         code_language: &code_language,
         mentions: mentions.as_ref(),
+        allow_web_links: archived_realm["inline_image_preview"].as_bool() == Some(false)
+            && archived_realm["inline_url_embed_preview"].as_bool() == Some(false),
         allow_builtin_emoji: data
             .get("zerver_realmemoji")
             .is_none_or(|emoji| emoji.as_array().is_some_and(Vec::is_empty)),
@@ -413,6 +416,7 @@ struct MessageRenderOptions<'a> {
     code_language: &'a str,
     allow_builtin_emoji: bool,
     mentions: Option<&'a ArchiveMentions>,
+    allow_web_links: bool,
 }
 
 fn copy_tables(
@@ -448,19 +452,26 @@ fn render_message_if_missing(
     let Some(content) = row.get("content").and_then(Value::as_str) else {
         return;
     };
-    let Some(html) = plain_html(content).or_else(|| {
-        _zulip_backend::render_archive_text(
-            content,
-            options.code_language,
-            options.allow_builtin_emoji,
-            options.mentions,
-        )
-    }) else {
+    let Some(rendered) = plain_html(content)
+        .map(|html| ArchiveRenderedText {
+            html,
+            has_link: false,
+        })
+        .or_else(|| {
+            _zulip_backend::render_archive_text(
+                content,
+                options.code_language,
+                options.allow_builtin_emoji,
+                options.mentions,
+                options.allow_web_links,
+            )
+        })
+    else {
         return;
     };
-    row.insert("rendered_content".into(), html.into());
+    row.insert("rendered_content".into(), rendered.html.into());
     row.insert("has_image".into(), false.into());
-    row.insert("has_link".into(), false.into());
+    row.insert("has_link".into(), rendered.has_link.into());
     if keep_version {
         // Match zerver.lib.markdown.version.
         row.insert("rendered_content_version".into(), 1.into());
@@ -623,6 +634,37 @@ mod tests {
         let row = wrong_name.as_object_mut().unwrap();
         render_message_if_missing(row, options, true);
         assert!(!row.contains_key("rendered_content"));
+    }
+
+    #[test]
+    fn restores_links_with_no_preview_requirements() {
+        let mut message = json!({"content": "Email test@example.com.", "has_link": false});
+        let row = message.as_object_mut().unwrap();
+        render_message_if_missing(row, MessageRenderOptions::default(), true);
+        assert_eq!(
+            row["rendered_content"],
+            r#"<p>Email <a href="mailto:test@example.com">test@example.com</a>.</p>"#
+        );
+        assert_eq!(row["has_link"], true);
+        assert_eq!(row["has_image"], false);
+
+        let mut message = json!({"content": "[The guide](https://example.com/guide)"});
+        let row = message.as_object_mut().unwrap();
+        render_message_if_missing(row, MessageRenderOptions::default(), true);
+        assert!(!row.contains_key("rendered_content"));
+        render_message_if_missing(
+            row,
+            MessageRenderOptions {
+                allow_web_links: true,
+                ..MessageRenderOptions::default()
+            },
+            true,
+        );
+        assert_eq!(
+            row["rendered_content"],
+            r#"<p><a href="https://example.com/guide">The guide</a></p>"#
+        );
+        assert_eq!(row["has_link"], true);
     }
 
     #[test]

@@ -32,12 +32,35 @@ pub(super) use linkifiers::supports_linkifier;
 const MAX_NESTING: usize = 16;
 
 #[cfg(feature = "database-admin")]
+pub struct ArchiveRenderedText {
+    pub html: String,
+    pub has_link: bool,
+}
+
+#[cfg(feature = "database-admin")]
+fn archive_link_is_supported(element: &str, allow_web_links: bool) -> bool {
+    let Some((href, _)) = element
+        .strip_prefix("href=\"")
+        .and_then(|rest| rest.split_once('"'))
+    else {
+        return false;
+    };
+    if href.starts_with("mailto:") || href.starts_with("bitcoin:") {
+        return true;
+    }
+    allow_web_links
+        && url::Url::parse(&href.replace("&amp;", "&"))
+            .is_ok_and(|url| web_url(&url) && !url.path().starts_with("/user_uploads/"))
+}
+
+#[cfg(feature = "database-admin")]
 pub fn render_archive_text(
     content: &str,
     language: &str,
     allow_builtin_emoji: bool,
     archive_mentions: Option<&crate::ArchiveMentions>,
-) -> Option<String> {
+    allow_web_links: bool,
+) -> Option<ArchiveRenderedText> {
     // A missing archive renderer context cannot be used to resolve channel links.
     if content.contains("#**") {
         return None;
@@ -52,10 +75,11 @@ pub fn render_archive_text(
         mentions,
         &Linkifiers::default(),
     )?;
-    // Import cannot reproduce link/image previews and their flags without
-    // the destination realm and sender configuration.
+    // Media previews use the destination realm and sender configuration.
+    let mut links = body.html.split("<a ").skip(1).peekable();
+    let has_link = links.peek().is_some();
     if !body.uploads.is_empty()
-        || body.html.contains("<a ")
+        || links.any(|element| !archive_link_is_supported(element, allow_web_links))
         || body.html.contains("<img ")
         || body.html.split("<span ").skip(1).any(|element| {
             !element.split_once('>').is_some_and(|(attributes, _)| {
@@ -70,7 +94,10 @@ pub fn render_archive_text(
     {
         return None;
     }
-    Some(body.html)
+    Some(ArchiveRenderedText {
+        html: body.html,
+        has_link,
+    })
 }
 
 // Python-Markdown emits only the attribute name when the escaped value
