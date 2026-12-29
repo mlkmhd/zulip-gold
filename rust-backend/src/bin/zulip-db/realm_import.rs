@@ -374,8 +374,8 @@ fn copy_tables(writer: &mut impl Write, path: &Path) -> Result<()> {
 pub(super) fn profile_id(value: &Value) -> Result<i32> {
     let id = value
         .as_i64()
-        .filter(|id| *id > 0)
-        .ok_or("Expected a positive profile ID")?;
+        .filter(|id| *id >= 0)
+        .ok_or("Expected a nonnegative profile ID")?;
     Ok(i32::try_from(id)?)
 }
 

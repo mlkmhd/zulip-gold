@@ -58,3 +58,34 @@ pub(super) fn rekey(
     data.insert("zerver_huddle".into(), Value::Array(groups));
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn rekeys_a_conversation_with_zero_based_recipient_and_profile_ids() {
+        let mut data = Map::from_iter([
+            (
+                "zerver_huddle".into(),
+                json!([{"recipient": 0, "group_size": 2}]),
+            ),
+            (
+                "zerver_subscription".into(),
+                json!([
+                    {"recipient": 0, "user_profile": 0},
+                    {"recipient": 0, "user_profile": 1},
+                ]),
+            ),
+        ]);
+        let local = BTreeMap::from([(0, 17), (1, 18)]);
+        rekey(&mut data, &local, &BTreeMap::new()).unwrap();
+        assert_eq!(
+            data["zerver_huddle"][0]["huddle_hash"],
+            member_hash(&[17, 18])
+        );
+        assert!(profile_id(&json!(-1)).is_err());
+    }
+}

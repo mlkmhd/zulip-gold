@@ -1279,6 +1279,12 @@ SQL
     "$zulip_db" export-public-realm '' "$scratch/import-upload-source" "$scratch/no-avatars" \
         "$scratch/import-avatar-salt" "$scratch/import-uploads.tar.gz"
     "$zulip_db" unpack-realm "$scratch/import-uploads.tar.gz" "$scratch/import-uploads"
+    # Converted archives can use zero for the first attachment.
+    psql -XAt -v ON_ERROR_STOP=1 -v source="$scratch/import-uploads/attachment.json" <<'SQL' \
+        >"$scratch/attachment-zero.json"
+SELECT jsonb_set(pg_read_file(:'source')::jsonb, '{zerver_attachment,0,id}', '0');
+SQL
+    mv "$scratch/attachment-zero.json" "$scratch/import-uploads/attachment.json"
     if "$zulip_db" import-public-realm missing-local-root "$scratch/import-uploads"; then
         echo "Expected a storage root to be required for attachment import" >&2
         exit 1

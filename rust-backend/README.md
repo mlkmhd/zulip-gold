@@ -4076,6 +4076,7 @@ announcement settings that point to an archived channel and supplies missing
 user preference defaults and presence sequence state. Archives that omit
 user groups receive the standard role groups and permission defaults. Their
 imported users are added to the groups corresponding to their roles.
+Zero-based archive identifiers are remapped to new destination IDs.
 
 Initialize the destination server and unpack a trusted Zulip public archive.
 Pass the extracted directory and an unused subdomain to the importer.

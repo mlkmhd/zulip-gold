@@ -58,9 +58,9 @@ impl Uploads {
         for row in &mut rows {
             let id = row
                 .get("id")
-                .and_then(Value::as_u64)
-                .filter(|id| *id > 0)
-                .ok_or("Expected a positive attachment ID")?;
+                .and_then(Value::as_i64)
+                .filter(|id| *id >= 0)
+                .ok_or("Expected a nonnegative attachment ID")?;
             if !seen_ids.insert(id) {
                 return Err("Duplicate attachment ID in the archive".into());
             }
