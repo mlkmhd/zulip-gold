@@ -205,23 +205,30 @@ fn image(html: &mut String, src: &str, syntax: &str) -> Option<()> {
 
 #[cfg(feature = "database-admin")]
 impl Emoji<'static> {
-    pub(super) fn for_archive(content: &str, allow_builtin: bool) -> Self {
-        // Emoticon translation depends on the sending user's preferences.
-        let catalog = if allow_builtin
-            && !EMOTICON_CONVERSIONS
-                .iter()
-                .any(|&(literal, _)| content.contains(literal))
-        {
+    pub(super) fn for_archive(
+        content: &str,
+        allow_builtin: bool,
+        emoticon_translation: Option<bool>,
+    ) -> Option<Self> {
+        let has_emoticon = EMOTICON_CONVERSIONS
+            .iter()
+            .any(|&(literal, _)| content.contains(literal));
+        let catalog = if allow_builtin && (emoticon_translation.is_some() || !has_emoticon) {
             static BUILTIN: LazyLock<Option<ScheduledEmoji>> =
                 LazyLock::new(|| ScheduledEmoji::builtin().ok());
             BUILTIN.as_ref()
         } else {
             None
         };
-        Self {
-            catalog,
-            ..Self::default()
+        // Without the catalog any matching emoticon must be deferred.
+        if has_emoticon && emoticon_translation == Some(true) && catalog.is_none() {
+            return None;
         }
+        Some(Self {
+            catalog,
+            translate: emoticon_translation.unwrap_or(false),
+            ..Self::default()
+        })
     }
 }
 

@@ -55,6 +55,7 @@ pub struct ArchiveMessageOptions<'a> {
     pub web_links: ArchiveWebLinks,
     pub local_uploads: Option<&'a BTreeSet<&'a str>>,
     pub local_text_uploads: Option<&'a BTreeSet<&'a str>>,
+    pub emoticon_translation: Option<bool>,
 }
 
 #[cfg(feature = "database-admin")]
@@ -155,7 +156,11 @@ pub fn render_archive_text(
     let Some(body) = Body::render_with_rules(
         content.to_owned(),
         None,
-        &Emoji::for_archive(content, options.allow_builtin_emoji),
+        &Emoji::for_archive(
+            content,
+            options.allow_builtin_emoji,
+            options.emoticon_translation,
+        )?,
         options.code_language,
         mentions,
         &Linkifiers::default(),

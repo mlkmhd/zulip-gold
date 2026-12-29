@@ -120,11 +120,17 @@ pub(super) fn import(
         .as_str()
         .unwrap_or_default()
         .to_owned();
+    let emoticons = if render_without_linkifiers {
+        archive_emoticon_preferences(&data)
+    } else {
+        BTreeMap::new()
+    };
     let mentions = render_without_linkifiers.then(|| archive_mentions(&data));
     let render_options = render_without_linkifiers.then_some(ArchiveMessageOptions {
         local_uploads: Some(&local_uploads),
         local_text_uploads: Some(&local_text_uploads),
         code_language: &code_language,
+        emoticon_translation: None,
         mentions: mentions.as_ref(),
         web_links: match (
             archived_realm["inline_url_embed_preview"].as_bool(),
@@ -144,6 +150,7 @@ pub(super) fn import(
             .and_then(Value::as_array_mut)
     {
         for row in scheduled.iter_mut().filter_map(Value::as_object_mut) {
+            let options = message_render_options(row, options, &emoticons);
             render_message_if_missing(row, options, false);
         }
     }
@@ -270,7 +277,7 @@ COPY pg_temp.zulip_import_rows FROM STDIN;
             copy_tables(
                 &mut writer,
                 &directory.join(format!("messages-{number:06}.json")),
-                render_options,
+                render_options.map(|options| (options, &emoticons)),
             )?;
         }
         writer.write_all(b"\\.\n")?;
@@ -446,17 +453,45 @@ fn archive_mentions(data: &Map<String, Value>) -> ArchiveMentions {
     mentions
 }
 
+fn archive_emoticon_preferences(data: &Map<String, Value>) -> BTreeMap<i32, bool> {
+    data["zerver_userprofile"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|user| {
+            Some((
+                profile_id(&user["id"]).ok()?,
+                user["translate_emoticons"].as_bool()?,
+            ))
+        })
+        .collect()
+}
+
+fn message_render_options<'a>(
+    row: &Map<String, Value>,
+    mut options: ArchiveMessageOptions<'a>,
+    emoticons: &BTreeMap<i32, bool>,
+) -> ArchiveMessageOptions<'a> {
+    options.emoticon_translation = row
+        .get("sender_id")
+        .or_else(|| row.get("sender"))
+        .and_then(|sender| profile_id(sender).ok())
+        .and_then(|sender| emoticons.get(&sender).copied());
+    options
+}
+
 fn copy_tables(
     writer: &mut impl Write,
     path: &Path,
-    render_options: Option<ArchiveMessageOptions<'_>>,
+    render_options: Option<(ArchiveMessageOptions<'_>, &BTreeMap<i32, bool>)>,
 ) -> Result<()> {
     let tables: BTreeMap<String, Vec<Map<String, Value>>> = realm::read_json(path)?;
     for (table, rows) in tables {
         for mut row in rows {
-            if let Some(options) = render_options
+            if let Some((options, emoticons)) = render_options
                 && table == "zerver_message"
             {
+                let options = message_render_options(&row, options, emoticons);
                 render_message_if_missing(&mut row, options, true);
             }
             write_copy_line(writer, &table, &serde_json::to_string(&row)?)?;
@@ -771,6 +806,43 @@ mod tests {
         assert_eq!(row["has_link"], true);
         assert_eq!(row["has_attachment"], true);
         assert_eq!(row["has_image"], false);
+    }
+
+    #[test]
+    fn uses_the_archived_senders_emoticon_setting() {
+        let archive = json!({"zerver_userprofile": [
+            {"id": 0, "translate_emoticons": false},
+            {"id": 1, "translate_emoticons": true},
+        ]});
+        let preferences = archive_emoticon_preferences(archive.as_object().unwrap());
+        let options = ArchiveMessageOptions {
+            allow_builtin_emoji: true,
+            ..ArchiveMessageOptions::default()
+        };
+        let mut first = json!({"sender": 0, "content": "Hi :)"});
+        let row = first.as_object_mut().unwrap();
+        let selected = message_render_options(row, options, &preferences);
+        render_message_if_missing(row, selected, true);
+        assert_eq!(row["rendered_content"], "<p>Hi :)</p>");
+
+        let mut second = json!({"sender_id": 1, "content": "Hi :)"});
+        let row = second.as_object_mut().unwrap();
+        let selected = message_render_options(row, options, &preferences);
+        render_message_if_missing(row, selected, true);
+        assert_eq!(
+            row["rendered_content"],
+            concat!(
+                "<p>Hi ",
+                r#"<span aria-label="slight smile" class="emoji emoji-1f642" role="img" title="slight smile">:slight_smile:</span>"#,
+                "</p>",
+            )
+        );
+
+        let mut third = json!({"sender_id": 2, "content": "Hi :)"});
+        let row = third.as_object_mut().unwrap();
+        let selected = message_render_options(row, options, &preferences);
+        render_message_if_missing(row, selected, true);
+        assert!(!row.contains_key("rendered_content"));
     }
 
     #[test]
