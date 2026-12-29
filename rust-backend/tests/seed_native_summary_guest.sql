@@ -17,9 +17,11 @@ WITH owner AS MATERIALIZED (
     SELECT account.* FROM owner CROSS JOIN identities JOIN inboxes ON inboxes.type_id = identities.id
     CROSS JOIN LATERAL jsonb_populate_record(NULL::zulip.zerver_userprofile, to_jsonb(owner) || jsonb_build_object(
         'id', identities.id, 'recipient_id', inboxes.id, 'uuid', gen_random_uuid(),
-        'email', identities.email, 'delivery_email', identities.email, 'api_key', replace(gen_random_uuid()::text, '-', ''),
+        'email', CASE WHEN identities.role=400 THEN 'user' || identities.id || '@example.test' ELSE identities.email END,
+        'delivery_email', identities.email, 'api_key', replace(gen_random_uuid()::text, '-', ''),
+        'email_address_visibility', CASE WHEN identities.role=400 THEN 3 ELSE owner.email_address_visibility END,
         'full_name', identities.name, 'role', identities.role, 'is_superuser', false, 'password', '!'
-    )) AS account RETURNING id, realm_id, role, email, api_key
+    )) AS account RETURNING id, realm_id, role, email, delivery_email, api_key
 ), guests AS (
     SELECT accounts.* FROM accounts WHERE role = 600
 ), narrow_channel AS MATERIALIZED (
@@ -55,6 +57,7 @@ WITH owner AS MATERIALIZED (
     SELECT guests.id, messages.id, 0 FROM guests CROSS JOIN messages
 )
 SELECT json_build_object('guest', guests.id, 'email', guests.email,
-    'api_key', guests.api_key, 'visibility_group', owner.visibility_group)
-FROM guests CROSS JOIN owner;
+    'api_key', guests.api_key, 'visibility_group', owner.visibility_group,
+    'hidden_user', hidden.id, 'hidden_email', hidden.delivery_email, 'hidden_api_key', hidden.api_key)
+FROM guests CROSS JOIN owner CROSS JOIN accounts AS hidden WHERE hidden.role=400;
 COMMIT;

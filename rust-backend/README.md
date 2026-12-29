@@ -2263,12 +2263,15 @@ Set `ZULIP_RUST_OWN_SUBSCRIPTION_WRITE_LIMIT` to Django's
 `DELETE` on `/api/v1/users/me/subscriptions` and the signed-session web
 alias. It accepts a single existing public channel for the current user.
 It stores the subscription change, subscriber count and audit entry in one
-transaction and sends the owner and peer events after commit. Leaving a
-channel queues the existing mark-read job in `deferred_work`.
+transaction and sends the owner and peer events after commit. With the
+native user directory configured, guest subscribers receive profile events
+when membership changes their access to the channel member's profile.
+These events use the directory's email visibility rules. Leaving a channel
+queues the existing mark-read job in `deferred_work`.
 
 Django handles multiple channels, private channels, creating a channel
 through the subscription endpoint, changes on behalf of other users, and
-cases that can alter user visibility. In staging, select
+subscription changes by guests. In staging, select
 `own-subscriptions-read-write-map.conf` with `own-subscriptions-routes.conf`
 and the existing own-subscriptions read setting. Run
 `check_realm_domain_writes.py --own-subscription-writes` to verify both

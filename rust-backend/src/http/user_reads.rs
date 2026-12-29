@@ -7507,7 +7507,8 @@ async fn respond_with_target(
             if let Some(WriteOperation::WriteOwnSubscription(change)) = write {
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 let limit = state.own_subscription_write_limit.expect("subscription writers configured");
-                prepared_own_subscription = change.prepare(writer.transaction().await?, user.realm_id, user.id, limit)
+                let profile = state.directory_rehearsal.as_ref().map(|directory| &directory.presentation);
+                prepared_own_subscription = change.prepare(writer.transaction().await?, user.realm_id, user.id, limit, profile)
                     .await.map_err(ApiError::database_unavailable)?;
                 if prepared_own_subscription.is_none() {
                     delegate = true;
@@ -8127,7 +8128,8 @@ async fn respond_with_target(
             if let Some(WriteOperation::WriteOwnSubscription(change)) = write {
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
                 let limit = state.own_subscription_write_limit.expect("subscription writers configured");
-                prepared_own_subscription = change.prepare(writer.transaction().await?, user.realm_id, user.id, limit)
+                let profile = state.directory_rehearsal.as_ref().map(|directory| &directory.presentation);
+                prepared_own_subscription = change.prepare(writer.transaction().await?, user.realm_id, user.id, limit, profile)
                     .await.map_err(ApiError::database_unavailable)?;
                 if prepared_own_subscription.is_none() {
                     delegate = true;

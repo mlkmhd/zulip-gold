@@ -10,7 +10,14 @@ use tokio_postgres::{Transaction, error::SqlState};
 
 use crate::{draft_text::is_python_whitespace, stream_color::pick_colors};
 
-use super::{channel_details, form::Form, realm_write::RealmWrite};
+use super::{
+    channel_details,
+    form::Form,
+    own_profile::ProfileReadRehearsal,
+    peer_profile_card::ReadError,
+    realm_write::RealmWrite,
+    user_directory::{self, DirectorySelection},
+};
 
 const JOIN_FIELDS: &[&str] = &[
     "client",
@@ -149,6 +156,7 @@ impl Change {
         realm: i32,
         actor: i32,
         max_notification_users: usize,
+        profile: Option<&ProfileReadRehearsal>,
     ) -> Result<Option<Prepared<'tx>>, Box<dyn std::error::Error + Send + Sync>> {
         let write = RealmWrite::lock(transaction, actor, realm).await?;
         if !write.has_actor() {
@@ -157,13 +165,15 @@ impl Change {
         let tx = &write.transaction;
         let channel = match tx.query_opt(
             "SELECT c.id, c.recipient_id, c.name, c.is_web_public, c.default_push_notifications, c.subscriber_count,
-                    NOT EXISTS(SELECT 1 FROM zulip.zerver_namedusergroup permission
-                               WHERE permission.usergroup_ptr_id=r.can_access_all_users_group_id
-                                 AND permission.is_system_group AND permission.name='role:everyone') AS restricted_directory
+                    permission.name AS directory_policy
              FROM zulip.zerver_stream c
              JOIN zulip.zerver_realm r ON r.id=c.realm_id
              JOIN zulip.zerver_userprofile u ON u.id=$3 AND u.realm_id=r.id AND u.role<>600 AND NOT u.is_bot
              JOIN zulip.zerver_recipient recipient ON recipient.id=c.recipient_id AND recipient.type=2
+             LEFT JOIN zulip.zerver_namedusergroup permission
+               ON permission.usergroup_ptr_id=r.can_access_all_users_group_id
+                 AND permission.realm_id=r.id AND permission.is_system_group
+                 AND permission.name IN ('role:everyone', 'role:members')
              WHERE c.realm_id=$1 AND upper(c.name::text)=upper($2::text) AND NOT c.invite_only AND NOT c.deactivated
              FOR NO KEY UPDATE OF c NOWAIT",
             &[&realm, &self.name, &actor],
@@ -201,20 +211,34 @@ impl Change {
             return Ok(None);
         }
         let changed = self.join != active;
-        if changed
-            && channel.try_get::<_, bool>("restricted_directory")?
-            && tx
-                .query_one(
-                    "SELECT EXISTS(SELECT 1 FROM zulip.zerver_subscription guest_sub
-                 JOIN zulip.zerver_userprofile guest ON guest.id=guest_sub.user_profile_id
-                 WHERE guest_sub.recipient_id=$1 AND guest_sub.active AND guest_sub.is_user_active
-                   AND guest.realm_id=$2 AND guest.is_active AND guest.role=600)",
-                    &[&recipient, &realm],
+        let directory_policy: Option<&str> = channel.try_get("directory_policy")?;
+        let mut visibility_guests = Vec::new();
+        if changed && directory_policy != Some("role:everyone") {
+            // Keep the recipients' roles stable while projecting the guest view.
+            visibility_guests = tx
+                .query(
+                    "SELECT guest.id FROM zulip.zerver_subscription guest_sub
+                     JOIN zulip.zerver_userprofile guest ON guest.id=guest_sub.user_profile_id
+                     WHERE guest_sub.recipient_id=$1 AND guest_sub.active AND guest_sub.is_user_active
+                       AND guest.realm_id=$2 AND guest.is_active AND guest.role=600
+                       AND NOT EXISTS (
+                           SELECT 1 FROM zulip.zerver_subscription actor_sub
+                           JOIN zulip.zerver_recipient shared ON shared.id=actor_sub.recipient_id
+                           JOIN zulip.zerver_subscription other_guest_sub ON other_guest_sub.recipient_id=shared.id
+                           WHERE actor_sub.user_profile_id=$3 AND actor_sub.active
+                             AND shared.id<>$1 AND shared.type IN (2, 3)
+                             AND other_guest_sub.user_profile_id=guest.id
+                             AND other_guest_sub.active AND other_guest_sub.is_user_active
+                       )
+                     ORDER BY guest.id FOR SHARE OF guest",
+                    &[&recipient, &realm, &actor],
                 )
                 .await?
-                .try_get::<_, bool>(0)?
-        {
-            // Guest subscribers may gain or lose access to the actor's profile.
+                .iter()
+                .map(|row| row.try_get(0))
+                .collect::<Result<Vec<i32>, _>>()?;
+        }
+        if !visibility_guests.is_empty() && directory_policy != Some("role:members") {
             return Ok(None);
         }
         let subscriber_count: i32 = channel.try_get("subscriber_count")?;
@@ -296,6 +320,48 @@ impl Change {
              VALUES ($1, $2, $3, clock_timestamp(), COALESCE((SELECT max(id) FROM zulip.zerver_message), -1), '{}'::jsonb, false, $2, $4)",
             &[&realm, &actor, &event_type, &stream],
         ).await?;
+        let visibility_event = if visibility_guests.is_empty() {
+            None
+        } else {
+            let payload = if self.join {
+                let Some(profile) = profile else {
+                    return Ok(None);
+                };
+                // Every recipient is an active guest and gains the same access
+                // to this non-guest's profile through the new subscription.
+                let cards = match user_directory::read_directory(
+                    tx,
+                    DirectorySelection {
+                        actor: Some(visibility_guests[0]),
+                        realm,
+                        ids: Some(&[actor]),
+                        partial: false,
+                        server_public_streams: false,
+                        include_fields: false,
+                        client_gravatar: false,
+                    },
+                    profile,
+                )
+                .await
+                {
+                    Ok(Some(cards)) => cards,
+                    Err(ReadError::Database(error)) => return Err(error.into()),
+                    _ => return Ok(None),
+                };
+                let Some(mut person) = cards.into_iter().next() else {
+                    return Ok(None);
+                };
+                person.profile_data = Some(Default::default());
+                json!({"type":"realm_user", "op":"add", "person":person, "inaccessible_user":false})
+            } else {
+                json!({"type":"realm_user", "op":"remove",
+                       "person":{"user_id":actor,"full_name":"Unknown user"}})
+            };
+            Some(Action::Event {
+                recipients: visibility_guests,
+                payload,
+            })
+        };
         let mut peers = Vec::new();
         let public: bool = channel.try_get("is_web_public")?;
         for row in tx.query(
@@ -324,10 +390,12 @@ impl Change {
                 recipients: vec![actor],
                 payload: json!({"type":"subscription", "op":"add", "subscriptions":[subscription]}),
             });
+            actions.extend(visibility_event);
             actions.push(peer_event);
         } else {
             actions.push(peer_event);
             actions.push(Action::Event { recipients: vec![actor], payload: json!({"type":"subscription", "op":"remove", "subscriptions":[{"name":name,"stream_id":stream}]}) });
+            actions.extend(visibility_event);
             actions.push(Action::MarkRead(recipient));
         }
         Ok(Some(Prepared {

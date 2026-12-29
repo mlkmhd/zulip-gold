@@ -65,6 +65,48 @@ if [ "$check_mode" = avatar_fallback ]; then
     exit 0
 fi
 
+if [ "$check_mode" = guest_subscription_visibility ]; then
+    guest_fixture=${6:?Pass the disposable guest fixture}
+    hidden=$(jq -er '.hidden_user | numbers' "$guest_fixture")
+    jq -er '"user = \"" + .email + ":" + .api_key + "\""' "$guest_fixture" >"$scratch/guest-auth"
+    jq -er '"user = \"" + .hidden_email + ":" + .hidden_api_key + "\""' "$guest_fixture" >"$scratch/hidden-auth"
+    guest_auth=(--config "$scratch/guest-auth")
+    hidden_auth=(--config "$scratch/hidden-auth")
+    expect_status "$(request hidden_profile "/api/v1/users/$hidden" "${guest_auth[@]}")" 400
+    expect_status "$(request registered_guest /api/v1/register "${guest_auth[@]}" \
+        --data-urlencode 'event_types=["realm_user"]' --data-urlencode 'fetch_event_types=[]')" 200
+    queue=$(jq -er '.queue_id | strings' "$scratch/registered_guest.json")
+    events=(/api/v1/events "${guest_auth[@]}" --get --data-urlencode "queue_id=$queue")
+    expect_status "$(request hidden_joined /api/v1/users/me/subscriptions "${hidden_auth[@]}" \
+        --data-urlencode 'subscriptions=[{"name":"general"}]')" 200
+    jq -e --arg hidden "$hidden" '.subscribed[$hidden] == ["general"]' "$scratch/hidden_joined.json" >/dev/null
+    expect_status "$(request visibility_gained "${events[@]}" --data-urlencode last_event_id=-1)" 200
+    cursor=$(jq -er --argjson hidden "$hidden" '
+        .events[] | select(.type == "realm_user" and .op == "add"
+            and .person.user_id == $hidden and .inaccessible_user == false
+            and .person.full_name == "Native hidden summary author"
+            and .person.email == ("user" + ($hidden | tostring) + "@example.test")
+            and .person.delivery_email == null and .person.profile_data == {}
+            and (.person.avatar_url | strings | length > 0)) | .id | numbers
+    ' "$scratch/visibility_gained.json")
+    expect_status "$(request visible_profile "/api/v1/users/$hidden" "${guest_auth[@]}")" 200
+    jq -e --argjson hidden "$hidden" '.user.user_id == $hidden and .user.delivery_email == null' \
+        "$scratch/visible_profile.json" >/dev/null
+    expect_status "$(request hidden_left /api/v1/users/me/subscriptions "${hidden_auth[@]}" \
+        --request DELETE --data-urlencode 'subscriptions=["general"]')" 200
+    jq -e '.removed == ["general"]' "$scratch/hidden_left.json" >/dev/null
+    expect_status "$(request visibility_lost "${events[@]}" --data-urlencode "last_event_id=$cursor")" 200
+    jq -e --argjson hidden "$hidden" '
+        any(.events[]; .type == "realm_user" and .op == "remove"
+            and .person == {user_id: $hidden, full_name: "Unknown user"})
+    ' "$scratch/visibility_lost.json" >/dev/null
+    expect_status "$(request hidden_again "/api/v1/users/$hidden" "${guest_auth[@]}")" 400
+    expect_status "$(request guest_queue_deleted /api/v1/events "${guest_auth[@]}" --request DELETE \
+        --data-urlencode "queue_id=$queue")" 200
+    echo 'Native channel membership delivered guest profile visibility changes over HTTPS.'
+    exit 0
+fi
+
 if [ "$check_mode" = restricted_subscription ]; then
     owner_id=$(jq -er '.user_id | numbers' "$scratch/credentials.json")
     channel_name="Native restricted subscription ${scratch##*.}"

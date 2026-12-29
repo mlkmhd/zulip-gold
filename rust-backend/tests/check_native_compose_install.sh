@@ -1677,6 +1677,10 @@ curl --fail --silent --show-error --max-time 35 --noproxy '*' --retry 4 --retry-
 rm "$summary_guest_auth"
 bash rust-backend/tests/check_native_messaging_events.sh \
     "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$password" restricted_subscription
+printf '%s\n' "$summary_guest" >"$scratch/summary-guest-profile"
+bash rust-backend/tests/check_native_messaging_events.sh \
+    "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$password" guest_subscription_visibility "$scratch/summary-guest-profile"
+rm "$scratch/summary-guest-profile"
 query --set=guest="$(jq -er '.guest | numbers' <<<"$summary_guest")" \
     --set=visibility_group="$(jq -er '.visibility_group | numbers' <<<"$summary_guest")" <<'SQL' >/dev/null
 UPDATE zulip.zerver_realm AS realm SET can_access_all_users_group_id = :visibility_group
