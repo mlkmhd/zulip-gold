@@ -313,7 +313,7 @@ pub(super) async fn channel(
          JOIN zulip.zerver_userprofile u ON u.realm_id = r.id
          LEFT JOIN zulip.zerver_stream s ON s.realm_id = r.id AND s.id = $1
          WHERE r.id = $2 AND u.id = $3 AND NOT r.deactivated
-           AND u.is_active AND (NOT u.is_bot OR ((u.bot_type = 1 OR ($4::boolean AND u.bot_type = 3)) AND EXISTS (
+           AND u.is_active AND (NOT u.is_bot OR ((u.bot_type = 1 OR ($4::boolean AND u.bot_type IN (3,4))) AND EXISTS (
                SELECT 1 FROM zulip.zerver_userprofile owner
                WHERE owner.id = u.bot_owner_id AND owner.realm_id = r.id AND owner.is_active
            )))",

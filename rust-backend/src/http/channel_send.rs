@@ -275,6 +275,7 @@ impl Target {
         let allowed_bot = |kind: Option<i16>| {
             kind == Some(1)
                 || ((config.native_outgoing_webhooks || webhook_reply) && kind == Some(3))
+                || ((config.native_embedded_bots || webhook_reply) && kind == Some(4))
         };
         let mut members = Vec::with_capacity(profiles.len());
         let mut sender_index = None;
@@ -311,7 +312,7 @@ impl Target {
         if webhook_reply
             && (!(public || web_public || profile.try_get::<_, bool>("subscribed")?)
                 || !profile.try_get::<_, bool>("is_bot")?
-                || profile.try_get::<_, Option<i16>>("bot_type")? != Some(3))
+                || !matches!(profile.try_get::<_, Option<i16>>("bot_type")?, Some(3 | 4)))
         {
             return Ok(None);
         }
@@ -428,7 +429,7 @@ impl Target {
                 .collect()
         };
         let mut outgoing_webhooks = Vec::new();
-        if config.native_outgoing_webhooks
+        if (config.native_outgoing_webhooks || config.native_embedded_bots)
             && !internal
             && !webhook_reply
             && rendered.body.content.contains('@')
@@ -439,14 +440,30 @@ impl Target {
                     return Ok(None);
                 }
                 let candidates = mentions.iter().copied().collect::<Vec<_>>();
-                outgoing_webhooks = tx.query(
-                    "SELECT bot.id FROM zulip.zerver_userprofile bot
-                     WHERE bot.id=ANY($1) AND bot.realm_id=$2 AND bot.is_active AND bot.is_bot AND bot.bot_type=3
+                outgoing_webhooks = tx
+                    .query(
+                        "SELECT bot.id FROM zulip.zerver_userprofile bot
+                     WHERE bot.id=ANY($1) AND bot.realm_id=$2 AND bot.is_active AND bot.is_bot
+                       AND ((bot.bot_type=3 AND $5) OR (bot.bot_type=4 AND $6 AND EXISTS (
+                           SELECT FROM zulip.zerver_service service
+                           WHERE service.user_profile_id=bot.id AND service.name='helloworld'
+                       )))
                        AND NOT bot.is_mirror_dummy AND NOT bot.is_deleted AND bot.role<>600
                        AND ($3 OR bot.id=ANY($4))
                      ORDER BY bot.id",
-                    &[&candidates, &realm, &(public || web_public), &members],
-                ).await?.iter().map(|row| row.try_get(0)).collect::<Result<_, Error>>()?;
+                        &[
+                            &candidates,
+                            &realm,
+                            &(public || web_public),
+                            &members,
+                            &config.native_outgoing_webhooks,
+                            &config.native_embedded_bots,
+                        ],
+                    )
+                    .await?
+                    .iter()
+                    .map(|row| row.try_get(0))
+                    .collect::<Result<_, Error>>()?;
                 if mentions.iter().any(|id| {
                     mentioned.binary_search(id).is_err() && !outgoing_webhooks.contains(id)
                 }) {

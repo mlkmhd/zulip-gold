@@ -34,6 +34,9 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
         Some(first) if first == "--watch-outgoing-webhooks" && args.next().is_none() => {
             Mode::OutgoingWebhooks
         }
+        Some(first) if first == "--watch-embedded-bots" && args.next().is_none() => {
+            Mode::EmbeddedBots
+        }
         Some(first) if first == "--watch-website-previews" && args.next().is_none() => {
             Mode::WebsitePreviews
         }
@@ -68,7 +71,7 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
         }
         _ => {
             return Err(
-                "Use --watch-native, --watch-outgoing-webhooks, --watch-website-previews, --sync-ldap-names, --sync-ldap-profile-fields, --sync-ldap-account-status, --sync-ldap-emails, --sync-ldap-groups, --receive-channel-email, --listen-channel-email, --poll-channel-email or --watch -- DJANGO_COMMAND".into(),
+                "Use --watch-native, --watch-outgoing-webhooks, --watch-embedded-bots, --watch-website-previews, --sync-ldap-names, --sync-ldap-profile-fields, --sync-ldap-account-status, --sync-ldap-emails, --sync-ldap-groups, --receive-channel-email, --listen-channel-email, --poll-channel-email or --watch -- DJANGO_COMMAND".into(),
             );
         }
     };
@@ -104,6 +107,7 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
             .map(Into::into),
         message_writes: false,
         native_outgoing_webhooks: false,
+        native_embedded_bots: false,
         native_website_previews,
         render_preview: false,
         send_cache: Some(serde_json::from_str(&env::var(
@@ -209,6 +213,15 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
                     return Ok(ExitCode::from(75));
                 }
             }
+        }
+        Mode::EmbeddedBots => {
+            _zulip_backend::http::native_outgoing_webhooks::watch_embedded_bots(
+                &database,
+                &config,
+                broker,
+                shutdown_signal()?,
+            )
+            .await?;
         }
         Mode::OutgoingWebhooks => {
             let proxy = env::var("ZULIP_RUST_NATIVE_OUTGOING_WEBHOOK_PROXY")?;
@@ -372,6 +385,7 @@ enum Mode {
     Once,
     Native,
     OutgoingWebhooks,
+    EmbeddedBots,
     WebsitePreviews,
     Ldap {
         fields: bool,

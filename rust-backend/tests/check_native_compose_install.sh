@@ -137,6 +137,7 @@ native() {
         --env ZULIP_NATIVE_CHANNEL_IMAP_POLICY \
         --env ZULIP_NATIVE_WEBSITE_PREVIEW_PROXY --env ZULIP_NATIVE_WEBSITE_MEDIA_POLICY \
         --env ZULIP_NATIVE_BOT_CREATION_CONFIG --env ZULIP_NATIVE_OUTGOING_WEBHOOK_PROXY \
+        --env ZULIP_NATIVE_ENABLE_EMBEDDED_BOTS \
         --env ZULIP_NATIVE_PORT --env ZULIP_NATIVE_HTTPS_PORT --env ZULIP_NATIVE_BROWSER_ORIGIN \
         debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 \
         bash -euc '
@@ -1873,6 +1874,10 @@ webhook_fixture_log() {
 }
 source rust-backend/tests/check_native_outgoing_webhooks.sh
 source rust-backend/tests/check_native_channel_webhooks.sh
+export ZULIP_NATIVE_ENABLE_EMBEDDED_BOTS=1
+COMPOSE_FILE+=:rust-backend/staging/native/compose.embedded-bots.yaml
+native start
+source rust-backend/tests/check_native_embedded_bots.sh
 bash rust-backend/tests/check_native_messaging_events.sh \
     "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$password" widgets
 

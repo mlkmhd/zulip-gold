@@ -736,6 +736,7 @@ mod tests {
         ScheduledWriteConfig {
             alert_word_lowercase: None,
             native_outgoing_webhooks: false,
+            native_embedded_bots: false,
             native_website_previews: false,
             message_writes: true,
             render_preview: false,

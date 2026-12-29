@@ -1,0 +1,10 @@
+services:
+  listener:
+    environment:
+      ZULIP_RUST_NATIVE_EMBEDDED_BOTS: "1"
+
+  embedded-bot-worker:
+    extends:
+      file: compose.scheduled-worker.yaml
+      service: scheduled-worker
+    entrypoint: ["/bin/sh", "/opt/zulip/start-scheduled-worker.sh", "--watch-embedded-bots"]

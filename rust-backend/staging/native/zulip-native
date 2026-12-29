@@ -586,6 +586,14 @@ if [ -n "${ZULIP_NATIVE_OUTGOING_WEBHOOK_PROXY:-}" ]; then
     compose+=(-f "$directory/compose.outgoing-webhooks.yaml")
     workers+=(outgoing-webhook-worker)
 fi
+if [ "${ZULIP_NATIVE_ENABLE_EMBEDDED_BOTS:-0}" = 1 ]; then
+    if [ ! -x "$scheduled_worker" ]; then
+        echo "Install zulip-scheduled-worker before enabling native embedded bots" >&2
+        exit 1
+    fi
+    compose+=(-f "$directory/compose.embedded-bots.yaml")
+    workers+=(embedded-bot-worker)
+fi
 if [ -n "${ZULIP_NATIVE_WEBSITE_PREVIEW_PROXY:-}" ]; then
     if [ ! -x "$scheduled_worker" ]; then
         echo "Install zulip-scheduled-worker before enabling native website previews" >&2
@@ -954,6 +962,9 @@ if [ -n "${ZULIP_NATIVE_BROWSER_SAML_POLICY:-}" ]; then
 fi
 if [ -n "${ZULIP_NATIVE_OUTGOING_WEBHOOK_PROXY:-}" ]; then
     runtime_capabilities+=(outgoing-webhooks)
+fi
+if [ "${ZULIP_NATIVE_ENABLE_EMBEDDED_BOTS:-0}" = 1 ]; then
+    runtime_capabilities+=(embedded-bots)
 fi
 if [ -n "${ZULIP_NATIVE_WEBSITE_PREVIEW_PROXY:-}" ]; then
     runtime_capabilities+=(website-previews)

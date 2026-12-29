@@ -34,7 +34,10 @@ pub(super) async fn enqueue(
 ) -> Result<(), DatabaseError> {
     tx.execute(
         "INSERT INTO zulip.native_outgoing_webhook (message_id,service_id,payload)
-         SELECT $1,id,$3 FROM zulip.zerver_service WHERE user_profile_id=ANY($2::integer[]) AND interface IN (1,2)
+         SELECT $1,service.id,CASE WHEN bot.bot_type=4 THEN '' ELSE $3 END
+         FROM zulip.zerver_service service JOIN zulip.zerver_userprofile bot ON bot.id=service.user_profile_id
+         WHERE service.user_profile_id=ANY($2::integer[])
+           AND ((bot.bot_type=3 AND service.interface IN (1,2)) OR (bot.bot_type=4 AND service.name='helloworld'))
          ON CONFLICT DO NOTHING",
         &[&message, &bots, &payload.to_string()],
     )
@@ -54,14 +57,38 @@ pub async fn watch(
     if proxy_url.scheme() != "http" || proxy_url.path() != "/" || proxy_url.query().is_some() {
         return Err("The outgoing webhook proxy must be a plain HTTP proxy origin".into());
     }
-    let configuration = postgres_connection::local_config(dsn, "native outgoing webhook")
+    watch_bot_jobs(dsn, config, activity, Some(proxy), shutdown).await
+}
+
+pub async fn watch_embedded_bots(
+    dsn: &str,
+    config: &ScheduledWriteConfig,
+    activity: ActivityConfig<'_>,
+    shutdown: impl Future<Output = ()>,
+) -> Result<(), WorkerError> {
+    watch_bot_jobs(dsn, config, activity, None, shutdown).await
+}
+
+async fn watch_bot_jobs(
+    dsn: &str,
+    config: &ScheduledWriteConfig,
+    activity: ActivityConfig<'_>,
+    proxy: Option<&str>,
+    shutdown: impl Future<Output = ()>,
+) -> Result<(), WorkerError> {
+    let configuration = postgres_connection::local_config(dsn, "native message-triggered bot")
         .map_err(|error| error.to_string())?;
     let activity =
         ActivityPublisher::connect(activity, true, false, false, None, None, (false, false))
             .await
             .map_err(|error| error.to_string())?;
     let mut connection = postgres_connection::open(&configuration, false).await?;
-    let response_client = resolve_client(&connection, RESPONSE_CLIENT).await?;
+    let name = if proxy.is_some() {
+        RESPONSE_CLIENT
+    } else {
+        "Internal"
+    };
+    let response_client = (resolve_client(&connection, name).await?, name);
     tokio::pin!(shutdown);
     loop {
         let pause = match process(&mut connection, &activity, config, proxy, response_client).await
@@ -69,7 +96,7 @@ pub async fn watch(
             Ok(true) => Duration::ZERO,
             Ok(false) => Duration::from_secs(1),
             Err(error) => {
-                eprintln!("Native outgoing webhook delivery will retry: {error}");
+                eprintln!("Native message-triggered bot job will retry: {error}");
                 Duration::from_secs(10)
             }
         };
@@ -91,10 +118,10 @@ fn validate_url(value: &str) -> Option<url::Url> {
     .then_some(url)
 }
 
-async fn pending(tx: &Transaction<'_>) -> Result<Option<Row>, DatabaseError> {
+async fn pending(tx: &Transaction<'_>, bot_type: i16) -> Result<Option<Row>, DatabaseError> {
     tx.query_opt(
         "SELECT q.message_id,q.service_id,q.payload,q.attempts,q.reply,q.reply_widget,
-                service.interface,service.base_url,service.token,
+                service.interface,service.base_url,service.token,service.name,
                 message.realm_id,message.subject,channel.id AS channel,
                 bot.id AS bot,bot.email AS bot_email,bot.full_name AS bot_name,
                 CASE WHEN recipient.type=3 THEN ARRAY(
@@ -104,7 +131,7 @@ async fn pending(tx: &Transaction<'_>) -> Result<Option<Row>, DatabaseError> {
                     ORDER BY membership.user_profile_id
                 ) ELSE ARRAY[message.sender_id] END AS recipients,
                 (NOT realm.deactivated
-                 AND bot.realm_id=realm.id AND bot.is_active AND bot.is_bot AND bot.bot_type=3
+                 AND bot.realm_id=realm.id AND bot.is_active AND bot.is_bot
                  AND sender.realm_id=realm.id AND NOT sender.is_bot AND sender.is_active
                  AND (public_channel.visible OR EXISTS (SELECT FROM zulip.zerver_usermessage receipt
                       WHERE receipt.message_id=message.id AND receipt.user_profile_id=bot.id))
@@ -134,9 +161,9 @@ async fn pending(tx: &Transaction<'_>) -> Result<Option<Row>, DatabaseError> {
          JOIN zulip.zerver_userprofile sender ON sender.id=message.sender_id
          CROSS JOIN LATERAL (SELECT channel.id IS NOT NULL AND bot.role<>600
                 AND (NOT channel.invite_only OR channel.is_web_public) AS visible) public_channel
-         WHERE NOT q.handled AND q.next_attempt<=statement_timestamp()
+         WHERE bot.bot_type=$1 AND NOT q.handled AND q.next_attempt<=statement_timestamp()
          ORDER BY q.next_attempt,q.message_id,q.service_id LIMIT 1 FOR UPDATE OF q SKIP LOCKED",
-        &[],
+        &[&bot_type],
     ).await
 }
 
@@ -144,11 +171,12 @@ async fn process(
     connection: &mut Client,
     activity: &ActivityPublisher,
     config: &ScheduledWriteConfig,
-    proxy: &str,
-    response_client: i32,
+    proxy: Option<&str>,
+    response_client: (i32, &'static str),
 ) -> Result<bool, WorkerError> {
     let tx = connection.transaction().await?;
-    let Some(job) = pending(&tx).await? else {
+    let bot_type = if proxy.is_some() { 3 } else { 4 };
+    let Some(job) = pending(&tx, bot_type).await? else {
         return Ok(false);
     };
     let ids = (job.try_get("message_id")?, job.try_get("service_id")?);
@@ -201,6 +229,24 @@ async fn process(
         .await?;
         return Ok(true);
     }
+    let Some(proxy) = proxy else {
+        if job.try_get::<_, &str>("name")? == "helloworld" {
+            reply_to_message(
+                tx,
+                activity,
+                config,
+                &job,
+                ids,
+                Reply::text("beep boop"),
+                response_client,
+            )
+            .await?;
+        } else {
+            finish(&tx, ids, bot).await?;
+            tx.commit().await?;
+        }
+        return Ok(true);
+    };
     let interface: i16 = job.try_get("interface")?;
     let Some(origin) = config.realm_urls.get(&realm) else {
         return Err("Missing realm URL for outgoing webhooks".into());
@@ -454,7 +500,7 @@ async fn reply_to_message(
     job: &Row,
     ids: (i32, i64),
     reply: Reply,
-    response_client: i32,
+    client: (i32, &'static str),
 ) -> Result<(), WorkerError> {
     let bot: i32 = job.try_get("bot")?;
     let realm: i32 = job.try_get("realm_id")?;
@@ -494,7 +540,6 @@ async fn reply_to_message(
         .send_cache
         .as_ref()
         .expect("message cache configured");
-    let client = (response_client, RESPONSE_CLIENT);
     if let Some(stream) = job.try_get::<_, Option<i64>>("channel")? {
         let target = channel_send::Target::for_stream_id(stream, job.try_get("subject")?);
         let prepared = target

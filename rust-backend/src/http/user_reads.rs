@@ -6755,7 +6755,7 @@ pub(super) async fn send_message(
         &form,
         config.max_message_length,
         native_attachments,
-        config.native_outgoing_webhooks,
+        config.native_outgoing_webhooks || config.native_embedded_bots,
     ) else {
         return message_fetch_read::django_fallback(browser);
     };

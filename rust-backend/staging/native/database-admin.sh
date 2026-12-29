@@ -118,7 +118,7 @@ SQL
             case "$capability" in
                 scim-lifecycle | scim-profile-names | scim-profile-roles | scim-profile-emails | \
                     missed-mail | attachment-storage | scheduled-messaging | \
-                    account-creation | welcome-delivery | public-signup | invitations | message-summary | push-test | bot-creation | digest-delivery | digest-enqueue | outgoing-webhooks | website-previews | browser-ldap | browser-oidc | browser-saml | channel-email) ;;
+                    account-creation | welcome-delivery | public-signup | invitations | message-summary | push-test | bot-creation | digest-delivery | digest-enqueue | outgoing-webhooks | embedded-bots | website-previews | browser-ldap | browser-oidc | browser-saml | channel-email) ;;
                 *)
                     printf 'Unknown runtime capability: %s\n' "$capability" >&2
                     exit 2
@@ -290,7 +290,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON zulip.native_website_draft TO zulip_list
 GRANT USAGE ON SEQUENCE zulip.native_website_draft_generation_seq TO zulip_listener;
 SQL
         ;;
-    configure-outgoing-webhooks)
+    configure-outgoing-webhooks | configure-embedded-bots)
         exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
 CREATE TABLE IF NOT EXISTS zulip.native_outgoing_webhook (
     message_id integer NOT NULL REFERENCES zulip.zerver_message(id) ON DELETE CASCADE,
@@ -306,7 +306,7 @@ ALTER TABLE zulip.native_outgoing_webhook ADD COLUMN IF NOT EXISTS reply_widget 
 CREATE INDEX IF NOT EXISTS native_outgoing_webhook_pending
     ON zulip.native_outgoing_webhook (next_attempt, message_id, service_id) WHERE NOT handled;
 GRANT SELECT, INSERT, UPDATE ON zulip.native_outgoing_webhook TO zulip_listener;
-GRANT SELECT (id,user_profile_id,base_url,interface,token) ON zulip.zerver_service TO zulip_listener;
+GRANT SELECT (id,user_profile_id,base_url,interface,token,name) ON zulip.zerver_service TO zulip_listener;
 SQL
         ;;
     configure-digest-delivery)

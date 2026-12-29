@@ -377,6 +377,7 @@ pub struct UserReadConfig<'a> {
 pub struct ScheduledWriteConfig {
     pub alert_word_lowercase: Option<Arc<UnicodeLowercase>>,
     pub native_outgoing_webhooks: bool,
+    pub native_embedded_bots: bool,
     pub native_website_previews: bool,
     pub message_writes: bool,
     pub render_preview: bool,

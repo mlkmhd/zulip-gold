@@ -1474,6 +1474,7 @@ fn scheduled_write_config(
     let scheduled_message_writes = enabled("ZULIP_RUST_SCHEDULED_DIRECT_WRITES")?;
     let render_preview = enabled("ZULIP_RUST_MESSAGE_RENDER")?;
     let native_outgoing_webhooks = enabled("ZULIP_RUST_NATIVE_OUTGOING_WEBHOOKS")?;
+    let native_embedded_bots = enabled("ZULIP_RUST_NATIVE_EMBEDDED_BOTS")?;
     let native_website_previews = enabled("ZULIP_RUST_NATIVE_WEBSITE_PREVIEWS")?;
     let send_cache = optional_env("ZULIP_RUST_MESSAGE_SEND_CACHE")?
         .map(|value| serde_json::from_str::<_zulip_backend::http::MessageSendCache>(&value))
@@ -1483,8 +1484,8 @@ fn scheduled_write_config(
     if native_website_previews && send_cache.is_none() {
         return Err("Native website previews require ZULIP_RUST_MESSAGE_SEND_CACHE".into());
     }
-    if native_outgoing_webhooks && send_cache.is_none() {
-        return Err("Native outgoing webhooks require ZULIP_RUST_MESSAGE_SEND_CACHE".into());
+    if (native_outgoing_webhooks || native_embedded_bots) && send_cache.is_none() {
+        return Err("Native message-triggered bots require ZULIP_RUST_MESSAGE_SEND_CACHE".into());
     }
     if message_report_bot.is_some() && send_cache.is_none() {
         return Err("Message reporting requires ZULIP_RUST_MESSAGE_SEND_CACHE".into());
@@ -1497,6 +1498,7 @@ fn scheduled_write_config(
             Some(ScheduledWriteConfig {
                 alert_word_lowercase: None,
                 native_outgoing_webhooks,
+                native_embedded_bots,
                 native_website_previews,
                 message_writes: scheduled_message_writes,
                 render_preview,

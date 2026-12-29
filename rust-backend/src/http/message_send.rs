@@ -356,10 +356,14 @@ impl Input {
                  WHERE u.id = ANY($1::integer[]) AND u.is_active AND NOT r.deactivated
                    AND NOT u.is_mirror_dummy AND (u.role <> 600 OR u.id = $5)
                    AND ((r.id = $2 AND (NOT u.is_bot OR $7::boolean OR (NOT $4::boolean
-                       AND (u.bot_type = 1 OR ($6::boolean AND u.bot_type = 3 AND u.id <> $3)))))
+                       AND (u.bot_type = 1 OR (((u.bot_type = 3 AND $6::boolean)
+                           OR (u.bot_type = 4 AND $8::boolean AND EXISTS (
+                               SELECT FROM zulip.zerver_service service
+                               WHERE service.user_profile_id=u.id AND service.name='helloworld'
+                           ))) AND u.id <> $3)))))
                         OR ($4::boolean AND u.id = $3 AND u.is_bot))
                  ORDER BY u.id",
-                &[&members, &realm, &sender, &internal, &guest_recipient, &config.native_outgoing_webhooks, &webhook_reply],
+                &[&members, &realm, &sender, &internal, &guest_recipient, &config.native_outgoing_webhooks, &webhook_reply, &config.native_embedded_bots],
             )
             .await?;
         if profiles.len() != members.len() {
@@ -367,13 +371,17 @@ impl Input {
         }
         let sender_index = members.binary_search(&sender).expect("sender in DM");
         let mut outgoing_webhooks = Vec::new();
-        if config.native_outgoing_webhooks
+        if (config.native_outgoing_webhooks || config.native_embedded_bots)
             && !internal
             && !profiles[sender_index].try_get::<_, bool>("is_bot")?
         {
             for profile in &profiles {
                 if profile.try_get::<_, bool>("is_bot")?
-                    && profile.try_get::<_, Option<i16>>("bot_type")? == Some(3)
+                    && match profile.try_get::<_, Option<i16>>("bot_type")? {
+                        Some(3) => config.native_outgoing_webhooks,
+                        Some(4) => config.native_embedded_bots,
+                        _ => false,
+                    }
                 {
                     outgoing_webhooks.push(profile.try_get("id")?);
                 }
