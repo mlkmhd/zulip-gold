@@ -39,8 +39,23 @@ pub(crate) fn due_recipients(
         "stream" => {
             let followed: HashSet<_> = users(&event["followed_topic_email_user_ids"]).collect();
             let channel: HashSet<_> = users(&event["stream_email_user_ids"]).collect();
+            let disabled: HashSet<_> =
+                users(&event["dm_mention_email_disabled_user_ids"]).collect();
+            let mentioned: HashSet<_> = notice["users"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|recipient| {
+                    recipient["flags"]
+                        .as_array()
+                        .is_some_and(|flags| flags.iter().any(|flag| flag == "mentioned"))
+                })
+                .filter_map(|recipient| i32::try_from(recipient["id"].as_i64()?).ok())
+                .collect();
             idle.filter_map(|id| {
-                if followed.contains(&id) {
+                if mentioned.contains(&id) && !disabled.contains(&id) {
+                    Some((id, "mentioned"))
+                } else if followed.contains(&id) {
                     Some((id, "followed_topic_email_notify"))
                 } else if channel.contains(&id) {
                     Some((id, "stream_email_notify"))
@@ -84,7 +99,8 @@ pub(crate) async fn schedule(
          JOIN zulip.zerver_usermessage um ON um.message_id=m.id AND um.user_profile_id=u.id
          WHERE u.is_active AND NOT u.is_bot AND NOT r.deactivated AND (um.flags&1)=0
            AND ((w.trigger='direct_message' AND recipient.type IN (1,3) AND u.enable_offline_email_notifications)
-                OR (w.trigger<>'direct_message' AND recipient.type=2))
+                OR (recipient.type=2 AND w.trigger<>'direct_message'
+                    AND (w.trigger<>'mentioned' OR u.enable_offline_email_notifications)))
            AND NOT EXISTS (SELECT 1 FROM zulip.zerver_muteduser muted
                            WHERE muted.user_profile_id=u.id AND muted.muted_user_id=m.sender_id)
            AND NOT EXISTS (SELECT 1 FROM zulip.zerver_scheduledmessagenotificationemail existing
@@ -111,6 +127,7 @@ mod delivery {
 
     const TRIGGERS: &[&str] = &[
         "direct_message",
+        "mentioned",
         "stream_email_notify",
         "followed_topic_email_notify",
     ];
@@ -170,6 +187,8 @@ mod delivery {
                     (u.is_active AND NOT u.is_bot AND NOT r.deactivated
                      AND m.realm_id=r.id AND um.flags&1=0 AND NOT muted.yes
                      AND CASE WHEN n.trigger='direct_message' THEN u.enable_offline_email_notifications
+                         WHEN n.trigger='mentioned' THEN u.enable_offline_email_notifications
+                             AND COALESCE(subscription.active AND NOT stream.deactivated,false)
                          ELSE COALESCE(subscription.active AND NOT stream.deactivated,false) END) AS eligible
              FROM zulip.zerver_scheduledmessagenotificationemail n
              JOIN zulip.zerver_userprofile u ON u.id=n.user_profile_id
@@ -367,6 +386,26 @@ mod tests {
         assert_eq!(
             recipients.into_iter().collect::<Vec<_>>(),
             [(2, "direct_message")]
+        );
+    }
+
+    #[test]
+    fn channel_mentions_respect_email_preferences() {
+        let notice = json!({
+            "event":{"type":"message", "message":2, "message_dict":{"type":"stream","sender_id":1},
+                "disable_external_notifications":false,"presence_idle_user_ids":[1,2,3,4],
+                "stream_email_user_ids":[2,3], "dm_mention_email_disabled_user_ids":[3]},
+            "users":[{"id":2, "flags":["mentioned"]},{"id":3,"flags":["mentioned"]},
+                {"id":4,"flags":["mentioned"]}]
+        });
+        let (_, recipients) = due_recipients(&notice).unwrap();
+        assert_eq!(
+            recipients.into_iter().collect::<Vec<_>>(),
+            [
+                (2, "mentioned"),
+                (3, "stream_email_notify"),
+                (4, "mentioned")
+            ]
         );
     }
 

@@ -363,6 +363,18 @@ impl Target {
                 (rendered, visibility)
             }
         };
+        let mentioned: Vec<i32> = if internal || webhook_reply {
+            Vec::new()
+        } else {
+            rendered
+                .body
+                .individual_mentions()
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|id| members.binary_search(id).is_ok())
+                .collect()
+        };
         let mut outgoing_webhooks = Vec::new();
         if config.native_outgoing_webhooks
             && !internal
@@ -376,16 +388,18 @@ impl Target {
                 if profiles[sender_index].try_get::<_, bool>("is_bot")? {
                     return Ok(None);
                 }
-                let mentioned = mentions.iter().copied().collect::<Vec<_>>();
+                let candidates = mentions.iter().copied().collect::<Vec<_>>();
                 outgoing_webhooks = tx.query(
                     "SELECT bot.id FROM zulip.zerver_userprofile bot
                      WHERE bot.id=ANY($1) AND bot.realm_id=$2 AND bot.is_active AND bot.is_bot AND bot.bot_type=3
                        AND NOT bot.is_mirror_dummy AND NOT bot.is_deleted AND bot.role<>600
                        AND ($3 OR bot.id=ANY($4))
                      ORDER BY bot.id",
-                    &[&mentioned, &realm, &(public || web_public), &members],
+                    &[&candidates, &realm, &(public || web_public), &members],
                 ).await?.iter().map(|row| row.try_get(0)).collect::<Result<_, Error>>()?;
-                if outgoing_webhooks.len() != mentions.len() {
+                if mentions.iter().any(|id| {
+                    mentioned.binary_search(id).is_err() && !outgoing_webhooks.contains(id)
+                }) {
                     return Ok(None);
                 }
             }
@@ -428,6 +442,7 @@ impl Target {
             links,
             threshold,
             automatic_visibility,
+            mentioned,
             outgoing_webhooks,
             scheduled_job: None,
         }))
@@ -500,6 +515,7 @@ pub(super) struct Prepared<'a> {
     links: Vec<Payload>,
     threshold: i32,
     automatic_visibility: Option<i16>,
+    mentioned: Vec<i32>,
     outgoing_webhooks: Vec<i32>,
     scheduled_job: Option<super::scheduled_delivery::Completion>,
 }
@@ -573,12 +589,12 @@ impl Prepared<'_> {
         }
         // Persist receipts for idle subscribers so a concurrent return cannot miss this message.
         write_receipts(&self.tx, id, &self.members, &muted, &self.alerts, false).await?;
-        if !self.outgoing_webhooks.is_empty() {
+        if !self.mentioned.is_empty() {
             self.tx
                 .execute(
                     "UPDATE zulip.zerver_usermessage SET flags=flags | 8
                  WHERE message_id=$1 AND user_profile_id=ANY($2::integer[])",
-                    &[&id, &self.outgoing_webhooks],
+                    &[&id, &self.mentioned],
                 )
                 .await?;
         }
@@ -646,6 +662,9 @@ impl Prepared<'_> {
             let stream_email = enabled && profile.try_get::<_, bool>("channel_email")?;
             let topic_push = visibility == 3 && profile.try_get::<_, bool>("followed_push")?;
             let topic_email = visibility == 3 && profile.try_get::<_, bool>("followed_email")?;
+            let mention = self.mentioned.binary_search(&member).is_ok();
+            let mention_email = mention && profile.try_get::<_, bool>("email_notify")?;
+            let mention_push = mention && profile.try_get::<_, bool>("push")?;
             let device: bool = profile.try_get("device")?;
             for (enabled, users) in [
                 (stream_push, &mut channel_push),
@@ -666,7 +685,10 @@ impl Prepared<'_> {
             }
             if member != sender
                 && !muted.contains(&member)
-                && (stream_email || topic_email || (device && (stream_push || topic_push)))
+                && (stream_email
+                    || topic_email
+                    || mention_email
+                    || (device && (stream_push || topic_push || mention_push)))
             {
                 eligible.push(member);
             }
@@ -792,7 +814,7 @@ impl Prepared<'_> {
             event,
             &muted,
             &self.alerts,
-            &self.outgoing_webhooks,
+            &self.mentioned,
         )
         .await?;
         cache
