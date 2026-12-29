@@ -120,8 +120,8 @@ pub(super) fn import(
         .as_str()
         .unwrap_or_default()
         .to_owned();
-    let emoticons = if render_without_linkifiers {
-        archive_emoticon_preferences(&data)
+    let senders = if render_without_linkifiers {
+        archive_senders(&data)
     } else {
         BTreeMap::new()
     };
@@ -150,7 +150,7 @@ pub(super) fn import(
             .and_then(Value::as_array_mut)
     {
         for row in scheduled.iter_mut().filter_map(Value::as_object_mut) {
-            let options = message_render_options(row, options, &emoticons);
+            let options = message_render_options(row, options, &senders);
             render_message_if_missing(row, options, false);
         }
     }
@@ -277,7 +277,7 @@ COPY pg_temp.zulip_import_rows FROM STDIN;
             copy_tables(
                 &mut writer,
                 &directory.join(format!("messages-{number:06}.json")),
-                render_options.map(|options| (options, &emoticons)),
+                render_options.map(|options| (options, &senders)),
             )?;
         }
         writer.write_all(b"\\.\n")?;
@@ -453,7 +453,12 @@ fn archive_mentions(data: &Map<String, Value>) -> ArchiveMentions {
     mentions
 }
 
-fn archive_emoticon_preferences(data: &Map<String, Value>) -> BTreeMap<i32, bool> {
+struct ArchiveSender {
+    emoticon_translation: Option<bool>,
+    is_bot: bool,
+}
+
+fn archive_senders(data: &Map<String, Value>) -> BTreeMap<i32, ArchiveSender> {
     data["zerver_userprofile"]
         .as_array()
         .into_iter()
@@ -461,7 +466,10 @@ fn archive_emoticon_preferences(data: &Map<String, Value>) -> BTreeMap<i32, bool
         .filter_map(|user| {
             Some((
                 profile_id(&user["id"]).ok()?,
-                user["translate_emoticons"].as_bool()?,
+                ArchiveSender {
+                    emoticon_translation: user["translate_emoticons"].as_bool(),
+                    is_bot: user["is_bot"].as_bool() == Some(true),
+                },
             ))
         })
         .collect()
@@ -470,28 +478,35 @@ fn archive_emoticon_preferences(data: &Map<String, Value>) -> BTreeMap<i32, bool
 fn message_render_options<'a>(
     row: &Map<String, Value>,
     mut options: ArchiveMessageOptions<'a>,
-    emoticons: &BTreeMap<i32, bool>,
+    senders: &BTreeMap<i32, ArchiveSender>,
 ) -> ArchiveMessageOptions<'a> {
-    options.emoticon_translation = row
+    if let Some(sender) = row
         .get("sender_id")
         .or_else(|| row.get("sender"))
         .and_then(|sender| profile_id(sender).ok())
-        .and_then(|sender| emoticons.get(&sender).copied());
+        .and_then(|sender| senders.get(&sender))
+    {
+        options.emoticon_translation = sender.emoticon_translation;
+        if sender.is_bot && matches!(options.web_links, ArchiveWebLinks::CardPreviews) {
+            // Bot messages skip website cards. Inline media still receives a preview.
+            options.web_links = ArchiveWebLinks::ImagePreviews;
+        }
+    }
     options
 }
 
 fn copy_tables(
     writer: &mut impl Write,
     path: &Path,
-    render_options: Option<(ArchiveMessageOptions<'_>, &BTreeMap<i32, bool>)>,
+    render_options: Option<(ArchiveMessageOptions<'_>, &BTreeMap<i32, ArchiveSender>)>,
 ) -> Result<()> {
     let tables: BTreeMap<String, Vec<Map<String, Value>>> = realm::read_json(path)?;
     for (table, rows) in tables {
         for mut row in rows {
-            if let Some((options, emoticons)) = render_options
+            if let Some((options, senders)) = render_options
                 && table == "zerver_message"
             {
-                let options = message_render_options(&row, options, emoticons);
+                let options = message_render_options(&row, options, senders);
                 render_message_if_missing(&mut row, options, true);
             }
             write_copy_line(writer, &table, &serde_json::to_string(&row)?)?;
@@ -814,7 +829,7 @@ mod tests {
             {"id": 0, "translate_emoticons": false},
             {"id": 1, "translate_emoticons": true},
         ]});
-        let preferences = archive_emoticon_preferences(archive.as_object().unwrap());
+        let preferences = archive_senders(archive.as_object().unwrap());
         let options = ArchiveMessageOptions {
             allow_builtin_emoji: true,
             ..ArchiveMessageOptions::default()
@@ -843,6 +858,37 @@ mod tests {
         let selected = message_render_options(row, options, &preferences);
         render_message_if_missing(row, selected, true);
         assert!(!row.contains_key("rendered_content"));
+    }
+
+    #[test]
+    fn skips_website_cards_for_archive_bots() {
+        let archive = json!({"zerver_userprofile": [
+            {"id": 0, "is_bot": true},
+            {"id": 1, "is_bot": false},
+        ]});
+        let senders = archive_senders(archive.as_object().unwrap());
+        let options = ArchiveMessageOptions::default();
+        let mut bot = json!({"sender": 0, "content": "See https://example.com/story"});
+        let row = bot.as_object_mut().unwrap();
+        let selected = message_render_options(row, options, &senders);
+        render_message_if_missing(row, selected, true);
+        assert_eq!(
+            row["rendered_content"],
+            r#"<p>See <a href="https://example.com/story">https://example.com/story</a></p>"#
+        );
+        assert_eq!(row["has_link"], true);
+        assert_eq!(row["has_image"], false);
+
+        for message in [
+            json!({"sender": 0, "content": "See https://example.com/story.png"}),
+            json!({"sender": 1, "content": "See https://example.com/story"}),
+        ] {
+            let mut message = message;
+            let row = message.as_object_mut().unwrap();
+            let selected = message_render_options(row, options, &senders);
+            render_message_if_missing(row, selected, true);
+            assert!(!row.contains_key("rendered_content"));
+        }
     }
 
     #[test]
