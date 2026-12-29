@@ -165,6 +165,12 @@ dn: cn=Directory Ignored,ou=Groups,dc=example,dc=test
 objectClass: groupOfUniqueNames
 cn: Directory Ignored
 uniqueMember: uid=fixture,ou=People,dc=example,dc=test
+uniqueMember: cn=Directory Nested Test,ou=Groups,dc=example,dc=test
+
+dn: cn=Directory Nested Test,ou=Groups,dc=example,dc=test
+objectClass: groupOfUniqueNames
+cn: Directory Nested Test
+uniqueMember: cn=Directory Ignored,ou=Groups,dc=example,dc=test
 LDIF
 jq -n --arg url "$url" --rawfile authority "$scratch/ca.pem" --rawfile password "$scratch/bind-password" '{
     url:$url, realm_subdomain:"",

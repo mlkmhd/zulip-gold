@@ -12862,6 +12862,9 @@ and an explicit `names` list. For example, set the base to
 `ou=Groups,dc=example,dc=test`, filter to `(objectClass=groupOfUniqueNames)`,
 attributes to `cn` and `uniqueMember`, and names to `["Operations"]`.
 Use `member` for directories that store member DNs in that attribute.
+Set `groups.nested` to `true` to follow parent groups. Intermediate groups
+may be outside `names`, which still controls the Zulip groups that change.
+Repeated directory entries do not cause repeated updates.
 The command creates missing groups managed by organization owners, records
 membership changes, and publishes user group events. It skips memberships
 that require billing or channel metadata updates.

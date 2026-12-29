@@ -66,3 +66,31 @@ UPDATE zulip.zerver_userprofile SET delivery_email='ldap-fixture@example.test' W
 SQL
     printf 'Native LDAP synchronized selected memberships, preserved unmanaged groups, and emitted group events.\n'
 )
+
+(
+    set -Eeuo pipefail
+    trap 'printf "Native nested LDAP group fixture failed at line %s\n" "$LINENO" >&2' ERR
+    directory_policy=${ZULIP_NATIVE_BROWSER_LDAP_POLICY:-${ZULIP_RUST_NATIVE_LDAP_POLICY:?Set the fixture directory policy}}
+    nested_policy="$scratch/ldap-nested-groups.json"
+    direct_policy="$scratch/ldap-direct-groups.json"
+    jq '.groups.names += ["Directory Nested Test"] | .groups.nested=false' "$directory_policy" >"$direct_policy"
+    jq '.groups.nested=true' "$direct_policy" >"$nested_policy"
+    sync_groups() {
+        ZULIP_NATIVE_BROWSER_LDAP_POLICY="$1" ZULIP_RUST_NATIVE_LDAP_POLICY="$1" \
+            native sync-ldap-groups
+    }
+
+    sync_groups "$direct_policy" | grep -Fxq 'LDAP group membership updates: 0'
+    sync_groups "$nested_policy" | grep -Fxq 'LDAP group membership updates: 1'
+    test "$(query <<'SQL'
+SELECT string_agg(g.name, ',' ORDER BY g.name)
+FROM zulip.zerver_namedusergroup g JOIN zulip.zerver_usergroupmembership m
+    ON m.user_group_id=g.usergroup_ptr_id
+JOIN zulip.zerver_userprofile account ON account.id=m.user_profile_id
+WHERE account.delivery_email='ldap-fixture@example.test' AND g.name LIKE 'Directory %';
+SQL
+)" = 'Directory Ignored,Directory Nested Test,Directory Operations'
+    sync_groups "$nested_policy" | grep -Fxq 'LDAP group membership updates: 0'
+    sync_groups "$direct_policy" | grep -Fxq 'LDAP group membership updates: 1'
+    printf 'Native LDAP followed a cyclic directory group hierarchy and preserved unmanaged membership.\n'
+)

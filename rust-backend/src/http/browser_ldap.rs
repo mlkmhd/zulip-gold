@@ -90,9 +90,88 @@ struct Groups {
     name_attribute: String,
     member_attribute: String,
     names: BTreeSet<String>,
+    #[serde(default)]
+    nested: bool,
 }
 
 impl Groups {
+    const SEARCH_BATCH: usize = 32;
+    const MAX_GROUPS: usize = 1000;
+
+    async fn memberships(
+        &self,
+        ldap: &mut Ldap,
+        user: String,
+    ) -> Result<BTreeSet<String>, Box<dyn Error + Send + Sync>> {
+        let mut members = vec![user];
+        let mut visited = BTreeSet::new();
+        let mut memberships = BTreeSet::new();
+        while !members.is_empty() {
+            let mut next = Vec::new();
+            for batch in members.chunks(Self::SEARCH_BATCH) {
+                for group in self.find_parent_groups(ldap, batch).await? {
+                    let Some(name) = one_attribute(&group, &self.name_attribute) else {
+                        return Err(
+                            io::Error::other("LDAP group name is missing or ambiguous").into()
+                        );
+                    };
+                    if self.names.contains(name) {
+                        memberships.insert(name.to_owned());
+                    }
+                    if self.nested && visited.insert(group.dn.clone()) {
+                        if visited.len() > Self::MAX_GROUPS {
+                            return Err(io::Error::other("LDAP nested group limit exceeded").into());
+                        }
+                        next.push(group.dn);
+                    }
+                }
+            }
+            members = next;
+        }
+        Ok(memberships)
+    }
+
+    async fn find_parent_groups(
+        &self,
+        ldap: &mut Ldap,
+        member_dns: &[String],
+    ) -> Result<Vec<SearchEntry>, Box<dyn Error + Send + Sync>> {
+        use std::fmt::Write as _;
+
+        let mut filter = format!("(&{}(|", self.filter);
+        for dn in member_dns {
+            write!(filter, "({}={})", self.member_attribute, ldap_escape(dn))
+                .expect("writing an LDAP filter to a string");
+        }
+        filter.push(')');
+        if !self.nested {
+            filter.push_str("(|");
+            for name in &self.names {
+                write!(filter, "({}={})", self.name_attribute, ldap_escape(name))
+                    .expect("writing an LDAP filter to a string");
+            }
+            filter.push(')');
+        }
+        filter.push(')');
+        let (entries, result) = ldap
+            .with_search_options(SearchOptions::new().sizelimit(Self::MAX_GROUPS as i32))
+            .with_timeout(REQUEST_TIMEOUT)
+            .search(
+                &self.base,
+                Scope::Subtree,
+                &filter,
+                vec![self.name_attribute.as_str()],
+            )
+            .await
+            .map_err(directory_error)?
+            .success()
+            .map_err(directory_error)?;
+        if !result.refs.is_empty() {
+            return Err(io::Error::other("LDAP group search returned a referral").into());
+        }
+        Ok(entries.into_iter().map(SearchEntry::construct).collect())
+    }
+
     fn valid(&self) -> bool {
         !self.base.trim().is_empty()
             && self.filter.starts_with('(')
@@ -426,52 +505,15 @@ impl Directory {
         let Some(entry) = entry.filter(|entry| self.allowed_by_status(entry)) else {
             return Ok(None);
         };
-        let mut names_filter = String::from("(|");
-        for name in &groups.names {
-            names_filter.push_str(&format!(
-                "({}={})",
-                groups.name_attribute,
-                ldap_escape(name)
-            ));
-        }
-        names_filter.push(')');
-        let filter = format!(
-            "(&{}({}={}){})",
-            groups.filter,
-            groups.member_attribute,
-            ldap_escape(&entry.dn),
-            names_filter,
-        );
         let _slot = self.slots.try_acquire()?;
         let mut ldap = self.connect().await?;
-        let result = ldap
-            .with_search_options(SearchOptions::new().sizelimit(1000))
-            .with_timeout(REQUEST_TIMEOUT)
-            .search(
-                &groups.base,
-                Scope::Subtree,
-                &filter,
-                vec![groups.name_attribute.as_str()],
-            )
-            .await
-            .map_err(directory_error)?
-            .success()
-            .map_err(directory_error)?;
+        let memberships = tokio::time::timeout(
+            Duration::from_secs(60),
+            groups.memberships(&mut ldap, entry.dn),
+        )
+        .await;
         let _ = ldap.with_timeout(REQUEST_TIMEOUT).unbind().await;
-        if !result.1.refs.is_empty() {
-            return Err(io::Error::other("LDAP group search returned a referral").into());
-        }
-        let mut memberships = BTreeSet::new();
-        for group in result.0 {
-            let group = SearchEntry::construct(group);
-            let Some(name) = one_attribute(&group, &groups.name_attribute) else {
-                return Err(io::Error::other("LDAP group name is missing or ambiguous").into());
-            };
-            if groups.names.contains(name) {
-                memberships.insert(name.to_owned());
-            }
-        }
-        Ok(Some(memberships))
+        Ok(Some(memberships??))
     }
 
     pub(super) fn maps_custom_profile_fields(&self) -> bool {
