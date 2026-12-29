@@ -1250,10 +1250,12 @@ FROM archive;
 SQL
         "$zulip_db" import-public-realm "markdown-$mode" "$scratch/import-markdown-$mode"
         psql -XAt -v ON_ERROR_STOP=1 -v mode="$mode" <<'SQL' | grep -Fx t
-SELECT count(*) = 1 AND bool_and(CASE WHEN :'mode' = 'plain' THEN
+SELECT count(*) = 1 AND bool_and(CASE :'mode' WHEN 'plain' THEN
     rendered_content = '<p>سلام، زولیپ!</p>' AND NOT has_image AND NOT has_link AND rendered_content_version = 1
     AND EXISTS (SELECT FROM zulip.zerver_stream AS channel WHERE channel.realm_id = realm.id
         AND channel.name = 'general' AND channel.rendered_description = '<p>توضیح کانال</p>')
+    WHEN 'syntax' THEN rendered_content = '<p><strong>Formatted message</strong></p>'
+        AND NOT has_image AND NOT has_link AND rendered_content_version = 1
     ELSE rendered_content IS NULL END)
 FROM zulip.zerver_message AS message
 JOIN zulip.zerver_realm AS realm ON realm.id = message.realm_id
