@@ -35,7 +35,7 @@ struct Pagination {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct AvatarRequest {
+struct MediaRequest {
     url: String,
     proxy: String,
     ca_file: String,
@@ -76,8 +76,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     if matches!(args.as_slice(), [command] if command == "download-avatar") {
         let request = serde_json::from_reader(io::stdin().lock())?;
-        let (metadata, body) = fetch_avatar(request)?;
+        let (mut client, url) = media_client(request, "ca.slack-edge.com", 60)?;
+        let (metadata, body) = fetch(&mut client, &url)?;
         return write_response(&metadata, &body);
+    }
+    if matches!(args.as_slice(), [command] if command == "download-attachment") {
+        let request = serde_json::from_reader(io::stdin().lock())?;
+        return download_attachment(request);
     }
     if !args.is_empty() {
         return Err("Read one Slack API request as JSON on standard input".into());
@@ -125,11 +130,15 @@ fn client(timeout: u64) -> Result<Easy, Box<dyn Error>> {
     Ok(client)
 }
 
-fn fetch_avatar(request: AvatarRequest) -> Result<(Metadata, Vec<u8>), Box<dyn Error>> {
+fn media_client(
+    request: MediaRequest,
+    host: &str,
+    timeout: u64,
+) -> Result<(Easy, Url), Box<dyn Error>> {
     let url = Url::parse(&request.url)?;
     let proxy = Url::parse(&request.proxy)?;
     if url.scheme() != "https"
-        || url.host_str() != Some("ca.slack-edge.com")
+        || url.host_str() != Some(host)
         || url.port().is_some()
         || !url.username().is_empty()
         || url.password().is_some()
@@ -142,9 +151,9 @@ fn fetch_avatar(request: AvatarRequest) -> Result<(Metadata, Vec<u8>), Box<dyn E
         || proxy.query().is_some()
         || proxy.fragment().is_some()
     {
-        return Err("Expected a Slack avatar URL and the configured HTTP proxy".into());
+        return Err("Expected a Slack media URL and the configured HTTP proxy".into());
     }
-    let mut client = client(60)?;
+    let mut client = client(timeout)?;
     client.proxy(proxy.as_str())?;
     client.noproxy("")?;
     client.http_proxy_tunnel(true)?;
@@ -152,7 +161,32 @@ fn fetch_avatar(request: AvatarRequest) -> Result<(Metadata, Vec<u8>), Box<dyn E
     let mut proxy_headers = List::new();
     proxy_headers.append("X-Smokescreen-Role: data_import")?;
     client.proxy_headers(proxy_headers)?;
-    fetch(&mut client, &url)
+    Ok((client, url))
+}
+
+fn download_attachment(request: MediaRequest) -> Result<(), Box<dyn Error>> {
+    let (mut client, url) = media_client(request, "files.slack.com", 0)?;
+    client.url(url.as_str())?;
+    client.low_speed_limit(1)?;
+    client.low_speed_time(Duration::from_secs(60))?;
+    client.fail_on_error(true)?;
+
+    let mut output = BufWriter::new(io::stdout().lock());
+    {
+        let mut transfer = client.transfer();
+        transfer.write_function(|bytes| {
+            if output.write_all(bytes).is_err() {
+                return Ok(0);
+            }
+            Ok(bytes.len())
+        })?;
+        transfer.perform()?;
+    }
+    if client.response_code()? != 200 {
+        return Err("Slack did not return an attachment".into());
+    }
+    output.flush()?;
+    Ok(())
 }
 
 fn slack_client(token: &str) -> Result<Easy, Box<dyn Error>> {

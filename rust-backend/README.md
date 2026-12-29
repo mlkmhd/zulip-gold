@@ -13117,7 +13117,9 @@ for paginated requests. The importer handles Slack errors and can use the
 Python transport when the executable cannot complete a request. Avatars
 from the Slack CDN can use the same executable through the worker’s
 configured Smokescreen proxy. Avatar requests use the worker’s certificate
-bundle and carry no API token.
+bundle and carry no API token. The importer can also stream Slack-hosted
+attachments through Smokescreen and publish the downloaded file after the
+request succeeds.
 
 ### Stage realm import status
 

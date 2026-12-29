@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 TOKEN = "xoxb-slack-import-fixture"
 AVATAR_BYTES = b"\x89PNG\r\n\x1a\nslack-avatar-fixture"
+ATTACHMENT_BYTES = bytes(range(256)) * 600
 
 
 class Provider(TCPServer):
@@ -33,12 +34,16 @@ class ProviderRequest(BaseRequestHandler):
         with self.request.makefile("rb") as proxy:
             method, destination, _ = proxy.readline().split()
             assert method == b"CONNECT"
-            assert destination in {b"slack.com:443", b"ca.slack-edge.com:443"}
+            assert destination in {
+                b"slack.com:443",
+                b"ca.slack-edge.com:443",
+                b"files.slack.com:443",
+            }
             proxy_headers = {
                 name.strip().lower(): value.strip()
                 for name, value in (line.split(b":", 1) for line in iter(proxy.readline, b"\r\n"))
             }
-            if destination == b"ca.slack-edge.com:443":
+            if destination != b"slack.com:443":
                 assert proxy_headers[b"x-smokescreen-role"] == b"data_import"
         self.request.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
         with (
@@ -61,6 +66,16 @@ class ProviderRequest(BaseRequestHandler):
                 else:
                     assert path == b"/avatar-redirect-512"
                     status, extra, body = b"302 Found", b"Location: /avatar-fixture-512\r\n", b""
+            elif destination == b"files.slack.com:443":
+                assert b"authorization" not in headers
+                content_type = b"application/octet-stream"
+                if path == b"/attachment-fixture":
+                    status, extra, body = b"200 OK", b"", ATTACHMENT_BYTES
+                else:
+                    assert path == b"/attachment-redirect"
+                    status = b"302 Found"
+                    extra = b"Location: /attachment-fixture\r\n"
+                    body = b"redirect details"
             elif (
                 path == b"/api/users.list?limit=2"
                 and sum(previous == path for previous, _ in self.server.requests) > 1
@@ -118,7 +133,7 @@ def main() -> None:
                 "-subj",
                 "/CN=slack.com",
                 "-addext",
-                "subjectAltName=DNS:slack.com,DNS:ca.slack-edge.com",
+                "subjectAltName=DNS:slack.com,DNS:ca.slack-edge.com,DNS:files.slack.com",
                 "-keyout",
                 key,
                 "-out",
@@ -257,10 +272,34 @@ def main() -> None:
                     b"/avatar-fixture-512",
                     b"/avatar-redirect-512",
                 ]
+                before = len(server.requests)
+                for path in ("attachment-fixture", "attachment-redirect"):
+                    result = subprocess.run(
+                        [binary, "download-attachment"],
+                        input=json.dumps(
+                            {
+                                "url": f"https://files.slack.com/{path}",
+                                "proxy": proxy,
+                                "ca_file": str(certificate),
+                            }
+                        ).encode(),
+                        check=False,
+                        capture_output=True,
+                        env=env,
+                    )
+                    if path == "attachment-fixture":
+                        assert result.returncode == 0 and result.stdout == ATTACHMENT_BYTES
+                    else:
+                        assert result.returncode != 0
+                assert [path for path, _ in server.requests[before:]] == [
+                    b"/attachment-fixture",
+                    b"/attachment-redirect",
+                ]
                 if "--python-adapter" in sys.argv:
                     import requests
 
                     from zerver.data_import.native_slack_api import (
+                        native_slack_attachment,
                         native_slack_avatar,
                         native_slack_request,
                         native_slack_token_scopes,
@@ -283,6 +322,22 @@ def main() -> None:
                                 )
                                 is None
                             )
+                            destination = Path(work) / "imported" / "attachment.bin"
+                            assert native_slack_attachment(
+                                "https://files.slack.com/attachment-fixture",
+                                session,
+                                proxy,
+                                destination,
+                            )
+                            assert destination.read_bytes() == ATTACHMENT_BYTES
+                            assert not native_slack_attachment(
+                                "https://files.slack.com/attachment-redirect",
+                                session,
+                                proxy,
+                                destination,
+                            )
+                            assert destination.read_bytes() == ATTACHMENT_BYTES
+                            assert list(destination.parent.iterdir()) == [destination]
                         response = native_slack_request(
                             "https://slack.com/api/users.list", TOKEN, {"limit": 200}
                         )

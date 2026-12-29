@@ -20,7 +20,7 @@ from django.forms.models import model_to_dict
 from django.utils.timezone import now as timezone_now
 from urllib3.util import Retry
 
-from zerver.data_import.native_slack_api import native_slack_avatar
+from zerver.data_import.native_slack_api import native_slack_attachment, native_slack_avatar
 from zerver.data_import.sequencer import NEXT_ID
 from zerver.lib.avatar_hash import user_avatar_base_path_from_ids
 from zerver.lib.email_validation import validate_email_is_valid
@@ -789,6 +789,18 @@ def download_and_export_upload_file(
     output_dir: str, upload_file_request: UploadFileRequest
 ) -> None:
     file_output_path = os.path.join(output_dir, "uploads", upload_file_request.output_file_path_id)
+
+    if not (
+        upload_file_request.params or upload_file_request.headers or upload_file_request.kwargs
+    ):
+        adapter = _data_import_session.get_adapter(upload_file_request.request_url)
+        if isinstance(adapter, OutgoingHTTPAdapter) and native_slack_attachment(
+            upload_file_request.request_url,
+            _data_import_session,
+            adapter.smokescreen_proxy,
+            Path(file_output_path),
+        ):
+            return
 
     response = request_file_stream(
         upload_file_request.request_url,

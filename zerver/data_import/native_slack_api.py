@@ -5,6 +5,8 @@ import json
 import os
 import subprocess
 from collections.abc import Mapping
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import requests
 from requests.adapters import DEFAULT_CA_BUNDLE_PATH
@@ -63,8 +65,10 @@ def native_slack_request(
     return response
 
 
-def native_slack_avatar(url: str, session: requests.Session, proxy: str | None) -> bytes | None:
-    if not proxy or not url.startswith("https://ca.slack-edge.com/"):
+def _media_request(
+    url: str, session: requests.Session, proxy: str | None, host: str
+) -> dict[str, object] | None:
+    if not proxy or not url.startswith(f"https://{host}/"):
         return None
     outgoing = session.merge_environment_settings(url, {}, stream=True, verify=None, cert=None)
     verify = outgoing["verify"]
@@ -75,7 +79,14 @@ def native_slack_avatar(url: str, session: requests.Session, proxy: str | None) 
     ):
         return None
     ca_file = DEFAULT_CA_BUNDLE_PATH if verify is True else verify
-    raw = _run_native_slack_api({"url": url, "proxy": proxy, "ca_file": ca_file}, "download-avatar")
+    return {"url": url, "proxy": proxy, "ca_file": ca_file}
+
+
+def native_slack_avatar(url: str, session: requests.Session, proxy: str | None) -> bytes | None:
+    request = _media_request(url, session, proxy, "ca.slack-edge.com")
+    if request is None:
+        return None
+    raw = _run_native_slack_api(request, "download-avatar")
     if raw is None:
         return None
     header, separator, body = raw.partition(b"\n")
@@ -88,6 +99,35 @@ def native_slack_avatar(url: str, session: requests.Session, proxy: str | None) 
     if not isinstance(metadata, dict) or metadata.get("status") != 200 or not body:
         return None
     return body
+
+
+def native_slack_attachment(
+    url: str, session: requests.Session, proxy: str | None, destination: Path
+) -> bool:
+    binary = os.environ.get("ZULIP_RUST_SLACK_API_BIN")
+    if not binary:
+        return False
+    request = _media_request(url, session, proxy, "files.slack.com")
+    if request is None:
+        return False
+    try:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=destination.parent) as directory:
+            temporary = Path(directory) / "attachment"
+            with temporary.open("wb") as output:
+                result = subprocess.run(
+                    [binary, "download-attachment"],
+                    input=json.dumps(request).encode(),
+                    stdout=output,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                )
+            if result.returncode != 0:
+                return False
+            temporary.replace(destination)
+    except OSError:
+        return False
+    return True
 
 
 def native_slack_token_scopes(token: str, required_scopes: set[str]) -> dict[str, object] | None:
