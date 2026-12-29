@@ -107,6 +107,7 @@ pub(super) fn unusable_password() -> String {
 pub(super) struct BotProfile<'a> {
     pub model_defaults: &'a serde_json::Map<String, Value>,
     pub owner: i32,
+    pub kind: i16,
     pub subscribe_to_all_public: bool,
 }
 
@@ -173,7 +174,7 @@ pub(super) async fn insert(tx: &Transaction<'_>, input: NewProfile<'_>) -> Resul
     let (defaults, bot_fields) = match input.bot {
         Some(bot) => (
             Some(serde_json::to_string(bot.model_defaults).expect("model defaults serialize")),
-            json!({"bot_type":1,"bot_owner_id":bot.owner,"is_bot":true,"tos_version":null,
+            json!({"bot_type":bot.kind,"bot_owner_id":bot.owner,"is_bot":true,"tos_version":null,
                 "email_address_visibility":1,"default_all_public_streams":bot.subscribe_to_all_public}),
         ),
         None => (None, json!({})),
@@ -273,16 +274,16 @@ pub(super) fn person_add_event(
     (avatar_source, avatar): (&str, &str),
     joined: &str,
     role: AccountRole,
-    bot_owner: Option<i32>,
+    bot: Option<(i32, i16)>,
 ) -> Value {
     let mut person = json!({
         "user_id":target, "email":email, "avatar_url":avatar, "avatar_source":avatar_source,
         "avatar_version":1,"full_name":name,"is_admin":role.is_admin(),"is_owner":role == AccountRole::Owner,
         "is_guest":role == AccountRole::Guest,"role":role.id(),"is_active":true,"is_imported_stub":false,
-        "timezone":"","date_joined":joined,"delivery_email":delivery_email,"is_bot":bot_owner.is_some(),
+        "timezone":"","date_joined":joined,"delivery_email":delivery_email,"is_bot":bot.is_some(),
     });
-    if let Some(owner) = bot_owner {
-        person["bot_type"] = json!(1);
+    if let Some((owner, kind)) = bot {
+        person["bot_type"] = json!(kind);
         person["bot_owner_id"] = json!(owner);
     } else {
         person["profile_data"] = json!({});

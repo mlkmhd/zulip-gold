@@ -1683,6 +1683,10 @@ impl UserReads {
             }
             None => None,
         };
+        let embedded_bots = settings
+            .scheduled_writes
+            .as_ref()
+            .is_some_and(|config| config.native_embedded_bots);
         let generated_avatars = settings
             .avatar_upload
             .as_ref()
@@ -1806,9 +1810,13 @@ impl UserReads {
             user_create_policy: settings
                 .user_create_policy
                 .map(|policy| Arc::new(policy.with_generated_avatars(generated_avatars.clone()))),
-            bot_create_policy: settings
-                .bot_create_policy
-                .map(|policy| Arc::new(policy.with_generated_avatars(generated_avatars))),
+            bot_create_policy: settings.bot_create_policy.map(|policy| {
+                Arc::new(
+                    policy
+                        .with_generated_avatars(generated_avatars)
+                        .with_embedded_bots(embedded_bots),
+                )
+            }),
             invitation_policy: settings.invitation_policy.map(Arc::new),
             multiuse_invite_default_minutes: settings.multiuse_invite_default_minutes,
             local_export_origins: settings.local_export_origins.into(),

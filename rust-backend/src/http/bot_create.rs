@@ -48,6 +48,8 @@ pub struct Policy {
     billing_enabled: bool,
     #[serde(skip)]
     generated_avatars: Option<Arc<GeneratedAvatars>>,
+    #[serde(skip)]
+    embedded_bots: bool,
 }
 
 impl Policy {
@@ -73,16 +75,18 @@ impl Policy {
         self
     }
 
+    pub(super) fn with_embedded_bots(mut self, enabled: bool) -> Self {
+        self.embedded_bots = enabled;
+        self
+    }
+
+    pub(super) fn supports_embedded_bots(&self) -> bool {
+        self.embedded_bots && !self.billing_enabled
+    }
+
     pub(super) fn input(&self, form: &Form) -> Option<Input> {
         if self.billing_enabled
             || form.value("method").is_some()
-            || form
-                .value("bot_type")
-                .map(serde_json::from_str::<i16>)
-                .transpose()
-                .ok()?
-                .unwrap_or(1)
-                != 1
             || form
                 .value("interface_type")
                 .map(serde_json::from_str::<i16>)
@@ -91,11 +95,9 @@ impl Policy {
                 .unwrap_or(1)
                 != 1
             || [
-                "config_data",
                 "default_events_register_stream",
                 "default_sending_stream",
                 "payload_url",
-                "service_name",
             ]
             .iter()
             .any(|field| form.value(field).is_some())
@@ -112,7 +114,29 @@ impl Policy {
         {
             return None;
         }
+        let service_name = form.value("service_name");
+        let config_data = form.value("config_data");
+        let kind = form
+            .value("bot_type")
+            .map(serde_json::from_str::<i16>)
+            .transpose()
+            .ok()?
+            .unwrap_or(1);
+        match kind {
+            1 if service_name.is_none() && config_data.is_none() => {}
+            4 if self.supports_embedded_bots()
+                && service_name
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(short_name)
+                    == "helloworld"
+                && config_data.is_none_or(|data| {
+                    serde_json::from_str::<Map<String, Value>>(data)
+                        .is_ok_and(|config| config.is_empty())
+                }) => {}
+            _ => return None,
+        }
         Some(Input {
+            kind,
             full_name: full_name.to_owned(),
             short_name: short_name.to_owned(),
             subscribe_to_all_public: form
@@ -125,6 +149,7 @@ impl Policy {
 
 #[derive(Clone)]
 pub(super) struct Input {
+    kind: i16,
     full_name: String,
     short_name: String,
     subscribe_to_all_public: bool,
@@ -248,12 +273,22 @@ impl Prepared<'_> {
                 bot: Some(BotProfile {
                     model_defaults: &policy.default_properties,
                     owner,
+                    kind: self.input.kind,
                     subscribe_to_all_public: self.input.subscribe_to_all_public,
                 }),
             },
         )
         .await?;
         let target: i32 = profile.try_get("id")?;
+        if self.input.kind == 4 {
+            let token = Alphanumeric.sample_string(&mut rand::rng(), 32);
+            tx.execute(
+                "INSERT INTO zulip.zerver_service (name, base_url, token, interface, user_profile_id)
+                 VALUES ('helloworld', '', $1, 1, $2)",
+                &[&token, &target],
+            )
+            .await?;
+        }
         let registered = profile.try_get("date_joined")?;
         let groups = [
             self.settings.try_get("member_group")?,
@@ -287,7 +322,7 @@ impl Prepared<'_> {
             (avatar_source, &avatar),
             profile.try_get("date_joined_api")?,
             user_create_profile::AccountRole::Member,
-            Some(owner),
+            Some((owner, self.input.kind)),
         );
         let recipients = self.write.recipients().await?;
         let admins = tx.query(

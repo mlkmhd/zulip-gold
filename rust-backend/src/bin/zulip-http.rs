@@ -1179,6 +1179,8 @@ async fn native_browser_login_router(
                 tornado_routing_file: None,
             }),
             web_package: web_package.as_deref().map(Path::new),
+            embedded_bots: enabled("ZULIP_RUST_NATIVE_EMBEDDED_BOTS")?
+                && env::var_os("ZULIP_RUST_BOT_CREATE_CONFIG").is_some(),
             attachment_directory: attachment_directory.as_deref().map(Path::new),
             thumbnail_renderer,
         },

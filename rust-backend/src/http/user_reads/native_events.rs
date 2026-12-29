@@ -1225,6 +1225,10 @@ async fn register_queue(
             realm,
             onboarding: runtime.onboarding_write_policy.as_deref(),
             video_calls: runtime.video_call_policy.as_deref(),
+            embedded_bots: runtime
+                .bot_create_policy
+                .as_ref()
+                .is_some_and(|policy| policy.supports_embedded_bots()),
             emoji_url_base: runtime
                 .emoji_url_base
                 .as_deref()
@@ -1304,6 +1308,7 @@ struct SnapshotConfig<'a> {
     onboarding: Option<&'a super::onboarding_write::Policy>,
     emoji_url_base: &'a str,
     video_calls: Option<&'a video_call_create::Policy>,
+    embedded_bots: bool,
 }
 
 async fn initial_snapshot(
@@ -1325,6 +1330,7 @@ async fn initial_snapshot(
         onboarding,
         emoji_url_base,
         video_calls,
+        embedded_bots,
     } = runtime;
     if let Some((origin, max_message_length)) = realm {
         realm_registration_snapshot::add(
@@ -1352,6 +1358,9 @@ async fn initial_snapshot(
         emoji_url_base,
     )
     .await?;
+    if embedded_bots && state.get("realm_embedded_bots").is_some() {
+        state["realm_embedded_bots"] = json!([{"name": "helloworld", "config": {}}]);
+    }
     additional_registration_state::add(
         &mut state,
         database,

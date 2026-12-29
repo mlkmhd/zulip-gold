@@ -63,10 +63,11 @@ pub(super) struct Home {
     markers: AhoCorasick,
     languages: Vec<Value>,
     translations: HashMap<String, Value>,
+    embedded_bots: bool,
 }
 
 impl Home {
-    pub(super) fn load(package: &Path) -> io::Result<Self> {
+    pub(super) fn load(package: &Path, embedded_bots: bool) -> io::Result<Self> {
         let modern = fs::read_to_string(package.join("templates/app.html"))?;
         let classic = fs::read_to_string(package.join("templates/app-classic.html"))?;
         if [modern.as_str(), classic.as_str()]
@@ -107,6 +108,7 @@ impl Home {
             markers: AhoCorasick::new(MARKERS).expect("fixed web template markers"),
             languages,
             translations,
+            embedded_bots,
         })
     }
 
@@ -153,7 +155,7 @@ impl Home {
             "request_language": language,
             "apps_page_url": "https://zulip.com/apps/",
             "corporate_enabled": false,
-            "embedded_bots_enabled": false,
+            "embedded_bots_enabled": self.embedded_bots,
             "furthest_read_time": row.try_get::<_, Option<f64>>("furthest_read_time")?,
             "insecure_desktop_app": false,
             "is_spectator": false,

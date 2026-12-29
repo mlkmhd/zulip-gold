@@ -9112,7 +9112,9 @@ Set `ZULIP_NATIVE_ENABLE_EMBEDDED_BOTS=1` and run the native installer's
 `start` command to enable the embedded bot worker. It uses the existing
 Hello World service definitions and sends its reply in the same private
 conversation or channel topic. Personal and group direct messages and
-explicit channel mentions trigger replies. Other installed embedded bot
+explicit channel mentions trigger replies. With native bot creation
+enabled, members allowed to create bots can also create Hello World
+through the standard bot settings or API. Other installed embedded bot
 services still require their Python worker.
 
 ### Enable message summaries in native Compose

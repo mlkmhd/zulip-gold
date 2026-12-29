@@ -53,6 +53,7 @@ pub struct NativeAssets<'a> {
     pub realm_subdomain: &'a str,
     pub serve_server_settings: bool,
     pub web_package: Option<&'a Path>,
+    pub embedded_bots: bool,
     pub attachment_directory: Option<&'a Path>,
     pub thumbnail_renderer: Option<super::thumbnail_worker::OnDemand>,
     pub recovery_activity: Option<ActivityConfig<'a>>,
@@ -297,7 +298,10 @@ pub async fn native_router(
     } else {
         None
     };
-    let native_web = assets.web_package.map(native_web::Home::load).transpose()?;
+    let native_web = assets
+        .web_package
+        .map(|package| native_web::Home::load(package, assets.embedded_bots))
+        .transpose()?;
     let native_uploads = assets
         .attachment_directory
         .map(LocalStorage::open)
