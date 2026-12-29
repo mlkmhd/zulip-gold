@@ -122,21 +122,19 @@ impl Policy {
             .transpose()
             .ok()?
             .unwrap_or(1);
-        match kind {
-            1 if service_name.is_none() && config_data.is_none() => {}
-            4 if self.supports_embedded_bots()
-                && service_name
+        let embedded = match kind {
+            1 if service_name.is_none() && config_data.is_none() => None,
+            4 if self.supports_embedded_bots() => Some(EmbeddedService::from_form(
+                service_name
                     .filter(|name| !name.is_empty())
-                    .unwrap_or(short_name)
-                    == "helloworld"
-                && config_data.is_none_or(|data| {
-                    serde_json::from_str::<Map<String, Value>>(data)
-                        .is_ok_and(|config| config.is_empty())
-                }) => {}
+                    .unwrap_or(short_name),
+                config_data,
+            )?),
             _ => return None,
-        }
+        };
         Some(Input {
             kind,
+            embedded,
             full_name: full_name.to_owned(),
             short_name: short_name.to_owned(),
             subscribe_to_all_public: form
@@ -150,9 +148,54 @@ impl Policy {
 #[derive(Clone)]
 pub(super) struct Input {
     kind: i16,
+    embedded: Option<EmbeddedService>,
     full_name: String,
     short_name: String,
     subscribe_to_all_public: bool,
+}
+
+#[derive(Clone)]
+enum EmbeddedService {
+    HelloWorld,
+    Followup(String),
+}
+
+impl EmbeddedService {
+    fn from_form(service: &str, config: Option<&str>) -> Option<Self> {
+        let mut config = config
+            .map(serde_json::from_str::<BTreeMap<String, String>>)
+            .transpose()
+            .ok()?
+            .unwrap_or_default();
+        match service {
+            "helloworld" if config.is_empty() => Some(Self::HelloWorld),
+            "followup" => {
+                let stream = config.remove("stream").unwrap_or_else(|| "followup".into());
+                (config.is_empty()
+                    && !stream.trim().is_empty()
+                    && stream.len() <= 240
+                    && !stream.chars().any(char::is_control))
+                .then_some(Self::Followup(stream))
+            }
+            _ => None,
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        match self {
+            Self::HelloWorld => "helloworld",
+            Self::Followup(_) => "followup",
+        }
+    }
+
+    fn configuration(&self) -> Value {
+        match self {
+            Self::HelloWorld => json!([]),
+            Self::Followup(stream) => {
+                json!([{"service_name":self.name(), "config_data":{"stream":stream}}])
+            }
+        }
+    }
 }
 
 pub(super) struct Prepared<'a> {
@@ -280,14 +323,22 @@ impl Prepared<'_> {
         )
         .await?;
         let target: i32 = profile.try_get("id")?;
-        if self.input.kind == 4 {
+        if let Some(service) = &self.input.embedded {
             let token = Alphanumeric.sample_string(&mut rand::rng(), 32);
             tx.execute(
                 "INSERT INTO zulip.zerver_service (name, base_url, token, interface, user_profile_id)
-                 VALUES ('helloworld', '', $1, 1, $2)",
-                &[&token, &target],
+                 VALUES ($1, '', $2, 1, $3)",
+                &[&service.name(), &token, &target],
             )
             .await?;
+            if let EmbeddedService::Followup(stream) = service {
+                tx.execute(
+                    "INSERT INTO zulip.zerver_botconfigdata (bot_profile_id, key, value)
+                     VALUES ($1, 'stream', $2)",
+                    &[&target, &stream],
+                )
+                .await?;
+            }
         }
         let registered = profile.try_get("date_joined")?;
         let groups = [
@@ -356,7 +407,11 @@ impl Prepared<'_> {
             "default_all_public_streams":self.input.subscribe_to_all_public,
         });
         let mut descriptor = bot.clone();
-        descriptor["services"] = json!([]);
+        descriptor["services"] = self
+            .input
+            .embedded
+            .as_ref()
+            .map_or_else(|| json!([]), EmbeddedService::configuration);
         activity
             .notify_queues(
                 admin_queues,

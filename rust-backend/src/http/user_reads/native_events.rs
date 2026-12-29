@@ -1359,7 +1359,10 @@ async fn initial_snapshot(
     )
     .await?;
     if embedded_bots && state.get("realm_embedded_bots").is_some() {
-        state["realm_embedded_bots"] = json!([{"name": "helloworld", "config": {}}]);
+        state["realm_embedded_bots"] = json!([
+            {"name": "helloworld", "config": {}},
+            {"name": "followup", "config": {"stream": "followup"}},
+        ]);
     }
     additional_registration_state::add(
         &mut state,

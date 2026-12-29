@@ -446,7 +446,7 @@ impl Target {
                      WHERE bot.id=ANY($1) AND bot.realm_id=$2 AND bot.is_active AND bot.is_bot
                        AND ((bot.bot_type=3 AND $5) OR (bot.bot_type=4 AND $6 AND EXISTS (
                            SELECT FROM zulip.zerver_service service
-                           WHERE service.user_profile_id=bot.id AND service.name='helloworld'
+                           WHERE service.user_profile_id=bot.id AND service.name IN ('helloworld','followup')
                        )))
                        AND NOT bot.is_mirror_dummy AND NOT bot.is_deleted AND bot.role<>600
                        AND ($3 OR bot.id=ANY($4))

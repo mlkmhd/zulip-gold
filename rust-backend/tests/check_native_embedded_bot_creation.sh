@@ -24,7 +24,7 @@ SQL
     }
     request 200 register --config "$fixture/owner-auth" \
         --data-urlencode 'event_types=["realm_embedded_bots"]'
-    jq -e '.realm_embedded_bots == [{"name":"helloworld","config":{}}]' "$fixture/body" >/dev/null
+    jq -e 'any(.realm_embedded_bots[]; .name=="helloworld" and .config=={})' "$fixture/body" >/dev/null
     queue=$(jq -er '.queue_id | strings' "$fixture/body")
     request 200 events --config "$fixture/owner-auth" --request DELETE --data-urlencode "queue_id=$queue"
     request 400 bots --config "$fixture/guest-auth" --data-urlencode 'bot_type=4' \

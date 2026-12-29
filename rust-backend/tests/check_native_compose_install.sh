@@ -1879,6 +1879,7 @@ COMPOSE_FILE+=:rust-backend/staging/native/compose.embedded-bots.yaml
 native start
 source rust-backend/tests/check_native_embedded_bots.sh
 source rust-backend/tests/check_native_embedded_bot_creation.sh
+source rust-backend/tests/check_native_followup_bot.sh
 bash rust-backend/tests/check_native_messaging_events.sh \
     "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$password" widgets
 

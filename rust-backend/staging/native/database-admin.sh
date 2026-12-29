@@ -207,6 +207,8 @@ GRANT USAGE ON SEQUENCE zulip.zerver_userprofile_id_seq TO zulip_listener;
 GRANT SELECT ON zulip.zerver_realmuserdefault TO zulip_listener;
 GRANT INSERT (name, base_url, token, interface, user_profile_id) ON zulip.zerver_service TO zulip_listener;
 GRANT USAGE ON SEQUENCE zulip.zerver_service_id_seq TO zulip_listener;
+GRANT INSERT (bot_profile_id, key, value) ON zulip.zerver_botconfigdata TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.zerver_botconfigdata_id_seq TO zulip_listener;
 SQL
         ;;
     configure-ldap-avatars)

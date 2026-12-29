@@ -1,4 +1,6 @@
-//! Dispatch outgoing webhooks through the configured outbound proxy.
+//! Dispatch native embedded bots and outgoing webhooks.
+
+mod embedded;
 
 use std::{error::Error, future::Future, time::Duration};
 
@@ -34,10 +36,10 @@ pub(super) async fn enqueue(
 ) -> Result<(), DatabaseError> {
     tx.execute(
         "INSERT INTO zulip.native_outgoing_webhook (message_id,service_id,payload)
-         SELECT $1,service.id,CASE WHEN bot.bot_type=4 THEN '' ELSE $3 END
+         SELECT $1,service.id,CASE WHEN bot.bot_type=4 AND service.name='helloworld' THEN '' ELSE $3 END
          FROM zulip.zerver_service service JOIN zulip.zerver_userprofile bot ON bot.id=service.user_profile_id
          WHERE service.user_profile_id=ANY($2::integer[])
-           AND ((bot.bot_type=3 AND service.interface IN (1,2)) OR (bot.bot_type=4 AND service.name='helloworld'))
+           AND ((bot.bot_type=3 AND service.interface IN (1,2)) OR (bot.bot_type=4 AND service.name IN ('helloworld','followup')))
          ON CONFLICT DO NOTHING",
         &[&message, &bots, &payload.to_string()],
     )
@@ -230,21 +232,7 @@ async fn process(
         return Ok(true);
     }
     let Some(proxy) = proxy else {
-        if job.try_get::<_, &str>("name")? == "helloworld" {
-            reply_to_message(
-                tx,
-                activity,
-                config,
-                &job,
-                ids,
-                Reply::text("beep boop"),
-                response_client,
-            )
-            .await?;
-        } else {
-            finish(&tx, ids, bot).await?;
-            tx.commit().await?;
-        }
+        embedded::dispatch(tx, activity, config, &job, ids, response_client).await?;
         return Ok(true);
     };
     let interface: i16 = job.try_get("interface")?;
