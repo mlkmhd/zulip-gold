@@ -3078,6 +3078,8 @@ impl From<realm_settings_write::Error> for ApiError {
         match error {
             realm_settings_write::Error::Database(error) => Self::from(error),
             realm_settings_write::Error::AdministratorRequired => Self::AdministratorRequired,
+            realm_settings_write::Error::OwnerRequired => Self::RealmOwnerRequired,
+            realm_settings_write::Error::Reconcile(error) => Self::database_unavailable(error),
             realm_settings_write::Error::InvalidVideoProvider(id) => Self::InvalidVideoProvider(id),
         }
     }
@@ -9023,13 +9025,17 @@ async fn respond_with_target(
                 } else {
                     let activity = state.activity.as_ref().expect("realm settings writes require RabbitMQ");
                     let manifest = state.realm_settings_cache.as_ref().expect("realm settings cache is configured");
-                    let queues = activity.notification_queues(realm_id, &prepared.recipients)
-                        .await.ok_or(ApiError::NotificationUnavailable)?;
+                    let mut notices = Vec::with_capacity(prepared.events.len());
+                    for (recipients, event) in prepared.events {
+                        let queues = activity.notification_queues(realm_id, &recipients)
+                            .await.ok_or(ApiError::NotificationUnavailable)?;
+                        notices.push((queues, event));
+                    }
                     manifest.invalidate(&prepared.cache).await.map_err(ApiError::database_unavailable)?;
                     prepared.transaction.commit().await?;
                     manifest.invalidate(&prepared.cache).await.map_err(ApiError::database_unavailable)?;
-                    for event in prepared.events {
-                        activity.notify_queues(queues.clone(), event).await.map_err(|error| {
+                    for (queues, event) in notices {
+                        activity.notify_queues(queues, event).await.map_err(|error| {
                             eprintln!("Could not confirm realm settings change for realm {realm_id}: {error}");
                             ApiError::NotificationUnavailable
                         })?;

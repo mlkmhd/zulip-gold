@@ -75,6 +75,12 @@ pub(super) async fn reconcile(database: &mut Client, broker: ActivityConfig<'_>)
 
 async fn reconcile_realm(database: &mut Client, realm: i32) -> Result<Events> {
     let tx = database.transaction().await?;
+    let events = apply(&tx, realm, None).await?;
+    tx.commit().await?;
+    Ok(events)
+}
+
+pub(super) async fn apply(tx: &Transaction<'_>, realm: i32, actor: Option<i32>) -> Result<Events> {
     let Some(settings) = tx.query_opt(
         "SELECT full_members.usergroup_ptr_id AS full_members, members.usergroup_ptr_id AS members,
              r.waiting_period_threshold, r.workplace_users_group_id, workplace.name AS workplace_role
@@ -85,7 +91,7 @@ async fn reconcile_realm(database: &mut Client, realm: i32) -> Result<Events> {
              AND members.is_system_group AND members.name = 'role:members'
          LEFT JOIN zulip.zerver_namedusergroup AS workplace ON workplace.usergroup_ptr_id = r.workplace_users_group_id
              AND workplace.is_system_group
-         WHERE r.id = $1 AND NOT r.deactivated AND r.waiting_period_threshold <> 0
+         WHERE r.id = $1 AND NOT r.deactivated
          FOR NO KEY UPDATE OF r",
         &[&realm],
     ).await? else { return Ok(Vec::new()); };
@@ -150,22 +156,24 @@ async fn reconcile_realm(database: &mut Client, realm: i32) -> Result<Events> {
         }
         let mut previous = Vec::with_capacity(channels.len());
         for channel in &channels {
-            previous.push(channel.viewers(&tx, realm).await?);
+            previous.push(channel.viewers(tx, realm).await?);
         }
         let membership =
-            change_direct_members(&tx, realm, full_members, None, &ids, adding).await?;
+            change_direct_members(tx, realm, full_members, actor, &ids, adding).await?;
         events.push((recipients.clone(), membership));
         if affected_groups.contains(&workplace) {
-            let counts = role_count_for_realm(&tx, realm, &settings).await?;
+            let counts = role_count_for_realm(tx, realm, &settings).await?;
             let extra = json!({"10": counts, "trigger": "user_membership_changed"}).to_string();
             tx.execute(
-                "INSERT INTO zulip.zerver_realmauditlog (realm_id, event_type, event_time, extra_data, backfilled)
-                 VALUES ($1, 725, clock_timestamp(), $2::text::jsonb, false)",
-                &[&realm, &extra],
-            ).await?;
+                "INSERT INTO zulip.zerver_realmauditlog
+                 (realm_id, event_type, event_time, extra_data, backfilled, acting_user_id)
+                 VALUES ($1, 725, clock_timestamp(), $2::text::jsonb, false, $3)",
+                &[&realm, &extra, &actor],
+            )
+            .await?;
         }
         for (channel, before) in channels.iter().zip(previous) {
-            let after = channel.viewers(&tx, realm).await?;
+            let after = channel.viewers(tx, realm).await?;
             let (current, other) = if adding {
                 (after, before)
             } else {
@@ -176,11 +184,10 @@ async fn reconcile_realm(database: &mut Client, realm: i32) -> Result<Events> {
                 .filter(|id| other.binary_search(id).is_err())
                 .collect();
             if !changed.is_empty() {
-                events.extend(channel_events(&tx, realm, channel, changed, adding).await?);
+                events.extend(channel_events(tx, realm, channel, changed, adding).await?);
             }
         }
     }
-    tx.commit().await?;
     Ok(events)
 }
 

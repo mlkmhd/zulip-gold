@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use tokio_postgres::Transaction;
 
 use super::{
-    api_key_write::CacheManifest, form::Form, realm_write::RealmWrite,
+    api_key_write::CacheManifest, form::Form, full_member_maintenance, realm_write::RealmWrite,
     user_settings_write::UserCache, video_call_create,
 };
 
@@ -19,6 +19,7 @@ enum Kind {
     Text(usize),
     Avatar,
     SmallInt(&'static [i16]),
+    NonNegativeInt,
     VideoProvider,
 }
 
@@ -51,6 +52,7 @@ const SETTINGS: &[(&str, Kind)] = &[
     ("send_channel_events_messages", Kind::Bool),
     ("send_welcome_emails", Kind::Bool),
     ("video_chat_provider", Kind::VideoProvider),
+    ("waiting_period_threshold", Kind::NonNegativeInt),
     ("want_advertise_in_communities_directory", Kind::Bool),
     ("welcome_message_custom_text", Kind::Text(8000)),
 ];
@@ -59,6 +61,7 @@ enum SettingValue {
     Bool(bool),
     Text(String),
     SmallInt(i16),
+    Int(i32),
 }
 
 pub(super) struct Change(Vec<(&'static str, SettingValue)>);
@@ -66,6 +69,8 @@ pub(super) struct Change(Vec<(&'static str, SettingValue)>);
 pub(super) enum Error {
     Database(tokio_postgres::Error),
     AdministratorRequired,
+    OwnerRequired,
+    Reconcile(Box<dyn std::error::Error + Send + Sync>),
     InvalidVideoProvider(i16),
 }
 
@@ -78,15 +83,17 @@ impl From<tokio_postgres::Error> for Error {
 pub(super) struct Prepared<'a> {
     pub transaction: Transaction<'a>,
     pub cache: UserCache,
-    pub events: Vec<Value>,
-    pub recipients: Vec<i32>,
+    pub events: Vec<(Vec<i32>, Value)>,
     pub changed: Map<String, Value>,
 }
 
 impl Change {
     pub fn from_form(form: &Form, native: bool) -> Option<Self> {
         let mut accepted = SETTINGS.iter().map(|&(name, _)| name).collect::<Vec<_>>();
-        if !native && form.value("video_chat_provider").is_some() {
+        if !native
+            && (form.value("video_chat_provider").is_some()
+                || form.value("waiting_period_threshold").is_some())
+        {
             return None;
         }
         accepted.push("client");
@@ -119,6 +126,13 @@ impl Change {
                     }
                     SettingValue::SmallInt(value)
                 }
+                Kind::NonNegativeInt => {
+                    let value: i32 = serde_json::from_str(raw).ok()?;
+                    if value < 0 {
+                        return None;
+                    }
+                    SettingValue::Int(value)
+                }
                 Kind::VideoProvider => SettingValue::SmallInt(serde_json::from_str(raw).ok()?),
             };
             values.push((name, value));
@@ -139,12 +153,19 @@ impl Change {
             (&"video_chat_provider", SettingValue::SmallInt(id)) => Some(*id),
             _ => None,
         });
+        let changes_waiting_period = self
+            .0
+            .iter()
+            .any(|(name, _)| *name == "waiting_period_threshold");
         if !write.is_administrator() {
-            return if selected_provider.is_some() {
+            return if selected_provider.is_some() || changes_waiting_period {
                 Err(Error::AdministratorRequired)
             } else {
                 Ok(None)
             };
+        }
+        if !write.is_owner() && changes_waiting_period {
+            return Err(Error::OwnerRequired);
         }
         if let Some(id) = selected_provider
             && !matches!(id, 0 | 1)
@@ -216,6 +237,14 @@ impl Change {
                     tx.execute(&statement, &[&realm, value]).await?;
                     (json!(previous), json!(value), json!(value))
                 }
+                SettingValue::Int(value) => {
+                    let previous: i32 = row.try_get(name)?;
+                    if previous == *value {
+                        continue;
+                    }
+                    tx.execute(&statement, &[&realm, value]).await?;
+                    (json!(previous), json!(value), json!(value))
+                }
             };
             if name == "enable_spectator_access" {
                 tx.execute(
@@ -232,18 +261,25 @@ impl Change {
                     Some(actor),
                 )
                 .await?;
-            events.push(if name == "allow_message_editing" {
+            let event = if name == "allow_message_editing" {
                 json!({"type":"realm", "op":"update_dict", "property":"default", "data":{"allow_message_editing":value}})
             } else {
                 json!({"type":"realm", "op":"update", "property":name, "value":value})
-            });
+            };
+            events.push((recipients.clone(), event));
+            if name == "waiting_period_threshold" {
+                events.extend(
+                    full_member_maintenance::apply(tx, realm, Some(actor))
+                        .await
+                        .map_err(Error::Reconcile)?,
+                );
+            }
             changed.insert(name.to_owned(), response);
         }
         Ok(Some(Prepared {
             transaction: write.transaction,
             cache,
             events,
-            recipients,
             changed,
         }))
     }
