@@ -36,17 +36,20 @@ pub fn render_archive_text(
     content: &str,
     language: &str,
     allow_builtin_emoji: bool,
+    archive_mentions: Option<&crate::ArchiveMentions>,
 ) -> Option<String> {
     // A missing archive renderer context cannot be used to resolve channel links.
     if content.contains("#**") {
         return None;
     }
+    let empty_mentions = Mentions::default();
+    let mentions = archive_mentions.map_or(&empty_mentions, |data| &data.0);
     let body = Body::render_with_rules(
         content.to_owned(),
         None,
         &Emoji::for_archive(content, allow_builtin_emoji),
         language,
-        &Mentions::default(),
+        mentions,
         &Linkifiers::default(),
     )?;
     // Import cannot reproduce link/image previews and their flags without
@@ -56,8 +59,12 @@ pub fn render_archive_text(
         || body.html.contains("<img ")
         || body.html.split("<span ").skip(1).any(|element| {
             !element.split_once('>').is_some_and(|(attributes, _)| {
-                attributes.starts_with("aria-label=\"")
-                    && attributes.contains(" class=\"emoji emoji-")
+                (attributes.starts_with("aria-label=\"")
+                    && attributes.contains(" class=\"emoji emoji-"))
+                    || (archive_mentions.is_some()
+                        && attributes
+                            .strip_prefix("class=\"user-mention")
+                            .is_some_and(|class| class.starts_with(['"', ' '])))
             })
         })
     {

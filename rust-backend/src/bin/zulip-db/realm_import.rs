@@ -3,6 +3,7 @@ use std::io::{BufWriter, Seek, Write};
 use std::path::Path;
 use std::{env, ffi::OsStr};
 
+use _zulip_backend::ArchiveMentions;
 use serde_json::{Map, Value};
 
 use super::{
@@ -69,8 +70,10 @@ pub(super) fn import(
         .as_str()
         .unwrap_or_default()
         .to_owned();
+    let mentions = render_without_linkifiers.then(|| archive_mentions(&data));
     let render_options = render_without_linkifiers.then_some(MessageRenderOptions {
         code_language: &code_language,
+        mentions: mentions.as_ref(),
         allow_builtin_emoji: data
             .get("zerver_realmemoji")
             .is_none_or(|emoji| emoji.as_array().is_some_and(Vec::is_empty)),
@@ -391,10 +394,25 @@ fn prepare_realm_settings(data: &mut Map<String, Value>, realm_id: i64) -> Resul
     Ok(())
 }
 
+fn archive_mentions(data: &Map<String, Value>) -> ArchiveMentions {
+    let mut mentions = ArchiveMentions::default();
+    for user in data["zerver_userprofile"].as_array().into_iter().flatten() {
+        if let (Ok(id), Some(name), Some(active)) = (
+            profile_id(&user["id"]),
+            user["full_name"].as_str(),
+            user["is_active"].as_bool(),
+        ) {
+            mentions.add_user(id, name, active);
+        }
+    }
+    mentions
+}
+
 #[derive(Clone, Copy, Default)]
 struct MessageRenderOptions<'a> {
     code_language: &'a str,
     allow_builtin_emoji: bool,
+    mentions: Option<&'a ArchiveMentions>,
 }
 
 fn copy_tables(
@@ -435,6 +453,7 @@ fn render_message_if_missing(
             content,
             options.code_language,
             options.allow_builtin_emoji,
+            options.mentions,
         )
     }) else {
         return;
@@ -582,6 +601,28 @@ mod tests {
         ));
         assert!(html.contains(r#"class="emoji emoji-1f44d" role="img" title="+1">:+1:</span>"#));
         assert_eq!(row["has_image"], false);
+    }
+
+    #[test]
+    fn restores_mentions_for_exact_archived_names_with_source_ids() {
+        let mut mentions = ArchiveMentions::default();
+        mentions.add_user(0, "Archive User", false);
+        let options = MessageRenderOptions {
+            mentions: Some(&mentions),
+            ..MessageRenderOptions::default()
+        };
+        let mut message = json!({"content": "Ask @**Archive User**."});
+        let row = message.as_object_mut().unwrap();
+        render_message_if_missing(row, options, true);
+        assert_eq!(
+            row["rendered_content"],
+            r#"<p>Ask <span class="user-mention silent" data-user-id="0">Archive User</span>.</p>"#
+        );
+
+        let mut wrong_name = json!({"content": "Ask @**Archive USER**."});
+        let row = wrong_name.as_object_mut().unwrap();
+        render_message_if_missing(row, options, true);
+        assert!(!row.contains_key("rendered_content"));
     }
 
     #[test]

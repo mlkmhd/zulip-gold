@@ -124,6 +124,8 @@ mod scheduled_mentions;
 
 #[cfg(feature = "database-admin")]
 pub use scheduled_body::render_archive_text;
+#[cfg(feature = "database-admin")]
+pub use scheduled_mentions::ArchiveMentions;
 
 #[cfg(any(
     feature = "http",

@@ -92,6 +92,28 @@ pub(super) struct Mentions {
     checked_users: HashSet<String>,
     checked_groups: HashSet<String>,
     possible_topic: bool,
+    #[cfg(feature = "database-admin")]
+    require_exact_names: bool,
+}
+
+#[cfg(feature = "database-admin")]
+pub struct ArchiveMentions(pub(super) Mentions);
+
+#[cfg(feature = "database-admin")]
+impl Default for ArchiveMentions {
+    fn default() -> Self {
+        Self(Mentions {
+            require_exact_names: true,
+            ..Mentions::default()
+        })
+    }
+}
+
+#[cfg(feature = "database-admin")]
+impl ArchiveMentions {
+    pub fn add_user(&mut self, id: i32, name: &str, active: bool) {
+        self.0.insert(id, name.to_owned(), active);
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -145,7 +167,7 @@ pub(super) async fn group_recipients(
 }
 
 impl Mentions {
-    #[cfg(any(feature = "http", test))]
+    #[cfg(any(feature = "http", feature = "database-admin", test))]
     fn insert(&mut self, id: i32, name: String, active: bool) {
         // Django relies on database iteration order for duplicate names.
         // Leave ambiguous name-only mentions to its resolver.
@@ -384,7 +406,14 @@ impl Mentions {
             Kind::User => match prepare_user(name, candidate.silent, &POLICY, |reference| {
                 let id = match reference {
                     UserReference::Id(id) => id,
-                    UserReference::Name(name) => (*self.names.get(&name.to_lowercase())?)?,
+                    UserReference::Name(name) => {
+                        let id = (*self.names.get(&name.to_lowercase())?)?;
+                        #[cfg(feature = "database-admin")]
+                        if self.require_exact_names && self.users.get(&id)?.name != name {
+                            return None;
+                        }
+                        id
+                    }
                 };
                 let user = self.users.get(&id)?;
                 Some(MentionUser {
