@@ -110,14 +110,13 @@ pub(super) struct Input {
     queue_id: Option<String>,
 }
 
-fn user_message_content(content: &str, limit: usize) -> Option<String> {
-    let content = normalize_body(content, limit).ok()?;
-    // The Rust writer does not handle mention notification side effects.
-    (!content.contains(['@', '\x02', '\x03'])).then(|| content.into_owned())
-}
-
 impl Input {
-    pub fn from_form(form: &Form, limit: usize, native_attachments: bool) -> Option<Self> {
+    pub fn from_form(
+        form: &Form,
+        limit: usize,
+        native_attachments: bool,
+        channel_webhooks: bool,
+    ) -> Option<Self> {
         if ["method", "sender", "forged", "time", "widget_content"]
             .iter()
             .any(|field| form.value(field).is_some())
@@ -135,7 +134,14 @@ impl Input {
             _ => return None,
         };
         let read = form.json_bool("read_by_sender").ok()?;
-        let content = user_message_content(form.value("content")?, limit)?;
+        let content = normalize_body(form.value("content")?, limit).ok()?;
+        if content.contains(['\x02', '\x03'])
+            || (content.contains('@')
+                && !(channel_webhooks && matches!(&target, Target::Channel(_))))
+        {
+            return None;
+        }
+        let content = content.into_owned();
         Some(Self {
             content,
             attachment_use: if native_attachments {
@@ -155,10 +161,14 @@ impl Input {
     }
 
     pub(super) fn internal_direct_to(content: String, recipients: Vec<i32>) -> Self {
+        Self::internal(content, Target::Direct(recipients))
+    }
+
+    pub(super) fn internal(content: String, target: Target) -> Self {
         Self {
             content,
             attachment_use: AttachmentUse::Disabled,
-            target: Target::Direct(recipients),
+            target,
             read: Some(false),
             local_id: None,
             queue_id: None,
@@ -714,6 +724,7 @@ impl DirectNotice {
             self.message.event,
             &self.message.muted,
             &self.alerts,
+            &[],
         )
         .await
     }
@@ -805,7 +816,15 @@ impl<'a> PreparedDirect<'a> {
         if let Some(effects) = self.effects {
             effects.publish(activity, account_queues).await?;
         }
-        publish(activity, queues, stored.event, &stored.muted, &self.alerts).await?;
+        publish(
+            activity,
+            queues,
+            stored.event,
+            &stored.muted,
+            &self.alerts,
+            &[],
+        )
+        .await?;
         activity.enqueue_thumbnails(&self.thumbnails).await?;
         if let Some(removal) = scheduled_removal {
             removal.publish(activity).await?;
@@ -967,7 +986,7 @@ impl<'a> PreparedDirect<'a> {
         });
         input.add_local_fields(&mut event);
         if !self.outgoing_webhooks.is_empty() {
-            native_outgoing_webhooks::enqueue_direct(
+            native_outgoing_webhooks::enqueue(
                 &self.transaction,
                 id,
                 &self.outgoing_webhooks,
@@ -1015,6 +1034,7 @@ pub(super) async fn publish(
     event: Value,
     muted: &[i32],
     alerts: &[i32],
+    mentioned: &[i32],
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     for (queue, recipients) in queues {
         let users = recipients
@@ -1023,6 +1043,7 @@ pub(super) async fn publish(
                 let flags = [
                     (muted.contains(&id), "read"),
                     (alerts.contains(&id), "has_alert_word"),
+                    (mentioned.contains(&id), "mentioned"),
                 ]
                 .into_iter()
                 .filter_map(|(present, label)| present.then_some(label))

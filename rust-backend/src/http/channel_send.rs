@@ -56,6 +56,7 @@ enum Address {
 enum Content<'a> {
     Message(&'a Input),
     Report(Body),
+    WebhookReply(Body),
 }
 
 pub(super) struct Target {
@@ -88,6 +89,18 @@ impl Target {
         body: Body,
     ) -> Result<Option<Prepared<'tx>>, Error> {
         self.prepare_inner(tx, config, sender, realm, Content::Report(body))
+            .await
+    }
+
+    pub(super) async fn prepare_webhook_reply<'tx>(
+        &self,
+        tx: Transaction<'tx>,
+        config: &ScheduledWriteConfig,
+        sender: i32,
+        realm: i32,
+        body: Body,
+    ) -> Result<Option<Prepared<'tx>>, Error> {
+        self.prepare_inner(tx, config, sender, realm, Content::WebhookReply(body))
             .await
     }
 
@@ -156,6 +169,7 @@ impl Target {
         content: Content<'_>,
     ) -> Result<Option<Prepared<'tx>>, Error> {
         let internal = matches!(content, Content::Report(_));
+        let webhook_reply = matches!(content, Content::WebhookReply(_));
         let Some(origin) = config.realm_urls.get(&realm) else {
             return Ok(None);
         };
@@ -225,6 +239,10 @@ impl Target {
              ORDER BY u.id",
             &[&sender, &recipient, &stream, &self.topic, &internal],
         ).await?;
+        let allowed_bot = |kind: Option<i16>| {
+            kind == Some(1)
+                || ((config.native_outgoing_webhooks || webhook_reply) && kind == Some(3))
+        };
         let mut members = Vec::with_capacity(profiles.len());
         let mut sender_index = None;
         for (index, profile) in profiles.iter().enumerate() {
@@ -244,7 +262,7 @@ impl Target {
             if profile.try_get::<_, i32>("realm_id")? != realm
                 || !profile.try_get::<_, bool>("is_active")?
                 || (profile.try_get::<_, bool>("is_bot")?
-                    && profile.try_get::<_, Option<i16>>("bot_type")? != Some(1))
+                    && !allowed_bot(profile.try_get("bot_type")?))
                 || profile.try_get::<_, bool>("is_mirror_dummy")?
             {
                 return Ok(None);
@@ -257,6 +275,13 @@ impl Target {
             return Ok(None);
         };
         let profile = &profiles[sender_index];
+        if webhook_reply
+            && (!profile.try_get::<_, bool>("subscribed")?
+                || !profile.try_get::<_, bool>("is_bot")?
+                || profile.try_get::<_, Option<i16>>("bot_type")? != Some(3))
+        {
+            return Ok(None);
+        }
         let mut alert = None;
         if !internal
             && (profile.try_get::<_, i16>("role")? == 600
@@ -267,6 +292,7 @@ impl Target {
                         realm,
                         stream,
                         &self.topic,
+                        webhook_reply,
                         &mut alert
                     )
                     .await?,
@@ -297,7 +323,9 @@ impl Target {
             metadata_groups.iter().any(|id| groups.contains(id))
         };
         let (rendered, automatic_visibility) = match content {
-            Content::Report(body) => (PreparedBody::without_attachments(body), None),
+            Content::Report(body) | Content::WebhookReply(body) => {
+                (PreparedBody::without_attachments(body), None)
+            }
             Content::Message(input) => {
                 let visibility = if profile.try_get::<_, bool>("is_bot")? {
                     None
@@ -332,6 +360,31 @@ impl Target {
                 (rendered, visibility)
             }
         };
+        let mut outgoing_webhooks = Vec::new();
+        if config.native_outgoing_webhooks
+            && !internal
+            && !webhook_reply
+            && rendered.body.content.contains('@')
+        {
+            let Some(mentions) = rendered.body.individual_mentions() else {
+                return Ok(None);
+            };
+            for profile in &profiles {
+                let id = profile.try_get("id")?;
+                if mentions.contains(&id)
+                    && profile.try_get::<_, bool>("subscribed")?
+                    && profile.try_get::<_, bool>("is_bot")?
+                    && profile.try_get::<_, Option<i16>>("bot_type")? == Some(3)
+                {
+                    outgoing_webhooks.push(id);
+                }
+            }
+            if outgoing_webhooks.len() != mentions.len()
+                || (!mentions.is_empty() && profiles[sender_index].try_get::<_, bool>("is_bot")?)
+            {
+                return Ok(None);
+            }
+        }
         let filters = tx.query(
             r#"SELECT pattern, url_template FROM zulip.zerver_realmfilter WHERE realm_id=$1 ORDER BY "order""#,
             &[&realm],
@@ -365,6 +418,7 @@ impl Target {
             links,
             threshold,
             automatic_visibility,
+            outgoing_webhooks,
             scheduled_job: None,
         }))
     }
@@ -436,6 +490,7 @@ pub(super) struct Prepared<'a> {
     links: Vec<Payload>,
     threshold: i32,
     automatic_visibility: Option<i16>,
+    outgoing_webhooks: Vec<i32>,
     scheduled_job: Option<super::scheduled_delivery::Completion>,
 }
 
@@ -507,6 +562,15 @@ impl Prepared<'_> {
         }
         // Persist receipts for idle subscribers so a concurrent return cannot miss this message.
         write_receipts(&self.tx, id, &self.members, &muted, &self.alerts, false).await?;
+        if !self.outgoing_webhooks.is_empty() {
+            self.tx
+                .execute(
+                    "UPDATE zulip.zerver_usermessage SET flags=flags | 8
+                 WHERE message_id=$1 AND user_profile_id=ANY($2::integer[])",
+                    &[&id, &self.outgoing_webhooks],
+                )
+                .await?;
+        }
         let activation_recipients = match self
             .tx
             .query_opt(
@@ -629,6 +693,15 @@ impl Prepared<'_> {
             event["is_web_public"] = json!(true);
         }
         input.add_local_fields(&mut event);
+        if !self.outgoing_webhooks.is_empty() {
+            super::native_outgoing_webhooks::enqueue(
+                &self.tx,
+                id,
+                &self.outgoing_webhooks,
+                &event["message_dict"],
+            )
+            .await?;
+        }
         let channel_url_fragment = if self.named_link {
             encode_channel(self.stream, &self.channel_name, true)
         } else {
@@ -702,7 +775,15 @@ impl Prepared<'_> {
                 )
                 .await?;
         }
-        super::message_send::publish(activity, queues, event, &muted, &self.alerts).await?;
+        super::message_send::publish(
+            activity,
+            queues,
+            event,
+            &muted,
+            &self.alerts,
+            &self.outgoing_webhooks,
+        )
+        .await?;
         activity.enqueue_thumbnails(&self.thumbnails).await?;
         if let Some(removal) = scheduled_removal {
             removal.publish(activity).await?;

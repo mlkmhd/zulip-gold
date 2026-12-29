@@ -1771,3 +1771,4 @@ webhook_fixture_log() {
     docker logs "$webhook_proxy"
 }
 source rust-backend/tests/check_native_outgoing_webhooks.sh
+source rust-backend/tests/check_native_channel_webhooks.sh

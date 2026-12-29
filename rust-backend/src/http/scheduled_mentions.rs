@@ -1,6 +1,6 @@
 //! User and group mentions for scheduled writes. Collect candidates from the
 //! original Markdown, then resolve only syntactic spans during rendering.
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
 use tokio_postgres::{Error, Transaction};
@@ -92,6 +92,14 @@ pub(super) struct Mentions {
 pub(super) struct Wildcards {
     pub channel: bool,
     pub topic: bool,
+}
+
+#[derive(Default)]
+pub(super) struct NotificationEffects {
+    pub(super) wildcards: Wildcards,
+    pub(super) denied_group: Option<String>,
+    pub(super) users: BTreeSet<i32>,
+    pub(super) group: bool,
 }
 
 impl Mentions {
@@ -278,8 +286,7 @@ impl Mentions {
         &self,
         html: &mut String,
         token: &'a str,
-        wildcards: &mut Wildcards,
-        denied: &mut Option<String>,
+        effects: &mut NotificationEffects,
     ) -> Option<&'a str> {
         let kind = if token.starts_with("@**") || token.starts_with("@_**") {
             Kind::User
@@ -318,10 +325,14 @@ impl Mentions {
                 if span.notification.is_some() && !group.allowed {
                     // The order of multiple group permission failures depends
                     // on database iteration order in the reference backend.
-                    if denied.as_ref().is_some_and(|other| other != &group.name) {
+                    if effects
+                        .denied_group
+                        .as_ref()
+                        .is_some_and(|other| other != &group.name)
+                    {
                         return None;
                     }
-                    *denied = Some(group.name.clone());
+                    effects.denied_group = Some(group.name.clone());
                 }
                 span
             }
@@ -349,11 +360,15 @@ impl Mentions {
             },
         };
         match span.notification {
-            Some(MentionNotification::Channel) => wildcards.channel = true,
+            Some(MentionNotification::Channel) => effects.wildcards.channel = true,
             // Django collects participants only if its raw candidate
             // scan found a topic wildcard, before Markdown normalization.
-            Some(MentionNotification::Topic) => wildcards.topic = self.possible_topic,
-            _ => {}
+            Some(MentionNotification::Topic) => effects.wildcards.topic = self.possible_topic,
+            Some(MentionNotification::User(id)) => {
+                effects.users.insert(id);
+            }
+            Some(MentionNotification::Group(_)) => effects.group = true,
+            None => {}
         }
         if span.text.contains(['&', '<', '>']) || span.text.chars().any(char::is_control) {
             return None;

@@ -6679,13 +6679,17 @@ pub(super) async fn send_message(
     let Some(form) = scheduled_messages::write_form(request).await else {
         return message_fetch_read::django_fallback(browser);
     };
-    let limit = state
+    let config = state
         .scheduled_writes
         .as_ref()
-        .expect("message sends configured")
-        .max_message_length;
+        .expect("message sends configured");
     let native_attachments = state.native_events.is_some() && state.attachment_upload.is_some();
-    let Some(input) = message_send::Input::from_form(&form, limit, native_attachments) else {
+    let Some(input) = message_send::Input::from_form(
+        &form,
+        config.max_message_length,
+        native_attachments,
+        config.native_outgoing_webhooks,
+    ) else {
         return message_fetch_read::django_fallback(browser);
     };
     respond(

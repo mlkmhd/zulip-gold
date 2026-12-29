@@ -286,6 +286,7 @@ pub(super) async fn channel(
     realm: i32,
     stream: i64,
     topic: &str,
+    webhook_reply: bool,
     alert: &mut Option<super::scheduled_bot_alert::Target>,
 ) -> Result<Decision<i32, ChannelError>, Error> {
     use crate::{
@@ -312,11 +313,11 @@ pub(super) async fn channel(
          JOIN zulip.zerver_userprofile u ON u.realm_id = r.id
          LEFT JOIN zulip.zerver_stream s ON s.realm_id = r.id AND s.id = $1
          WHERE r.id = $2 AND u.id = $3 AND NOT r.deactivated
-           AND u.is_active AND (NOT u.is_bot OR (u.bot_type = 1 AND EXISTS (
+           AND u.is_active AND (NOT u.is_bot OR ((u.bot_type = 1 OR ($4::boolean AND u.bot_type = 3)) AND EXISTS (
                SELECT 1 FROM zulip.zerver_userprofile owner
                WHERE owner.id = u.bot_owner_id AND owner.realm_id = r.id AND owner.is_active
            )))",
-        &[&stream, &realm, &sender],
+        &[&stream, &realm, &sender, &webhook_reply],
     ).await? else {
         return Ok(Decision::Delegate);
     };
@@ -325,6 +326,7 @@ pub(super) async fn channel(
     // owner DM for one minute. Outside that window a missing or empty
     // channel needs the notification path even when sending will fail.
     if let Some(owner) = owner
+        && !webhook_reply
         && !row.try_get::<_, bool>("recent_alert")?
     {
         if row.try_get::<_, Option<i64>>("id")?.is_none() {

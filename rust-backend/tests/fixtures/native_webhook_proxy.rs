@@ -11,9 +11,19 @@ fn request(mut socket: TcpStream) -> std::io::Result<()> {
     let mut reader = BufReader::new(socket.try_clone()?);
     let mut line = String::new();
     reader.read_line(&mut line)?;
-    let response: &[u8] = match line.trim_end() {
-        "POST http://webhook-fixture.test/reply HTTP/1.1" => b"{\"content\":\"Webhook **reply**\"}",
-        "POST http://webhook-fixture.test/no-reply HTTP/1.1" => b"{\"response_not_required\":true}",
+    let (response, form): (&[u8], bool) = match line.trim_end() {
+        "POST http://webhook-fixture.test/reply HTTP/1.1" => {
+            (b"{\"content\":\"Webhook **reply**\"}", false)
+        }
+        "POST http://webhook-fixture.test/no-reply HTTP/1.1" => {
+            (b"{\"response_not_required\":true}", false)
+        }
+        "POST http://webhook-fixture.test/mention HTTP/1.1" => {
+            (b"{\"content\":\"Channel **reply**\"}", false)
+        }
+        "POST http://webhook-fixture.test/slack HTTP/1.1" => {
+            (b"{\"text\":\"Slack channel **reply**\"}", true)
+        }
         _ => return Err(bad_request()),
     };
     let mut content_length = None;
@@ -38,8 +48,16 @@ fn request(mut socket: TcpStream) -> std::io::Result<()> {
     let mut body = vec![0; size.filter(|_| webhook_role).ok_or_else(bad_request)?];
     reader.read_exact(&mut body)?;
     let mut log = std::io::stdout().lock();
-    log.write_all(&body)?;
-    log.write_all(b"\n")?;
+    if form {
+        let body = std::str::from_utf8(&body).map_err(|_| bad_request())?;
+        if !body.bytes().all(|byte| byte.is_ascii_graphic()) {
+            return Err(bad_request());
+        }
+        writeln!(log, "{{\"form\":{body:?}}}")?;
+    } else {
+        log.write_all(&body)?;
+        log.write_all(b"\n")?;
+    }
     log.flush()?;
     write!(
         socket,

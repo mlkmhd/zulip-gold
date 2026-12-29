@@ -206,12 +206,9 @@ fn inline(
             if !((at_start && before.is_empty()) || before.ends_with([' ', '(', '\'', '"'])) {
                 return None;
             }
-            line = context.mentions.render(
-                html,
-                token,
-                &mut markers.wildcards,
-                &mut markers.denied_group,
-            )?;
+            line = context
+                .mentions
+                .render(html, token, markers.mention_effects())?;
             at_start = false;
             continue;
         }
@@ -470,13 +467,16 @@ pub(super) struct Body {
 
 #[derive(Default)]
 struct Markers {
-    denied_group: Option<String>,
-    wildcards: super::scheduled_mentions::Wildcards,
+    mentions: Option<Box<super::scheduled_mentions::NotificationEffects>>,
     hash: bool,
     dash: bool,
 }
 
 impl Markers {
+    fn mention_effects(&mut self) -> &mut super::scheduled_mentions::NotificationEffects {
+        self.mentions.get_or_insert_with(Box::default)
+    }
+
     fn record(&mut self, line: &str) {
         self.hash |= line.contains('#');
         self.dash |= line.contains('-');
@@ -834,11 +834,23 @@ impl Body {
     }
 
     pub fn denied_group(&self) -> Option<&str> {
-        self.markers.denied_group.as_deref()
+        self.markers.mentions.as_deref()?.denied_group.as_deref()
     }
 
     pub fn wildcards(&self) -> super::scheduled_mentions::Wildcards {
-        self.markers.wildcards
+        self.markers
+            .mentions
+            .as_deref()
+            .map_or_else(Default::default, |mentions| mentions.wildcards)
+    }
+
+    pub(super) fn individual_mentions(&self) -> Option<&BTreeSet<i32>> {
+        static EMPTY: BTreeSet<i32> = BTreeSet::new();
+        let Some(mentions) = &self.markers.mentions else {
+            return Some(&EMPTY);
+        };
+        (!mentions.group && !mentions.wildcards.channel && !mentions.wildcards.topic)
+            .then_some(&mentions.users)
     }
 
     pub fn unaffected_by(&self, pattern: &str) -> bool {
@@ -1140,13 +1152,18 @@ impl Body {
                 html.push_str(&inner);
                 html.push_str("\n</blockquote>");
                 uploads.extend(files);
-                if used.denied_group.is_some() {
-                    return None;
+                if let Some(effects) = used.mentions {
+                    if effects.denied_group.is_some() {
+                        return None;
+                    }
+                    let mentions = markers.mention_effects();
+                    mentions.wildcards.channel |= effects.wildcards.channel;
+                    mentions.wildcards.topic |= effects.wildcards.topic;
+                    mentions.group |= effects.group;
+                    mentions.users.extend(effects.users);
                 }
                 markers.hash |= used.hash;
                 markers.dash |= used.dash;
-                markers.wildcards.channel |= used.wildcards.channel;
-                markers.wildcards.topic |= used.wildcards.topic;
                 continue;
             }
             if !paragraph && !html.is_empty() {

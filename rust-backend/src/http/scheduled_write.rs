@@ -415,6 +415,7 @@ impl ScheduledWrite {
                     realm,
                     stream,
                     &checked,
+                    false,
                     &mut alert_target,
                 )
                 .await?;

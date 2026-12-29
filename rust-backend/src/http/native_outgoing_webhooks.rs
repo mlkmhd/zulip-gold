@@ -1,4 +1,4 @@
-//! Dispatch direct-message webhooks through the configured outbound proxy.
+//! Dispatch outgoing webhooks through the configured outbound proxy.
 
 use std::{error::Error, future::Future, time::Duration};
 
@@ -8,7 +8,9 @@ use tokio_postgres::{Client, Error as DatabaseError, Row, Transaction};
 use super::{
     ActivityConfig, ScheduledWriteConfig,
     activity::{ActivityPublisher, resolve_client},
-    message_send::{AttachmentUse, DirectMode, Input, prepare_send_body},
+    channel_send,
+    message_send::{AttachmentUse, DirectMode, Input, Target, prepare_send_body},
+    scheduled_permissions::{self, Decision},
 };
 use crate::{
     draft_text::normalize_body,
@@ -23,7 +25,7 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 const RESPONSE_CLIENT: &str = "OutgoingWebhookResponse";
 const CA_BUNDLE: &str = "/etc/ssl/certs/ca-certificates.crt";
 
-pub(super) async fn enqueue_direct(
+pub(super) async fn enqueue(
     tx: &Transaction<'_>,
     message: i32,
     bots: &[i32],
@@ -92,21 +94,25 @@ async fn pending(tx: &Transaction<'_>) -> Result<Option<Row>, DatabaseError> {
     tx.query_opt(
         "SELECT q.message_id,q.service_id,q.payload,q.attempts,q.reply,
                 service.interface,service.base_url,service.token,
-                message.realm_id,bot.id AS bot,bot.email AS bot_email,bot.full_name AS bot_name,
+                message.realm_id,message.subject,channel.id AS channel,
+                bot.id AS bot,bot.email AS bot_email,bot.full_name AS bot_name,
                 CASE WHEN recipient.type=3 THEN ARRAY(
                     SELECT membership.user_profile_id FROM zulip.zerver_subscription membership
                     WHERE membership.recipient_id=recipient.id AND membership.active
                           AND membership.user_profile_id<>bot.id
                     ORDER BY membership.user_profile_id
                 ) ELSE ARRAY[message.sender_id] END AS recipients,
-                (NOT realm.deactivated AND NOT message.is_channel_message
-                 AND recipient.type IN (1,3)
+                (NOT realm.deactivated
                  AND bot.realm_id=realm.id AND bot.is_active AND bot.is_bot AND bot.bot_type=3
                  AND sender.realm_id=realm.id AND NOT sender.is_bot AND sender.is_active
                  AND EXISTS (SELECT FROM zulip.zerver_usermessage receipt
                     WHERE receipt.message_id=message.id AND receipt.user_profile_id=bot.id)
-                 AND (recipient.type=1 OR (
-                     (SELECT count(*) FROM zulip.zerver_subscription subscription
+                 AND (recipient.type=1
+                   OR (recipient.type=2 AND channel.id IS NOT NULL AND NOT channel.deactivated
+                       AND EXISTS (SELECT FROM zulip.zerver_subscription subscription
+                           WHERE subscription.recipient_id=recipient.id AND subscription.active
+                             AND subscription.is_user_active AND subscription.user_profile_id=bot.id))
+                   OR (recipient.type=3 AND (SELECT count(*) FROM zulip.zerver_subscription subscription
                       WHERE subscription.recipient_id=recipient.id AND subscription.active
                         AND subscription.user_profile_id IN (bot.id,sender.id)) = 2
                      AND NOT EXISTS (
@@ -120,6 +126,8 @@ async fn pending(tx: &Transaction<'_>) -> Result<Option<Row>, DatabaseError> {
          JOIN zulip.zerver_service service ON service.id=q.service_id
          JOIN zulip.zerver_message message ON message.id=q.message_id
          JOIN zulip.zerver_recipient recipient ON recipient.id=message.recipient_id
+         LEFT JOIN zulip.zerver_stream channel ON recipient.type=2 AND channel.recipient_id=recipient.id
+                                              AND channel.realm_id=message.realm_id
          JOIN zulip.zerver_realm realm ON realm.id=message.realm_id
          JOIN zulip.zerver_userprofile bot ON bot.id=service.user_profile_id
          JOIN zulip.zerver_userprofile sender ON sender.id=message.sender_id
@@ -141,8 +149,30 @@ async fn process(
         return Ok(false);
     };
     let ids = (job.try_get("message_id")?, job.try_get("service_id")?);
+    let channel: Option<i64> = job.try_get("channel")?;
+    let realm: i32 = job.try_get("realm_id")?;
+    let bot: i32 = job.try_get("bot")?;
     if job.try_get::<_, Option<bool>>("eligible")? != Some(true) {
-        finish(&tx, ids, job.try_get("bot")?).await?;
+        finish(&tx, ids, bot).await?;
+        tx.commit().await?;
+        return Ok(true);
+    }
+    if let Some(channel) = channel
+        && !matches!(
+            scheduled_permissions::channel(
+                &tx,
+                bot,
+                realm,
+                channel,
+                job.try_get("subject")?,
+                true,
+                &mut None,
+            )
+            .await?,
+            Decision::Checked(_)
+        )
+    {
+        finish(&tx, ids, bot).await?;
         tx.commit().await?;
         return Ok(true);
     }
@@ -151,12 +181,15 @@ async fn process(
         return Ok(true);
     }
     let interface: i16 = job.try_get("interface")?;
-    let outcome = if interface == 2 {
-        Outcome::Reply("Failure! Slack outgoing webhooks don't support direct messages.".into())
-    } else if interface == 1 {
-        request(&job, proxy).await?
-    } else {
-        Outcome::Done
+    let Some(origin) = config.realm_urls.get(&realm) else {
+        return Err("Missing realm URL for outgoing webhooks".into());
+    };
+    let outcome = match (interface, channel) {
+        (2, None) => {
+            Outcome::Reply("Failure! Slack outgoing webhooks don't support direct messages.".into())
+        }
+        (1 | 2, _) => request(&job, proxy, origin, interface).await?,
+        _ => Outcome::Done,
     };
     match outcome {
         Outcome::Reply(content) => set_reply(&tx, ids, &content).await?,
@@ -185,7 +218,12 @@ enum Outcome {
     Retry,
 }
 
-async fn request(job: &Row, proxy: &str) -> Result<Outcome, WorkerError> {
+async fn request(
+    job: &Row,
+    proxy: &str,
+    origin: &str,
+    interface: i16,
+) -> Result<Outcome, WorkerError> {
     let Some(url) = validate_url(job.try_get("base_url")?) else {
         return Ok(Outcome::Reply(
             "Failure! The outgoing webhook URL is invalid.".into(),
@@ -211,23 +249,66 @@ async fn request(job: &Row, proxy: &str) -> Result<Outcome, WorkerError> {
                     | "subject"
                     | "is_me_message"
                     | "topic_links"
+                    | "stream_id"
             )
         });
         fields.insert("content_type".into(), json!("text/x-markdown"));
     }
-    let payload = json!({
-        "data": message["content"], "message": message,
-        "bot_email": job.try_get::<_, &str>("bot_email")?,
-        "bot_full_name": job.try_get::<_, &str>("bot_name")?,
-        "token": job.try_get::<_, &str>("token")?, "trigger": "direct_message",
-    });
+    let token: &str = job.try_get("token")?;
+    let channel: Option<i64> = job.try_get("channel")?;
+    let slack = interface == 2;
+    let (body, content_type) = if slack {
+        let realm: i32 = job.try_get("realm_id")?;
+        let channel = channel.ok_or("Slack webhook request requires a channel")?;
+        let timestamp = message["timestamp"]
+            .as_i64()
+            .unwrap_or_default()
+            .to_string();
+        let host = origin.split_once("://").expect("validated realm URL").1;
+        let params = [
+            ("token", token),
+            ("team_id", &format!("T{realm}")),
+            ("team_domain", host),
+            ("channel_id", &format!("C{channel}")),
+            (
+                "channel_name",
+                message["display_recipient"].as_str().unwrap_or_default(),
+            ),
+            ("thread_ts", &timestamp),
+            ("timestamp", &timestamp),
+            ("user_id", &format!("U{}", message["sender_id"])),
+            (
+                "user_name",
+                message["sender_full_name"].as_str().unwrap_or_default(),
+            ),
+            ("text", message["content"].as_str().unwrap_or_default()),
+            ("trigger_word", "mention"),
+            ("service_id", &job.try_get::<_, i32>("bot")?.to_string()),
+        ];
+        (
+            form_urlencoded::Serializer::new(String::new())
+                .extend_pairs(params)
+                .finish()
+                .into_bytes(),
+            "application/x-www-form-urlencoded",
+        )
+    } else {
+        let payload = json!({
+            "data": message["content"], "message": message,
+            "bot_email": job.try_get::<_, &str>("bot_email")?,
+            "bot_full_name": job.try_get::<_, &str>("bot_name")?,
+            "token": token,
+            "trigger": if channel.is_some() { "mention" } else { "direct_message" },
+        });
+        (serde_json::to_vec(&payload)?, "application/json")
+    };
     let proxy = proxy.to_owned();
     let response = tokio::task::spawn_blocking(move || {
         outbound_post::post(
             url.as_str(),
-            &serde_json::to_vec(&payload).expect("webhook payload serializes"),
+            &body,
             vec![
-                ("Content-Type".into(), "application/json".into()),
+                ("Content-Type".into(), content_type.into()),
                 ("User-Agent".into(), "ZulipOutgoingWebhook".into()),
             ],
             PostOptions {
@@ -261,9 +342,13 @@ async fn request(job: &Row, proxy: &str) -> Result<Outcome, WorkerError> {
     if !result.is_object() {
         return Ok(Outcome::Reply("Failure! Invalid response format".into()));
     }
-    let content = result
-        .get("response_string")
-        .or_else(|| result.get("content"));
+    let content = if slack {
+        result.get("text")
+    } else {
+        result
+            .get("response_string")
+            .or_else(|| result.get("content"))
+    };
     match content
         .and_then(Value::as_str)
         .filter(|content| !content.trim().is_empty())
@@ -344,6 +429,21 @@ async fn reply_to_message(
     }
     let rendered = rendered.ok_or("Could not render the outgoing webhook response")?;
     finish(&tx, ids, bot).await?;
+    let cache = config
+        .send_cache
+        .as_ref()
+        .expect("message cache configured");
+    let client = (response_client, RESPONSE_CLIENT);
+    if let Some(stream) = job.try_get::<_, Option<i64>>("channel")? {
+        let target = channel_send::Target::for_stream_id(stream, job.try_get("subject")?);
+        let prepared = target
+            .prepare_webhook_reply(tx, config, bot, realm, rendered.body)
+            .await?
+            .ok_or("Outgoing webhook response lost access to the channel")?;
+        let input = Input::internal(content.to_owned(), Target::Channel(target));
+        prepared.send(&input, client, cache, activity).await?;
+        return Ok(());
+    }
     let recipients: Vec<i32> = job.try_get("recipients")?;
     let input = Input::internal_direct_to(content.to_owned(), recipients.clone());
     let prepared = input
@@ -358,16 +458,6 @@ async fn reply_to_message(
         .await?;
     let prepared =
         prepared.ok_or("Outgoing webhook response lost access to the direct conversation")?;
-    prepared
-        .send(
-            &input,
-            (response_client, RESPONSE_CLIENT),
-            config
-                .send_cache
-                .as_ref()
-                .expect("message cache configured"),
-            activity,
-        )
-        .await?;
+    prepared.send(&input, client, cache, activity).await?;
     Ok(())
 }
