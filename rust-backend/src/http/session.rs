@@ -276,9 +276,13 @@ impl Sessions {
         &self,
         tx: &Transaction<'_>,
         mut session: CurrentSession<'_>,
-        device: String,
+        device: Option<String>,
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
-        session.data["otp_device_id"] = Value::String(device);
+        if let Some(device) = device {
+            session.data["otp_device_id"] = Value::String(device);
+        } else if let Some(data) = session.data.as_object_mut() {
+            data.remove("otp_device_id");
+        }
         let payload = serde_json::to_vec(&session.data)?;
         let now = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)?

@@ -736,6 +736,8 @@ GRANT UPDATE (session_data) ON zulip.django_session TO zulip_listener;
 GRANT USAGE ON SEQUENCE zulip.otp_totp_totpdevice_id_seq, zulip.otp_static_staticdevice_id_seq,
     zulip.otp_static_statictoken_id_seq TO zulip_listener;
 GRANT SELECT (user_id,confirmed) ON zulip.two_factor_phonedevice TO zulip_listener;
+GRANT DELETE ON zulip.otp_totp_totpdevice, zulip.otp_static_staticdevice,
+    zulip.two_factor_phonedevice TO zulip_listener;
 SQL
         ;;
     configure-password-auth)

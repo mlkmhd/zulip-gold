@@ -12758,7 +12758,8 @@ or start command with the browser authentication overlay. Native password
 and LDAP browser login then verify an enrolled authenticator device or a
 backup code. An accepted code and its browser session are recorded in
 one PostgreSQL transaction. The same backup code cannot be used for another
-sign-in. Use Account settings to enroll an authenticator and save recovery codes.
+sign-in. Use Account settings to enroll an authenticator, replace recovery codes,
+or disable two-factor authentication with a valid code.
 Phone-based verification uses the Django runtime.
 
 ### Enable SAML browser sign-in in native Compose
