@@ -3,7 +3,7 @@ use std::{fmt::Write as _, sync::Arc};
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
-    response::Response,
+    response::{IntoResponse, Response},
 };
 use serde::Deserialize;
 use tokio_postgres::Row;
@@ -65,8 +65,22 @@ pub(super) async fn get(
     if !state.accepts_origin(&headers) || !valid_key(&key) {
         return fallback().await;
     }
-    let Some(OwnerOptions { email, accounts }) = load(&state, &key).await.ok().flatten() else {
-        return fallback().await;
+    let OwnerOptions { email, accounts } = match load(&state, &key).await {
+        Ok(Some(OwnerPage::Choose(options))) => options,
+        Ok(Some(OwnerPage::Login(realm))) => {
+            let Some(origin) = state.organization_origins.get(&realm) else {
+                return fallback().await;
+            };
+            return (
+                StatusCode::FOUND,
+                [
+                    (header::LOCATION, format!("{origin}/accounts/login/")),
+                    (header::CACHE_CONTROL, "no-store".into()),
+                ],
+            )
+                .into_response();
+        }
+        _ => return fallback().await,
     };
     let language = Locales::for_request(&headers);
     let Some(response) = render(
@@ -83,6 +97,11 @@ pub(super) async fn get(
     response
 }
 
+enum OwnerPage {
+    Choose(OwnerOptions),
+    Login(i32),
+}
+
 struct OwnerOptions {
     email: String,
     accounts: Vec<Row>,
@@ -91,22 +110,27 @@ struct OwnerOptions {
 async fn load(
     state: &ImportStatus,
     key: &str,
-) -> Result<Option<OwnerOptions>, Box<dyn std::error::Error + Send + Sync>> {
+) -> Result<Option<OwnerPage>, Box<dyn std::error::Error + Send + Sync>> {
     let database = state.database.client().await?;
     // Use one statement so registration state and eligible accounts share a snapshot.
     let rows = database.query(
-        "SELECT registration.email, profile.id, profile.full_name, profile.delivery_email
+        "SELECT registration.email, profile.id, profile.full_name, profile.delivery_email,
+            realm.id AS realm_id,
+            registration.data_import_metadata @> '{\"need_select_realm_owner\":true}'::jsonb AS choose_owner
          FROM zulip.confirmation_confirmation AS confirmation
          JOIN zulip.django_content_type AS kind ON kind.id=confirmation.content_type_id
          JOIN zulip.zerver_preregistrationrealm AS registration ON registration.id=confirmation.object_id
          JOIN zulip.zerver_realm AS realm ON realm.id=registration.created_realm_id
             AND realm.string_id=registration.string_id AND NOT realm.deactivated
          LEFT JOIN zulip.zerver_userprofile AS profile ON profile.realm_id=realm.id
+            AND registration.status=0
+            AND registration.data_import_metadata @> '{\"need_select_realm_owner\":true}'::jsonb
             AND profile.is_active AND NOT profile.is_bot AND NOT profile.is_mirror_dummy AND NOT profile.is_deleted
          WHERE confirmation.confirmation_key=$1 AND confirmation.type=7
            AND kind.app_label='zerver' AND kind.model='preregistrationrealm'
            AND (confirmation.expiry_date IS NULL OR confirmation.expiry_date >= statement_timestamp())
-           AND registration.status=0 AND registration.data_import_metadata @> '{\"need_select_realm_owner\":true}'::jsonb
+           AND ((registration.status=0 AND registration.data_import_metadata @> '{\"need_select_realm_owner\":true}'::jsonb)
+            OR (registration.status IN (0,1) AND registration.data_import_metadata @> '{\"need_select_realm_owner\":false}'::jsonb))
            AND NOT (registration.data_import_metadata @> '{\"is_import_work_queued\":true}'::jsonb)
          ORDER BY profile.full_name, profile.id",
         &[&key],
@@ -114,10 +138,14 @@ async fn load(
     let Some(first) = rows.first() else {
         return Ok(None);
     };
-    Ok(Some(OwnerOptions {
-        email: first.try_get("email")?,
-        accounts: rows,
-    }))
+    if first.try_get("choose_owner")? {
+        Ok(Some(OwnerPage::Choose(OwnerOptions {
+            email: first.try_get("email")?,
+            accounts: rows,
+        })))
+    } else {
+        Ok(Some(OwnerPage::Login(first.try_get("realm_id")?)))
+    }
 }
 
 fn render(

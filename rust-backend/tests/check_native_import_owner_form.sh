@@ -42,13 +42,17 @@ SELECT registration.id, statement_timestamp(), repeat('p', 24), kind.id, 7, NULL
 FROM registration CROSS JOIN zulip.django_content_type AS kind
 WHERE kind.app_label='zerver' AND kind.model='preregistrationrealm';
 SQL
-    request() {
-        local status
+    request_status() {
+        local expected="$1" status
+        shift
         status=$(native_test_request "$fixture/headers" "$fixture/body" \
             --silent --show-error --noproxy '*' --max-time 20 --cacert "$certificate" \
             --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \
             "$@" "$ZULIP_NATIVE_BROWSER_ORIGIN/realm/import/post_process/$key")
-        test "$status" = 200
+        test "$status" = "$expected"
+    }
+    request() {
+        request_status 200 "$@"
     }
     request
 
@@ -111,11 +115,25 @@ PY
     query -c "UPDATE zulip.zerver_preregistrationrealm SET status=1 WHERE email='verified@example.test'"
     request
     grep -Fxq 'Legacy realm import status handler' "$fixture/body"
-    query -c "UPDATE zulip.zerver_preregistrationrealm SET status=0
+    query <<'SQL'
+UPDATE zulip.zerver_preregistrationrealm
+SET data_import_metadata=jsonb_set(data_import_metadata, '{need_select_realm_owner}', 'false')
+WHERE email='verified@example.test';
+SQL
+    request_status 302
+    grep -Fxiq "location: $ZULIP_NATIVE_BROWSER_ORIGIN/accounts/login/" <(tr -d '\r' <"$fixture/headers")
+    grep -Eiq '^cache-control: .*no-store' "$fixture/headers"
+    if grep -iq '^set-cookie:' "$fixture/headers"; then exit 1; fi
+
+    query -c "UPDATE zulip.zerver_preregistrationrealm SET created_realm_id=NULL
         WHERE email='verified@example.test'"
+    request
+    grep -Fxq 'Legacy realm import status handler' "$fixture/body"
+    query -c "UPDATE zulip.zerver_preregistrationrealm SET created_realm_id=(SELECT id
+        FROM zulip.zerver_realm WHERE string_id='') WHERE email='verified@example.test'"
     query -c "UPDATE zulip.confirmation_confirmation SET expiry_date=statement_timestamp() - interval '1 minute'
         WHERE confirmation_key=repeat('p', 24)"
     request
     grep -Fxq 'Legacy realm import status handler' "$fixture/body"
-    printf 'Rust realm import owner form and Django CSRF compatibility passed\n'
+    printf 'Rust realm import owner form, login redirect, and Django CSRF compatibility passed\n'
 )
