@@ -1832,6 +1832,19 @@ test "$(query -c "SELECT count(*) FROM zulip.zerver_realmauditlog audit JOIN zul
                    AND audit.acting_user_id IS NULL AND audit.event_type=124")" = 1
 native sync-ldap-names | grep -Fxq 'Synchronized 0 directory profile names.'
 
+ldap_full_name_policy="$ZULIP_NATIVE_BROWSER_LDAP_POLICY"
+jq 'del(.full_name_attribute) | .name_attributes={first:"givenName",last:"sn"}' \
+    "$ldap_full_name_policy" >"$ldap_fixture/split-name-policy.json"
+export ZULIP_NATIVE_BROWSER_LDAP_POLICY="$ldap_fixture/split-name-policy.json"
+query <<'SQL'
+UPDATE zulip.zerver_userprofile SET full_name='Old split directory fixture name'
+WHERE delivery_email='ldap-fixture@example.test' AND is_active;
+SQL
+native sync-ldap-names | grep -Fxq 'Synchronized 1 directory profile names.'
+test "$(query -c "SELECT full_name FROM zulip.zerver_userprofile
+                 WHERE delivery_email='ldap-fixture@example.test' AND is_active")" = 'LDAP Fixture'
+export ZULIP_NATIVE_BROWSER_LDAP_POLICY="$ldap_full_name_policy"
+
 query <<'SQL'
 INSERT INTO zulip.zerver_customprofilefield
     (realm_id,name,hint,field_type,field_data,"order",required,editable_by_user,display_in_profile_summary,use_for_user_matching)

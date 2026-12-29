@@ -12672,7 +12672,8 @@ outside the directory can still create an account with a local password.
 The resulting LDAP account uses the directory credential for future sign-ins.
 
 Set `full_name_attribute` to a directory attribute such as `cn` to use the
-directory name during LDAP signup. Run
+directory name during LDAP signup. Use `name_attributes` with `first` and
+`last` when the directory stores the name in separate attributes. Run
 `scripts/setup/install --native sync-ldap-names` to refresh names for active
 human accounts. The command matches the address and configured directory
 identifier, records the name change in the audit log and notifies clients.

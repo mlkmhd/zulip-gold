@@ -63,6 +63,7 @@ objectClass: top
 objectClass: inetOrgPerson
 uid: fixture
 cn: LDAP Fixture
+givenName: LDAP
 sn: Fixture
 description: Systems Operations
 departmentNumber: FALSE
@@ -77,6 +78,7 @@ objectClass: top
 objectClass: inetOrgPerson
 uid: new-fixture
 cn: New LDAP Fixture
+givenName: New LDAP
 departmentNumber: FALSE
 roomNumber: 512
 sn: Fixture

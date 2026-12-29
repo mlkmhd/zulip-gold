@@ -27,12 +27,20 @@ struct Policy {
     email_attribute: String,
     username_attribute: Option<String>,
     full_name_attribute: Option<String>,
+    name_attributes: Option<NameAttributes>,
     #[serde(default)]
     custom_profile_fields: BTreeMap<String, String>,
     identity_attribute: Option<String>,
     account_status: Option<AccountStatus>,
     bind: Option<Bind>,
     certificate_authority_pem: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NameAttributes {
+    first: String,
+    last: String,
 }
 
 #[derive(Deserialize)]
@@ -128,6 +136,11 @@ impl Directory {
                 .full_name_attribute
                 .as_deref()
                 .is_some_and(|name| !attribute_name(name))
+            || policy.name_attributes.as_ref().is_some_and(|names| {
+                policy.full_name_attribute.is_some()
+                    || !attribute_name(&names.first)
+                    || !attribute_name(&names.last)
+            })
             || policy
                 .custom_profile_fields
                 .iter()
@@ -178,7 +191,31 @@ impl Directory {
     }
 
     pub(super) fn maps_full_name(&self) -> bool {
-        self.policy.full_name_attribute.is_some()
+        self.policy.full_name_attribute.is_some() || self.policy.name_attributes.is_some()
+    }
+
+    fn name_attributes(&self) -> impl Iterator<Item = &str> {
+        self.policy
+            .full_name_attribute
+            .as_deref()
+            .into_iter()
+            .chain(
+                self.policy
+                    .name_attributes
+                    .as_ref()
+                    .into_iter()
+                    .flat_map(|names| [names.first.as_str(), names.last.as_str()]),
+            )
+    }
+
+    fn full_name(&self, entry: &SearchEntry) -> Option<String> {
+        if let Some(attribute) = self.policy.full_name_attribute.as_deref() {
+            return one_attribute(entry, attribute).map(str::to_owned);
+        }
+        let names = self.policy.name_attributes.as_ref()?;
+        let first = one_attribute(entry, &names.first)?;
+        let last = one_attribute(entry, &names.last)?;
+        Some(format!("{first} {last}"))
     }
 
     fn add_status_attribute<'a>(&'a self, attributes: &mut Vec<&'a str>) {
@@ -222,15 +259,15 @@ impl Directory {
         email: &str,
         linked_id: Option<&str>,
     ) -> Result<Option<String>, Box<dyn Error + Send + Sync>> {
-        let Some(name_attribute) = self.policy.full_name_attribute.as_deref() else {
+        if !self.maps_full_name() {
             return Ok(None);
-        };
+        }
         let entry = self
-            .profile_entry(email, linked_id, vec![name_attribute])
+            .profile_entry(email, linked_id, self.name_attributes().collect())
             .await?;
         Ok(entry
             .filter(|entry| self.allowed_by_status(entry))
-            .and_then(|entry| one_attribute(&entry, name_attribute).map(str::to_owned)))
+            .and_then(|entry| self.full_name(&entry)))
     }
 
     pub(super) fn maps_custom_profile_fields(&self) -> bool {
@@ -394,12 +431,13 @@ impl Directory {
         {
             attributes.push(name);
         }
-        if let Some(name) = self.policy.full_name_attribute.as_deref()
-            && !attributes
+        for name in self.name_attributes() {
+            if !attributes
                 .iter()
                 .any(|attribute| name.eq_ignore_ascii_case(attribute))
-        {
-            attributes.push(name);
+            {
+                attributes.push(name);
+            }
         }
         self.add_status_attribute(&mut attributes);
         let search = self
@@ -446,12 +484,7 @@ impl Directory {
         if !self.allowed_by_status(&entry) {
             return Ok(None);
         }
-        let full_name = self
-            .policy
-            .full_name_attribute
-            .as_deref()
-            .and_then(|name| one_attribute(&entry, name))
-            .map(str::to_owned);
+        let full_name = self.full_name(&entry);
         Ok(Some(Identity {
             email: address.to_owned(),
             directory_id,
