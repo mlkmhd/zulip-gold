@@ -1583,6 +1583,9 @@ SQL
     createdb --template=upgrade_0475 upgrade_0471
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0471 \
         -f "$(dirname "$0")/seed_native_upgrade_0471.sql"
+    createdb --template=upgrade_0471 upgrade_0468
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0468 \
+        -f "$(dirname "$0")/seed_native_upgrade_0468.sql"
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         createdb --template=upgrade_0543_empty upgrade_0543
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0543 <<'SQL'
@@ -3374,6 +3377,21 @@ SELECT to_regclass('zulip.zerver_message_realm_recipient_id') IS NOT NULL
     AND to_regclass('zulip.zerver_unsent_scheduled_messages_by_user') IS NULL;
 SELECT count(*)=2 FROM pg_statistic_ext WHERE stxnamespace='zulip'::regnamespace
     AND stxname IN ('zerver_message_realm_recipient', 'zerver_message_realm_sender');
+SQL
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0468 \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0468 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0468 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0468-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0468-status.json"
+    psql -XAtq -v ON_ERROR_STOP=1 -d upgrade_0468 <<'SQL' | diff -u <(printf '%s\n' t t t) -
+SELECT count(*)=3 FROM zulip.django_migrations WHERE app='zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0469' AND '0471';
+SELECT count(*)>0 AND bool_and(admins.usergroup_ptr_id IS NOT NULL
+    AND admins.realm_id=realm.id AND admins.is_system_group AND admins.name='role:administrators')
+FROM zulip.zerver_realm AS realm LEFT JOIN zulip.zerver_namedusergroup AS admins
+ON admins.usergroup_ptr_id=realm.create_multiuse_invite_group_id;
+SELECT to_regclass('zulip.zerver_realm_create_multiuse_invite_group_id_28a8b9cb') IS NOT NULL;
 SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         upgrade_avatars="$scratch/upgrade-0543-avatars"
