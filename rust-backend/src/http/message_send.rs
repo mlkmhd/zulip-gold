@@ -14,7 +14,7 @@ use super::{
     message_render::Snapshot,
     native_outgoing_webhooks, native_website_previews,
     persisted_send::{MessageWrite, Widget, write_receipts},
-    scheduled_body::{Body, external_image_link, video_path},
+    scheduled_body::{Body, external_image_link, external_video_link, video_path},
     scheduled_permissions::{self, Decision, DirectPolicy},
     scheduled_previews::{self, Thumbnail},
     scheduled_recipients::set_order,
@@ -563,9 +563,12 @@ pub(super) async fn prepare_send_body(
         return Ok(None);
     };
     let paths = body.uploads.iter().map(String::as_str).collect::<Vec<_>>();
-    let preview_source = (config.inline_image_preview.is_some()
-        && ((attachment_use == AttachmentUse::Native && !paths.is_empty())
-            || scheduled_previews::contains_youtube_link(&body.html)))
+    let inline_external =
+        config.inline_image_preview.is_some() && config.video_preview_proxy.is_some();
+    let preview_source = ((attachment_use == AttachmentUse::Native
+        && config.inline_image_preview.is_some()
+        && !paths.is_empty())
+        || (inline_external && scheduled_previews::contains_external_media(&body.html)))
     .then(|| body.html.clone());
     let attachment_ids = match (attachment_use, paths.len()) {
         (_, 0) if !content.contains("/user_uploads/") => Vec::new(),
@@ -595,8 +598,22 @@ pub(super) async fn prepare_send_body(
         }
         _ => return Ok(None),
     };
-    let Some(has_web_links) = plain_links(&body.html, &body.uploads, attachment_use) else {
+    let Some(has_web_links) =
+        plain_links(&body.html, &body.uploads, attachment_use, inline_external)
+    else {
         return Ok(None);
+    };
+    let thumbnails = if let Some(preview_source) = preview_source {
+        let linked = std::mem::replace(&mut body.html, preview_source);
+        match scheduled_previews::prepare(tx, realm, &mut body, config).await? {
+            Some(thumbnails) => thumbnails,
+            None => {
+                body.html = linked;
+                Vec::new()
+            }
+        }
+    } else {
+        Vec::new()
     };
     if has_web_links {
         let row = tx
@@ -619,18 +636,6 @@ pub(super) async fn prepare_send_body(
             }
         }
     }
-    let thumbnails = if let Some(preview_source) = preview_source {
-        let linked = std::mem::replace(&mut body.html, preview_source);
-        match scheduled_previews::prepare(tx, realm, &mut body, config).await? {
-            Some(thumbnails) => thumbnails,
-            None => {
-                body.html = linked;
-                Vec::new()
-            }
-        }
-    } else {
-        Vec::new()
-    };
     Ok(Some(PreparedBody {
         body,
         attachments: attachment_ids,
@@ -642,6 +647,7 @@ fn plain_links(
     html: &str,
     expected: &std::collections::BTreeSet<String>,
     attachment_use: AttachmentUse,
+    inline_external: bool,
 ) -> Option<bool> {
     if html.contains("<img ") || html.contains("<zulip-media ") {
         return None;
@@ -660,9 +666,12 @@ fn plain_links(
                 return None;
             }
             linked_files.insert(path);
-        } else if video_path(href) || external_image_link(href) {
-            return None;
         } else if href.starts_with("https://") || href.starts_with("http://") {
+            if (video_path(href) || external_image_link(href))
+                && !(inline_external && (external_video_link(href) || external_image_link(href)))
+            {
+                return None;
+            }
             has_web_links = true;
         } else if !href.starts_with('#') && !href.starts_with("mailto:") {
             return None;

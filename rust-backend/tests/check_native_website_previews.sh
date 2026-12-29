@@ -191,6 +191,27 @@ SQL
     http /api/v1/events --request DELETE --data-urlencode "queue_id=$draft_queue"
     query -c "UPDATE zulip.zerver_realm SET inline_image_preview=true WHERE string_id=''"
 
+    image_url=https://media-fixture.test/picture.png
+    image=$(send "[A fixture image]($image_url)")
+    http "/api/v1/messages/$image"
+    jq -e --arg url "$image_url" '.message.content | contains($url)
+        and contains("A fixture image") and contains("message_inline_image")
+        and contains("https://camo.example.test/") and (contains("message_embed") | not)' \
+        "$scratch/website-preview-body" >/dev/null
+    http "/api/v1/messages/$image" --get --data-urlencode apply_markdown=false
+    jq -e --arg url "$image_url" '.message.content == ("[A fixture image](" + $url + ")")' \
+        "$scratch/website-preview-body" >/dev/null
+    video_url=https://media-fixture.test/clip.mp4
+    http "/api/v1/messages/$image" --request PATCH --data-urlencode "content=[A fixture video]($video_url)"
+    http "/api/v1/messages/$image"
+    jq -e --arg url "$video_url" '.message.content | contains($url)
+        and contains("message_inline_video") and contains("<video ")
+        and contains("https://camo.example.test/") and (contains("message_embed") | not)' \
+        "$scratch/website-preview-body" >/dev/null
+    http "/api/v1/messages/$image" --request PATCH --data-urlencode 'content=External media removed'
+    http "/api/v1/messages/$image"
+    jq -e '.message.content == "<p>External media removed</p>"' "$scratch/website-preview-body" >/dev/null
+
     query -c "UPDATE zulip.zerver_realm SET inline_url_embed_preview=false WHERE string_id=''"
     http /api/v1/messages/render --data-urlencode "content=[A local lesson]($youtube_url)"
     jq -e '.rendered | contains("A local lesson") and contains("youtube-video")
@@ -220,5 +241,5 @@ SQL
 UPDATE zulip.zerver_realm SET inline_url_embed_preview=:'enabled', inline_image_preview=:'enabled_images'
 WHERE string_id='';
 SQL
-    printf 'Native website previews delivered cards and YouTube and Vimeo thumbnails with titles.\n'
+    printf 'Native website previews delivered cards, video provider thumbnails and named external media.\n'
 )

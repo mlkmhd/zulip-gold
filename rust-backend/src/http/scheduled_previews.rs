@@ -151,11 +151,12 @@ fn youtube(href: &str) -> Option<String> {
     }
 }
 
-pub(super) fn contains_youtube_link(html: &str) -> bool {
+pub(super) fn contains_external_media(html: &str) -> bool {
     TOKEN.captures_iter(html).any(|token| {
-        token
-            .get(2)
-            .is_some_and(|href| youtube(href.as_str()).is_some())
+        token.get(2).is_some_and(|href| {
+            let href = href.as_str();
+            external_image_link(href) || external_video_link(href) || youtube(href).is_some()
+        })
     })
 }
 

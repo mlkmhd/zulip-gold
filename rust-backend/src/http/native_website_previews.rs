@@ -38,11 +38,20 @@ static YOUTUBE_THUMBNAILS: LazyLock<Selector> = LazyLock::new(|| {
     Selector::parse("div.youtube-video > a[href][data-id]").expect("YouTube preview selector")
 });
 
+static INLINE_MEDIA: LazyLock<Selector> = LazyLock::new(|| {
+    Selector::parse("div.message_inline_image:not(.youtube-video):not(.vimeo-video) > a[href]")
+        .expect("inline media selector")
+});
+
 pub(super) fn candidates(html: &str, origin: &str) -> Vec<String> {
     let Ok(origin) = Url::parse(origin) else {
         return Vec::new();
     };
     let document = Html::parse_fragment(html);
+    let inline_media: HashSet<_> = document
+        .select(&INLINE_MEDIA)
+        .filter_map(|anchor| anchor.attr("href"))
+        .collect();
     let mut unquoted = HashSet::new();
     let mut candidates = Vec::new();
     for anchor in document.select(&ANCHORS) {
@@ -60,7 +69,8 @@ pub(super) fn candidates(html: &str, origin: &str) -> Vec<String> {
         if unquoted.len() > MAX_LINKS {
             return Vec::new();
         }
-        if href.len() <= MAX_URL_LENGTH
+        if !inline_media.contains(href)
+            && href.len() <= MAX_URL_LENGTH
             && let Ok(url) = Url::parse(href)
             && web_url(&url)
             && (url.host(), url.port()) != (origin.host(), origin.port())
