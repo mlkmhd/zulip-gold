@@ -10,6 +10,7 @@ const PENDING: &str = "EXISTS (
     AND name = '0508_realmuserdefault_receives_typing_notifications_and_more'
 ) AND NOT EXISTS (
     SELECT FROM zulip.django_migrations WHERE app = 'zerver'
+    AND name <> '0517_resort_edit_history'
     AND (name = '0001_squashed_0569'
          OR substring(name FROM '^[0-9]{4}') BETWEEN '0509' AND '0575'
          OR substring(name FROM '^[0-9]{4}') BETWEEN '0577' AND '0621'

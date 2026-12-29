@@ -1556,6 +1556,9 @@ SQL
     createdb --template=upgrade_0502 upgrade_0500
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0500 \
         -f "$(dirname "$0")/seed_native_upgrade_0500.sql"
+    createdb --template=upgrade_0500 upgrade_0497
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0497 \
+        -f "$(dirname "$0")/seed_native_upgrade_0497.sql"
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         createdb --template=upgrade_0543_empty upgrade_0543
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0543 <<'SQL'
@@ -3171,6 +3174,30 @@ SELECT NOT EXISTS (
         THEN 2 ELSE 0 END
 );
 SELECT count(*)=2 FROM zulip.zerver_message WHERE id IN (1, 2);
+SQL
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0497 \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0497 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0497 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0497-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0497-status.json"
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0497 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+SELECT count(*)=3 FROM zulip.django_migrations WHERE app='zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0498' AND '0500';
+SELECT count(*)=2 AND count(DISTINCT name)=2 FROM zulip.django_migrations WHERE app='zerver'
+    AND name IN ('0501_delete_dangling_usermessages', '0517_resort_edit_history');
+SELECT count(*)=1 AND bool_and(realm.new_stream_announcements_stream_id=general.id
+    AND realm.zulip_update_announcements_stream_id=general.id AND realm.signup_announcements_stream_id=signup.id)
+FROM zulip.zerver_realm AS realm
+JOIN zulip.zerver_stream AS general ON general.realm_id=realm.id AND general.name='general'
+JOIN LATERAL (
+    SELECT id FROM zulip.zerver_stream WHERE realm_id=realm.id AND name<>'general' AND NOT deactivated ORDER BY id LIMIT 1
+) AS signup ON true
+WHERE realm.string_id='';
+SELECT count(*)=3 AND bool_and(indisvalid) FROM pg_catalog.pg_index
+WHERE indexrelid IN ('zulip.zerver_realm_new_stream_announcements_stream_id_dc0a0303'::regclass,
+    'zulip.zerver_realm_signup_announcements_stream_id_9bdc4b8b'::regclass,
+    'zulip.zerver_realm_zulip_update_announcements_stream_id_b7809c68'::regclass);
 SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         upgrade_avatars="$scratch/upgrade-0543-avatars"
