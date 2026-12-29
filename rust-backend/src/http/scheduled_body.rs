@@ -1871,13 +1871,23 @@ mod tests {
             "https://example.com/a.webp?x=3",
             "https://example.com/film.mp4",
             "https://example.com/download?name=film.mov",
-            "https://www.dropbox.com/scl/fi/a",
+            "https://www.dropbox.com/about",
             "file:///example.com",
             "https://example.com/a&amp;b",
             "javascript:alert(1)",
         ] {
             assert!(Body::parse(raw, 500).is_none(), "{raw}");
         }
+    }
+
+    #[test]
+    fn renders_shared_dropbox_files_as_links() {
+        let url = "https://www.dropbox.com/scl/fi/a";
+        let rendered = Body::parse(url, 500).unwrap();
+        assert_eq!(
+            rendered.html,
+            format!(r#"<p><a href="{url}">{url}</a></p>"#)
+        );
     }
 
     #[test]
