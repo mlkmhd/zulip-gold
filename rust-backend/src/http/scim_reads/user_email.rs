@@ -18,13 +18,16 @@ use crate::http::{
     user_settings_write::UserCache,
 };
 
-pub(super) struct EmailWrites {
+pub(in crate::http) struct EmailWrites {
     pub cache: CacheManifest,
     disposable_domains: Option<DisposableDomains>,
 }
 
 impl EmailWrites {
-    pub(super) fn load(cache: &Path, disposable_domains: Option<&Path>) -> io::Result<Self> {
+    pub(in crate::http) fn load(
+        cache: &Path,
+        disposable_domains: Option<&Path>,
+    ) -> io::Result<Self> {
         Ok(Self {
             cache: CacheManifest::load(cache)?,
             disposable_domains: disposable_domains
@@ -34,7 +37,7 @@ impl EmailWrites {
     }
 }
 
-pub(super) fn supported_address(address: &str) -> bool {
+pub(in crate::http) fn supported_address(address: &str) -> bool {
     let Some((local, domain)) = address.split_once('@') else {
         return false;
     };
@@ -48,7 +51,7 @@ pub(super) fn supported_address(address: &str) -> bool {
         })
 }
 
-pub(super) enum EmailUpdate {
+pub(in crate::http) enum EmailUpdate {
     Unchanged,
     Rejected(&'static str),
     Conflict {
@@ -77,7 +80,7 @@ pub(super) fn conflict_response(email: &str, active: bool, headers: &HeaderMap) 
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub(super) enum AvatarPolicy {
+pub(in crate::http) enum AvatarPolicy {
     Gravatar { medium_size: u32 },
     Default { url: String },
 }
@@ -106,13 +109,19 @@ impl AvatarPolicy {
     }
 }
 
-pub(super) async fn prepare(
+pub(in crate::http) enum AddressAuthority {
+    Scim,
+    Directory,
+}
+
+pub(in crate::http) async fn prepare(
     tx: &Transaction<'_>,
     realm: i32,
     user: i32,
     address: &str,
     writes: &EmailWrites,
     avatar_policy: Option<&AvatarPolicy>,
+    authority: AddressAuthority,
 ) -> Result<Option<EmailUpdate>, Error> {
     let Some(profile) = tx
         .query_opt(
@@ -128,7 +137,7 @@ pub(super) async fn prepare(
               AND p.realm_id = r.id AND p.is_system_group
               AND p.name IN ('role:everyone', 'role:members')
              LEFT JOIN zulip.zerver_userprofile existing ON existing.realm_id = r.id
-               AND upper(existing.delivery_email::text) = upper($3::text)
+               AND existing.id <> u.id AND upper(existing.delivery_email::text) = upper($3::text)
              WHERE u.id = $1 AND r.id = $2 AND NOT u.is_bot AND NOT u.is_deleted
                AND NOT u.is_mirror_dummy AND u.avatar_source IN ('J', 'U', 'G')",
             &[&user, &realm, &address],
@@ -164,21 +173,23 @@ pub(super) async fn prepare(
     if old_email == address {
         return Ok(Some(EmailUpdate::Unchanged));
     }
-    match check_domain(
-        tx,
-        realm,
-        address,
-        (
-            profile.try_get("emails_restricted_to_domains")?,
-            profile.try_get("disallow_disposable_email_addresses")?,
-        ),
-        writes.disposable_domains.as_ref(),
-    )
-    .await?
-    {
-        DomainCheck::Allowed => (),
-        DomainCheck::Declined => return Ok(None),
-        DomainCheck::Rejected(detail) => return Ok(Some(EmailUpdate::Rejected(detail))),
+    if matches!(authority, AddressAuthority::Scim) {
+        match check_domain(
+            tx,
+            realm,
+            address,
+            (
+                profile.try_get("emails_restricted_to_domains")?,
+                profile.try_get("disallow_disposable_email_addresses")?,
+            ),
+            writes.disposable_domains.as_ref(),
+        )
+        .await?
+        {
+            DomainCheck::Allowed => (),
+            DomainCheck::Declined => return Ok(None),
+            DomainCheck::Rejected(detail) => return Ok(Some(EmailUpdate::Rejected(detail))),
+        }
     }
     if let Some(existing) = profile.try_get::<_, Option<&str>>("existing_email")? {
         if existing.eq_ignore_ascii_case(address) {
@@ -233,7 +244,7 @@ pub(super) async fn prepare(
              WHERE id = $1 AND realm_id = $2
                AND NOT EXISTS (
                    SELECT 1 FROM zulip.zerver_userprofile other
-                   WHERE other.realm_id = $2 AND
+                   WHERE other.realm_id = $2 AND other.id <> $1 AND
                          (upper(other.email) = upper($3) OR upper(other.delivery_email) = upper($3))
                )",
             &[&user, &realm, &address, &public],

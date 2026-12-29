@@ -92,4 +92,53 @@ SQL
 UPDATE zulip.zerver_userprofile SET delivery_email=:'email', email=:'email' WHERE id=:disabled;
 SQL
     printf 'Native LDAP synchronized linked account status across an address mismatch and revoked the old session.\n'
+
+    previous_email=LDAP-Fixture@example.test
+    query --set=profile="$enabled_id" --set=email="$previous_email" <<'SQL'
+UPDATE zulip.zerver_userprofile
+SET delivery_email=:'email', email=:'email', email_address_visibility=1 WHERE id=:profile;
+SQL
+    request 200 /api/v1/register --config "$scratch/ldap-lifecycle-auth" \
+        --data-urlencode 'event_types=["realm_user"]' --data-urlencode 'fetch_event_types=[]'
+    queue=$(jq -er '.queue_id | strings' "$scratch/ldap-lifecycle-body")
+    native sync-ldap-emails | grep -Fxq 'LDAP delivery email updates: 1'
+    test "$(query --set=profile="$enabled_id" --set=previous="$previous_email" --set=email="$enabled_email" <<'SQL'
+SELECT EXISTS (
+    SELECT FROM zulip.zerver_userprofile
+    WHERE id=:profile AND delivery_email=:'email' AND email=:'email' AND is_active
+) AND EXISTS (
+    SELECT FROM zulip.zerver_realmauditlog WHERE modified_user_id=:profile AND event_type=125
+      AND acting_user_id IS NULL AND extra_data->>'1'=:'previous' AND extra_data->>'2'=:'email'
+);
+SQL
+)" = t
+    request 200 /api/v1/events --config "$scratch/ldap-lifecycle-auth" --get \
+        --data-urlencode "queue_id=$queue" --data-urlencode last_event_id=-1
+    jq -e --argjson linked "$enabled_id" --arg email "$enabled_email" '
+        any(.events[]; .type == "realm_user" and .op == "update"
+            and .person.user_id == $linked and .person.delivery_email == $email)
+    ' "$scratch/ldap-lifecycle-body" >/dev/null
+    request 200 /api/v1/events --config "$scratch/ldap-lifecycle-auth" --request DELETE \
+        --data-urlencode "queue_id=$queue"
+    native sync-ldap-emails | grep -Fxq 'LDAP delivery email updates: 0'
+
+    private_email=new-ldap-fixture@example.test
+    private_id=$(query --set=email="$private_email" <<'SQL'
+SELECT id FROM zulip.zerver_userprofile WHERE delivery_email=:'email';
+SQL
+)
+    private_alias="user${private_id}@example.test"
+    query --set=profile="$private_id" --set=alias="$private_alias" <<'SQL'
+UPDATE zulip.zerver_userprofile SET delivery_email='previous-new-ldap-fixture@example.test',
+    email=:'alias', email_address_visibility=3 WHERE id=:profile;
+SQL
+    native sync-ldap-emails | grep -Fxq 'LDAP delivery email updates: 1'
+    test "$(query --set=profile="$private_id" --set=alias="$private_alias" --set=email="$private_email" <<'SQL'
+SELECT delivery_email=:'email' AND email=:'alias' AND email_address_visibility=3
+FROM zulip.zerver_userprofile WHERE id=:profile;
+SQL
+)" = t
+    native sync-ldap-emails | grep -Fxq 'LDAP delivery email updates: 0'
+    printf 'Native LDAP synchronized public and private delivery addresses and preserved the private alias.\n'
+
 )

@@ -19,6 +19,7 @@ Usage:
   zulip-native sync-ldap-names
   zulip-native sync-ldap-profile-fields
   zulip-native sync-ldap-account-status
+  zulip-native sync-ldap-emails
   zulip-native update-subscriber-counts [--since HOURS] [--realm SUBDOMAIN_OR_ID]
   zulip-native export-scim-reads-policy SUBDOMAIN CLIENT_NAME NAME_FORMATTED TOKEN_FILE [--user-creation] [--user-lifecycle] [--group-writes] [--user-name-notifications] [--user-role-changes] [--user-email-changes] [--custom-profile-fields=JSON]
   zulip-native install-web-assets PACKAGE_DIR
@@ -266,7 +267,7 @@ case "${1:-}" in
         secret_file=$5
         ;;
     update-subscriber-counts) ;;
-    start | stop | upgrade | sync-ldap-names | sync-ldap-profile-fields | sync-ldap-account-status)
+    start | stop | upgrade | sync-ldap-names | sync-ldap-profile-fields | sync-ldap-account-status | sync-ldap-emails)
         if [ "$#" -ne 1 ]; then
             usage >&2
             exit 2
@@ -776,17 +777,17 @@ if [ "$1" = set-user-password ]; then
     admin_with_secret "$password_file" set-user-password "$2" "$3"
     exit 0
 fi
-if [[ "$1" = sync-ldap-names || "$1" = sync-ldap-profile-fields || "$1" = sync-ldap-account-status ]]; then
+if [[ "$1" = sync-ldap-names || "$1" = sync-ldap-profile-fields || "$1" = sync-ldap-account-status || "$1" = sync-ldap-emails ]]; then
     test -r "${ZULIP_NATIVE_BROWSER_LDAP_POLICY:?Set the LDAP policy}"
     if [ ! -x "$scheduled_worker" ]; then
         echo "Install zulip-scheduled-worker to synchronize LDAP profiles" >&2
         exit 1
     fi
-    if [ "$1" = sync-ldap-account-status ]; then
-        admin configure-runtime browser-ldap scim-lifecycle
-    else
-        admin configure-runtime browser-ldap scim-profile-names
-    fi
+    case "$1" in
+        sync-ldap-account-status) admin configure-runtime browser-ldap scim-lifecycle ;;
+        sync-ldap-emails) admin configure-runtime browser-ldap scim-profile-emails ;;
+        *) admin configure-runtime browser-ldap scim-profile-names ;;
+    esac
     if [ "$1" != sync-ldap-names ] && [ -z "$configured_urls" ]; then
         ZULIP_NATIVE_MESSAGE_REALM_URLS=$(admin messaging-realm-urls "$ZULIP_NATIVE_BROWSER_ORIGIN")
     fi

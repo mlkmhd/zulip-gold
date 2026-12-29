@@ -253,6 +253,22 @@ impl Directory {
             .and_then(|entry| self.status(&entry)))
     }
 
+    pub(super) fn maps_linked_identity(&self) -> bool {
+        self.policy.identity_attribute.is_some()
+    }
+
+    pub(super) async fn linked_delivery_email(
+        &self,
+        linked_id: &str,
+    ) -> Result<Option<String>, Box<dyn Error + Send + Sync>> {
+        let attribute = self.policy.email_attribute.as_str();
+        Ok(self
+            .linked_profile_entry(linked_id, vec![attribute])
+            .await?
+            .filter(|entry| self.allowed_by_status(entry))
+            .and_then(|entry| one_attribute(&entry, attribute).map(str::to_owned)))
+    }
+
     async fn linked_profile_entry<'a>(
         &'a self,
         linked_id: &str,

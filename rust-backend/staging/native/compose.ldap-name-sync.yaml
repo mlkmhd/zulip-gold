@@ -17,3 +17,4 @@ services:
       - ${ZULIP_NATIVE_FILES}/locale:/opt/zulip/locale:ro
       - ${ZULIP_NATIVE_BROWSER_LDAP_POLICY:?Set the LDAP policy}:/run/secrets/browser-ldap-policy:ro
       - ./message-cache-manifest.json:/run/secrets/messaging-cache:ro
+      - ${ZULIP_NATIVE_FILES}/message-profile:/run/secrets/ldap-profile:ro

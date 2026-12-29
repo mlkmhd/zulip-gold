@@ -37,7 +37,7 @@ mod patch;
 mod user_audiences;
 mod user_custom_fields;
 pub(super) mod user_custom_write;
-mod user_email;
+pub(super) mod user_email;
 pub(super) mod user_notice;
 mod user_patch;
 mod user_provision;

@@ -15,11 +15,19 @@ if [ -n "${ZULIP_RUST_NATIVE_WEBSITE_MEDIA_POLICY:-}" ]; then
     install -m 400 -o nobody -g nogroup /run/secrets/website-media-policy "$ZULIP_RUST_NATIVE_WEBSITE_MEDIA_POLICY"
 fi
 case "${1:-}" in
-    --sync-ldap-names | --sync-ldap-profile-fields | --sync-ldap-account-status)
+    --sync-ldap-names | --sync-ldap-profile-fields | --sync-ldap-account-status | --sync-ldap-emails)
         install -m 400 -o nobody -g nogroup /run/secrets/browser-ldap-policy "$ZULIP_RUST_NATIVE_LDAP_POLICY"
         if [ "$1" = --sync-ldap-account-status ]; then
             export ZULIP_RUST_USER_SETTINGS_CACHE_MANIFEST="$ZULIP_RUST_SOFT_DEACTIVATION_CACHE_MANIFEST"
             install -m 400 -o nobody -g nogroup /run/secrets/session_key "$ZULIP_RUST_DJANGO_SECRET_KEY_FILE"
+        elif [ "$1" = --sync-ldap-emails ]; then
+            export ZULIP_RUST_USER_SETTINGS_CACHE_MANIFEST="$ZULIP_RUST_SOFT_DEACTIVATION_CACHE_MANIFEST"
+            export ZULIP_RUST_OWN_PROFILE_PILOT_DIR=/run/zulip-ldap-email-profile
+            install -d -m 700 -o nobody -g nogroup "$ZULIP_RUST_OWN_PROFILE_PILOT_DIR"
+            for file in policy.json avatar-salt lowercase.json tzdata.zi staticfiles.json; do
+                install -m 600 -o nobody -g nogroup "/run/secrets/ldap-profile/$file" "$ZULIP_RUST_OWN_PROFILE_PILOT_DIR/$file"
+            done
+            ln -sfn /run/secrets/ldap-profile/static "$ZULIP_RUST_OWN_PROFILE_PILOT_DIR/static"
         else
             install -m 400 -o nobody -g nogroup /run/secrets/messaging-cache "$ZULIP_RUST_USER_SETTINGS_CACHE_MANIFEST"
         fi

@@ -45,6 +45,7 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
         Some(first) if first == "--sync-ldap-account-status" && args.next().is_none() => {
             Mode::LdapAccountStatus
         }
+        Some(first) if first == "--sync-ldap-emails" && args.next().is_none() => Mode::LdapEmails,
         Some(first) if first == "--watch" && args.next().as_deref() == Some(OsStr::new("--")) => {
             let executable = args
                 .next()
@@ -56,7 +57,7 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
         }
         _ => {
             return Err(
-                "Use --watch-native, --watch-outgoing-webhooks, --watch-website-previews, --sync-ldap-names, --sync-ldap-profile-fields, --sync-ldap-account-status or --watch -- DJANGO_COMMAND".into(),
+                "Use --watch-native, --watch-outgoing-webhooks, --watch-website-previews, --sync-ldap-names, --sync-ldap-profile-fields, --sync-ldap-account-status, --sync-ldap-emails or --watch -- DJANGO_COMMAND".into(),
             );
         }
     };
@@ -150,6 +151,17 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
                 shutdown_signal()?,
             )
             .await?;
+        }
+        Mode::LdapEmails => {
+            let policy = PathBuf::from(env::var("ZULIP_RUST_NATIVE_LDAP_POLICY")?);
+            let cache = PathBuf::from(env::var("ZULIP_RUST_USER_SETTINGS_CACHE_MANIFEST")?);
+            let profile = PathBuf::from(env::var("ZULIP_RUST_OWN_PROFILE_PILOT_DIR")?);
+            let realm = optional_env("ZULIP_RUST_NATIVE_BROWSER_REALM")?.unwrap_or_default();
+            let updated = _zulip_backend::http::native_ldap_emails::synchronize(
+                &database, &realm, &policy, &cache, &profile, broker,
+            )
+            .await?;
+            println!("LDAP delivery email updates: {updated}");
         }
         Mode::LdapAccountStatus => {
             let policy = PathBuf::from(env::var("ZULIP_RUST_NATIVE_LDAP_POLICY")?);
@@ -261,6 +273,7 @@ enum Mode {
         fields: bool,
     },
     LdapAccountStatus,
+    LdapEmails,
     Django {
         executable: OsString,
         arguments: Vec<OsString>,

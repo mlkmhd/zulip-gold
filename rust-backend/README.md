@@ -12707,6 +12707,13 @@ lookup follows the stored identity even when the account's email address
 differs from the directory. The command checks the link again before
 writing and expires signed browser sessions for accounts it deactivates.
 
+Run `scripts/setup/install --native sync-ldap-emails` to update delivery
+addresses for active linked accounts from the configured directory email
+attribute. The command keeps private profile aliases, applies the latest
+LDAP address to the linked account, and publishes email and avatar updates
+to the appropriate viewers. An address reserved for a system bot or used
+by another account cannot be assigned by directory synchronization.
+
 Other LDAP attributes and lifecycle changes use the existing Django deployment.
 
 The local password settings and recovery routes use the same directory
