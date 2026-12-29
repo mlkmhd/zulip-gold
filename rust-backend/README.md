@@ -12702,6 +12702,11 @@ GitLab's primary account email to sign in to a matching active human account.
 
 ### Enable Google browser sign-in in native Compose
 
+When native signup is enabled for a public organization, the registration
+page offers Google if the organization enables Google authentication.
+The account uses Google's verified email address and does not need a
+Zulip password.
+
 Register the organization HTTPS callback `/complete/google/` in Google
 Cloud and enable Google authentication for the organization. Set
 `ZULIP_NATIVE_BROWSER_GOOGLE_POLICY` to an owner-only JSON file and run

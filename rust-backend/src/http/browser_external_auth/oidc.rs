@@ -353,6 +353,7 @@ pub async fn google_router(
     redis_url: &str,
     policy: &Path,
     native_browser: (&str, &str),
+    signup_enabled: bool,
 ) -> Result<Router, Box<dyn Error>> {
     let settings: GoogleSettings = serde_json::from_slice(&fs::read(policy)?)?;
     if !provider_session(&settings.session) {
@@ -377,7 +378,7 @@ pub async fn google_router(
         Provider::Google(settings.provider),
         redis_url,
         None,
-        None,
+        (signup_enabled && native_browser.1.is_empty()).then(oidc_signup::Policy::google),
     )
     .await
 }

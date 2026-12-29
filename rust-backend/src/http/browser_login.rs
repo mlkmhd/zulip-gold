@@ -402,7 +402,7 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
             state.signup_generated_avatars,
             state.signup_welcome_delivery,
             state.ldap.is_some(),
-            state.oidc_login.is_some(),
+            (state.oidc_login.is_some(), state.google_login),
         )
         .await;
     let reject = |status| {
@@ -780,7 +780,7 @@ async fn native_login_page(State(state): State<Arc<Login>>, headers: HeaderMap) 
                     state.signup_generated_avatars,
                     state.signup_welcome_delivery,
                     state.ldap.is_some(),
-                    state.oidc_login.is_some(),
+                    (state.oidc_login.is_some(), state.google_login),
                 )
                 .await;
             let mut response = native_login_form(&state, &headers, StatusCode::OK, signup);

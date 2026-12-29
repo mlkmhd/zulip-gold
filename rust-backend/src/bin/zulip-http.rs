@@ -1298,6 +1298,7 @@ async fn browser_external_auth_router(
                 &redis,
                 policy,
                 native_browser,
+                enabled("ZULIP_RUST_NATIVE_SIGNUP")?,
             )
             .await
         }
@@ -1735,15 +1736,18 @@ async fn user_read_router(
         env::var_os("ZULIP_RUST_NATIVE_EVENTS_SECRET_FILE").map(PathBuf::from);
     let ldap_policy = env::var_os("ZULIP_RUST_NATIVE_LDAP_POLICY");
     let ldap_realm = optional_env("ZULIP_RUST_NATIVE_BROWSER_REALM")?.unwrap_or_default();
-    let oidc_signup = if enabled("ZULIP_RUST_NATIVE_SIGNUP")? && ldap_realm.is_empty() {
-        env::var_os("ZULIP_RUST_BROWSER_OIDC_POLICY")
-            .as_deref()
-            .map(Path::new)
-            .map(_zulip_backend::http::browser_external_auth::native_oidc_signup_policy)
-            .transpose()?
-    } else {
-        None
-    };
+    let mut external_signup = Vec::new();
+    if enabled("ZULIP_RUST_NATIVE_SIGNUP")? && ldap_realm.is_empty() {
+        use _zulip_backend::http::browser_external_auth::{
+            OidcSignupPolicy, native_oidc_signup_policy,
+        };
+        if let Some(policy) = env::var_os("ZULIP_RUST_BROWSER_OIDC_POLICY") {
+            external_signup.push(native_oidc_signup_policy(Path::new(&policy))?);
+        }
+        if env::var_os("ZULIP_RUST_BROWSER_GOOGLE_POLICY").is_some() {
+            external_signup.push(OidcSignupPolicy::google());
+        }
+    }
     router_with_signup_policy(
         locale_dir,
         UserReadConfig {
@@ -2064,7 +2068,7 @@ async fn user_read_router(
                 csrf_cookie_name: csrf_cookie_name.as_deref().unwrap_or("csrftoken"),
             }),
         },
-        oidc_signup,
+        external_signup,
     )
     .await
 }

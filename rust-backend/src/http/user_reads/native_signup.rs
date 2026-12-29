@@ -139,6 +139,9 @@ const OIDC_SIGNUP: &str = "
       AND p.status=0 AND p.created_user_id IS NULL AND NOT p.realm_creation AND NOT p.is_realm_importer
       AND NOT p.password_required AND p.external_auth_method_name=$3
       AND (p.external_auth_id IS NOT NULL)=$4
+      AND ($5::text IS NULL OR EXISTS (
+         SELECT FROM zulip.zerver_realmauthenticationmethod m
+         WHERE m.realm_id=r.id AND m.name=$5))
       AND p.referred_by_id IS NULL AND p.multiuse_invite_id IS NULL AND p.invited_as=400
       AND p.include_realm_default_subscriptions";
 
@@ -155,6 +158,15 @@ pub(in crate::http) fn routes(router: Router<UserReads>) -> Router<UserReads> {
 struct Realm<'a> {
     id: i32,
     origin: &'a str,
+    auth_methods: Vec<String>,
+}
+
+impl Realm<'_> {
+    fn allows(&self, policy: &OidcSignupPolicy) -> bool {
+        policy
+            .auth_method
+            .is_none_or(|method| self.auth_methods.iter().any(|enabled| enabled == method))
+    }
 }
 
 pub(in crate::http) async fn public_signup_available(
@@ -164,24 +176,24 @@ pub(in crate::http) async fn public_signup_available(
     generated_avatars: bool,
     welcome_delivery: bool,
     ldap_configured: bool,
-    oidc_configured: bool,
+    (oidc_configured, google_configured): (bool, bool),
 ) -> bool {
-    let methods = if oidc_configured {
-        "TRUE"
-    } else {
-        method_available(ldap_configured)
-    };
+    let methods = method_available(ldap_configured);
     let Ok(db) = database.client().await else {
         return false;
     };
     db.query_opt(
         &format!(
             "SELECT 1 FROM zulip.zerver_realm r WHERE r.id=$1 AND r.string_id=''
-                  AND {VALID_REALM} AND {methods} AND NOT r.invite_required
+                  AND {VALID_REALM} AND NOT r.invite_required
+                  AND ({methods} OR $5 OR ($6 AND EXISTS (
+                    SELECT FROM zulip.zerver_realmauthenticationmethod m
+                    WHERE m.realm_id=r.id AND m.name='Google')))
                   AND (r.emails_restricted_to_domains OR NOT r.disallow_disposable_email_addresses OR $2)
                   AND (r.default_avatar_source='G' OR $3) AND (NOT r.send_welcome_emails OR $4)"
         ),
-            &[&realm, &disposable_domains, &generated_avatars, &welcome_delivery],
+            &[&realm, &disposable_domains, &generated_avatars, &welcome_delivery,
+              &oidc_configured, &google_configured],
     )
     .await
     .is_ok_and(|row| row.is_some())
@@ -220,7 +232,7 @@ async fn realm_for<'a>(
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let methods = if oidc {
-        if state.oidc_signup.is_none() {
+        if state.external_signup.is_empty() {
             return Ok(None);
         }
         "NOT r.invite_required"
@@ -230,7 +242,9 @@ async fn realm_for<'a>(
     let Some(row) = db
         .query_opt(
             &format!(
-                "SELECT r.id FROM zulip.zerver_realm r WHERE r.string_id='' AND {VALID_REALM} AND {methods}
+                "SELECT r.id, ARRAY(SELECT m.name::text FROM zulip.zerver_realmauthenticationmethod m
+                                    WHERE m.realm_id=r.id) AS auth_methods
+                 FROM zulip.zerver_realm r WHERE r.string_id='' AND {VALID_REALM} AND {methods}
                    AND (NOT $1 OR NOT r.invite_required)
                    AND (r.emails_restricted_to_domains OR NOT r.disallow_disposable_email_addresses OR $2)
                    AND (r.default_avatar_source='G' OR $3) AND (NOT r.send_welcome_emails OR $4)"
@@ -252,7 +266,17 @@ async fn realm_for<'a>(
     if host != origin.strip_prefix("https://") {
         return Ok(None);
     }
-    Ok(Some(Realm { id, origin }))
+    let realm = Realm {
+        id,
+        origin,
+        auth_methods: row.get("auth_methods"),
+    };
+    Ok((!oidc
+        || state
+            .external_signup
+            .iter()
+            .any(|policy| realm.allows(policy)))
+    .then_some(realm))
 }
 
 fn available(result: Result<Option<Realm<'_>>, StatusCode>) -> Result<Realm<'_>, StatusCode> {
@@ -261,16 +285,23 @@ fn available(result: Result<Option<Realm<'_>>, StatusCode>) -> Result<Realm<'_>,
 
 async fn form(State(state): State<UserReads>, headers: HeaderMap) -> Response {
     match available(realm(&state, &headers, true).await) {
-        Ok(_) => email_form(&state, &headers, StatusCode::OK, REQUEST),
+        Ok(realm) => email_form(
+            &state,
+            &headers,
+            StatusCode::OK,
+            REQUEST,
+            &external_registration_links(&state, &realm),
+        ),
         Err(StatusCode::NOT_FOUND) => {
-            if let Err(status) = available(realm_for(&state, &headers, true, true).await) {
-                return status.into_response();
-            }
-            let link = oidc_registration_link(&state);
+            let realm = match available(realm_for(&state, &headers, true, true).await) {
+                Ok(realm) => realm,
+                Err(status) => return status.into_response(),
+            };
+            let links = external_registration_links(&state, &realm);
             native_page(
                 StatusCode::OK,
                 "Create an account",
-                &format!(r#"{link}<p><a href="/login/">Sign in</a></p>"#),
+                &format!(r#"{links}<p><a href="/login/">Sign in</a></p>"#),
                 None,
             )
         }
@@ -294,7 +325,13 @@ async fn join_form(
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     match db.query_opt(REUSABLE_INVITE, &[&realm.id, &key]).await {
-        Ok(Some(_)) => email_form(&state, &headers, StatusCode::OK, &format!("/join/{key}/")),
+        Ok(Some(_)) => email_form(
+            &state,
+            &headers,
+            StatusCode::OK,
+            &format!("/join/{key}/"),
+            "",
+        ),
         Ok(None) => invalid_link(),
         Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
@@ -305,6 +342,7 @@ fn email_form(
     headers: &HeaderMap,
     status: StatusCode,
     action: &str,
+    links: &str,
 ) -> Response {
     let Some(sessions) = &state.sessions else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
@@ -315,11 +353,6 @@ fn email_form(
     } else {
         ""
     };
-    let oidc = if action == REQUEST {
-        oidc_registration_link(state)
-    } else {
-        String::new()
-    };
     native_page(
         status,
         "Create an account",
@@ -328,22 +361,24 @@ fn email_form(
                 <input type="hidden" name="csrfmiddlewaretoken" value="{token}">
                 <label>Email <input type="email" name="email" autocomplete="email" maxlength="254" required></label>
                 <button type="submit">Send confirmation link</button>
-            </form>{oidc}<p><a href="/login/">Sign in</a></p>"#
+            </form>{links}<p><a href="/login/">Sign in</a></p>"#
         ),
         cookie,
     )
 }
 
-fn oidc_registration_link(state: &UserReads) -> String {
+fn external_registration_links(state: &UserReads, realm: &Realm<'_>) -> String {
     state
-        .oidc_signup
-        .as_ref()
-        .map_or_else(String::new, |policy| {
+        .external_signup
+        .iter()
+        .filter(|policy| realm.allows(policy))
+        .map(|policy| {
             format!(
-                r#"<p><a href="{}">Register with OpenID Connect</a></p>"#,
-                policy.path
+                r#"<p><a href="{}">Register with {}</a></p>"#,
+                policy.path, policy.label,
             )
         })
+        .collect()
 }
 
 async fn request_confirmation(
@@ -387,7 +422,12 @@ async fn send_confirmation(
         .map(str::trim)
         .filter(|value| value.len() <= 254 && standard_email(value))
     else {
-        return email_form(state, &headers, StatusCode::BAD_REQUEST, action);
+        let links = if invite.is_none() {
+            external_registration_links(state, &realm)
+        } else {
+            String::new()
+        };
+        return email_form(state, &headers, StatusCode::BAD_REQUEST, action, &links);
     };
     let Some(limiter) = state.rate_limiter.as_ref() else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
@@ -597,8 +637,9 @@ async fn accept(
     response
 }
 
-pub(in crate::http) fn oidc_checkpoint(key: &str, next: &str) -> Response {
-    let mut response = checkpoint_response(OIDC_CHECKPOINT, CHECKPOINT, key);
+pub(in crate::http) fn oidc_checkpoint(provider: &str, key: &str, next: &str) -> Response {
+    let mut response =
+        checkpoint_response(OIDC_CHECKPOINT, CHECKPOINT, &format!("{provider}.{key}"));
     response
         .headers_mut()
         .append(header::SET_COOKIE, checkpoint_cookie(OIDC_NEXT, next, 900));
@@ -631,10 +672,14 @@ fn registration_checkpoint<'a, 'b>(
     state: &'b UserReads,
     headers: &'a HeaderMap,
 ) -> Option<(&'a str, Option<&'b OidcSignupPolicy>)> {
-    if let Some(policy) = &state.oidc_signup
-        && let Some(key) = cookie(headers, OIDC_CHECKPOINT).filter(|key| valid_key(key))
-    {
-        return Some((key, Some(policy)));
+    if let Some(checkpoint) = cookie(headers, OIDC_CHECKPOINT) {
+        // Preserve confirmations from deployments that issued only OpenID Connect checkpoints.
+        let (provider, key) = checkpoint.split_once('.').unwrap_or(("oidc", checkpoint));
+        let policy = state
+            .external_signup
+            .iter()
+            .find(|policy| policy.provider == provider)?;
+        return valid_key(key).then_some((key, Some(policy)));
     }
     cookie(headers, CHECKPOINT)
         .filter(|key| valid_key(key))
@@ -893,7 +938,7 @@ async fn finish_signup(
     let row = if let Some(oidc) = oidc {
         tx.query_opt(
             &format!("{OIDC_SIGNUP} FOR UPDATE OF c,p"),
-            &[&realm, &key, &oidc.method, &oidc.linked],
+            &[&realm, &key, &oidc.method, &oidc.linked, &oidc.auth_method],
         )
         .await?
     } else {
@@ -1229,9 +1274,12 @@ async fn oidc_key_exists(
     let Ok(db) = state.database.client().await else {
         return false;
     };
-    db.query_opt(OIDC_SIGNUP, &[&realm, &key, &oidc.method, &oidc.linked])
-        .await
-        .is_ok_and(|row| row.is_some())
+    db.query_opt(
+        OIDC_SIGNUP,
+        &[&realm, &key, &oidc.method, &oidc.linked, &oidc.auth_method],
+    )
+    .await
+    .is_ok_and(|row| row.is_some())
 }
 
 fn invalid_link() -> Response {

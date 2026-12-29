@@ -9,6 +9,9 @@ pub struct Policy {
     pub(in crate::http) path: String,
     pub(in crate::http) method: String,
     pub(in crate::http) linked: bool,
+    pub(in crate::http) provider: &'static str,
+    pub(in crate::http) auth_method: Option<&'static str>,
+    pub(in crate::http) label: &'static str,
 }
 
 impl Policy {
@@ -17,6 +20,20 @@ impl Policy {
             path: format!("/accounts/register/social/oidc/{idp}"),
             method: oidc_identity::method_name(idp, issuer),
             linked,
+            provider: "oidc",
+            auth_method: None,
+            label: "OpenID Connect",
+        }
+    }
+
+    pub fn google() -> Self {
+        Self {
+            path: "/accounts/register/social/google".into(),
+            method: "google".into(),
+            linked: false,
+            provider: "google",
+            auth_method: Some("Google"),
+            label: "Google",
         }
     }
 
@@ -44,6 +61,9 @@ impl Policy {
                 "SELECT t.id FROM zulip.zerver_realm r CROSS JOIN zulip.django_content_type t
                  WHERE r.id=$1 AND r.string_id='' AND {VALID_REALM} AND NOT r.invite_required
                    AND t.app_label='zerver' AND t.model='preregistrationuser'
+                   AND ($3::text IS NULL OR EXISTS (
+                       SELECT FROM zulip.zerver_realmauthenticationmethod m
+                       WHERE m.realm_id=r.id AND m.name=$3))
                    AND NOT EXISTS (SELECT FROM zulip.zerver_userprofile u
                                    WHERE u.realm_id=r.id AND upper(u.delivery_email)=upper($2))
                    AND NOT EXISTS (SELECT FROM zulip.zerver_preregistrationuser p
@@ -54,7 +74,7 @@ impl Policy {
                                      AND (c.expiry_date IS NULL OR c.expiry_date >= statement_timestamp()))
                  FOR SHARE OF r"
             ),
-            &[&realm, &email],
+            &[&realm, &email, &self.auth_method],
         ).await? else {
             return Ok(None);
         };
@@ -113,6 +133,6 @@ impl Policy {
         }
         tx.commit().await?;
         let next = redirect.strip_prefix(&state.origin).unwrap_or("/");
-        Ok(Some(oidc_checkpoint(&key, next)))
+        Ok(Some(oidc_checkpoint(self.provider, &key, next)))
     }
 }

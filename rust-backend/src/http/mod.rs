@@ -454,13 +454,13 @@ pub async fn router_with_user_reads(
     locale_dir: &Path,
     config: UserReadConfig<'_>,
 ) -> Result<Router, Box<dyn Error>> {
-    router_with_signup_policy(locale_dir, config, None).await
+    router_with_signup_policy(locale_dir, config, Vec::new()).await
 }
 
 pub async fn router_with_signup_policy(
     locale_dir: &Path,
     config: UserReadConfig<'_>,
-    oidc_signup: Option<browser_external_auth::OidcSignupPolicy>,
+    external_signup: Vec<browser_external_auth::OidcSignupPolicy>,
 ) -> Result<Router, Box<dyn Error>> {
     let locales = locale::Locales::load(locale_dir)?;
     let browser_enabled = config.session.is_some();
@@ -919,7 +919,8 @@ pub async fn router_with_signup_policy(
     if native_events && event_register {
         return Err("Configure only one event registration service".into());
     }
-    let user_reads = user_reads::UserReads::connect(config, locales.clone(), oidc_signup).await?;
+    let user_reads =
+        user_reads::UserReads::connect(config, locales.clone(), external_signup).await?;
     let channel_folder_read = get(user_reads::get);
     let channel_folder_reorder = get(user_reads::get)
         .patch(user_reads::reorder_channel_folders)

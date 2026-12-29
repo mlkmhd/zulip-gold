@@ -1785,11 +1785,21 @@ test "$(native_test_request "$scratch/google-disabled-headers" "$scratch/google-
     --silent --show-error --max-time 30 --noproxy '*' --cacert "$certificate" \
     --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \
     "$ZULIP_NATIVE_BROWSER_ORIGIN/accounts/login/social/google")" = 403
+test "$(native_test_request "$scratch/google-disabled-signup-headers" "$scratch/google-disabled-signup-response" \
+    --silent --show-error --max-time 30 --noproxy '*' --cacert "$certificate" \
+    --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \
+    "$ZULIP_NATIVE_BROWSER_ORIGIN/accounts/register/social/google")" = 403
 query --set=realm="$jwt_realm_id" <<'SQL'
 INSERT INTO zulip.zerver_realmauthenticationmethod (realm_id, name) VALUES (:realm, 'Google');
 SQL
+query --set=realm="$jwt_realm_id" <<'SQL'
+UPDATE zulip.zerver_realm SET invite_required=false WHERE id=:realm;
+SQL
 bash rust-backend/tests/check_native_browser_oidc.sh \
-    "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$oidc_fixture" google
+    "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$oidc_fixture" google google-signup
+query --set=realm="$jwt_realm_id" <<'SQL'
+UPDATE zulip.zerver_realm SET invite_required=true WHERE id=:realm;
+SQL
 export ZULIP_NATIVE_ENABLE_WEB_PUBLIC_STREAMS=1
 COMPOSE_FILE+=:rust-backend/staging/native/compose.web-public-messages.yaml
 native start
