@@ -38,7 +38,7 @@ event-http = [
 activity-worker = ["dep:futures-lite", "dep:lapin", "dep:serde", "dep:serde_json", "dep:tokio", "dep:tokio-postgres", "serde_json/float_roundtrip", "tokio/signal"]
 http = [
     "dep:aho-corasick", "dep:argon2", "dep:axum", "dep:base64", "dep:crypto_box", "dep:crypto_secretbox", "dep:ctutils", "dep:curl", "dep:flate2", "dep:form_urlencoded", "dep:gettext", "dep:hmac",
-    "dep:futures-lite", "dep:httpdate", "dep:jiter", "dep:lapin", "dep:md-5", "dep:mime", "dep:oauth2", "dep:openidconnect", "dep:rand", "dep:redis", "dep:serde", "dep:serde_json", "native-markdown",
+    "dep:futures-lite", "dep:httpdate", "dep:jiter", "dep:lapin", "dep:ldap3", "dep:md-5", "dep:mime", "dep:native-tls", "dep:oauth2", "dep:openidconnect", "dep:rand", "dep:redis", "dep:serde", "dep:serde_json", "native-markdown",
     "dep:ring", "dep:rustix", "dep:sdenticon", "dep:sha2", "dep:tokio", "dep:tokio-postgres", "dep:unicode-properties", "dep:url", "dep:zxcvbn", "tokio/fs", "tokio/io-util", "tokio/process", "tokio/signal",
 ]
 
@@ -209,10 +209,12 @@ hyper-util = { version = "0.1.21", default-features = false, features = ["client
 httpdate = { version = "1.0", optional = true }
 jiter = { version = "~0.18.0", optional = true }
 lapin = { version = "~4.7.2", default-features = false, features = ["default-runtime", "native-tls"], optional = true }
+ldap3 = { version = "0.12.1", default-features = false, features = ["tls-native"], optional = true }
 lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "tokio1-native-tls"], optional = true }
 libc = { version = "0.2", optional = true }
 md-5 = { version = "0.11", optional = true }
 mime = { version = "0.3", optional = true }
+native-tls = { version = "0.2", optional = true }
 oauth2 = { version = "5.0.0", default-features = false, optional = true }
 openidconnect = { version = "4.1.0", default-features = false, features = ["accept-string-booleans"], optional = true }
 minijinja = { version = "3.1", features = ["json"], optional = true }

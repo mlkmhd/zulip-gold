@@ -12616,6 +12616,26 @@ Omit the top-level `idp` field and set the provider issuer to
 `https://accounts.google.com`. Sign-in requires a verified Google email
 that matches an active human account in the organization.
 
+### Enable LDAP browser sign-in in native Compose
+
+Enable LDAP authentication in the organization and set
+`ZULIP_NATIVE_BROWSER_LDAP_POLICY` to a private JSON file before running
+`scripts/setup/install --native start`. Select the browser organization's
+subdomain in `realm_subdomain`. Use the empty string for the root organization.
+
+Set the directory's `url`, `user_base`, `user_filter`, and `email_attribute`.
+Use `ldaps://` for direct TLS or `ldap://` for StartTLS. The filter can include
+the directory's group or account restrictions. An optional `bind` object accepts
+`dn` and `password` for searching the directory. Provide
+`certificate_authority_pem` when the directory uses a private certificate
+authority.
+
+For existing linked accounts, use `identity_attribute` to select the same
+stable LDAP attribute stored in Zulip, or use `dn` for the distinguished name.
+Without that setting, native browser login matches active, unlinked accounts
+by their directory email address. Account creation, LDAP synchronization,
+and LDAP API-key exchange use the existing Django deployment.
+
 ### Enable one-time browser sign-in handoff in native Compose
 
 Provide a private policy JSON file in `ZULIP_NATIVE_BROWSER_HANDOFF_POLICY`.

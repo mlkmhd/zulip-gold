@@ -43,6 +43,7 @@ Set ZULIP_NATIVE_BROWSER_OIDC_POLICY to enable OpenID Connect browser sign-in.
 Set ZULIP_NATIVE_BROWSER_GITHUB_POLICY to enable GitHub browser sign-in.
 Set ZULIP_NATIVE_BROWSER_GITLAB_POLICY to enable native GitLab sign-in.
 Set ZULIP_NATIVE_BROWSER_GOOGLE_POLICY to enable native Google sign-in.
+Set ZULIP_NATIVE_BROWSER_LDAP_POLICY to enable native LDAP browser sign-in.
 Set ZULIP_NATIVE_REALM_SUBDOMAIN_POLICY to enable organization subdomain checks.
 Set ZULIP_NATIVE_VIDEO_CALL_CONFIG to a private configuration for Nextcloud Talk or Constructor Groups.
 Set ZULIP_NATIVE_SUMMARY_POLICY to enable a configured message summary provider.
@@ -379,7 +380,7 @@ compose=(docker compose
     -f "$directory/compose.messaging-write.yaml"
     -f "$directory/compose.messaging-events.yaml"
     -f "$directory/compose.search-worker.yaml")
-for sign_in in jwt handoff oidc github gitlab google; do
+for sign_in in jwt handoff oidc github gitlab google ldap; do
     policy_var="ZULIP_NATIVE_BROWSER_${sign_in^^}_POLICY"
     if [ -z "${!policy_var:-}" ]; then
         continue
@@ -862,6 +863,9 @@ case "$1" in
 esac
 
 runtime_capabilities=()
+if [ -n "${ZULIP_NATIVE_BROWSER_LDAP_POLICY:-}" ]; then
+    runtime_capabilities+=(browser-ldap)
+fi
 if [ -n "${ZULIP_NATIVE_OUTGOING_WEBHOOK_PROXY:-}" ]; then
     runtime_capabilities+=(outgoing-webhooks)
 fi

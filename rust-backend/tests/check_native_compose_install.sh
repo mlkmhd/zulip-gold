@@ -29,11 +29,15 @@ gitlab_provider=
 summary_provider=
 push_test_provider=
 webhook_proxy=
+ldap_server=
 
 cleanup() {
     local status=$?
     if [ -n "$webhook_proxy" ]; then
         docker rm -f "$webhook_proxy" >/dev/null || true
+    fi
+    if [ -n "$ldap_server" ]; then
+        docker rm -f "$ldap_server" >/dev/null || true
     fi
     if [ -n "$relay" ]; then
         docker rm -f "$relay" >/dev/null || true
@@ -119,6 +123,7 @@ native() {
         --env ZULIP_NATIVE_BROWSER_GITHUB_POLICY --env ZULIP_NATIVE_BROWSER_GITLAB_POLICY --env ZULIP_NATIVE_BROWSER_GOOGLE_POLICY \
         --env ZULIP_NATIVE_VIDEO_CALL_CONFIG --env ZULIP_NATIVE_SUMMARY_POLICY \
         --env ZULIP_NATIVE_PUSH_TEST_POLICY --env ZULIP_NATIVE_REALM_SUBDOMAIN_POLICY \
+        --env ZULIP_NATIVE_BROWSER_LDAP_POLICY \
         --env ZULIP_NATIVE_BOT_CREATION_CONFIG --env ZULIP_NATIVE_OUTGOING_WEBHOOK_PROXY \
         --env ZULIP_NATIVE_PORT --env ZULIP_NATIVE_HTTPS_PORT --env ZULIP_NATIVE_BROWSER_ORIGIN \
         debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 \
@@ -1772,3 +1777,24 @@ webhook_fixture_log() {
 }
 source rust-backend/tests/check_native_outgoing_webhooks.sh
 source rust-backend/tests/check_native_channel_webhooks.sh
+
+# Verify the existing-account directory sign-in with a disposable LDAPS server.
+ldap_fixture="$scratch/ldap-fixture"
+bash rust-backend/tests/prepare_native_ldap_fixture.sh "$ldap_fixture" ldaps://directory-fixture:636
+ldap_image="$COMPOSE_PROJECT_NAME-ldap"
+docker build --tag "$ldap_image" --file rust-backend/tests/fixtures/Dockerfile.ldap rust-backend/tests/fixtures
+ldap_candidate="$COMPOSE_PROJECT_NAME-ldap"
+docker run --detach --name "$ldap_candidate" --network "${COMPOSE_PROJECT_NAME}_default" \
+    --network-alias directory-fixture --mount "type=bind,src=$ldap_fixture,dst=/fixture" "$ldap_image" \
+    sh -ec 'slapadd -f /fixture/slapd.conf -l /fixture/directory.ldif &&
+            exec slapd -d 0 -f /fixture/slapd.conf -h "ldaps://0.0.0.0:636/"' >/dev/null
+ldap_server=$ldap_candidate
+for _ in {1..30}; do
+    if docker exec "$ldap_server" test -s /run/ldap-fixture.pid; then break; fi
+    sleep 1
+done
+docker exec "$ldap_server" test -s /run/ldap-fixture.pid
+export ZULIP_NATIVE_BROWSER_LDAP_POLICY="$ldap_fixture/policy.json"
+COMPOSE_FILE+=:rust-backend/staging/native/compose.browser-ldap.yaml
+native start
+source rust-backend/tests/check_native_ldap_login.sh "$ldap_fixture/person-password" "$ldap_fixture/wrong-password"

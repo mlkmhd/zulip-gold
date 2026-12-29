@@ -1,0 +1,7 @@
+services:
+  listener:
+    environment:
+      ZULIP_RUST_NATIVE_LDAP_POLICY: /run/zulip-browser-ldap-policy.json
+      ZULIP_RUST_DJANGO_AUTH_BACKENDS: '["zproject.backends.EmailAuthBackend","zproject.backends.ZulipDummyBackend","zproject.backends.ZulipLDAPAuthBackend"]'
+    volumes:
+      - ${ZULIP_NATIVE_BROWSER_LDAP_POLICY:?Set ZULIP_NATIVE_BROWSER_LDAP_POLICY}:/run/secrets/browser-ldap-policy:ro

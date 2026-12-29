@@ -185,6 +185,8 @@ without a Python interpreter, Python libraries or fallbacks.
   [one-time external sign-in handoffs](README.md#stage-one-time-browser-sign-in-handoff).
   The native Compose profile supports
   [browser JWT sign-in and API-key exchange for active accounts](README.md#enable-jwt-browser-sign-in-in-native-compose).
+  [Native LDAP browser sign-in](README.md#enable-ldap-browser-sign-in-in-native-compose)
+  verifies the directory credential and opens a session for an eligible existing account.
   The [native one-time handoff](README.md#enable-one-time-browser-sign-in-handoff-in-native-compose)
   creates a browser session for existing accounts after claiming the login token.
   The [native OpenID Connect profile](README.md#enable-openid-connect-browser-sign-in-in-native-compose)

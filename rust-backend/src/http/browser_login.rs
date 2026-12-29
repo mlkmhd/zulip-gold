@@ -21,6 +21,7 @@ use super::{
     ActivityConfig, RateLimitConfig, SessionConfig,
     activity::ActivityPublisher,
     api_key_write::CacheManifest,
+    browser_ldap::{self, Directory},
     csrf::{self, WebPostScheme},
     database::Database,
     form::Form,
@@ -61,6 +62,7 @@ pub struct NativeAssets<'a> {
     pub signup_generated_avatars: bool,
     pub signup_welcome_delivery: bool,
     pub oidc_login: Option<String>,
+    pub ldap_policy: Option<&'a Path>,
     pub github_login: bool,
     pub gitlab_login: bool,
     pub google_login: bool,
@@ -91,6 +93,7 @@ struct Policy {
 struct Login {
     database: Database,
     password: password_api_key::Policy,
+    ldap: Option<Directory>,
     sessions: Sessions,
     limiter: RateLimiter,
     cache: Option<CacheManifest>,
@@ -156,6 +159,7 @@ pub async fn router(
     let state = Arc::new(Login {
         database: Database::connect(database, false).await?,
         password,
+        ldap: None,
         sessions,
         limiter: RateLimiter::connect(rate_limit).await?,
         cache: Some(CacheManifest::load(&policy.cache_manifest)?),
@@ -222,6 +226,15 @@ pub async fn native_router(
         );
     }
     let realm = assets.realm_subdomain;
+    let ldap = assets
+        .ldap_policy
+        .map(|path| Directory::load(path, realm))
+        .transpose()?;
+    if ldap.is_some() && !sessions.allows_backend(browser_ldap::BACKEND) {
+        return Err(
+            "Configure the LDAP session backend before enabling native LDAP sign-in".into(),
+        );
+    }
     let (canonical_origin, host) = if realm.is_empty() {
         (canonical_origin.to_owned(), host.to_owned())
     } else {
@@ -327,6 +340,7 @@ pub async fn native_router(
     Ok(router.with_state(Arc::new(Login {
         database,
         password,
+        ldap,
         sessions,
         limiter: RateLimiter::connect(rate_limit).await?,
         cache: None,
@@ -518,8 +532,36 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
         password_api_key::verify(&candidate, &hash)
     })
     .await;
-    let (Ok(true), Some(account)) = (valid, account) else {
-        return reject(StatusCode::UNAUTHORIZED);
+    let (account, auth_method, backend, directory_id) = match (valid, account) {
+        (Ok(true), Some(account)) => (account, "Email", EMAIL_BACKEND, None),
+        (Ok(_), _) if standalone => {
+            let Some(directory) = &state.ldap else {
+                return reject(StatusCode::UNAUTHORIZED);
+            };
+            match browser_ldap::enabled(&database, state.realm_id).await {
+                Ok(true) => {}
+                Ok(false) => return reject(StatusCode::UNAUTHORIZED),
+                Err(_) => return unavailable(),
+            }
+            let identity = match directory.authenticate(username, password).await {
+                Ok(Some(identity)) => identity,
+                Ok(None) => return reject(StatusCode::UNAUTHORIZED),
+                Err(_) => return unavailable(),
+            };
+            let account = match browser_ldap::account(&database, state.realm_id, &identity).await {
+                Ok(Some(account)) => account,
+                Ok(None) => return reject(StatusCode::UNAUTHORIZED),
+                Err(_) => return unavailable(),
+            };
+            (
+                account,
+                "LDAP",
+                browser_ldap::BACKEND,
+                identity.directory_id,
+            )
+        }
+        (Ok(_), _) => return reject(StatusCode::UNAUTHORIZED),
+        (Err(_), _) => return unavailable(),
     };
     let unavailable = || StatusCode::SERVICE_UNAVAILABLE.into_response();
     let Ok(mut writer) = state.database.writer().await else {
@@ -540,8 +582,16 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
            AND upper(u.delivery_email::text) = upper($5)
            AND EXISTS (
              SELECT 1 FROM zulip.zerver_realmauthenticationmethod m
-             WHERE m.realm_id = r.id AND m.name = 'Email'
+             WHERE m.realm_id = r.id AND m.name = $7
            )
+           AND ($7 = 'Email' OR CASE WHEN $8::text IS NULL THEN NOT EXISTS (
+               SELECT FROM zulip.zerver_externalauthid external
+               WHERE external.realm_id=r.id AND external.user_id=u.id AND external.external_auth_method_name='ldap'
+           ) ELSE EXISTS (
+               SELECT FROM zulip.zerver_externalauthid external
+               WHERE external.realm_id=r.id AND external.user_id=u.id
+                 AND external.external_auth_method_name='ldap' AND external.external_auth_id=$8
+           ) END)
          FOR NO KEY UPDATE OF u{realm_lock}"
             ),
             &[
@@ -551,6 +601,8 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
                 &account.password_hash,
                 &username,
                 &standalone,
+                &auth_method,
+                &directory_id,
             ],
         )
         .await;
@@ -615,7 +667,7 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
             &tx,
             account.id,
             &account.password_hash,
-            EMAIL_BACKEND,
+            backend,
             state.session_age,
             state.session_cache.as_ref(),
         )
@@ -628,7 +680,7 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
     }
     let cookies = session.cache_after_commit().await;
     eprintln!(
-        "Browser email login realm={} user_id={}",
+        "Browser {auth_method} login realm={} user_id={}",
         state.realm_id, account.id
     );
     let expires = httpdate::fmt_http_date(SystemTime::now());

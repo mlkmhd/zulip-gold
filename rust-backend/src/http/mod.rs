@@ -31,6 +31,7 @@ mod bot_reads;
 mod bot_storage;
 pub mod browser_external_auth;
 mod browser_handoff;
+mod browser_ldap;
 pub mod browser_login;
 pub mod browser_redirect;
 mod channel_create_write;

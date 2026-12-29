@@ -1053,10 +1053,18 @@ async fn native_browser_login_router(
     );
     let cookie_name = env::var("ZULIP_RUST_SESSION_COOKIE_NAME")?;
     let csrf_cookie_name = env::var("ZULIP_RUST_CSRF_COOKIE_NAME")?;
-    let backends = if external_sign_in {
-        r#"["zproject.backends.EmailAuthBackend","zproject.backends.ZulipDummyBackend"]"#
-    } else {
-        r#"["zproject.backends.EmailAuthBackend"]"#
+    let ldap_policy = env::var_os("ZULIP_RUST_NATIVE_LDAP_POLICY").map(PathBuf::from);
+    let backends = match (external_sign_in, ldap_policy.is_some()) {
+        (true, true) => {
+            r#"["zproject.backends.EmailAuthBackend","zproject.backends.ZulipDummyBackend","zproject.backends.ZulipLDAPAuthBackend"]"#
+        }
+        (true, false) => {
+            r#"["zproject.backends.EmailAuthBackend","zproject.backends.ZulipDummyBackend"]"#
+        }
+        (false, true) => {
+            r#"["zproject.backends.EmailAuthBackend","zproject.backends.ZulipLDAPAuthBackend"]"#
+        }
+        (false, false) => r#"["zproject.backends.EmailAuthBackend"]"#,
     };
     let redis = env::var("ZULIP_RUST_REDIS_URL")?;
     let prefix = optional_env("ZULIP_RUST_REDIS_KEY_PREFIX")?.unwrap_or_default();
@@ -1115,6 +1123,7 @@ async fn native_browser_login_router(
         messaging,
         _zulip_backend::http::browser_login::NativeAssets {
             realm_subdomain: &realm_subdomain,
+            ldap_policy: ldap_policy.as_deref(),
             serve_server_settings: env::var_os("ZULIP_RUST_PUBLIC_SETTINGS_POLICY").is_none(),
             public_signup: enabled("ZULIP_RUST_NATIVE_SIGNUP")?,
             signup_disposable_domains: env::var_os("ZULIP_RUST_NATIVE_SIGNUP_DISPOSABLE_DOMAINS")

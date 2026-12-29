@@ -1,0 +1,232 @@
+//! Authenticate an existing account against a configured TLS LDAP directory.
+
+use std::{error::Error, fs, io, path::Path, time::Duration};
+
+use ldap3::{LdapConnAsync, LdapConnSettings, Scope, SearchEntry, SearchOptions, ldap_escape};
+use native_tls::{Certificate, Protocol, TlsConnector};
+use serde::Deserialize;
+use tokio_postgres::{Client, Error as DatabaseError};
+use url::Url;
+
+use super::password_api_key::Account;
+
+pub(super) const BACKEND: &str = "zproject.backends.ZulipLDAPAuthBackend";
+const CONNECTION_TIMEOUT: Duration = Duration::from_secs(5);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Policy {
+    url: String,
+    realm_subdomain: String,
+    user_base: String,
+    user_filter: String,
+    email_attribute: String,
+    identity_attribute: Option<String>,
+    bind: Option<Bind>,
+    certificate_authority_pem: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Bind {
+    dn: String,
+    password: String,
+}
+
+pub(super) struct Directory {
+    policy: Policy,
+    settings: LdapConnSettings,
+    slots: tokio::sync::Semaphore,
+}
+
+pub(super) struct Identity {
+    pub email: String,
+    pub directory_id: Option<String>,
+}
+
+fn attribute_name(name: &str) -> bool {
+    name.starts_with(|first: char| first.is_ascii_alphabetic())
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+fn one_attribute<'a>(entry: &'a SearchEntry, name: &str) -> Option<&'a str> {
+    let mut values = entry
+        .attrs
+        .iter()
+        .filter(|(candidate, _)| candidate.eq_ignore_ascii_case(name))
+        .flat_map(|(_, values)| values.iter().map(String::as_str));
+    let value = values.next().filter(|value| !value.is_empty())?;
+    values.next().is_none().then_some(value)
+}
+
+impl Directory {
+    pub(super) fn load(path: &Path, realm_subdomain: &str) -> Result<Self, Box<dyn Error>> {
+        let policy: Policy = serde_json::from_slice(&fs::read(path)?)?;
+        let url = Url::parse(&policy.url)?;
+        if policy.realm_subdomain != realm_subdomain
+            || !matches!(url.scheme(), "ldap" | "ldaps")
+            || !url.has_host()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || !matches!(url.path(), "" | "/")
+            || url.query().is_some()
+            || url.fragment().is_some()
+            || policy.user_base.trim().is_empty()
+            || !policy.user_filter.starts_with('(')
+            || !policy.user_filter.ends_with(')')
+            || !attribute_name(&policy.email_attribute)
+            || policy
+                .identity_attribute
+                .as_deref()
+                .is_some_and(|name| !attribute_name(name))
+            || policy
+                .bind
+                .as_ref()
+                .is_some_and(|bind| bind.dn.trim().is_empty() || bind.password.is_empty())
+        {
+            return Err(io::Error::other("Invalid native LDAP configuration").into());
+        }
+
+        let mut connector = TlsConnector::builder();
+        connector.min_protocol_version(Some(Protocol::Tlsv12));
+        if let Some(pem) = &policy.certificate_authority_pem {
+            connector.add_root_certificate(Certificate::from_pem(pem.as_bytes())?);
+        }
+        let settings = LdapConnSettings::new()
+            .set_conn_timeout(CONNECTION_TIMEOUT)
+            .set_starttls(url.scheme() == "ldap")
+            .set_connector(connector.build()?);
+        Ok(Self {
+            policy,
+            settings,
+            slots: tokio::sync::Semaphore::new(8),
+        })
+    }
+
+    pub(super) async fn authenticate(
+        &self,
+        email: &str,
+        password: &str,
+    ) -> Result<Option<Identity>, Box<dyn Error + Send + Sync>> {
+        if password.is_empty() {
+            return Ok(None);
+        }
+        let _slot = self.slots.try_acquire()?;
+        let (connection, mut ldap) =
+            LdapConnAsync::with_settings(self.settings.clone(), &self.policy.url).await?;
+        tokio::spawn(async move {
+            let _ = connection.drive().await;
+        });
+
+        if let Some(bind) = &self.policy.bind {
+            ldap.with_timeout(REQUEST_TIMEOUT)
+                .simple_bind(&bind.dn, &bind.password)
+                .await?
+                .success()?;
+        }
+        let filter = format!(
+            "(&{}({}={}))",
+            self.policy.user_filter,
+            self.policy.email_attribute,
+            ldap_escape(email),
+        );
+        let mut attributes = vec![self.policy.email_attribute.as_str()];
+        if let Some(name) = self.policy.identity_attribute.as_deref()
+            && !name.eq_ignore_ascii_case("dn")
+            && !name.eq_ignore_ascii_case(&self.policy.email_attribute)
+        {
+            attributes.push(name);
+        }
+        let search = ldap
+            .with_search_options(SearchOptions::new().sizelimit(2))
+            .with_timeout(REQUEST_TIMEOUT)
+            .search(&self.policy.user_base, Scope::Subtree, &filter, attributes)
+            .await?;
+        // LDAP size-limit exceeded. More than one match cannot identify a user.
+        if search.1.rc == 4 {
+            return Ok(None);
+        }
+        let (mut entries, result) = search.success()?;
+        if entries.len() != 1 || !result.refs.is_empty() {
+            return Ok(None);
+        }
+        let entry = SearchEntry::construct(entries.pop().expect("single LDAP search entry"));
+        let Some(address) = one_attribute(&entry, &self.policy.email_attribute)
+            .filter(|address| address.eq_ignore_ascii_case(email))
+        else {
+            return Ok(None);
+        };
+        let directory_id = match self.policy.identity_attribute.as_deref() {
+            Some(name) if name.eq_ignore_ascii_case("dn") => Some(entry.dn.clone()),
+            Some(name) => {
+                let Some(identity) = one_attribute(&entry, name) else {
+                    return Ok(None);
+                };
+                Some(identity.to_owned())
+            }
+            None => None,
+        };
+        if entry.dn.is_empty() {
+            return Ok(None);
+        }
+        let bind = ldap
+            .with_timeout(REQUEST_TIMEOUT)
+            .simple_bind(&entry.dn, password)
+            .await?;
+        let _ = ldap.with_timeout(REQUEST_TIMEOUT).unbind().await;
+        // Invalid credentials. Preserve other failures as service errors.
+        if bind.rc == 49 {
+            return Ok(None);
+        }
+        bind.success()?;
+        Ok(Some(Identity {
+            email: address.to_owned(),
+            directory_id,
+        }))
+    }
+}
+
+pub(super) async fn enabled(database: &Client, realm: i32) -> Result<bool, DatabaseError> {
+    database
+        .query_one(
+            "SELECT EXISTS(SELECT FROM zulip.zerver_realmauthenticationmethod method
+           JOIN zulip.zerver_realm realm ON realm.id=method.realm_id
+           WHERE realm.id=$1 AND NOT realm.deactivated AND method.name='LDAP')",
+            &[&realm],
+        )
+        .await?
+        .try_get(0)
+}
+
+pub(super) async fn account(
+    database: &Client,
+    realm: i32,
+    identity: &Identity,
+) -> Result<Option<Account>, DatabaseError> {
+    let Some(row) = database.query_opt(
+        "SELECT u.id, u.delivery_email, u.api_key, u.password
+         FROM zulip.zerver_userprofile u
+         WHERE u.realm_id=$1 AND upper(u.delivery_email::text)=upper($2)
+           AND u.is_active AND NOT u.is_bot AND NOT u.is_mirror_dummy
+           AND CASE WHEN $3::text IS NULL THEN NOT EXISTS (
+               SELECT FROM zulip.zerver_externalauthid external
+               WHERE external.realm_id=u.realm_id AND external.user_id=u.id AND external.external_auth_method_name='ldap'
+           ) ELSE EXISTS (
+               SELECT FROM zulip.zerver_externalauthid external
+               WHERE external.realm_id=u.realm_id AND external.user_id=u.id
+                 AND external.external_auth_method_name='ldap' AND external.external_auth_id=$3
+           ) END",
+        &[&realm, &identity.email, &identity.directory_id],
+    ).await? else {
+        return Ok(None);
+    };
+    Ok(Some(Account {
+        id: row.try_get("id")?,
+        email: row.try_get("delivery_email")?,
+        api_key: row.try_get("api_key")?,
+        password_hash: row.try_get("password")?,
+    }))
+}
