@@ -2,8 +2,10 @@
 (
     set -Eeuo pipefail
     trap 'printf "Native LDAP sign-in fixture failed at line %s\n" "$LINENO" >&2' ERR
-    directory_password=${1:?Pass the LDAP fixture password file}
-    wrong_password=${2:?Pass the incorrect fixture password file}
+    directory_password="$scratch/ldap-person-password"
+    wrong_password="$scratch/ldap-incorrect-password"
+    printf '%s' "$(cat "${1:?Pass the LDAP fixture password file}")" >"$directory_password"
+    printf '%s' "$(cat "${2:?Pass the incorrect fixture password file}")" >"$wrong_password"
     account=ldap-fixture@example.test
     query --set=owner="$owner" --set=email="$account" <<'SQL'
 WITH template AS (
@@ -42,7 +44,7 @@ SQL
             grep -qi '^set-cookie: __Host-zulip-session=.*httponly.*path=/.*samesite=lax.*secure' "$scratch/ldap-headers"
             request 302 /accounts/login/
         else
-            grep -Fq 'Your email or password is incorrect.' "$scratch/ldap-body"
+            grep -Fq 'Your email, username, or password is incorrect.' "$scratch/ldap-body"
             if grep -qi '^set-cookie: __Host-zulip-session=' "$scratch/ldap-headers"; then exit 1; fi
         fi
     }
@@ -70,20 +72,42 @@ WHERE account.delivery_email=:'email' AND external.user_id=account.id AND extern
 SQL
     sign_in 401 "$account" "$wrong_password"
     sign_in 302 "$account" "$directory_password"
+    sign_in 401 fixture "$wrong_password"
+    sign_in 302 fixture "$directory_password"
     test "$(query --set=email="$account" <<'SQL'
 SELECT last_login IS NOT NULL AND password='!'
 FROM zulip.zerver_userprofile WHERE delivery_email=:'email';
 SQL
 )" = t
+    session_csrf=$(awk '$6 == "__Host-zulip-csrf" { print $7 }' "$scratch/ldap-cookies")
+    test -n "$session_csrf"
+    request 403 /json/fetch_api_key --header "Origin: $ZULIP_NATIVE_BROWSER_ORIGIN" \
+        --data-urlencode "password@$directory_password"
+    request 400 /json/fetch_api_key --header "Origin: $ZULIP_NATIVE_BROWSER_ORIGIN" \
+        --header "X-CSRFToken: $session_csrf" --data-urlencode "password@$wrong_password"
+    jq -e '.msg == "Password is incorrect." and (has("api_key") | not)' "$scratch/ldap-body" >/dev/null
+    query <<'SQL'
+DELETE FROM zulip.zerver_realmauthenticationmethod method USING zulip.zerver_realm realm
+WHERE method.realm_id=realm.id AND realm.string_id='' AND method.name='Email';
+SQL
+    request 200 /json/fetch_api_key --header "Origin: $ZULIP_NATIVE_BROWSER_ORIGIN" \
+        --header "X-CSRFToken: $session_csrf" --data-urlencode "password@$directory_password"
+    jq -e --arg email "$account" '.result == "success" and .email == $email
+        and (.api_key | test("^[A-Za-z0-9]{32}$"))' "$scratch/ldap-body" >/dev/null
+    query <<'SQL'
+INSERT INTO zulip.zerver_realmauthenticationmethod (name,realm_id)
+SELECT 'Email',id FROM zulip.zerver_realm WHERE string_id='';
+SQL
     sign_in 302 "$owner" "$password"
     : >"$scratch/ldap-cookies"
     request 200 /api/v1/server_settings
-    jq -e '.authentication_methods.ldap and .authentication_methods.password' "$scratch/ldap-body" >/dev/null
+    jq -e '.authentication_methods.ldap and .authentication_methods.password
+        and (.require_email_format_usernames | not)' "$scratch/ldap-body" >/dev/null
     printf '%s' "$(cat "$wrong_password")" | request 401 /api/v1/fetch_api_key \
         --data-urlencode "username=$account" --data-urlencode 'password@-'
     jq -e '.code == "AUTHENTICATION_FAILED" and (has("api_key") | not)' "$scratch/ldap-body" >/dev/null
     printf '%s' "$(cat "$directory_password")" | request 200 /api/v1/fetch_api_key \
-        --data-urlencode "username=$account" --data-urlencode 'password@-'
+        --data-urlencode 'username=fixture' --data-urlencode 'password@-'
     jq -e --arg email "$account" '.result == "success" and .email == $email
         and (.user_id | numbers) and (.api_key | test("^[A-Za-z0-9]{32}$"))' "$scratch/ldap-body" >/dev/null
     jq -er '"user = " + ((.email + ":" + .api_key) | @json)' "$scratch/ldap-body" >"$scratch/ldap-auth"

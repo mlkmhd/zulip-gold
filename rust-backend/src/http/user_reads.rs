@@ -3522,10 +3522,15 @@ pub(super) async fn fetch_password_key(
     let Ok(form) = Form::parse(request).await else {
         return policy.unsupported_request();
     };
-    let Some((username, password)) = password_api_key::credentials(&form) else {
+    let Some(realm) = subdomain(&headers, &state.external_host) else {
         return policy.unsupported_request();
     };
-    let Some(realm) = subdomain(&headers, &state.external_host) else {
+    let directory = state
+        .ldap_directory
+        .as_deref()
+        .filter(|directory| policy.standalone() && directory.configured_for(&realm));
+    let allows_usernames = directory.is_some_and(super::browser_ldap::Directory::allows_usernames);
+    let Some((username, password)) = password_api_key::credentials(&form, allows_usernames) else {
         return policy.unsupported_request();
     };
     if !policy.enabled() {
@@ -3614,11 +3619,7 @@ pub(super) async fn fetch_password_key(
         None
     };
     if fresh_account.is_none()
-        && policy.standalone()
-        && let Some(directory) = state
-            .ldap_directory
-            .as_ref()
-            .filter(|directory| directory.configured_for(&realm))
+        && let Some(directory) = directory
     {
         let realm_id = match db
             .query_opt(
@@ -7477,9 +7478,17 @@ async fn respond_with_target(
             if let Some(WriteOperation::SessionApiKey(_)) = write {
                 let policy = state.password_api_key_policy.as_ref().expect("reauthentication configured");
                 let account = policy.session_account(&database, user.id, user.realm_id).await?;
+                let directory = state.ldap_directory.as_deref().filter(|directory| {
+                    policy.standalone() && user.subdomain == subdomain && directory.configured_for(&subdomain)
+                });
+                let email = match (account.as_ref(), directory) {
+                    (Some(account), _) => Some(account.email.clone()),
+                    (None, Some(directory)) => directory.session_email(&database, user.realm_id, user.id).await?,
+                    (None, None) => None,
+                };
                 let slot = policy.verification_slot();
                 let available = slot.is_some();
-                let (Some(account), Some(slot)) = (account, slot) else {
+                let (Some(email), Some(slot)) = (email, slot) else {
                     if policy.standalone() {
                         return Err(if available {
                             ApiError::BadRequest("Password is incorrect.")
@@ -7490,7 +7499,7 @@ async fn respond_with_target(
                     delegate = true;
                     return Ok(String::new());
                 };
-                pending_reauthentication = Some((account, slot));
+                pending_reauthentication = Some((email, account, directory, slot));
             }
             if let Some(WriteOperation::WriteOwnSubscription(change)) = write {
                 let writer = group_writer.insert(state.database.writer().await.map_err(ApiError::database_unavailable)?);
@@ -9417,10 +9426,10 @@ async fn respond_with_target(
                 let extra = ignored_parameters(&form, message_content_write::FIELDS);
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\",\"detached_uploads\":[]{extra}}}\n"));
             }
-            if let (WriteOperation::SessionApiKey(password), Some((account, slot))) = (write, pending_reauthentication) {
+            if let (WriteOperation::SessionApiKey(password), Some((email, account, directory, slot))) = (write, pending_reauthentication) {
                 let policy = state.password_api_key_policy.as_ref().expect("reauthentication configured");
                 let limiter = state.rate_limiter.as_ref().expect("reauthentication requires Redis");
-                let authentication = limiter.check_password_authentication(&account.email, policy.rules()).await
+                let authentication = limiter.check_password_authentication(&email, policy.rules()).await
                     .map_err(ApiError::database_unavailable)?;
                 let blocked = authentication.retry_after;
                 rate_limit = Some(match rate_limit.take() {
@@ -9431,23 +9440,32 @@ async fn respond_with_target(
                     return Err(ApiError::RateLimited(seconds));
                 }
                 let candidate = password.to_owned();
-                let hash = account.password_hash.clone();
+                let hash = account.as_ref().map(|account| account.password_hash.as_str())
+                    .or_else(|| policy.missing_account_hash())
+                    .expect("LDAP requires the standalone password policy")
+                    .to_owned();
                 let accepted = tokio::task::spawn_blocking(move || {
                     let _slot = slot;
                     password_api_key::verify(&candidate, &hash)
                 }).await.map_err(ApiError::database_unavailable)?;
-                let fresh = if accepted {
+                let mut fresh = if let (true, Some(account)) = (accepted, account) {
                     policy.session_account(&database, user_id, realm_id).await?
-                        .filter(|fresh| fresh.password_hash == account.password_hash && fresh.email == account.email)
+                        .filter(|fresh| fresh.password_hash == account.password_hash && fresh.email == email)
                 } else {
                     None
                 };
+                if fresh.is_none() && let Some(directory) = directory {
+                    fresh = directory.authenticate_account(&database, realm_id, &email, password).await
+                        .map_err(ApiError::database_unavailable)?
+                        .map(|(account, _)| account)
+                        .filter(|account| account.id == user_id);
+                }
                 let outcome = if fresh.is_some() { "success" } else { "failed" };
                 eprintln!("Session API authentication realm_id={realm_id};user_id={user_id};outcome={outcome}");
                 let Some(fresh) = fresh else {
                     return Err(ApiError::BadRequest("Password is incorrect."));
                 };
-                limiter.clear_password_authentication(&account.email).await.map_err(ApiError::database_unavailable)?;
+                limiter.clear_password_authentication(&email).await.map_err(ApiError::database_unavailable)?;
                 let email = serde_json::to_string(&fresh.email).expect("email serializes");
                 let key = serde_json::to_string(&fresh.api_key).expect("API key serializes");
                 let extra = ignored_parameters(&form, password_api_key::SESSION_FIELDS);

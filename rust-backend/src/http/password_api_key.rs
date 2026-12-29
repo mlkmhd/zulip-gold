@@ -193,17 +193,22 @@ impl Policy {
     }
 }
 
-pub(super) fn credentials(form: &Form) -> Option<(&str, &str)> {
-    let email = form.value("username")?;
+pub(super) fn credentials(form: &Form, allows_usernames: bool) -> Option<(&str, &str)> {
+    let username = form.value("username")?;
     let password = form.post_value("password")?;
     if form.value("method").is_some()
         || password.is_empty()
         || password.len() > 4096
-        || email.len() > 320
+        || username.len() > 320
+        || !(standard_email(username)
+            || allows_usernames
+                && !username.is_empty()
+                && username == username.trim()
+                && !username.chars().any(char::is_control))
     {
         return None;
     }
-    standard_email(email).then_some((email, password))
+    Some((username, password))
 }
 
 pub(super) use crate::account_identity::standard_email;

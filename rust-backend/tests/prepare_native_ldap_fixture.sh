@@ -104,7 +104,7 @@ jq -n --arg url "$url" --rawfile authority "$scratch/ca.pem" --rawfile password 
     url:$url, realm_subdomain:"",
     user_base:"ou=People,dc=example,dc=test",
     user_filter:"(&(objectClass=inetOrgPerson)(employeeType=active))",
-    email_attribute:"mail", identity_attribute:"employeeNumber",
+    email_attribute:"mail", username_attribute:"uid", identity_attribute:"employeeNumber",
     bind:{dn:"cn=directory-admin,dc=example,dc=test", password:($password | rtrimstr("\n"))},
     certificate_authority_pem:$authority
 }' >"$scratch/policy.json"

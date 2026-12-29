@@ -11,7 +11,7 @@ use serde::Deserialize;
 use tokio_postgres::{Client, Error as DatabaseError, GenericClient};
 use url::Url;
 
-use super::password_api_key::Account;
+use super::password_api_key::{Account, standard_email};
 
 pub(super) const BACKEND: &str = "zproject.backends.ZulipLDAPAuthBackend";
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(5);
@@ -25,6 +25,7 @@ struct Policy {
     user_base: String,
     user_filter: String,
     email_attribute: String,
+    username_attribute: Option<String>,
     identity_attribute: Option<String>,
     bind: Option<Bind>,
     certificate_authority_pem: Option<String>,
@@ -82,6 +83,10 @@ impl Directory {
             || !policy.user_filter.ends_with(')')
             || !attribute_name(&policy.email_attribute)
             || policy
+                .username_attribute
+                .as_deref()
+                .is_some_and(|name| !attribute_name(name))
+            || policy
                 .identity_attribute
                 .as_deref()
                 .is_some_and(|name| !attribute_name(name))
@@ -113,32 +118,67 @@ impl Directory {
         self.policy.realm_subdomain == realm_subdomain
     }
 
+    pub(super) fn allows_usernames(&self) -> bool {
+        self.policy.username_attribute.is_some()
+    }
+
+    pub(super) async fn session_email(
+        &self,
+        database: &Client,
+        realm: i32,
+        user: i32,
+    ) -> Result<Option<String>, DatabaseError> {
+        database
+            .query_opt(
+                "SELECT u.delivery_email FROM zulip.zerver_userprofile u
+             JOIN zulip.zerver_realm r ON r.id=u.realm_id
+             WHERE u.id=$1 AND r.id=$2 AND r.string_id=$3 AND NOT r.deactivated
+               AND u.is_active AND NOT u.is_bot AND NOT u.is_mirror_dummy
+               AND EXISTS (SELECT FROM zulip.zerver_realmauthenticationmethod method
+                           WHERE method.realm_id=r.id AND method.name='LDAP')",
+                &[&user, &realm, &self.policy.realm_subdomain],
+            )
+            .await?
+            .map(|row| row.try_get(0))
+            .transpose()
+    }
+
     pub(super) async fn authenticate_account(
         &self,
         database: &Client,
         realm: i32,
-        email: &str,
+        username: &str,
         password: &str,
     ) -> Result<Option<(Account, Identity)>, Box<dyn Error + Send + Sync>> {
         if !enabled(database, realm).await? {
             return Ok(None);
         }
-        let Some(identity) = self.authenticate(email, password).await? else {
+        let Some(identity) = self.authenticate(username, password).await? else {
             return Ok(None);
         };
-        Ok(account(database, realm, &identity)
-            .await?
-            .map(|account| (account, identity)))
+        Ok(
+            account(database, realm, &self.policy.realm_subdomain, &identity)
+                .await?
+                .map(|account| (account, identity)),
+        )
     }
 
     pub(super) async fn authenticate(
         &self,
-        email: &str,
+        username: &str,
         password: &str,
     ) -> Result<Option<Identity>, Box<dyn Error + Send + Sync>> {
         if password.is_empty() {
             return Ok(None);
         }
+        let is_email = standard_email(username);
+        let attribute = if is_email {
+            self.policy.email_attribute.as_str()
+        } else if let Some(attribute) = self.policy.username_attribute.as_deref() {
+            attribute
+        } else {
+            return Ok(None);
+        };
         let _slot = self.slots.try_acquire()?;
         let mut ldap = self.connect().await?;
         let mut attributes = vec![self.policy.email_attribute.as_str()];
@@ -148,7 +188,9 @@ impl Directory {
         {
             attributes.push(name);
         }
-        let search = self.search(&mut ldap, email, attributes, 2).await?;
+        let search = self
+            .search(&mut ldap, attribute, username, attributes, 2)
+            .await?;
         // LDAP size-limit exceeded. More than one match cannot identify a user.
         if search.1.rc == 4 {
             return Ok(None);
@@ -158,9 +200,9 @@ impl Directory {
             return Ok(None);
         }
         let entry = SearchEntry::construct(entries.pop().expect("single LDAP search entry"));
-        let Some(address) = one_attribute(&entry, &self.policy.email_attribute)
-            .filter(|address| address.eq_ignore_ascii_case(email))
-        else {
+        let Some(address) = one_attribute(&entry, &self.policy.email_attribute).filter(|address| {
+            standard_email(address) && (!is_email || address.eq_ignore_ascii_case(username))
+        }) else {
             return Ok(None);
         };
         let directory_id = match self.policy.identity_attribute.as_deref() {
@@ -212,7 +254,15 @@ impl Directory {
         }
         let _slot = self.slots.try_acquire()?;
         let mut ldap = self.connect().await?;
-        let search = self.search(&mut ldap, email, vec!["1.1"], 1).await?;
+        let search = self
+            .search(
+                &mut ldap,
+                &self.policy.email_attribute,
+                email,
+                vec!["1.1"],
+                1,
+            )
+            .await?;
         let _ = ldap.with_timeout(REQUEST_TIMEOUT).unbind().await;
         // An ambiguous address still belongs to the directory.
         if search.1.rc == 4 {
@@ -244,15 +294,16 @@ impl Directory {
     async fn search(
         &self,
         ldap: &mut Ldap,
-        email: &str,
+        attribute: &str,
+        value: &str,
         attributes: Vec<&str>,
         maximum: i32,
     ) -> Result<SearchResult, ldap3::LdapError> {
         let filter = format!(
             "(&{}({}={}))",
             self.policy.user_filter,
-            self.policy.email_attribute,
-            ldap_escape(email),
+            attribute,
+            ldap_escape(value),
         );
         ldap.with_search_options(SearchOptions::new().sizelimit(maximum))
             .with_timeout(REQUEST_TIMEOUT)
@@ -276,13 +327,17 @@ async fn enabled(database: &Client, realm: i32) -> Result<bool, DatabaseError> {
 async fn account(
     database: &Client,
     realm: i32,
+    subdomain: &str,
     identity: &Identity,
 ) -> Result<Option<Account>, DatabaseError> {
     let Some(row) = database.query_opt(
         "SELECT u.id, u.delivery_email, u.api_key, u.password
-         FROM zulip.zerver_userprofile u
-         WHERE u.realm_id=$1 AND upper(u.delivery_email::text)=upper($2)
+         FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id=u.realm_id
+         WHERE r.id=$1 AND r.string_id=$4 AND NOT r.deactivated
+           AND upper(u.delivery_email::text)=upper($2)
            AND u.is_active AND NOT u.is_bot AND NOT u.is_mirror_dummy
+           AND EXISTS (SELECT FROM zulip.zerver_realmauthenticationmethod method
+                       WHERE method.realm_id=r.id AND method.name='LDAP')
            AND CASE WHEN $3::text IS NULL THEN NOT EXISTS (
                SELECT FROM zulip.zerver_externalauthid external
                WHERE external.realm_id=u.realm_id AND external.user_id=u.id AND external.external_auth_method_name='ldap'
@@ -291,7 +346,7 @@ async fn account(
                WHERE external.realm_id=u.realm_id AND external.user_id=u.id
                  AND external.external_auth_method_name='ldap' AND external.external_auth_id=$3
            ) END",
-        &[&realm, &identity.email, &identity.directory_id],
+        &[&realm, &identity.email, &identity.directory_id, &subdomain],
     ).await? else {
         return Ok(None);
     };

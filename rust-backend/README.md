@@ -12629,7 +12629,8 @@ Enable LDAP authentication in the organization and set
 subdomain in `realm_subdomain`. Use the empty string for the root organization.
 
 Set the directory's `url`, `user_base`, `user_filter`, and `email_attribute`.
-Use `ldaps://` for direct TLS or `ldap://` for StartTLS. The filter can include
+Set `username_attribute` to an LDAP attribute such as `uid` to also accept
+directory usernames. Use `ldaps://` for direct TLS or `ldap://` for StartTLS. The filter can include
 the directory's group or account restrictions. An optional `bind` object accepts
 `dn` and `password` for searching the directory. Provide
 `certificate_authority_pem` when the directory uses a private certificate
@@ -12638,9 +12639,10 @@ authority.
 For existing linked accounts, use `identity_attribute` to select the same
 stable LDAP attribute stored in Zulip, or use `dn` for the distinguished name.
 Without that setting, native browser login matches active, unlinked accounts
-by their directory email address. Eligible users can sign in to the browser
-or exchange their directory credentials for an API key. Account creation
-and LDAP synchronization use the existing Django deployment.
+by their directory email address. Eligible users can sign in to the browser,
+exchange their directory credentials for an API key, or reauthenticate to
+retrieve the API key from an existing browser session. Account creation and
+LDAP synchronization use the existing Django deployment.
 
 The local password settings and recovery routes use the same directory
 search to identify managed addresses. Recovery keeps the usual confirmation

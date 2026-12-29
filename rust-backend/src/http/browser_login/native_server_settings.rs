@@ -110,7 +110,8 @@ pub(super) async fn serve(State(state): State<Arc<Login>>, headers: HeaderMap) -
             "authentication_methods": {"password":email || ldap, "email":email, "dev":false, "ldap":ldap},
             "external_authentication_methods": [],
             "email_auth_enabled": email,
-            "require_email_format_usernames": true,
+            "require_email_format_usernames": !(ldap && state.ldap.as_ref()
+                .is_some_and(super::Directory::allows_usernames)),
             "zulip_version": version.release,
             "zulip_merge_base": "",
             "zulip_feature_level": version.feature_level,

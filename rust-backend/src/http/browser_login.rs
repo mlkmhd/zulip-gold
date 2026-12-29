@@ -465,7 +465,9 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
     {
         return reject(StatusCode::FORBIDDEN);
     }
-    let Some((username, password)) = password_api_key::credentials(&form) else {
+    let allows_usernames =
+        standalone && state.ldap.as_ref().is_some_and(Directory::allows_usernames);
+    let Some((username, password)) = password_api_key::credentials(&form, allows_usernames) else {
         return reject(StatusCode::BAD_REQUEST);
     };
     let Some(location) = destination(form.post_value("next")) else {
@@ -592,7 +594,7 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
                 &state.realm_id,
                 &state.realm_subdomain,
                 &account.password_hash,
-                &username,
+                &account.email,
                 &standalone,
                 &auth_method,
                 &directory_id,
@@ -968,8 +970,12 @@ fn native_login_form(
     public_signup: bool,
 ) -> Response {
     let (token, cookie) = csrf_for_page(&state.sessions, headers);
+    let directory_login = state.ldap.as_ref().is_some_and(Directory::allows_usernames);
     let message = match status {
         StatusCode::OK => "",
+        StatusCode::UNAUTHORIZED if directory_login => {
+            r#"<p role="alert">Your email, username, or password is incorrect.</p>"#
+        }
         StatusCode::UNAUTHORIZED => r#"<p role="alert">Your email or password is incorrect.</p>"#,
         StatusCode::FORBIDDEN => r#"<p role="alert">This sign-in form expired. Try again.</p>"#,
         StatusCode::TOO_MANY_REQUESTS => {
@@ -978,7 +984,13 @@ fn native_login_form(
         StatusCode::SERVICE_UNAVAILABLE => {
             r#"<p role="alert">Sign-in is temporarily unavailable.</p>"#
         }
+        _ if directory_login => r#"<p role="alert">Enter your email or username and password.</p>"#,
         _ => r#"<p role="alert">Enter a valid email address and password.</p>"#,
+    };
+    let (username_label, username_type) = if directory_login {
+        ("Email or username", "text")
+    } else {
+        ("Email", "email")
     };
     let reset = if state.native_password_recovery.is_some() {
         format!(
@@ -1023,7 +1035,7 @@ fn native_login_form(
         &format!(
             r#"{message}<form method="post" action="{LOGIN}">
         <input type="hidden" name="csrfmiddlewaretoken" value="{token}">
-        <label>Email <input type="email" name="username" autocomplete="username" required></label>
+        <label>{username_label} <input type="{username_type}" name="username" autocomplete="username" required></label>
         <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
         <button type="submit">Sign in</button></form>{oidc}{github}{gitlab}{google}{reset}{signup}"#
         ),
