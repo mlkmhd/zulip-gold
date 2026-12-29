@@ -680,7 +680,7 @@ async fn register(
         return response;
     };
     match policy
-        .create(&state.sign_in, email, subject, redirect, invitation)
+        .create(&state.sign_in, email, subject, redirect, invitation, None)
         .await
     {
         Ok(Some(registration)) => registration,

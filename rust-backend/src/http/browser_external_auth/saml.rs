@@ -39,6 +39,7 @@ struct Settings {
     entity_id: String,
     idp_metadata: String,
     email_attribute: String,
+    full_name_attribute: Option<String>,
     permanent_id_attribute: Option<String>,
     request_signing: Option<RequestSigning>,
     session: Policy,
@@ -67,6 +68,14 @@ impl Settings {
             || settings
                 .permanent_id_attribute
                 .as_ref()
+                .is_some_and(|attribute| {
+                    attribute.trim().is_empty()
+                        || attribute.len() > 512
+                        || attribute.chars().any(char::is_control)
+                })
+            || settings
+                .full_name_attribute
+                .as_deref()
                 .is_some_and(|attribute| {
                     attribute.trim().is_empty()
                         || attribute.len() > 512
@@ -111,6 +120,7 @@ struct Login {
     authorization_url: String,
     metadata: String,
     email_attribute: String,
+    full_name_attribute: Option<String>,
     permanent_id_attribute: Option<String>,
     identity_policy: Option<external_identity::Policy>,
     signup: Option<oidc_signup::Policy>,
@@ -210,6 +220,7 @@ pub async fn router(
         authorization_url,
         metadata: metadata_xml,
         email_attribute: settings.email_attribute,
+        full_name_attribute: settings.full_name_attribute,
         permanent_id_attribute,
         identity_policy,
         signup,
@@ -362,6 +373,14 @@ async fn start(State(state): State<Arc<Login>>, request: Request) -> Response {
     response
 }
 
+struct VerifiedProfile {
+    email: String,
+    subject: Option<String>,
+    full_name: Option<String>,
+    assertion_id: String,
+    expires: i64,
+}
+
 async fn callback(State(state): State<Arc<Login>>, request: Request) -> Response {
     if !valid_host(&state, &request)
         || request.uri().query().is_some()
@@ -420,7 +439,7 @@ async fn callback(State(state): State<Arc<Login>>, request: Request) -> Response
     };
     let assertion = assertion.to_owned();
     let provider = Arc::clone(&state);
-    let Ok(Some((email, subject, id, expires))) = tokio::task::spawn_blocking(move || {
+    let Ok(Some(profile)) = tokio::task::spawn_blocking(move || {
         let _slot = slot;
         let assertion = provider
             .provider
@@ -452,22 +471,35 @@ async fn callback(State(state): State<Arc<Login>>, request: Request) -> Response
         } else {
             None
         };
-        Some((
-            email.to_owned(),
+        let full_name = if signup {
+            provider
+                .full_name_attribute
+                .as_deref()
+                .and_then(|attribute| {
+                    let mut names = assertion.attribute_values(attribute);
+                    let name = crate::http::user_name_write::supported_name(names.next()?)?;
+                    (names.next().is_none() && !name.is_empty()).then(|| name.to_owned())
+                })
+        } else {
+            None
+        };
+        Some(VerifiedProfile {
+            email: email.to_owned(),
             subject,
-            assertion.assertion_id().to_owned(),
-            assertion.replay_until().as_second(),
-        ))
+            full_name,
+            assertion_id: assertion.assertion_id().to_owned(),
+            expires: assertion.replay_until().as_second(),
+        })
     })
     .await
     else {
         return invalid();
     };
-    let expires = (expires - Timestamp::now().as_second() + 1).max(1);
+    let expires = (profile.expires - Timestamp::now().as_second() + 1).max(1);
     let used: Option<String> = match redis::cmd("SET")
         .arg(format!(
-            "native_saml_assertion:{}:{id}",
-            state.sign_in.realm_id
+            "native_saml_assertion:{}:{}",
+            state.sign_in.realm_id, profile.assertion_id
         ))
         .arg("1")
         .arg("NX")
@@ -485,13 +517,13 @@ async fn callback(State(state): State<Arc<Login>>, request: Request) -> Response
     let bound = state
         .identity_policy
         .as_ref()
-        .zip(subject.as_deref())
+        .zip(profile.subject.as_deref())
         .map(|(policy, subject)| external_identity::Bound { policy, subject });
     let mut response = complete(
         &state.sign_in,
         &parts.headers,
         &redirect,
-        Credential::Saml(&email, bound),
+        Credential::Saml(&profile.email, bound),
     )
     .await;
     if signup
@@ -501,10 +533,11 @@ async fn callback(State(state): State<Arc<Login>>, request: Request) -> Response
         response = match policy
             .create(
                 &state.sign_in,
-                &email,
-                subject.as_deref(),
+                &profile.email,
+                profile.subject.as_deref(),
                 &redirect,
                 invitation.as_deref(),
+                profile.full_name.as_deref(),
             )
             .await
         {

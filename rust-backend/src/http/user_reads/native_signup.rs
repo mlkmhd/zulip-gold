@@ -152,7 +152,8 @@ pub(in crate::http) const EMAIL_INVITATION: &str = "
 
 const OIDC_SIGNUP: &str = "
     SELECT p.id, p.email, p.invited_as, p.include_realm_default_subscriptions,
-           p.referred_by_id, p.notify_referrer_on_join, p.external_auth_id, p.multiuse_invite_id
+           p.referred_by_id, p.notify_referrer_on_join, p.external_auth_id, p.multiuse_invite_id,
+           CASE WHEN p.full_name_validated THEN p.full_name ELSE '' END AS verified_name
     FROM zulip.confirmation_confirmation c
     JOIN zulip.django_content_type t ON t.id=c.content_type_id
     JOIN zulip.zerver_preregistrationuser p ON p.id=c.object_id AND p.realm_id=c.realm_id
@@ -766,8 +767,8 @@ async fn finish(State(state): State<UserReads>, headers: HeaderMap) -> Response 
         return invalid_link();
     };
     if let Some(oidc) = oidc {
-        return if oidc_key_exists(&state, realm.id, key, oidc).await {
-            oidc_form(&state, &headers, StatusCode::OK)
+        return if let Some(name) = external_registration_name(&state, realm.id, key, oidc).await {
+            oidc_form(&state, &headers, StatusCode::OK, &name)
         } else {
             invalid_link()
         };
@@ -870,8 +871,10 @@ async fn create(State(state): State<UserReads>, request: Request) -> Response {
         }
         Ok(None) => {
             if let Some(oidc) = oidc {
-                return if oidc_key_exists(&state, realm.id, key, oidc).await {
-                    oidc_form(&state, &headers, StatusCode::BAD_REQUEST)
+                return if let Some(name) =
+                    external_registration_name(&state, realm.id, key, oidc).await
+                {
+                    oidc_form(&state, &headers, StatusCode::BAD_REQUEST, &name)
                 } else {
                     invalid_link()
                 };
@@ -1040,9 +1043,15 @@ async fn finish_signup(
         return Ok(None);
     };
     let input = match directory {
-        None if oidc.is_some() => form
-            .post_value("full_name")
-            .and_then(|name| Identity::from_directory(email, name)),
+        None if oidc.is_some() => {
+            let name: &str = row.try_get("verified_name")?;
+            let name = if name.is_empty() {
+                form.post_value("full_name")
+            } else {
+                Some(name)
+            };
+            name.and_then(|name| Identity::from_directory(email, name))
+        }
         Some(directory)
             if directory.email.eq_ignore_ascii_case(email)
                 && authentication.try_get::<_, bool>("ldap")? =>
@@ -1327,15 +1336,32 @@ fn password_form(
     )
 }
 
-fn oidc_form(state: &UserReads, headers: &HeaderMap, status: StatusCode) -> Response {
+fn oidc_form(
+    state: &UserReads,
+    headers: &HeaderMap,
+    status: StatusCode,
+    verified_name: &str,
+) -> Response {
     let Some(sessions) = &state.sessions else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     let (token, cookie) = csrf_for_page(sessions, headers);
-    let error = if status == StatusCode::BAD_REQUEST {
-        r#"<p role="alert">Enter a valid name to create your account.</p>"#
+    let error = match status {
+        StatusCode::BAD_REQUEST if verified_name.is_empty() => {
+            r#"<p role="alert">Enter a valid name to create your account.</p>"#
+        }
+        StatusCode::BAD_REQUEST => {
+            r#"<p role="alert">The account could not be created with this name.</p>"#
+        }
+        _ => "",
+    };
+    let name = if verified_name.is_empty() {
+        r#"<label>Full name <input name="full_name" autocomplete="name" maxlength="100" required></label>"#.to_owned()
     } else {
-        ""
+        format!(
+            "<p>Full name: {}</p>",
+            crate::http::website_preview_metadata::escaped_text(verified_name)
+        )
     };
     native_page(
         status,
@@ -1343,7 +1369,7 @@ fn oidc_form(state: &UserReads, headers: &HeaderMap, status: StatusCode) -> Resp
         &format!(
             r#"{error}<form method="post" action="{FINISH}">
             <input type="hidden" name="csrfmiddlewaretoken" value="{token}">
-            <label>Full name <input name="full_name" autocomplete="name" maxlength="100" required></label>
+            {name}
             <button type="submit">Create account</button>
         </form>"#
         ),
@@ -1351,27 +1377,24 @@ fn oidc_form(state: &UserReads, headers: &HeaderMap, status: StatusCode) -> Resp
     )
 }
 
-async fn oidc_key_exists(
+async fn external_registration_name(
     state: &UserReads,
     realm: i32,
     key: &str,
     oidc: &OidcSignupPolicy,
-) -> bool {
-    let Ok(db) = state.database.client().await else {
-        return false;
-    };
-    let Ok(Some(row)) = db
+) -> Option<String> {
+    let db = state.database.client().await.ok()?;
+    let row = db
         .query_opt(
             OIDC_SIGNUP,
             &[&realm, &key, &oidc.method, &oidc.linked, &oidc.auth_method],
         )
         .await
-    else {
-        return false;
-    };
-    external_invitation_valid(&*db, realm, &row)
-        .await
-        .unwrap_or(false)
+        .ok()??;
+    if !external_invitation_valid(&*db, realm, &row).await.ok()? {
+        return None;
+    }
+    row.try_get("verified_name").ok()
 }
 
 async fn external_invitation_valid(

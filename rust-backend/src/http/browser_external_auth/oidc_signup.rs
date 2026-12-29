@@ -69,6 +69,7 @@ impl Policy {
         subject: Option<&str>,
         redirect: &str,
         invitation: Option<&str>,
+        full_name: Option<&str>,
     ) -> Result<Option<Response>, Box<dyn std::error::Error + Send + Sync>> {
         if !state.realm_subdomain.is_empty() || email.len() > 254 || !standard_email(email) {
             return Ok(None);
@@ -163,7 +164,7 @@ impl Policy {
         }
         let previous = tx
             .query_opt(
-                "SELECT c.id FROM zulip.confirmation_confirmation c
+                "SELECT c.id, p.id AS signup FROM zulip.confirmation_confirmation c
              JOIN zulip.zerver_preregistrationuser p ON p.id=c.object_id AND p.realm_id=c.realm_id
              WHERE c.realm_id=$1 AND c.type=1 AND c.content_type_id=$2
                AND upper(p.email)=upper($3) AND p.status=0 AND p.created_user_id IS NULL
@@ -191,8 +192,15 @@ impl Policy {
             )
             .await?;
         let key = confirmation_key();
+        let verified = full_name.is_some();
+        let full_name = full_name.unwrap_or_default();
         if let Some(previous) = previous {
             let id: i64 = previous.try_get(0)?;
+            let signup: i64 = previous.try_get("signup")?;
+            tx.execute(
+                "UPDATE zulip.zerver_preregistrationuser SET full_name=$1,full_name_validated=$2 WHERE id=$3",
+                &[&full_name, &verified, &signup],
+            ).await?;
             tx.execute(
                 "UPDATE zulip.confirmation_confirmation SET confirmation_key=$1,
                     date_sent=transaction_timestamp(), expiry_date=transaction_timestamp()+interval '15 minutes'
@@ -205,9 +213,10 @@ impl Policy {
                     (email,full_name,full_name_validated,notify_referrer_on_join,invited_at,
                      realm_creation,password_required,status,invited_as,include_realm_default_subscriptions,
                      realm_id,is_realm_importer,external_auth_method_name,external_auth_id,multiuse_invite_id,referred_by_id)
-                 VALUES ($1,'',false,$9,transaction_timestamp(),false,false,0,$5,$6,$2,false,$3,$4,$7,$8)
+                 VALUES ($1,$10,$11,$9,transaction_timestamp(),false,false,0,$5,$6,$2,false,$3,$4,$7,$8)
                  RETURNING id",
-                &[&email, &realm, &self.method, &subject, &role, &include_defaults, &invite_id, &inviter, &notify],
+                &[&email, &realm, &self.method, &subject, &role, &include_defaults, &invite_id,
+                  &inviter, &notify, &full_name, &verified],
             ).await?.try_get(0)?;
             tx.execute(
                 "INSERT INTO zulip.confirmation_confirmation

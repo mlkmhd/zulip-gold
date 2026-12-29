@@ -83,19 +83,27 @@ if [ "$mode" = signup ]; then
     request 200 /register/
     grep -Fq "href=\"$register\"" "$scratch/body"
     new_flow "$register"
-    "$issuer" "$fixture" "$scratch/sp.xml" "$location" "$new_email" saml-signup-subject >"$scratch/assertion"
-    callback 302 --cookie "$scratch/flow" --cookie-jar "$scratch/signup"
+    "$issuer" "$fixture" "$scratch/sp.xml" "$location" "$new_email" saml-signup-subject "Initial SAML Name" >"$scratch/assertion"
+    callback 302 --cookie "$scratch/flow" --cookie-jar "$scratch/initial-signup"
     grep -Fqi 'Location: /accounts/finish-registration/' "$scratch/headers"
+    new_flow "$register"
+    expected_name='SAML & Verified Member'
+    "$issuer" "$fixture" "$scratch/sp.xml" "$location" "$new_email" saml-signup-subject "$expected_name" >"$scratch/assertion"
+    callback 302 --cookie "$scratch/flow" --cookie-jar "$scratch/signup"
+    request 400 /accounts/finish-registration/ --cookie "$scratch/initial-signup"
     request 200 /accounts/finish-registration/ --cookie "$scratch/signup" --cookie-jar "$scratch/signup"
     ! grep -Fq 'type="password"' "$scratch/body"
+    ! grep -Fq 'name="full_name"' "$scratch/body"
+    grep -Fq 'SAML &amp; Verified Member' "$scratch/body"
     token=$(sed -n 's/.*name="csrfmiddlewaretoken" value="\([A-Za-z0-9]*\)".*/\1/p' "$scratch/body")
     test "${#token}" = 64
     request 302 /accounts/finish-registration/ --cookie "$scratch/signup" --cookie-jar "$scratch/created" \
         --header "Origin: $origin" --data-urlencode "csrfmiddlewaretoken=$token" \
-        --data-urlencode 'full_name=SAML Member'
+        --data-urlencode 'full_name=An unverified replacement'
     grep -Fqi "Location: $origin/#channels" "$scratch/headers"
     request 200 /json/users/me --cookie "$scratch/created"
-    id=$(jq -er --arg email "$new_email" 'select(.delivery_email==$email and .full_name=="SAML Member") | .user_id' "$scratch/body")
+    id=$(jq -er --arg email "$new_email" --arg name "$expected_name" \
+        'select(.delivery_email==$email and .full_name==$name) | .user_id' "$scratch/body")
     test "$id" != "$account"
     request 400 /accounts/finish-registration/ --cookie "$scratch/signup"
     new_flow
@@ -103,5 +111,5 @@ if [ "$mode" = signup ]; then
     callback 302 --cookie "$scratch/flow" --cookie-jar "$scratch/created"
     request 200 /json/users/me --cookie "$scratch/created"
     jq -e --argjson id "$id" '.user_id==$id' "$scratch/body" >/dev/null
-    printf 'SAML registration created a passwordless account and consumed the signup checkpoint.\n'
+    printf 'SAML registration used the latest asserted name, created a passwordless account, and consumed its checkpoint.\n'
 fi
