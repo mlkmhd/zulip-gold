@@ -538,17 +538,10 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
             let Some(directory) = &state.ldap else {
                 return reject(StatusCode::UNAUTHORIZED);
             };
-            match browser_ldap::enabled(&database, state.realm_id).await {
-                Ok(true) => {}
-                Ok(false) => return reject(StatusCode::UNAUTHORIZED),
-                Err(_) => return unavailable(),
-            }
-            let identity = match directory.authenticate(username, password).await {
-                Ok(Some(identity)) => identity,
-                Ok(None) => return reject(StatusCode::UNAUTHORIZED),
-                Err(_) => return unavailable(),
-            };
-            let account = match browser_ldap::account(&database, state.realm_id, &identity).await {
+            let (account, identity) = match directory
+                .authenticate_account(&database, state.realm_id, username, password)
+                .await
+            {
                 Ok(Some(account)) => account,
                 Ok(None) => return reject(StatusCode::UNAUTHORIZED),
                 Err(_) => return unavailable(),

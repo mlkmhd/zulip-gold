@@ -288,6 +288,7 @@ pub struct UserReadConfig<'a> {
     pub push_e2ee_test_policy: Option<push_e2ee_test::Policy>,
     pub api_jwt_policy: Option<api_jwt::Policy>,
     pub password_api_key_policy: Option<password_api_key::Policy>,
+    pub ldap_policy: Option<(&'a Path, &'a str)>,
     pub dev_api_key_policy: Option<dev_api_key::Policy>,
     pub bot_create_policy: Option<bot_create::Policy>,
     pub user_create_policy: Option<user_create::Policy>,

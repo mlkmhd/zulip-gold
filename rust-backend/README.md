@@ -12633,8 +12633,9 @@ authority.
 For existing linked accounts, use `identity_attribute` to select the same
 stable LDAP attribute stored in Zulip, or use `dn` for the distinguished name.
 Without that setting, native browser login matches active, unlinked accounts
-by their directory email address. Account creation, LDAP synchronization,
-and LDAP API-key exchange use the existing Django deployment.
+by their directory email address. Eligible users can sign in to the browser
+or exchange their directory credentials for an API key. Account creation
+and LDAP synchronization use the existing Django deployment.
 
 ### Enable one-time browser sign-in handoff in native Compose
 

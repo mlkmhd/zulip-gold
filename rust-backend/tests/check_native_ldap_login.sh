@@ -76,11 +76,21 @@ FROM zulip.zerver_userprofile WHERE delivery_email=:'email';
 SQL
 )" = t
     sign_in 302 "$owner" "$password"
+    : >"$scratch/ldap-cookies"
+    request 200 /api/v1/server_settings
+    jq -e '.authentication_methods.ldap and .authentication_methods.password' "$scratch/ldap-body" >/dev/null
+    printf '%s' "$(cat "$wrong_password")" | request 401 /api/v1/fetch_api_key \
+        --data-urlencode "username=$account" --data-urlencode 'password@-'
+    jq -e '.code == "AUTHENTICATION_FAILED" and (has("api_key") | not)' "$scratch/ldap-body" >/dev/null
+    printf '%s' "$(cat "$directory_password")" | request 200 /api/v1/fetch_api_key \
+        --data-urlencode "username=$account" --data-urlencode 'password@-'
+    jq -e --arg email "$account" '.result == "success" and .email == $email
+        and (.user_id | numbers) and (.api_key | test("^[A-Za-z0-9]{32}$"))' "$scratch/ldap-body" >/dev/null
     if [ "$method_was_enabled" = 0 ]; then
         query <<'SQL'
 DELETE FROM zulip.zerver_realmauthenticationmethod method USING zulip.zerver_realm realm
 WHERE method.realm_id=realm.id AND realm.string_id='' AND method.name='LDAP';
 SQL
     fi
-    printf 'Native browser LDAP sign-in created a session for the linked account and enforced the organization and identity policies.\n'
+    printf 'Native LDAP created a browser session and returned an API key for the linked account under the organization policy.\n'
 )

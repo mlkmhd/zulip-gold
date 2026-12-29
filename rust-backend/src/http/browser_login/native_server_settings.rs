@@ -65,7 +65,9 @@ pub(super) async fn serve(State(state): State<Arc<Login>>, headers: HeaderMap) -
         .query_opt(
             "SELECT r.name, r.icon_source::text, r.icon_version::integer, r.rendered_description,
                 EXISTS (SELECT 1 FROM zulip.zerver_realmauthenticationmethod m
-                        WHERE m.realm_id=r.id AND m.name='Email') AS email
+                        WHERE m.realm_id=r.id AND m.name='Email') AS email,
+                EXISTS (SELECT 1 FROM zulip.zerver_realmauthenticationmethod m
+                        WHERE m.realm_id=r.id AND m.name='LDAP') AS ldap
          FROM zulip.zerver_realm r WHERE r.id=$1 AND NOT r.deactivated",
             &[&state.realm_id],
         )
@@ -79,6 +81,7 @@ pub(super) async fn serve(State(state): State<Arc<Login>>, headers: HeaderMap) -
         }
     };
     let email: bool = row.get("email");
+    let ldap = state.ldap.is_some() && row.get::<_, bool>("ldap");
     let source = if state.native_uploads.is_some() {
         row.get::<_, &str>(1)
     } else {
@@ -104,7 +107,7 @@ pub(super) async fn serve(State(state): State<Arc<Login>>, headers: HeaderMap) -
         json!({
             "result": "success",
             "msg": "",
-            "authentication_methods": {"password":email, "email":email, "dev":false, "ldap":false},
+            "authentication_methods": {"password":email || ldap, "email":email, "dev":false, "ldap":ldap},
             "external_authentication_methods": [],
             "email_auth_enabled": email,
             "require_email_format_usernames": true,

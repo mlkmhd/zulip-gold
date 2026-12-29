@@ -1720,10 +1720,15 @@ async fn user_read_router(
     let scheduled_writes = scheduled_write_config(emoji_url_base.as_deref())?;
     let native_events_secret =
         env::var_os("ZULIP_RUST_NATIVE_EVENTS_SECRET_FILE").map(PathBuf::from);
+    let ldap_policy = env::var_os("ZULIP_RUST_NATIVE_LDAP_POLICY");
+    let ldap_realm = optional_env("ZULIP_RUST_NATIVE_BROWSER_REALM")?.unwrap_or_default();
     router_with_user_reads(
         locale_dir,
         UserReadConfig {
             database,
+            ldap_policy: ldap_policy
+                .as_deref()
+                .map(|path| (Path::new(path), ldap_realm.as_str())),
             native_events_secret: native_events_secret.as_deref(),
             native_missed_email: enabled("ZULIP_RUST_NATIVE_MISSED_EMAIL")?,
             alert_word_cache_manifest,

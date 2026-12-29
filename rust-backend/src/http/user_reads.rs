@@ -1271,6 +1271,7 @@ pub(super) struct UserReads {
     push_e2ee_test_policy: Option<Arc<push_e2ee_test::Policy>>,
     api_jwt_policy: Option<Arc<api_jwt::Policy>>,
     password_api_key_policy: Option<Arc<password_api_key::Policy>>,
+    ldap_directory: Option<Arc<super::browser_ldap::Directory>>,
     dev_api_key_policy: Option<Arc<dev_api_key::Policy>>,
     user_create_policy: Option<Arc<user_create::Policy>>,
     bot_create_policy: Option<Arc<bot_create::Policy>>,
@@ -1791,6 +1792,11 @@ impl UserReads {
             push_e2ee_test_policy: settings.push_e2ee_test_policy.map(Arc::new),
             api_jwt_policy: settings.api_jwt_policy.map(Arc::new),
             password_api_key_policy: settings.password_api_key_policy.map(Arc::new),
+            ldap_directory: settings
+                .ldap_policy
+                .map(|(path, realm)| super::browser_ldap::Directory::load(path, realm))
+                .transpose()?
+                .map(Arc::new),
             dev_api_key_policy: settings.dev_api_key_policy.map(Arc::new),
             user_create_policy: settings
                 .user_create_policy
@@ -3599,7 +3605,7 @@ pub(super) async fn fetch_password_key(
     else {
         return unavailable();
     };
-    let fresh_account = if let (true, Some(account)) = (valid, &account) {
+    let mut fresh_account = if let (true, Some(account)) = (valid, &account) {
         let Ok(fresh) = policy.account(&db, &realm, username).await else {
             return unavailable();
         };
@@ -3607,6 +3613,36 @@ pub(super) async fn fetch_password_key(
     } else {
         None
     };
+    if fresh_account.is_none()
+        && policy.standalone()
+        && let Some(directory) = state
+            .ldap_directory
+            .as_ref()
+            .filter(|directory| directory.configured_for(&realm))
+    {
+        let realm_id = match db
+            .query_opt(
+                "SELECT id FROM zulip.zerver_realm WHERE string_id=$1 AND NOT deactivated",
+                &[&realm],
+            )
+            .await
+        {
+            Ok(Some(row)) => match row.try_get(0) {
+                Ok(id) => id,
+                Err(_) => return unavailable(),
+            },
+            Ok(None) => return policy.unsupported_request(),
+            Err(_) => return unavailable(),
+        };
+        fresh_account = match directory
+            .authenticate_account(&db, realm_id, username, password)
+            .await
+        {
+            Ok(Some((account, _))) => Some(account),
+            Ok(None) => None,
+            Err(_) => return unavailable(),
+        };
+    }
     let outcome = if fresh_account.is_some() {
         "success"
     } else {

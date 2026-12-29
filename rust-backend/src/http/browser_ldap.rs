@@ -106,6 +106,28 @@ impl Directory {
         })
     }
 
+    pub(super) fn configured_for(&self, realm_subdomain: &str) -> bool {
+        self.policy.realm_subdomain == realm_subdomain
+    }
+
+    pub(super) async fn authenticate_account(
+        &self,
+        database: &Client,
+        realm: i32,
+        email: &str,
+        password: &str,
+    ) -> Result<Option<(Account, Identity)>, Box<dyn Error + Send + Sync>> {
+        if !enabled(database, realm).await? {
+            return Ok(None);
+        }
+        let Some(identity) = self.authenticate(email, password).await? else {
+            return Ok(None);
+        };
+        Ok(account(database, realm, &identity)
+            .await?
+            .map(|account| (account, identity)))
+    }
+
     pub(super) async fn authenticate(
         &self,
         email: &str,
@@ -189,7 +211,7 @@ impl Directory {
     }
 }
 
-pub(super) async fn enabled(database: &Client, realm: i32) -> Result<bool, DatabaseError> {
+async fn enabled(database: &Client, realm: i32) -> Result<bool, DatabaseError> {
     database
         .query_one(
             "SELECT EXISTS(SELECT FROM zulip.zerver_realmauthenticationmethod method
@@ -201,7 +223,7 @@ pub(super) async fn enabled(database: &Client, realm: i32) -> Result<bool, Datab
         .try_get(0)
 }
 
-pub(super) async fn account(
+async fn account(
     database: &Client,
     realm: i32,
     identity: &Identity,
