@@ -1574,6 +1574,9 @@ SQL
     createdb --template=upgrade_0483 upgrade_0480
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0480 \
         -f "$(dirname "$0")/seed_native_upgrade_0480.sql"
+    createdb --template=upgrade_0480 upgrade_0478
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0478 \
+        -f "$(dirname "$0")/seed_native_upgrade_0478.sql"
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         createdb --template=upgrade_0543_empty upgrade_0543
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0543 <<'SQL'
@@ -3311,6 +3314,26 @@ SELECT count(*)=1 AND bool_and(profile.automatically_follow_topics_policy=3
     AND profile.web_home_view='inbox' AND NOT profile.web_escape_navigates_to_home_view)
 FROM zulip.zerver_userprofile AS profile JOIN zulip.zerver_realm AS realm ON realm.id=profile.realm_id
 WHERE realm.string_id='' AND lower(profile.delivery_email::text)='owner@example.test';
+SQL
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0478 \
+        "$zulip_db" upgrade
+    psql -XAtq -v ON_ERROR_STOP=1 -d upgrade_0478 <<'SQL' >"$scratch/upgrade-0478-identity"
+SELECT id, uuid, uuid_owner_secret FROM zulip.zerver_realm ORDER BY id;
+SQL
+    PGDATABASE=upgrade_0478 "$zulip_db" upgrade
+    psql -XAtq -v ON_ERROR_STOP=1 -d upgrade_0478 <<'SQL' | cmp - "$scratch/upgrade-0478-identity"
+SELECT id, uuid, uuid_owner_secret FROM zulip.zerver_realm ORDER BY id;
+SQL
+    PGDATABASE=upgrade_0478 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0478-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0478-status.json"
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0478 <<'SQL' | diff -u <(printf '%s\n' t t t) -
+SELECT count(*)=2 FROM zulip.django_migrations WHERE app='zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0479' AND '0480';
+SELECT count(*)>0 AND count(DISTINCT uuid)=count(*) AND bool_and(substr(uuid::text, 15, 1)='4')
+FROM zulip.zerver_realm;
+SELECT count(*)>0 AND count(DISTINCT uuid_owner_secret)=count(*)
+    AND bool_and(uuid_owner_secret ~ '^zuliprealm_[A-Za-z0-9]{32}$') FROM zulip.zerver_realm;
 SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         upgrade_avatars="$scratch/upgrade-0543-avatars"
