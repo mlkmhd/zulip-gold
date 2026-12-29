@@ -283,6 +283,7 @@ pub async fn github_router(
     redis_url: &str,
     policy: &Path,
     native_browser: (&str, &str),
+    signup_enabled: bool,
 ) -> Result<Router, Box<dyn Error>> {
     let settings: GithubSettings = serde_json::from_slice(&fs::read(policy)?)?;
     if !provider_session(&settings.session) {
@@ -307,7 +308,7 @@ pub async fn github_router(
         Provider::Github(settings.provider),
         redis_url,
         None,
-        None,
+        (signup_enabled && native_browser.1.is_empty()).then(oidc_signup::Policy::github),
     )
     .await
 }
@@ -319,6 +320,7 @@ pub async fn gitlab_router(
     redis_url: &str,
     policy: &Path,
     native_browser: (&str, &str),
+    signup_enabled: bool,
 ) -> Result<Router, Box<dyn Error>> {
     let settings: GitlabSettings = serde_json::from_slice(&fs::read(policy)?)?;
     if !provider_session(&settings.session) {
@@ -343,7 +345,7 @@ pub async fn gitlab_router(
         Provider::Gitlab(settings.provider),
         redis_url,
         None,
-        None,
+        (signup_enabled && native_browser.1.is_empty()).then(oidc_signup::Policy::gitlab),
     )
     .await
 }
@@ -484,12 +486,18 @@ async fn start(State(state): State<Arc<Login>>, request: Request) -> Response {
                     )
                 })
             }
-            Provider::Github(provider) => {
-                oauth_pending(provider.authorize(&login.callback), redirect)
-            }
-            Provider::Gitlab(provider) => {
-                oauth_pending(provider.authorize(&login.callback), redirect)
-            }
+            Provider::Github(provider) => oauth_pending(
+                provider.authorize(&login.callback),
+                redirect,
+                signup,
+                invitation,
+            ),
+            Provider::Gitlab(provider) => oauth_pending(
+                provider.authorize(&login.callback),
+                redirect,
+                signup,
+                invitation,
+            ),
         }
     })
     .await
@@ -603,37 +611,41 @@ async fn callback_login(State(state): State<Arc<Login>>, request: Request) -> Re
                 Credential::Oidc(&identity.email, bound)
             };
             let response = complete(&state.sign_in, request.headers(), &redirect, credential).await;
-            if signup
-                && response.status() == StatusCode::FORBIDDEN
-                && let Some(policy) = &state.signup
-            {
-                match policy
-                    .create(
-                        &state.sign_in,
-                        &identity.email,
-                        &identity.subject,
-                        &redirect,
-                        invitation.as_deref(),
-                    )
-                    .await
-                {
-                    Ok(Some(registration)) => registration,
-                    Ok(None) => response,
-                    Err(_) => state.provider.unavailable(),
-                }
-            } else {
-                response
-            }
+            register(
+                &state,
+                response,
+                &identity.email,
+                Some(&identity.subject),
+                &redirect,
+                (signup, invitation.as_deref()),
+            )
+            .await
         }
         Ok(Ok(Identity::Github(emails))) => {
-            github_complete(&state, request.headers(), &redirect, emails).await
+            github_complete(
+                &state,
+                request.headers(),
+                &redirect,
+                emails,
+                (signup, invitation),
+            )
+            .await
         }
         Ok(Ok(Identity::Gitlab(email))) => {
-            complete(
+            let response = complete(
                 &state.sign_in,
                 request.headers(),
                 &redirect,
                 Credential::Gitlab(&email),
+            )
+            .await;
+            register(
+                &state,
+                response,
+                &email,
+                None,
+                &redirect,
+                (signup, invitation.as_deref()),
             )
             .await
         }
@@ -654,17 +666,43 @@ async fn callback_login(State(state): State<Arc<Login>>, request: Request) -> Re
     response
 }
 
+async fn register(
+    state: &Login,
+    response: Response,
+    email: &str,
+    subject: Option<&str>,
+    redirect: &str,
+    (signup, invitation): (bool, Option<&str>),
+) -> Response {
+    if !signup || response.status() != StatusCode::FORBIDDEN {
+        return response;
+    }
+    let Some(policy) = &state.signup else {
+        return response;
+    };
+    match policy
+        .create(&state.sign_in, email, subject, redirect, invitation)
+        .await
+    {
+        Ok(Some(registration)) => registration,
+        Ok(None) => response,
+        Err(_) => state.provider.unavailable(),
+    }
+}
+
 fn oauth_pending(
     authorization: Result<super::oauth_https::Authorization, Box<dyn Error + Send + Sync>>,
     redirect: String,
+    signup: bool,
+    invitation: Option<String>,
 ) -> Result<(String, String, Pending), Box<dyn Error + Send + Sync>> {
     let authorization = authorization?;
     Ok((
         authorization.location,
         authorization.state,
         Pending {
-            signup: false,
-            invitation: None,
+            signup,
+            invitation,
             nonce: None,
             verifier: authorization.verifier,
             redirect,
@@ -730,6 +768,7 @@ async fn github_complete(
     headers: &axum::http::HeaderMap,
     redirect: &str,
     emails: Vec<String>,
+    (signup, invitation): (bool, Option<String>),
 ) -> Response {
     let Ok(database) = state.sign_in.database.client().await else {
         return state.provider.unavailable();
@@ -750,20 +789,37 @@ async fn github_complete(
     let Ok(rows) = matching else {
         return state.provider.unavailable();
     };
-    let Ok(emails) = rows
+    let Ok(matching) = rows
         .iter()
         .map(|row| row.try_get::<_, String>(0))
         .collect::<Result<Vec<_>, _>>()
     else {
         return state.provider.unavailable();
     };
-    match emails.as_slice() {
+    let (candidates, registration) = if matching.is_empty() && signup {
+        (emails, true)
+    } else {
+        (matching, false)
+    };
+    match candidates.as_slice() {
         [] => native_sign_in_error(
             StatusCode::FORBIDDEN,
             "An active account is required for GitHub sign-in.",
         ),
-        [email] => complete(&state.sign_in, headers, redirect, Credential::Github(email)).await,
-        _ => github_account_choice(state, redirect, emails).await,
+        [email] => {
+            let response =
+                complete(&state.sign_in, headers, redirect, Credential::Github(email)).await;
+            register(
+                state,
+                response,
+                email,
+                None,
+                redirect,
+                (registration, invitation.as_deref()),
+            )
+            .await
+        }
+        _ => github_account_choice(state, redirect, candidates, (registration, invitation)).await,
     }
 }
 
@@ -790,6 +846,10 @@ struct GithubSelection {
     csrf: String,
     emails: Vec<String>,
     redirect: String,
+    #[serde(default)]
+    signup: bool,
+    #[serde(default)]
+    invitation: Option<String>,
 }
 
 pub(super) fn browser_cookie<'a>(
@@ -810,7 +870,12 @@ pub(super) fn browser_cookie<'a>(
     .then_some(token)
 }
 
-async fn github_account_choice(state: &Login, redirect: &str, emails: Vec<String>) -> Response {
+async fn github_account_choice(
+    state: &Login,
+    redirect: &str,
+    emails: Vec<String>,
+    (signup, invitation): (bool, Option<String>),
+) -> Response {
     let (browser, csrf) = {
         let mut rng = rand::rng();
         (
@@ -822,6 +887,8 @@ async fn github_account_choice(state: &Login, redirect: &str, emails: Vec<String
         csrf,
         emails,
         redirect: redirect.to_owned(),
+        signup,
+        invitation,
     };
     let json = serde_json::to_vec(&selection).expect("GitHub account choice serializes");
     if redis::cmd("SETEX")
@@ -910,11 +977,20 @@ async fn select_github_account(State(state): State<Arc<Login>>, request: Request
     let Some(email) = selection.emails.get(index) else {
         return state.provider.invalid();
     };
-    let mut response = complete(
+    let response = complete(
         &state.sign_in,
         &headers,
         &selection.redirect,
         Credential::Github(email),
+    )
+    .await;
+    let mut response = register(
+        &state,
+        response,
+        email,
+        None,
+        &selection.redirect,
+        (selection.signup, selection.invitation.as_deref()),
     )
     .await;
     response.headers_mut().append(

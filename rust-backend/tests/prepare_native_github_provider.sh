@@ -13,6 +13,14 @@ chmod 711 "$directory"
 openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj '/CN=github-provider' \
     -addext 'subjectAltName=DNS:github-provider' -keyout "$directory/tls-key.pem" \
     -out "$directory/tls.pem" >/dev/null 2>&1
+cat >"$directory/emails.json" <<'JSON'
+[
+    {"email":"owner@example.test","verified":true,"primary":true},
+    {"email":"github-alternate@example.test","verified":true,"primary":false},
+    {"email":"github-unverified@example.test","verified":false,"primary":false}
+]
+JSON
+chmod 644 "$directory/emails.json"
 jq -n --arg url "$provider" --arg org "$origin" --argjson realm "$realm" --rawfile ca "$directory/tls.pem" '{
     provider:{
         authorization_url:($url + "/login/oauth/authorize"), token_url:($url + "/login/oauth/access_token"),

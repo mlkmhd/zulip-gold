@@ -178,7 +178,7 @@ pub(in crate::http) async fn public_signup_available(
     generated_avatars: bool,
     welcome_delivery: bool,
     ldap_configured: bool,
-    (oidc_configured, google_configured): (bool, bool),
+    (oidc_configured, providers): (bool, &[&str]),
 ) -> bool {
     let methods = method_available(ldap_configured);
     let Ok(db) = database.client().await else {
@@ -188,14 +188,14 @@ pub(in crate::http) async fn public_signup_available(
         &format!(
             "SELECT 1 FROM zulip.zerver_realm r WHERE r.id=$1 AND r.string_id=''
                   AND {VALID_REALM} AND NOT r.invite_required
-                  AND ({methods} OR $5 OR ($6 AND EXISTS (
+                  AND ({methods} OR $5 OR EXISTS (
                     SELECT FROM zulip.zerver_realmauthenticationmethod m
-                    WHERE m.realm_id=r.id AND m.name='Google')))
+                    WHERE m.realm_id=r.id AND m.name=ANY($6)))
                   AND (r.emails_restricted_to_domains OR NOT r.disallow_disposable_email_addresses OR $2)
                   AND (r.default_avatar_source='G' OR $3) AND (NOT r.send_welcome_emails OR $4)"
         ),
             &[&realm, &disposable_domains, &generated_avatars, &welcome_delivery,
-              &oidc_configured, &google_configured],
+              &oidc_configured, &providers],
     )
     .await
     .is_ok_and(|row| row.is_some())

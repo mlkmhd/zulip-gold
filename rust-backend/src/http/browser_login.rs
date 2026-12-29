@@ -397,18 +397,7 @@ fn valid_realm_dns_label(realm: &str) -> bool {
 async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
     let standalone = state.cache.is_none();
-    let signup = state.public_signup
-        && native_host(&state, &parts.headers)
-        && public_signup_available(
-            &state.database,
-            state.realm_id,
-            state.signup_disposable_domains,
-            state.signup_generated_avatars,
-            state.signup_welcome_delivery,
-            state.ldap.is_some(),
-            (state.oidc_login.is_some(), state.google_login),
-        )
-        .await;
+    let signup = signup_available(&state, &parts.headers).await;
     let reject = |status| {
         if standalone {
             if native_host(&state, &parts.headers) {
@@ -772,21 +761,35 @@ async fn native_session(state: &Login, headers: &HeaderMap) -> Result<Option<i32
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
 }
 
+async fn signup_available(state: &Login, headers: &HeaderMap) -> bool {
+    if !state.public_signup || !native_host(state, headers) {
+        return false;
+    }
+    let providers: Vec<_> = [
+        state.github_login.then_some("GitHub"),
+        state.gitlab_login.then_some("GitLab"),
+        state.google_login.then_some("Google"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    public_signup_available(
+        &state.database,
+        state.realm_id,
+        state.signup_disposable_domains,
+        state.signup_generated_avatars,
+        state.signup_welcome_delivery,
+        state.ldap.is_some(),
+        (state.oidc_login.is_some(), &providers),
+    )
+    .await
+}
+
 async fn native_login_page(State(state): State<Arc<Login>>, headers: HeaderMap) -> Response {
     match native_session(&state, &headers).await {
         Ok(Some(_)) => native_redirect("/"),
         Ok(None) => {
-            let signup = state.public_signup
-                && public_signup_available(
-                    &state.database,
-                    state.realm_id,
-                    state.signup_disposable_domains,
-                    state.signup_generated_avatars,
-                    state.signup_welcome_delivery,
-                    state.ldap.is_some(),
-                    (state.oidc_login.is_some(), state.google_login),
-                )
-                .await;
+            let signup = signup_available(&state, &headers).await;
             let mut response = native_login_form(&state, &headers, StatusCode::OK, signup);
             if state.sessions.has_session_cookie(&headers) {
                 response

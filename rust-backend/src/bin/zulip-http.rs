@@ -1293,6 +1293,7 @@ async fn browser_external_auth_router(
                 &redis,
                 policy,
                 native_browser,
+                enabled("ZULIP_RUST_NATIVE_SIGNUP")?,
             )
             .await
         }
@@ -1307,6 +1308,7 @@ async fn browser_external_auth_router(
                 &redis,
                 policy,
                 native_browser,
+                enabled("ZULIP_RUST_NATIVE_SIGNUP")?,
             )
             .await
         }
@@ -1783,6 +1785,12 @@ async fn user_read_router(
         }
         if env::var_os("ZULIP_RUST_BROWSER_GOOGLE_POLICY").is_some() {
             external_signup.push(OidcSignupPolicy::google());
+        }
+        if env::var_os("ZULIP_RUST_BROWSER_GITHUB_POLICY").is_some() {
+            external_signup.push(OidcSignupPolicy::github());
+        }
+        if env::var_os("ZULIP_RUST_BROWSER_GITLAB_POLICY").is_some() {
+            external_signup.push(OidcSignupPolicy::gitlab());
         }
     }
     router_with_signup_policy(

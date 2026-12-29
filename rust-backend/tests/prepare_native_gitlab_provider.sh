@@ -13,6 +13,10 @@ chmod 711 "$directory"
 openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj '/CN=gitlab-provider' \
     -addext 'subjectAltName=DNS:gitlab-provider' -keyout "$directory/tls-key.pem" \
     -out "$directory/tls.pem" >/dev/null 2>&1
+cat >"$directory/user.json" <<'JSON'
+{"email":"owner@example.test","public_email":"unused@example.test","state":"active"}
+JSON
+chmod 644 "$directory/user.json"
 jq -n --arg url "$provider" --arg org "$origin" --argjson realm "$realm" --rawfile ca "$directory/tls.pem" '{
     provider:{
         authorization_url:($url + "/oauth/authorize"), token_url:($url + "/oauth/token"),

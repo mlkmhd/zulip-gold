@@ -12704,7 +12704,9 @@ provider uses a private HTTPS certificate authority.
 
 The listener verifies the browser's authorization state and checks the
 email addresses returned by GitHub. Users with multiple matching active
-Zulip accounts select the account to sign in to.
+Zulip accounts select the account to sign in to. When native public
+signup is enabled, the registration page offers GitHub and lets users
+choose which verified email address to use.
 
 ### Enable GitLab browser sign-in in native Compose
 
@@ -12717,6 +12719,9 @@ Use the same session settings as the GitHub browser policy. The GitLab
 provider takes `authorization_url`, `token_url`, `api_origin`, `client_id`,
 `client_secret` and an optional `provider_ca_pem`. The Rust listener uses
 GitLab's primary account email to sign in to a matching active human account.
+
+When native public signup is enabled, the registration page offers GitLab
+and uses the verified primary email for the new account.
 
 ### Enable Google browser sign-in in native Compose
 

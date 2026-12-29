@@ -26,22 +26,34 @@ impl Policy {
         }
     }
 
-    pub fn google() -> Self {
+    fn for_provider(provider: &'static str, label: &'static str) -> Self {
         Self {
-            path: "/accounts/register/social/google".into(),
-            method: "google".into(),
+            path: format!("/accounts/register/social/{provider}"),
+            method: provider.into(),
             linked: false,
-            provider: "google",
-            auth_method: Some("Google"),
-            label: "Google",
+            provider,
+            auth_method: Some(label),
+            label,
         }
+    }
+
+    pub fn google() -> Self {
+        Self::for_provider("google", "Google")
+    }
+
+    pub fn github() -> Self {
+        Self::for_provider("github", "GitHub")
+    }
+
+    pub fn gitlab() -> Self {
+        Self::for_provider("gitlab", "GitLab")
     }
 
     pub(super) async fn create(
         &self,
         state: &ExternalSignIn,
         email: &str,
-        subject: &str,
+        subject: Option<&str>,
         redirect: &str,
         invitation: Option<&str>,
     ) -> Result<Option<Response>, Box<dyn std::error::Error + Send + Sync>> {
@@ -97,7 +109,10 @@ impl Policy {
             } else {
                 (None, 400, true)
             };
-        let subject = self.linked.then_some(subject);
+        let subject = subject.filter(|subject| self.linked && !subject.is_empty());
+        if self.linked && subject.is_none() {
+            return Ok(None);
+        }
         if let Some(subject) = subject
             && tx
                 .query_opt(

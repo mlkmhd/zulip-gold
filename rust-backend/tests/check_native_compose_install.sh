@@ -1789,6 +1789,17 @@ DELETE FROM zulip.zerver_alertword AS alert USING zulip.zerver_userprofile AS ac
 WHERE alert.user_profile_id=account.id AND alert.realm_id=:realm
   AND account.realm_id=:realm AND account.delivery_email=:'owner' AND alert.word='gitlab-primary-fixture';
 SQL
+if [ "${ZULIP_NATIVE_ENABLE_SIGNUP:-0}" = 1 ]; then
+    code_host_invites_required=$(query -c "SELECT invite_required FROM zulip.zerver_realm WHERE string_id=''")
+    query --set=realm="$jwt_realm_id" <<'SQL'
+UPDATE zulip.zerver_realm SET invite_required=false WHERE id=:realm;
+SQL
+    bash rust-backend/tests/check_native_code_host_signup.sh \
+        "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$github_fixture" "$gitlab_fixture"
+    query --set=required="$code_host_invites_required" --set=realm="$jwt_realm_id" <<'SQL'
+UPDATE zulip.zerver_realm SET invite_required=:'required'::boolean WHERE id=:realm;
+SQL
+fi
 export ZULIP_NATIVE_BROWSER_GOOGLE_POLICY="$scratch/browser-google-policy.json"
 jq 'del(.idp, .enable_external_auth_id_auth)' "$ZULIP_NATIVE_BROWSER_OIDC_POLICY" >"$ZULIP_NATIVE_BROWSER_GOOGLE_POLICY"
 COMPOSE_FILE+=:rust-backend/staging/native/compose.browser-google.yaml
