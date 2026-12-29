@@ -9,6 +9,11 @@ certificate=${2:?Pass the trusted server certificate}
 owner=${3:?Pass the disposable organization owner}
 password_file=${4:?Pass the owner password file}
 shift 4
+attachments=0
+if [ "${1:-}" = --attachments ]; then
+    attachments=1
+    shift
+fi
 if [[ ! $origin =~ ^https://([a-z0-9.-]+)(:([0-9]+))?$ ]] || [ "$#" -eq 0 ]; then
     echo "Pass a canonical HTTPS origin and channel email delivery command" >&2
     exit 1
@@ -98,7 +103,7 @@ for attempt in {1..40}; do
     fi
     sleep .25
 done
-if make_email "$gateway_address" 'Unaccepted attachment' 'text/plain; name=attachment.txt' fixture-003 | "$@"; then
+if make_email "$gateway_address" 'Unaccepted attachment' $'text/plain\r\nContent-Disposition: attachment' fixture-003 | "$@"; then
     unaccepted=0
 else
     unaccepted=$?
@@ -121,3 +126,41 @@ request "/api/v1/messages/$html_message?apply_markdown=true" "${auth[@]}"
 jq -e '.message.content | contains("<strong>HTML email</strong>") and (contains("Old quote") | not)' \
     "$scratch/response" >/dev/null
 printf 'Native channel email delivered plain text and HTML messages through the HTTPS event stream.\n'
+
+if [ "$attachments" = 1 ]; then
+    {
+        printf '%s fixture-attachments\r\nSubject: Channel email attachments\r\n' "$gateway_address"
+        printf 'Content-Type: multipart/mixed; boundary=email-files\r\n\r\n'
+        printf '%s\r\n' '--email-files' 'Content-Type: text/plain' '' 'Two documents follow.'
+        printf '%s\r\n' '--email-files' 'Content-Type: text/plain' \
+            'Content-Disposition: attachment; filename="Meeting Notes.txt"' \
+            'Content-Transfer-Encoding: base64' '' 'TmF0aXZlIGVtYWlsIGF0dGFjaG1lbnQuCg=='
+        printf '%s\r\n' '--email-files' 'Content-Type: application/octet-stream; name="archive.bin"' \
+            'Content-Transfer-Encoding: base64' '' 'AP8QgA==' '--email-files--'
+    } >"$scratch/multipart"
+    "$@" <"$scratch/multipart"
+    "$@" <"$scratch/multipart"
+    for attempt in {1..40}; do
+        request_message_events
+        if jq -e 'any(.events[]; .type == "message"
+            and .message.subject == "Channel email attachments")' "$scratch/response" >/dev/null; then
+            break
+        fi
+        sleep .25
+    done
+    message=$(jq -er '[.events[] | select(.type == "message" and .message.subject == "Channel email attachments")]
+        | select(length == 1) | .[0].message.id' "$scratch/response")
+    request "/api/v1/messages/$message?apply_markdown=true" "${auth[@]}"
+    mapfile -t paths < <(jq -er '.message.content
+        | match("/user_uploads/[0-9]+/[a-f0-9]+/[A-Za-z0-9]+/[A-Za-z0-9_.-]+"; "g") | .string' "$scratch/response")
+    test "${#paths[@]}" = 2
+    for path in "${paths[@]}"; do
+        request "/api/v1$path" "${auth[@]}"
+        download=$(jq -er '.url | select(startswith("/user_uploads/temporary/"))' "$scratch/response")
+        curl --silent --show-error --fail --max-time 20 --noproxy '*' --cacert "$certificate" \
+            --resolve "$host:$port:127.0.0.1" "$origin$download" >"$scratch/${path##*/}"
+    done
+    printf 'Native email attachment.\n' | cmp - "$scratch/Meeting-Notes.txt"
+    printf 'AP8QgA==' | base64 --decode | cmp - "$scratch/archive.bin"
+    printf 'Native channel email linked two attachments and served their original bytes over HTTPS.\n'
+fi

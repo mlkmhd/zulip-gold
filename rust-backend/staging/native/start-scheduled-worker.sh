@@ -16,6 +16,9 @@ if [ -n "${ZULIP_RUST_NATIVE_WEBSITE_MEDIA_POLICY:-}" ]; then
 fi
 case "${1:-}" in
     --receive-channel-email)
+        if [ -n "${ZULIP_RUST_CHANNEL_EMAIL_ATTACHMENT_CONFIG:-}" ]; then
+            install -m 400 -o nobody -g nogroup /opt/zulip/attachment-storage.json "$ZULIP_RUST_CHANNEL_EMAIL_ATTACHMENT_CONFIG"
+        fi
         redis_token=$(read_access_token /run/secrets/password_redis_password)
         export ZULIP_RUST_REDIS_URL="redis://:$redis_token@auth-redis:6379/0"
         unset redis_token

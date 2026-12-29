@@ -3329,13 +3329,18 @@ The native command accepts plain text and HTML mail in ASCII, UTF-8, or
 ISO-8859-1. It prefers the plain text part by default. Add `.prefer-html` to
 the channel address to prefer the HTML part of a multipart message.
 It handles encoded subjects, standard reply prefixes, and the supported
-address options. An invalid address, a revoked permission, or a message
-requiring attachment processing returns status 65. Use the existing email
-gateway for messages with attachments.
+address options. Set `ZULIP_NATIVE_ENABLE_ATTACHMENTS=1` to store named MIME
+attachments from channel email alongside normal local uploads. Attachments
+count toward the organization's upload quota. The worker accepts up to
+64 attachments within the 512 KiB email limit, including MIME encoding.
+An invalid address, revoked permission, or unsupported attachment returns
+status 65. Attachments can be delivered to organization channels with
+attachment storage enabled.
 
 When native missed-message email is enabled, notifications about one
 conversation include a reply address. Replies reuse the original channel
 topic or direct conversation. Automated mail responses are ignored.
+Notification replies currently support text and HTML bodies.
 
 The worker applies the organization email limits in Redis. The defaults
 allow 50 messages per minute, 120 per five minutes, and 600 per hour.

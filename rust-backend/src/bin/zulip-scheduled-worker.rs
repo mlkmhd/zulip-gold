@@ -146,6 +146,8 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
                 return Ok(ExitCode::from(65));
             };
             let locale = env::var_os("ZULIP_LOCALE_DIR").map(PathBuf::from);
+            let attachment_storage =
+                env::var_os("ZULIP_RUST_CHANNEL_EMAIL_ATTACHMENT_CONFIG").map(PathBuf::from);
             let redis_url = env::var("ZULIP_RUST_REDIS_URL")?;
             let prefix = optional_env("ZULIP_RUST_REDIS_KEY_PREFIX")?.unwrap_or_default();
             let rules = optional_env("ZULIP_RUST_CHANNEL_EMAIL_RATE_LIMIT_RULES")?
@@ -162,6 +164,7 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
                     debug_rate_limiting: false,
                 },
                 locale: locale.as_deref(),
+                attachment_storage: attachment_storage.as_deref(),
             };
             match deliver(&database, &config, relay, envelope, &input[separator + 1..]).await {
                 Ok(Delivery::Accepted) => {}

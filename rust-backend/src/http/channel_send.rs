@@ -8,6 +8,7 @@ use super::{
     form::Form,
     message_alert_words,
     message_send::{AttachmentUse, Input, MessageSendCache, PreparedBody, Sent, prepare_send_body},
+    native_inbound_email::uploads::Uploads,
     persisted_send::{MessageWrite, write_receipts},
     read_message::topic_links,
     scheduled_body::Body,
@@ -57,7 +58,7 @@ enum Address {
 
 enum Content<'a> {
     Message(&'a Input),
-    Report(Body),
+    Report(PreparedBody),
     WebhookReply(Body),
 }
 
@@ -90,7 +91,25 @@ impl Target {
         realm: i32,
         body: Body,
     ) -> Result<Option<Prepared<'tx>>, Error> {
-        self.prepare_inner(tx, config, sender, realm, Content::Report(body))
+        self.prepare_inner(
+            tx,
+            config,
+            sender,
+            realm,
+            Content::Report(PreparedBody::without_attachments(body)),
+        )
+        .await
+    }
+
+    pub(super) async fn prepare_gateway_email<'tx>(
+        &self,
+        tx: Transaction<'tx>,
+        config: &ScheduledWriteConfig,
+        sender: i32,
+        realm: i32,
+        rendered: PreparedBody,
+    ) -> Result<Option<Prepared<'tx>>, Error> {
+        self.prepare_inner(tx, config, sender, realm, Content::Report(rendered))
             .await
     }
 
@@ -326,9 +345,8 @@ impl Target {
             metadata_groups.iter().any(|id| groups.contains(id))
         };
         let (rendered, automatic_visibility) = match content {
-            Content::Report(body) | Content::WebhookReply(body) => {
-                (PreparedBody::without_attachments(body), None)
-            }
+            Content::Report(rendered) => (rendered, None),
+            Content::WebhookReply(body) => (PreparedBody::without_attachments(body), None),
             Content::Message(input) => {
                 let visibility = if profile.try_get::<_, bool>("is_bot")? {
                     None
@@ -540,6 +558,22 @@ impl Prepared<'_> {
         client: (i32, &str),
         cache: &MessageSendCache,
         activity: &ActivityPublisher,
+    ) -> Result<Sent, SendError> {
+        self.send_with_uploads(input, client, cache, activity, None)
+            .await
+    }
+
+    pub(super) fn matches_email_uploads(&self, uploads: &Uploads) -> bool {
+        uploads.matches(&self.attachments)
+    }
+
+    pub(super) async fn send_with_uploads(
+        self,
+        input: &Input,
+        client: (i32, &str),
+        cache: &MessageSendCache,
+        activity: &ActivityPublisher,
+        uploads: Option<Uploads>,
     ) -> Result<Sent, SendError> {
         let profile = &self.profiles[self.sender_index];
         let sender: i32 = profile.try_get("id")?;
@@ -779,7 +813,11 @@ impl Prepared<'_> {
             removal.record(&self.tx, id).await?;
         }
         cache.warm(id, bytes).await;
-        self.tx.commit().await?;
+        if let Some(uploads) = uploads {
+            uploads.commit(self.tx, self.realm).await?;
+        } else {
+            self.tx.commit().await?;
+        }
         for event in attachment_events {
             activity.notify_event(self.realm, &[sender], event).await?;
         }

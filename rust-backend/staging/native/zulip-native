@@ -561,6 +561,9 @@ if [ -n "${ZULIP_NATIVE_CHANNEL_EMAIL_GATEWAY:-}" ]; then
     fi
     export ZULIP_NATIVE_CHANNEL_EMAIL_GATEWAY
     compose+=(-f "$directory/compose.channel-email.yaml")
+    if [ "${ZULIP_NATIVE_ENABLE_ATTACHMENTS:-0}" = 1 ]; then
+        compose+=(-f "$directory/compose.channel-email-attachments.yaml")
+    fi
 fi
 if [ -n "${ZULIP_NATIVE_OUTGOING_WEBHOOK_PROXY:-}" ]; then
     if [ ! -x "$scheduled_worker" ]; then

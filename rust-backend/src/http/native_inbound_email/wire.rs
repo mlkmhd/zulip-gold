@@ -4,12 +4,13 @@ mod html;
 
 use std::{fmt::Write, sync::LazyLock};
 
-use mailparse::{MailHeaderMap, ParsedMail, parse_mail};
+use mailparse::{DispositionType, MailHeaderMap, ParsedMail, parse_mail};
 use regex::Regex;
 
 use crate::draft_text::{is_python_whitespace, normalize_topic};
 
 const MAX_TOPIC_LENGTH: usize = 60;
+const MAX_ATTACHMENTS: usize = 64;
 const TRUNCATED: &str = "\n[message truncated]";
 
 static REPLY_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
@@ -86,6 +87,12 @@ pub(super) enum InvalidMessage {
     TooLong,
 }
 
+pub(super) struct Attachment {
+    pub filename: String,
+    pub mime: String,
+    pub data: Vec<u8>,
+}
+
 pub(super) struct Email<'a> {
     mail: ParsedMail<'a>,
     options: AddressOptions,
@@ -105,14 +112,40 @@ impl<'a> Email<'a> {
     }
 
     pub(super) fn prepare_reply(&self, limit: usize) -> Result<String, InvalidMessage> {
-        let body = self.body(false)?;
-        rendered_body("", without_footer(&body), limit)
+        let body = self.body(false, false)?;
+        rendered_body("", without_footer(&body), "", limit)
+    }
+
+    pub(super) fn attachments(&self) -> Result<Vec<Attachment>, InvalidMessage> {
+        let mut attachments = Vec::new();
+        for part in self.mail.parts() {
+            let disposition = part.get_content_disposition();
+            let filename = disposition
+                .params
+                .get("filename")
+                .or_else(|| part.ctype.params.get("name"));
+            if let Some(filename) = filename {
+                if !part.subparts.is_empty() || attachments.len() == MAX_ATTACHMENTS {
+                    return Err(InvalidMessage::UnsupportedMime);
+                }
+                let data = part.get_body_raw().map_err(|_| InvalidMessage::Malformed)?;
+                attachments.push(Attachment {
+                    filename: filename.clone(),
+                    mime: part.ctype.mimetype.clone(),
+                    data,
+                });
+            } else if disposition.disposition == DispositionType::Attachment {
+                return Err(InvalidMessage::UnsupportedMime);
+            }
+        }
+        Ok(attachments)
     }
 
     pub(super) fn prepare(
         &self,
         empty_topic: bool,
         default_topic: &str,
+        attachments: &str,
         limit: usize,
     ) -> Result<(String, String), InvalidMessage> {
         let header = self
@@ -143,7 +176,7 @@ impl<'a> Email<'a> {
             .into_owned();
 
         let include_quotes = self.options.include_quotes || FORWARD_PREFIX.is_match(&header);
-        let body = self.body(include_quotes)?;
+        let body = self.body(include_quotes, !attachments.is_empty())?;
         let body = if self.options.include_footer {
             body.as_str()
         } else {
@@ -165,18 +198,21 @@ impl<'a> Email<'a> {
         if !content.is_empty() {
             content.push('\n');
         }
-        rendered_body(&content, body, limit).map(|content| (topic, content))
+        rendered_body(&content, body, attachments, limit).map(|content| (topic, content))
     }
 
-    fn body(&self, include_quotes: bool) -> Result<String, InvalidMessage> {
+    fn body(&self, include_quotes: bool, with_attachments: bool) -> Result<String, InvalidMessage> {
         let mut plain = None;
         let mut html_part = None;
         for part in self.mail.parts() {
             let disposition = part.get_content_disposition();
-            if disposition.disposition == mailparse::DispositionType::Attachment
+            if disposition.disposition == DispositionType::Attachment
                 || disposition.params.contains_key("filename")
                 || part.ctype.params.contains_key("name")
             {
+                if with_attachments {
+                    continue;
+                }
                 return Err(InvalidMessage::UnsupportedMime);
             }
             match part.ctype.mimetype.as_str() {
@@ -186,7 +222,7 @@ impl<'a> Email<'a> {
                 "text/html" => {
                     html_part.get_or_insert(part);
                 }
-                "multipart/alternative" | "multipart/mixed" => {}
+                "multipart/alternative" | "multipart/mixed" | "multipart/related" => {}
                 _ => return Err(InvalidMessage::UnsupportedMime),
             }
         }
@@ -210,11 +246,20 @@ impl<'a> Email<'a> {
                 return Ok(body);
             }
         }
-        Err(InvalidMessage::MissingBody)
+        if with_attachments {
+            Ok(String::new())
+        } else {
+            Err(InvalidMessage::MissingBody)
+        }
     }
 }
 
-fn rendered_body(preamble: &str, body: &str, limit: usize) -> Result<String, InvalidMessage> {
+fn rendered_body(
+    preamble: &str,
+    body: &str,
+    attachments: &str,
+    limit: usize,
+) -> Result<String, InvalidMessage> {
     let body = if body.trim_matches(is_python_whitespace).is_empty() {
         "(No email body)"
     } else {
@@ -222,7 +267,7 @@ fn rendered_body(preamble: &str, body: &str, limit: usize) -> Result<String, Inv
     };
     let mut content = preamble.to_owned();
     let remaining = limit
-        .checked_sub(content.chars().count())
+        .checked_sub(content.chars().count() + attachments.chars().count())
         .ok_or(InvalidMessage::TooLong)?;
     if body.chars().count() > remaining {
         let keep = remaining
@@ -233,6 +278,7 @@ fn rendered_body(preamble: &str, body: &str, limit: usize) -> Result<String, Inv
     } else {
         content.push_str(body);
     }
+    content.push_str(attachments);
     if content.trim_matches(is_python_whitespace).is_empty() {
         return Err(InvalidMessage::MissingBody);
     }
@@ -369,7 +415,7 @@ mod tests {
         .ok()
         .unwrap();
         let (topic, content) = email
-            .prepare(false, "Email with no subject", 10_000)
+            .prepare(false, "Email with no subject", "", 10_000)
             .unwrap();
         assert_eq!(topic, "Café");
         assert_eq!(
@@ -377,7 +423,7 @@ mod tests {
             "**From:** Meeting Robot <robot@example.test>\n\nThe café is open."
         );
         let (topic, content) = email
-            .prepare(true, "Email with no subject", 10_000)
+            .prepare(true, "Email with no subject", "", 10_000)
             .unwrap();
         assert_eq!(topic, "");
         assert!(content.contains("**Subject:** Café"));
@@ -391,7 +437,7 @@ mod tests {
             <p><a href='javascript:alert(1)'>Unlinked</a></p>";
         let email = Email::parse(raw, AddressOptions::default()).ok().unwrap();
         let (_, content) = email
-            .prepare(false, "Email with no subject", 10_000)
+            .prepare(false, "Email with no subject", "", 10_000)
             .unwrap();
         assert_eq!(
             content,
@@ -408,7 +454,7 @@ mod tests {
         .ok()
         .unwrap();
         let (_, content) = email
-            .prepare(false, "Email with no subject", 10_000)
+            .prepare(false, "Email with no subject", "", 10_000)
             .unwrap();
         assert!(content.contains("Older email"));
     }
@@ -431,14 +477,14 @@ mod tests {
         .unwrap();
         assert_eq!(
             plain
-                .prepare(false, "Email with no subject", 10_000)
+                .prepare(false, "Email with no subject", "", 10_000)
                 .unwrap()
                 .1
                 .trim(),
             "Plain alternative",
         );
         assert_eq!(
-            html.prepare(false, "Email with no subject", 10_000)
+            html.prepare(false, "Email with no subject", "", 10_000)
                 .unwrap()
                 .1,
             "**HTML alternative**",
@@ -446,12 +492,35 @@ mod tests {
     }
 
     #[test]
-    fn attachments_require_another_mail_route() {
+    fn notification_replies_currently_require_plain_or_html_body_parts() {
         let raw = b"Subject: An attachment\nContent-Type: text/plain; name=file.txt\n\nHello";
         let email = Email::parse(raw, AddressOptions::default()).ok().unwrap();
         assert_eq!(
-            email.prepare(false, "Email with no subject", 10_000),
+            email.prepare_reply(10_000),
             Err(InvalidMessage::UnsupportedMime)
         );
+    }
+
+    #[test]
+    fn decodes_an_attachment_and_reserves_room_for_its_link() {
+        let raw = b"Subject: Document\nContent-Type: multipart/mixed; boundary=file\n\n\
+            --file\nContent-Type: text/plain\n\nThis is a long enough body to be truncated.\n\
+            --file\nContent-Type: text/plain; name=report.txt\n\
+            Content-Disposition: attachment; filename=report.txt\n\
+            Content-Transfer-Encoding: base64\n\nRmlsZSBieXRlcy4K\n--file--\n";
+        let email = Email::parse(raw, AddressOptions::default()).ok().unwrap();
+        let files = email.attachments().unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].filename, "report.txt");
+        assert_eq!(files[0].mime, "text/plain");
+        assert_eq!(files[0].data, b"File bytes.\n");
+        let links = "\n\n[report.txt](/user_uploads/1/42/file/report.txt)";
+        let (topic, content) = email
+            .prepare(false, "Email with no subject", links, 70)
+            .unwrap();
+        assert_eq!(topic, "Document");
+        assert!(content.contains(TRUNCATED));
+        assert!(content.ends_with(links));
+        assert_eq!(content.chars().count(), 70);
     }
 }

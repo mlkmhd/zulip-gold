@@ -127,7 +127,7 @@ native() {
         --env ZULIP_NATIVE_BROWSER_GITHUB_POLICY --env ZULIP_NATIVE_BROWSER_GITLAB_POLICY --env ZULIP_NATIVE_BROWSER_GOOGLE_POLICY \
         --env ZULIP_NATIVE_VIDEO_CALL_CONFIG --env ZULIP_NATIVE_SUMMARY_POLICY \
         --env ZULIP_NATIVE_PUSH_TEST_POLICY --env ZULIP_NATIVE_REALM_SUBDOMAIN_POLICY \
-        --env ZULIP_NATIVE_BROWSER_LDAP_POLICY \
+        --env ZULIP_NATIVE_BROWSER_LDAP_POLICY --env ZULIP_NATIVE_CHANNEL_EMAIL_GATEWAY \
         --env ZULIP_NATIVE_BOT_CREATION_CONFIG --env ZULIP_NATIVE_OUTGOING_WEBHOOK_PROXY \
         --env ZULIP_NATIVE_PORT --env ZULIP_NATIVE_HTTPS_PORT --env ZULIP_NATIVE_BROWSER_ORIGIN \
         debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 \
@@ -1878,6 +1878,23 @@ SQL
 )" = 1
 native sync-ldap-profile-fields | grep -Fxq 'Synchronized custom fields for 0 directory profiles.'
 source rust-backend/tests/check_native_ldap_lifecycle.sh
+
+export ZULIP_NATIVE_CHANNEL_EMAIL_GATEWAY='{"pattern":"%s@inbox.example.test","gateway":"emailgateway@zulip.com"}'
+COMPOSE_FILE+=:rust-backend/staging/native/compose.channel-email.yaml
+COMPOSE_FILE+=:rust-backend/staging/native/compose.channel-email-attachments.yaml
+native start
+(
+    installation_scratch=$scratch
+    receive_channel_email() {
+        local scratch=$installation_scratch
+        native receive-channel-email
+    }
+    source rust-backend/tests/check_native_channel_email.sh \
+        "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$password" --attachments receive_channel_email
+)
+test "$(query -c "SELECT count(*) FROM zulip.zerver_attachment_messages link
+    JOIN zulip.zerver_message message ON message.id=link.message_id
+    WHERE message.subject='Channel email attachments' AND message.has_attachment")" = 2
 
 # Exercise the website worker through the same HTTP proxy role as production.
 rustc --edition=2024 rust-backend/tests/fixtures/native_website_proxy.rs -o "$scratch/website-proxy"

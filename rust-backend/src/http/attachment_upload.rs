@@ -84,6 +84,12 @@ pub(super) struct Prepared<'a> {
     pub thumbnail: Option<Thumbnail>,
 }
 
+pub(super) struct Stored {
+    pub id: i64,
+    create_time: i64,
+    thumbnail: Option<Thumbnail>,
+}
+
 impl Input {
     pub async fn from_multipart(request: Request, max_bytes: usize) -> Option<Self> {
         let mut multipart = Multipart::from_request(request, &()).await.ok()?;
@@ -120,6 +126,56 @@ impl Input {
             .find(|&known| known == mime)
             .unwrap_or("application/octet-stream");
         Self::from_buffer(filename, mime, data, true)
+    }
+
+    pub(super) fn from_email(filename: String, mime: &str, data: Vec<u8>) -> Option<Self> {
+        let filename: String = filename
+            .chars()
+            .filter(|ch| !ch.is_control())
+            .take(255)
+            .collect();
+        let filename = if filename.trim().is_empty() {
+            "uploaded-file".into()
+        } else {
+            filename
+        };
+        let data = Bytes::from(data);
+        let mime = UPLOAD_TYPES
+            .iter()
+            .copied()
+            .find(|known| *known == mime)
+            .unwrap_or("application/octet-stream");
+        Self::from_buffer(filename.clone(), mime, data.clone(), true)
+            .or_else(|| Self::from_buffer(filename, "application/octet-stream", data, false))
+    }
+
+    pub(super) fn email_path(&self, realm: i32) -> String {
+        let (_, basename) = self
+            .filename
+            .rsplit_once(['/', '\\'])
+            .unwrap_or(("", &self.filename));
+        let name: String = basename
+            .chars()
+            .filter_map(|ch| {
+                if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-') {
+                    Some(ch)
+                } else if ch.is_whitespace() {
+                    Some('-')
+                } else {
+                    None
+                }
+            })
+            .take(220)
+            .collect();
+        let name = name.trim_start_matches(|ch: char| !ch.is_ascii_alphanumeric());
+        new_path(
+            realm,
+            if name.is_empty() {
+                "uploaded-file"
+            } else {
+                name
+            },
+        )
     }
 
     fn from_buffer(
@@ -201,7 +257,37 @@ impl Input {
         if !write.has_actor() {
             return Ok(None);
         }
+        let path_id = path.map_or_else(
+            || new_path(realm, &self.filename),
+            |path| path.path_id().to_owned(),
+        );
         let tx = &write.transaction;
+        let Some(Stored {
+            id,
+            create_time,
+            thumbnail,
+        }) = self.insert(tx, actor, realm, &path_id).await?
+        else {
+            return Ok(None);
+        };
+        let event = json!({"type":"attachment", "op":"add", "upload_space_used":realm_upload_usage(tx, realm).await?,
+            "attachment":{"id":id, "name":self.filename, "path_id":path_id, "size":self.data.len(),
+                          "create_time":create_time, "message_ids":[]}});
+        Ok(Some(Prepared {
+            transaction: write.transaction,
+            path_id,
+            event,
+            thumbnail,
+        }))
+    }
+
+    pub(super) async fn insert(
+        &self,
+        tx: &Transaction<'_>,
+        actor: i32,
+        realm: i32,
+        path_id: &str,
+    ) -> Result<Option<Stored>, Error> {
         let size = i32::try_from(self.data.len()).expect("maximum upload size fits i32");
         if !within_quota(tx, realm, self.data.len() as u64).await? {
             return Ok(None);
@@ -217,10 +303,6 @@ impl Input {
         } else {
             None
         };
-        let path_id = path.map_or_else(
-            || new_path(realm, &self.filename),
-            |path| path.path_id().to_owned(),
-        );
         let row = match tx.query_one(
             "INSERT INTO zulip.zerver_attachment
                 (file_name,path_id,owner_id,realm_id,create_time,size,content_type,is_realm_public,is_web_public)
@@ -245,19 +327,21 @@ impl Input {
                  VALUES ($1,$2,$3,$4,$5,$6,'[]'::jsonb) RETURNING id",
                 &[&path_id, &realm, &self.content_type, &width, &height, &frames],
             ).await?;
-            Some(Thumbnail::new(image.try_get(0)?, path_id.clone()))
+            Some(Thumbnail::new(image.try_get(0)?, path_id.to_owned()))
         } else {
             None
         };
-        let event = json!({"type":"attachment", "op":"add", "upload_space_used":realm_upload_usage(tx, realm).await?,
-            "attachment":{"id":id, "name":self.filename, "path_id":path_id, "size":size,
-                          "create_time":create_time, "message_ids":[]}});
-        Ok(Some(Prepared {
-            transaction: write.transaction,
-            path_id,
-            event,
+        Ok(Some(Stored {
+            id,
+            create_time,
             thumbnail,
         }))
+    }
+
+    pub(super) fn save_local(&self, storage: &Storage, path_id: &str) -> io::Result<()> {
+        storage
+            .root()
+            .create_file(&format!("files/{path_id}"), &self.data)
     }
 
     pub async fn save(&self, storage: Arc<Storage>, path_id: &str) -> io::Result<()> {
