@@ -1372,6 +1372,7 @@ impl UserReads {
         if alert_word_lowercase.is_some() && settings.alert_word_cache_manifest.is_none() {
             return Err("Alert-word DELETE requires ZULIP_RUST_ALERT_WORD_CACHE_MANIFEST".into());
         }
+        let send_alert_lowercase = alert_word_lowercase.clone();
         let channel_topics_lowercase = settings
             .channel_topics_lowercase_file
             .map(UnicodeLowercase::load)
@@ -1824,7 +1825,10 @@ impl UserReads {
             saved_snippet_max_content_length: settings.saved_snippet_max_content_length,
             bot_storage_size_limit: settings.bot_storage_size_limit,
             draft_writes: settings.draft_writes.map(Arc::new),
-            scheduled_writes: settings.scheduled_writes,
+            scheduled_writes: settings.scheduled_writes.map(|mut config| {
+                config.alert_word_lowercase = config.alert_word_lowercase.or(send_alert_lowercase);
+                config
+            }),
             message_summary: settings.message_summary.map(Arc::new),
             channel_email: settings.channel_email,
         })

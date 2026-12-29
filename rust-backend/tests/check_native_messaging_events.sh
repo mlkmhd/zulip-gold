@@ -80,17 +80,23 @@ if [ "$check_mode" = widgets ]; then
     queue=$(jq -er '.queue_id | strings' "$scratch/registered.json")
     cursor=$(jq -er '.last_event_id | numbers' "$scratch/registered.json")
 
+    widget_alert_words='["native-widget-fixture","برنامه"]'
+    expect_status "$(request widget_alert_words /api/v1/users/me/alert_words "${auth[@]}" \
+        --data-urlencode "alert_words=$widget_alert_words")" 200
+
     check_widget() {
-        local body=$1 expected=$2 update=$3 message
-        shift 3
+        local body=$1 expected=$2 update=$3 alert=$4 message
+        shift 4
         expect_status "$(request sent /api/v1/messages "${auth[@]}" \
             --data-urlencode "content=$body" "$@")" 200
         message=$(jq -er '.id | numbers' "$scratch/sent.json")
         expect_status "$(request stored "/api/v1/messages/$message" "${auth[@]}")" 200
-        jq -e --argjson message "$message" --argjson owner "$owner_id" --argjson expected "$expected" '
-            .message.submessages | length == 1 and (.[0] | .msg_type == "widget"
+        jq -e --argjson message "$message" --argjson owner "$owner_id" --argjson expected "$expected" \
+            --argjson alert "$alert" '
+            .message | ((.flags | index("has_alert_word") != null) == $alert)
+            and (.submessages | length == 1 and (.[0] | .msg_type == "widget"
                 and .message_id == $message and .sender_id == $owner and (.id | numbers)
-                and (.content | fromjson) == $expected)
+                and (.content | fromjson) == $expected))
         ' "$scratch/stored.json" >/dev/null
         expect_status "$(request events /api/v1/events "${auth[@]}" --get \
             --data-urlencode "queue_id=$queue" --data-urlencode "last_event_id=$cursor")" 200
@@ -118,15 +124,30 @@ if [ "$check_mode" = widgets ]; then
 
     check_widget $'/poll Which option?\n- First\n* Second' \
         '{"widget_type":"poll","extra_data":{"question":"Which option?","options":["First","Second"]}}' \
-        '{"type":"vote","key":"c1","vote":1}' \
+        '{"type":"vote","key":"c1","vote":1}' false \
         --data-urlencode type=direct --data-urlencode "to=[$owner_id]"
     check_widget $'/todo برنامه\n- Review: Check messages\n- Ship' \
         '{"widget_type":"todo","extra_data":{"task_list_title":"برنامه","tasks":[{"task":"Review","desc":"Check messages"},{"task":"Ship","desc":""}]}}' \
-        '{"type":"strike","key":"1"}' \
+        '{"type":"strike","key":"1"}' true \
         --data-urlencode type=channel --data-urlencode "to=$channel" --data-urlencode 'topic=Native widget fixture'
     expect_status "$(request queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
         --data-urlencode "queue_id=$queue")" 200
-    echo 'Native HTTPS saved poll and to-do widgets with their messages and synchronized them in message events.'
+    expect_status "$(request alert_message /api/v1/messages "${auth[@]}" \
+        --data-urlencode type=channel --data-urlencode "to=$channel" \
+        --data-urlencode 'topic=Native alert fixture' --data-urlencode 'content=An ordinary message')" 200
+    alert_id=$(jq -er '.id | numbers' "$scratch/alert_message.json")
+    expect_status "$(request edit_alert_message "/api/v1/messages/$alert_id" "${auth[@]}" \
+        --request PATCH --data-urlencode 'content=برنامه تازه')" 200
+    expect_status "$(request matched_edit "/api/v1/messages/$alert_id" "${auth[@]}")" 200
+    jq -e '.message.flags | index("has_alert_word") != null' "$scratch/matched_edit.json" >/dev/null
+    expect_status "$(request clear_alert_message "/api/v1/messages/$alert_id" "${auth[@]}" \
+        --request PATCH --data-urlencode 'content=An ordinary message again')" 200
+    expect_status "$(request unmatched_edit "/api/v1/messages/$alert_id" "${auth[@]}")" 200
+    jq -e '.message.flags | index("has_alert_word") == null' "$scratch/unmatched_edit.json" >/dev/null
+
+    expect_status "$(request remove_widget_alert_words /api/v1/users/me/alert_words "${auth[@]}" \
+        --request DELETE --data-urlencode "alert_words=$widget_alert_words")" 200
+    echo 'Native HTTPS saved poll and to-do widgets and updated Unicode alert flags on send and edit.'
     exit 0
 fi
 

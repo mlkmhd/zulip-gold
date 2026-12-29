@@ -69,6 +69,10 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
     let native_attachments = matches!(&mode, Mode::Native)
         && optional_env("ZULIP_NATIVE_ENABLE_ATTACHMENTS")?.as_deref() == Some("1");
     let config = ScheduledWriteConfig {
+        alert_word_lowercase: env::var_os("ZULIP_RUST_ALERT_WORD_LOWERCASE_FILE")
+            .map(|path| _zulip_backend::http::UnicodeLowercase::load(std::path::Path::new(&path)))
+            .transpose()?
+            .map(Into::into),
         message_writes: false,
         native_outgoing_webhooks: false,
         native_website_previews: matches!(mode, Mode::Native)

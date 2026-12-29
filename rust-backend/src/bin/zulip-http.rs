@@ -1443,6 +1443,7 @@ fn scheduled_write_config(
     Ok(
         if scheduled_message_writes || render_preview || send_cache.is_some() {
             Some(ScheduledWriteConfig {
+                alert_word_lowercase: None,
                 native_outgoing_webhooks,
                 native_website_previews,
                 message_writes: scheduled_message_writes,

@@ -222,6 +222,7 @@ mod topic_delete_write;
 mod tornado_routing;
 mod typing_write;
 mod unicode_lowercase;
+pub use unicode_lowercase::UnicodeLowercase;
 mod user_agent;
 pub mod user_directory;
 mod user_reads;
@@ -370,6 +371,7 @@ pub struct UserReadConfig<'a> {
 
 #[derive(Clone)]
 pub struct ScheduledWriteConfig {
+    pub alert_word_lowercase: Option<Arc<UnicodeLowercase>>,
     pub native_outgoing_webhooks: bool,
     pub native_website_previews: bool,
     pub message_writes: bool,

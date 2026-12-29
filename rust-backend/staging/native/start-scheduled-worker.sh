@@ -8,6 +8,9 @@ configure_activity_broker
 if [ -n "${ZULIP_RUST_SOFT_DEACTIVATION_CACHE_MANIFEST:-}" ]; then
     install -m 400 -o nobody -g nogroup /run/secrets/realm-settings-cache "$ZULIP_RUST_SOFT_DEACTIVATION_CACHE_MANIFEST"
 fi
+if [ -n "${ZULIP_RUST_ALERT_WORD_LOWERCASE_FILE:-}" ]; then
+    install -m 400 -o nobody -g nogroup /run/secrets/message-profile-lowercase "$ZULIP_RUST_ALERT_WORD_LOWERCASE_FILE"
+fi
 if [ -n "${ZULIP_RUST_NATIVE_WEBSITE_MEDIA_POLICY:-}" ]; then
     install -m 400 -o nobody -g nogroup /run/secrets/website-media-policy "$ZULIP_RUST_NATIVE_WEBSITE_MEDIA_POLICY"
 fi

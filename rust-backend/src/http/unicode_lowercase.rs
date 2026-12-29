@@ -4,7 +4,7 @@ use serde::Deserialize;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct UnicodeLowercase {
+pub struct UnicodeLowercase {
     mappings: HashMap<char, String>,
     cased: Vec<[u32; 2]>,
     case_ignorable: Vec<[u32; 2]>,

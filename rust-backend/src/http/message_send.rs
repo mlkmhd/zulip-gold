@@ -431,8 +431,13 @@ impl Input {
                 (rendered, None)
             }
         };
-        let Some(alerts) =
-            message_alert_words::matching_recipients(&transaction, &members, &self.content).await?
+        let Some(alerts) = message_alert_words::matching_recipients(
+            &transaction,
+            &members,
+            &self.content,
+            config.alert_word_lowercase.as_deref(),
+        )
+        .await?
         else {
             return Ok(None);
         };

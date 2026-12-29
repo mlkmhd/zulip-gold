@@ -296,9 +296,13 @@ impl Change {
             (body, Vec::new())
         };
         let receipt_users: Vec<_> = receipts.keys().copied().collect();
-        let Some(alerts) =
-            message_alert_words::matching_recipients(&transaction, &receipt_users, &self.content)
-                .await?
+        let Some(alerts) = message_alert_words::matching_recipients(
+            &transaction,
+            &receipt_users,
+            &self.content,
+            config.alert_word_lowercase.as_deref(),
+        )
+        .await?
         else {
             return Ok(Preparation::Delegate);
         };

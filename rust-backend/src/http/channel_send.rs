@@ -397,8 +397,13 @@ impl Target {
         let Some(links) = topic_links(&self.topic, &filters) else {
             return Ok(None);
         };
-        let Some(alerts) =
-            message_alert_words::matching_recipients(&tx, &members, &rendered.body.content).await?
+        let Some(alerts) = message_alert_words::matching_recipients(
+            &tx,
+            &members,
+            &rendered.body.content,
+            config.alert_word_lowercase.as_deref(),
+        )
+        .await?
         else {
             return Ok(None);
         };
