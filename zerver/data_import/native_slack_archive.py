@@ -50,6 +50,26 @@ def native_slack_messages(
         return None
 
 
+def native_slack_idle_ids(
+    directory: str,
+    days: dict[str, list[str]],
+    users: list[str],
+    mapping: dict[str, int],
+    now: float,
+) -> set[int] | None:
+    payload = json.dumps(dict(days=days, users=users, mapping=mapping, now=now)).encode()
+    result = _run_native(["classify-slack-activity", directory], input_data=payload)
+    if result is None:
+        return None
+    try:
+        idle = json.loads(result)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(idle, list) or any(type(user_id) is not int for user_id in idle):
+        return None
+    return set(idle)
+
+
 def native_slack_conversation_plan(
     directory: str, users: dict[str, int]
 ) -> dict[str, list[dict[str, Any]]] | None:

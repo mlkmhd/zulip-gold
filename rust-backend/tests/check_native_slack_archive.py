@@ -12,6 +12,7 @@ from zipfile import ZipFile
 from zerver.data_import.native_slack_archive import (
     native_slack_archive,
     native_slack_conversation_plan,
+    native_slack_idle_ids,
     native_slack_messages,
 )
 
@@ -228,6 +229,55 @@ def compare_mixed_conversation_plan(directory: Path) -> None:
     compare_conversation_plan(directory)
 
 
+def compare_activity(directory: Path) -> None:
+    now = 10_000_000
+    boundary = now - 60 * 24 * 60 * 60
+    recent = now - 3
+    day = "2024-12-02.json"
+    sharing = directory / "sharing"
+    sharing.mkdir(parents=True)
+    messages = [
+        *[{"ts": boundary, "user": "ten"} for _ in range(10)],
+        *[{"ts": boundary, "user": "eleven"} for _ in range(11)],
+        {"ts": str(recent), "user": "recent"},
+        {"ts": recent, "user": None, "file": {"user": "hidden"}},
+        {"ts": recent, "user": "U00"},
+        {"ts": recent, "mimetype": "application/vnd.slack-docs", "user": "ignored"},
+        {"ts": recent, "file": {"user": "file"}},
+        {"ts": recent, "file": {}, "bot_id": "bot"},
+        {"ts": recent, "user": "active-alias"},
+        {"ts": boundary, "user": "exact-cutoff"},
+    ]
+    (sharing / day).write_text(json.dumps(messages))
+    users = {
+        "ten": 1,
+        "eleven": 2,
+        "recent": 3,
+        "hidden": 4,
+        "U00": 5,
+        "ignored": 6,
+        "file": 7,
+        "bot": 8,
+        "active-alias": 9,
+        "inactive-alias": 9,
+        "exact-cutoff": 10,
+    }
+    assert native_slack_idle_ids(str(directory), {day: ["sharing"]}, list(users), users, now) == {
+        1,
+        4,
+        5,
+        6,
+        9,
+        10,
+    }
+    assert (
+        native_slack_idle_ids(
+            str(directory), {"missing.json": ["sharing"]}, list(users), users, now
+        )
+        is None
+    )
+
+
 def compare_message_text(binary: Path) -> None:
     source = FIXTURES.parent / "slack_message_conversion.json"
     fixtures = json.loads(source.read_text())["regular_tests"]
@@ -269,6 +319,7 @@ def main() -> None:
         with patch.dict("os.environ", {"ZULIP_RUST_SLACK_ARCHIVE_BIN": str(binary)}):
             compare_mixed_conversations(scratch)
             compare_mixed_conversation_plan(scratch / "memberships")
+            compare_activity(scratch / "activity")
 
         source = scratch / "unsupported.zip"
         destination = scratch / "unsupported"

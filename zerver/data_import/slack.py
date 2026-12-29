@@ -58,6 +58,7 @@ from zerver.data_import.native_slack_api import native_slack_request, native_sla
 from zerver.data_import.native_slack_archive import (
     native_slack_archive,
     native_slack_conversation_plan,
+    native_slack_idle_ids,
     native_slack_messages,
 )
 from zerver.data_import.sequencer import NEXT_ID
@@ -856,6 +857,25 @@ def process_long_term_idle_users(
     added_dms: AddedDMsT,
     zerver_userprofile: list[ZerverFieldsT],
 ) -> set[int]:
+    if os.environ.get("ZULIP_RUST_SLACK_ARCHIVE_BIN"):
+        now = float(timezone_now().timestamp())
+        paths = slack_export_days(slack_data_dir, [*added_channels, *added_mpims, *added_dms])
+        days = {
+            day: [os.path.relpath(path, slack_data_dir) for path in paths[day]] for day in paths
+        }
+        idle = native_slack_idle_ids(
+            slack_data_dir,
+            days,
+            [user["id"] for user in users],
+            slack_user_id_to_zulip_user_id,
+            now,
+        )
+        if idle is not None:
+            for profile in zerver_userprofile:
+                if profile["id"] in idle:
+                    profile["long_term_idle"] = True
+                    profile["last_active_message_id"] = 1
+            return idle
     return long_term_idle_helper(
         get_messages_iterator(slack_data_dir, added_channels, added_mpims, added_dms),
         get_message_sending_user,
@@ -964,6 +984,17 @@ def convert_slack_workspace_messages(
     return total_reactions, total_uploads, total_attachments
 
 
+def slack_export_days(slack_data_dir: str, dir_names: list[str]) -> dict[str, list[str]]:
+    all_json_names: dict[str, list[str]] = defaultdict(list)
+    for dir_name in dir_names:
+        dir_path = os.path.join(slack_data_dir, dir_name)
+        json_names = os.listdir(dir_path)
+        for json_name in json_names:
+            if json_name.endswith(".json"):
+                all_json_names[json_name].append(dir_path)
+    return all_json_names
+
+
 def get_messages_iterator(
     slack_data_dir: str,
     added_channels: dict[str, Any],
@@ -976,13 +1007,7 @@ def get_messages_iterator(
     large imports that can OOM kill."""
 
     dir_names = [*added_channels, *added_mpims, *added_dms]
-    all_json_names: dict[str, list[str]] = defaultdict(list)
-    for dir_name in dir_names:
-        dir_path = os.path.join(slack_data_dir, dir_name)
-        json_names = os.listdir(dir_path)
-        for json_name in json_names:
-            if json_name.endswith(".json"):
-                all_json_names[json_name].append(dir_path)
+    all_json_names = slack_export_days(slack_data_dir, dir_names)
 
     conversation_kinds = None
     if os.environ.get("ZULIP_RUST_SLACK_ARCHIVE_BIN"):
