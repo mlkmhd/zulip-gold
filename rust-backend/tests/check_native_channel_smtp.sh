@@ -21,7 +21,7 @@ SQL
         --mail-from sender@example.test
     )
     printf '%s\r\n' 'From: Sender <sender@example.test>' 'Subject: SMTP ingress fixture' \
-        'Content-Type: text/plain; charset=utf-8' '' '. A line starting with a dot.' >"$scratch/smtp-ingress.eml"
+        'Content-Type: text/plain; charset=utf-8' '' '.A line starting with a dot.' >"$scratch/smtp-ingress.eml"
     for attempt in {1..30}; do
         if curl "${smtp_options[@]}" --mail-rcpt "$address" --upload-file "$scratch/smtp-ingress.eml" \
             >"$scratch/smtp-response" 2>"$scratch/smtp-error"; then
@@ -43,7 +43,7 @@ SQL
     test "$rejected" -ne 0 && test "$status" = 550
     test "$(query <<'SQL'
 SELECT count(*) FROM zulip.zerver_message
-WHERE subject='SMTP ingress fixture' AND content LIKE '%. A line starting with a dot.%';
+WHERE subject='SMTP ingress fixture' AND content LIKE '%.A line starting with a dot.%';
 SQL
 )" = 1
     printf 'Native SMTP negotiated STARTTLS, delivered and deduplicated a channel message, and rejected an unrelated address.\n'

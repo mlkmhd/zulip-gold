@@ -55,6 +55,14 @@ fn text_char(ch: char) -> bool {
 // Text left after auto-linking still needs HTML escaping. Preserve complete
 // references in text using the same pattern as the native inline planner.
 pub(super) fn plain(html: &mut String, mut input: &str) -> Option<()> {
+    if let Some(rest) = input
+        .strip_prefix('.')
+        .filter(|rest| rest.starts_with(|ch: char| ch.is_ascii_alphabetic()))
+    {
+        // A leading period has no hostname label before it.
+        html.push('.');
+        input = rest;
+    }
     while let Some(ch) = input.chars().next() {
         let tail = &input[ch.len_utf8()..];
         match ch {
@@ -1334,6 +1342,24 @@ mod tests {
             Body::parse("~~~~\n~~~\nhello", 1000).unwrap().html,
             "<div class=\"codehilite\"><pre><span></span><code>~~~\nhello\n</code></pre></div>"
         );
+    }
+
+    #[test]
+    fn renders_literal_leading_periods() {
+        for (source, html) in [
+            (
+                ".A line starting with a dot.",
+                "<p>.A line starting with a dot.</p>",
+            ),
+            ("**.env**", "<p><strong>.env</strong></p>"),
+            (
+                "example.com",
+                r#"<p><a href="http://example.com">example.com</a></p>"#,
+            ),
+        ] {
+            let rendered = Body::render(source.to_owned(), None, &Emoji::default()).unwrap();
+            assert_eq!(rendered.html, html);
+        }
     }
 
     #[test]
