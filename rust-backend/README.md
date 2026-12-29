@@ -8883,6 +8883,8 @@ default when available, and `ZULIP_NATIVE_SIGNUP_DOMAIN_CONFIG` can select an
 installation-specific file. New users confirm their email address with a link valid for one day, choose a
 name and password, and receive a signed-in session. New accounts join the default
 channels and receive the built-in welcome message.
+When the organization has a waiting period, new members join provisionally.
+The native membership worker grants full membership when the waiting period ends.
 
 The same signup profile accepts existing direct email invitations in an
 invitation-only root organization. It preserves the assigned organization

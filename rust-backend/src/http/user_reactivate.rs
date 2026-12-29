@@ -241,6 +241,21 @@ pub(super) async fn role_count_for_realm(
     realm: i32,
     row: &Row,
 ) -> Result<Value, Error> {
+    count_roles_by_workplace(
+        tx,
+        realm,
+        row.try_get("workplace_role")?,
+        row.try_get("workplace_users_group_id")?,
+    )
+    .await
+}
+
+pub(super) async fn count_roles_by_workplace(
+    tx: &Transaction<'_>,
+    realm: i32,
+    workplace_role: Option<&str>,
+    workplace_group: i64,
+) -> Result<Value, Error> {
     let roles = tx
         .query_one(
             "SELECT count(*) FILTER (WHERE NOT is_bot AND role=100),
@@ -259,7 +274,7 @@ pub(super) async fn role_count_for_realm(
     let members: i64 = roles.try_get(3)?;
     let guests: i64 = roles.try_get(4)?;
     let total = owners + admins + moderators + members + guests;
-    let workplace = match row.try_get("workplace_role")? {
+    let workplace = match workplace_role {
         Some("role:nobody") => 0,
         Some("role:owners") => owners,
         Some("role:administrators") => owners + admins,
@@ -278,7 +293,7 @@ pub(super) async fn role_count_for_realm(
                 JOIN zulip.zerver_usergroupmembership m ON m.user_group_id=groups.id
                 JOIN zulip.zerver_userprofile u ON u.id=m.user_profile_id
              WHERE NOT u.is_bot AND u.is_active",
-                &[&row.try_get::<_, i64>("workplace_users_group_id")?],
+                &[&workplace_group],
             )
             .await?
             .try_get(0)?,

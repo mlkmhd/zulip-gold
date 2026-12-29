@@ -251,7 +251,8 @@ pub(super) struct Prepared<'a> {
     signup_referrer: Option<i32>,
     guest_peer_profiles: Vec<Value>,
     history: OnboardingHistory,
-    workplace_is_members: bool,
+    workplace_role: String,
+    workplace_group: i64,
     welcome_bot: i32,
     internal_client: i32,
     identicon_realm_uuid: Option<String>,
@@ -398,7 +399,8 @@ async fn prepare_locked<'a>(
              workplace.name, bot.id, internal.id, user_access.name, defaults.email_address_visibility,
              EXISTS (SELECT 1 FROM zulip.zerver_defaultstream d WHERE d.realm_id=r.id),
              EXISTS (SELECT 1 FROM zulip.zerver_onboardingusermessage o WHERE o.realm_id=r.id),
-             CASE WHEN r.default_avatar_source='J' THEN r.uuid::text END, r.send_welcome_emails
+             CASE WHEN r.default_avatar_source='J' THEN r.uuid::text END, r.send_welcome_emails,
+             r.waiting_period_threshold=0 AS full_member, r.workplace_users_group_id
          FROM zulip.zerver_realm r
          JOIN zulip.zerver_realmuserdefault defaults ON defaults.realm_id=r.id
          JOIN zulip.zerver_namedusergroup primary_group ON primary_group.realm_id=r.id
@@ -407,7 +409,7 @@ async fn prepare_locked<'a>(
             AND full_members.name='role:fullmembers' AND full_members.is_system_group
          JOIN zulip.zerver_namedusergroup workplace ON workplace.usergroup_ptr_id=r.workplace_users_group_id
             AND workplace.realm_id=r.id AND workplace.is_system_group
-            AND workplace.name IN ('role:members','role:everyone')
+            AND workplace.name IN ('role:members','role:everyone','role:fullmembers')
          JOIN zulip.zerver_namedusergroup user_access ON user_access.usergroup_ptr_id=r.can_access_all_users_group_id
             AND user_access.realm_id=r.id AND user_access.is_system_group
             AND (user_access.name='role:everyone' OR ($8 AND user_access.name='role:members'))
@@ -418,7 +420,7 @@ async fn prepare_locked<'a>(
            AND (r.default_avatar_source='G' OR ($10 AND r.default_avatar_source='J'))
            AND ($1::integer IS NULL OR EXISTS (SELECT 1 FROM zulip.zerver_userprofile admin
                 WHERE admin.id=$1 AND admin.realm_id=r.id AND admin.can_create_users AND NOT admin.is_bot))
-           AND r.waiting_period_threshold=0 AND r.emails_restricted_to_domains=$5
+           AND r.emails_restricted_to_domains=$5
            AND r.disallow_disposable_email_addresses=$6 AND NOT r.require_unique_names
            AND r.signup_announcements_stream_id IS NULL AND (NOT r.send_welcome_emails OR $11)
            AND r.welcome_message_custom_text='' AND r.demo_organization_scheduled_deletion_date IS NULL
@@ -438,7 +440,7 @@ async fn prepare_locked<'a>(
         return Ok(None);
     };
     let mut group_ids = vec![row.try_get(1)?];
-    if role == AccountRole::Member {
+    if role == AccountRole::Member && row.try_get::<_, bool>("full_member")? {
         group_ids.push(row.try_get(2)?);
     }
     let restrict_guests = row.try_get::<_, &str>(6)? == "role:members";
@@ -516,7 +518,8 @@ async fn prepare_locked<'a>(
         signup_referrer,
         guest_peer_profiles,
         history,
-        workplace_is_members: row.try_get::<_, &str>(3)? == "role:members",
+        workplace_role: row.try_get(3)?,
+        workplace_group: row.try_get("workplace_users_group_id")?,
         welcome_bot: row.try_get(4)?,
         internal_client: row.try_get(5)?,
         identicon_realm_uuid: row.try_get(10)?,
@@ -526,34 +529,13 @@ async fn prepare_locked<'a>(
 
 impl Prepared<'_> {
     pub(super) async fn audit_count(&self) -> Result<Value, Error> {
-        let users = self.transaction.query(
-            "SELECT is_bot,role,count(*) FROM zulip.zerver_userprofile WHERE realm_id=$1 AND is_active
-             GROUP BY is_bot,role",
-            &[&self.realm],
-        ).await?;
-        let mut counts = json!({"100":0,"200":0,"300":0,"400":0,"600":0});
-        let (mut humans, mut guests, mut bots): (i64, i64, i64) = (0, 0, 0);
-        for row in users {
-            let is_bot: bool = row.try_get(0)?;
-            let role: i16 = row.try_get(1)?;
-            let count: i64 = row.try_get(2)?;
-            if is_bot {
-                bots += count;
-            } else {
-                humans += count;
-                if role == 600 {
-                    guests += count;
-                }
-                counts[role.to_string()] = json!(count);
-            }
-        }
-        counts["non_workplace_users"] = json!(if self.workplace_is_members { guests } else { 0 });
-        counts["workplace_users"] = json!(if self.workplace_is_members {
-            humans - guests
-        } else {
-            humans
-        });
-        Ok(json!({"11":counts,"12":bots}))
+        super::user_reactivate::count_roles_by_workplace(
+            &self.transaction,
+            self.realm,
+            Some(&self.workplace_role),
+            self.workplace_group,
+        )
+        .await
     }
 
     fn native_email(&self) -> TextEmail {

@@ -52,7 +52,7 @@ const REUSABLE_INVITE: &str = "
             AND (channel.id IS NULL OR channel.invite_only OR channel.deactivated))";
 pub(in crate::http) const VALID_REALM: &str = "
     NOT r.deactivated AND NOT r.require_unique_names
-    AND r.default_language='en' AND r.default_avatar_source IN ('G','J') AND r.waiting_period_threshold=0
+    AND r.default_language='en' AND r.default_avatar_source IN ('G','J')
     AND r.signup_announcements_stream_id IS NULL
     AND r.welcome_message_custom_text='' AND r.demo_organization_scheduled_deletion_date IS NULL
     AND r.org_type NOT IN (30,35)";
