@@ -1562,6 +1562,9 @@ SQL
     createdb --template=upgrade_0497 upgrade_0494
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0494 \
         -f "$(dirname "$0")/seed_native_upgrade_0494.sql"
+    createdb --template=upgrade_0494 upgrade_0490
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0490 \
+        -f "$(dirname "$0")/seed_native_upgrade_0490.sql"
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         createdb --template=upgrade_0543_empty upgrade_0543
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0543 <<'SQL'
@@ -3216,6 +3219,27 @@ FROM zulip.zerver_scheduledmessage
 WHERE content IN ('Website scheduled to channel', 'Website scheduled to self', 'Integration scheduled to channel');
 SELECT count(*)=2 AND bool_and(edit_history::jsonb->0->>'timestamp' = CASE id WHEN 1 THEN '2' ELSE '1' END)
 FROM zulip.zerver_message WHERE id IN (1, 2);
+SQL
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0490 \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0490 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0490 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0490-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0490-status.json"
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0490 <<'SQL' | diff -u <(printf '%s\n' t t t t t t) -
+SELECT count(*)=4 FROM zulip.django_migrations WHERE app='zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0491' AND '0494';
+SELECT count(*)=1 AND bool_and(step.timestamp='2023-11-22 12:34:56+00'::timestamptz
+    AND lower(profile.delivery_email::text)='owner@example.test')
+FROM zulip.zerver_onboardingstep AS step JOIN zulip.zerver_userprofile AS profile ON profile.id=step.user_id
+WHERE step.onboarding_step='legacy-checklist';
+SELECT to_regclass('zulip.zerver_userhotspot') IS NULL
+    AND pg_get_serial_sequence('zulip.zerver_onboardingstep', 'id')='zulip.zerver_onboardingstep_id_seq'
+    AND to_regclass('zulip.zerver_onboardingstep_user_id_3ced3a3a') IS NOT NULL;
+SELECT count(*)=4 FROM zulip.auth_permission AS perm JOIN zulip.django_content_type AS kind ON kind.id=perm.content_type_id
+WHERE kind.app_label='zerver' AND kind.model='onboardingstep' AND perm.codename LIKE '%_onboardingstep';
+SELECT count(*)>0 AND bool_and(automatically_follow_topics_where_mentioned) FROM zulip.zerver_realmuserdefault;
+SELECT count(*)>0 AND bool_and(automatically_follow_topics_where_mentioned) FROM zulip.zerver_userprofile;
 SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         upgrade_avatars="$scratch/upgrade-0543-avatars"

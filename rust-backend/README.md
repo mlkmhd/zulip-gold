@@ -4192,13 +4192,17 @@ method and a configured listener for the destination host.
 
 <a id="upgrade-a-database-from-zerver-migration-0497"></a>
 
-## Upgrade a database from zerver migration 0494
+<a id="upgrade-a-database-from-zerver-migration-0494"></a>
+
+## Upgrade a database from zerver migration 0490
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0494_realmuserdefault_automatically_follow_topics_where_mentioned_and_more`
-or later applied. The upgrade restores the sender's read preference for
+`0490_renumber_options_desktop_icon_count_display` or later applied. The
+upgrade preserves completed onboarding steps, adds the push notification
+settings, and enables automatic following for mentioned topics by default.
+It restores the sender's read preference for
 scheduled messages and corrects recent edit history ordering. It preserves the
 announcement channel selections and initializes the update channel from the
 new-channel announcement setting. It applies the historical message-access repair and marks the inbox and recent
@@ -4250,7 +4254,7 @@ For a database before zerver 0743, set
 PGDATABASE=zulip zulip-db upgrade
 ```
 
-The command applies pending zerver migrations from 0495 through 0822 and records
+The command applies pending zerver migrations from 0491 through 0822 and records
 them in the existing migration ledger. For a database with pending migration
 0622 and legacy image attachments, set `ZULIP_NATIVE_LOCAL_FILES_DIR` to the
 original attachment directory or `ZULIP_NATIVE_S3_UPLOADS_BUCKET` to the
