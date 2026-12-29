@@ -112,6 +112,65 @@ PY
     request --data-urlencode "key=$key" --data-urlencode "user_id=$owner_id" \
         --data-urlencode "csrfmiddlewaretoken=$second_token" --cookie "__Host-csrftoken=$csrf_cookie"
     grep -Fxq 'Legacy realm import status handler' "$fixture/body"
+
+    if [ "${ZULIP_TEST_REALM_IMPORT_OWNER_ACTIVATION:-0}" = 1 ]; then
+        request --header "Origin: $ZULIP_NATIVE_BROWSER_ORIGIN" \
+            --data-urlencode "key=$key" --data-urlencode 'user_id=' \
+            --data-urlencode 'csrfmiddlewaretoken=invalid' --cookie "__Host-csrftoken=$csrf_cookie"
+        grep -Fxq 'Legacy realm import status handler' "$fixture/body"
+        request --header 'Origin: https://elsewhere.example.test' \
+            --data-urlencode "key=$key" --data-urlencode 'user_id=' \
+            --data-urlencode "csrfmiddlewaretoken=$second_token" --cookie "__Host-csrftoken=$csrf_cookie"
+        grep -Fxq 'Legacy realm import status handler' "$fixture/body"
+        test "$(query -c "SELECT count(*) FROM zulip.zerver_preregistrationuser WHERE email='verified@example.test'")" = 0
+
+        submit_activation() {
+            local name=$1
+            native_test_request "$fixture/activation-$name-headers" "$fixture/activation-$name-body" \
+                --silent --show-error --noproxy '*' --max-time 20 --cacert "$certificate" \
+                --resolve "$ZULIP_NATIVE_HOST:$ZULIP_NATIVE_HTTPS_PORT:127.0.0.1" \
+                --header "Origin: $ZULIP_NATIVE_BROWSER_ORIGIN" \
+                --data-urlencode "key=$key" --data-urlencode 'user_id=' \
+                --data-urlencode "csrfmiddlewaretoken=$second_token" --cookie "__Host-csrftoken=$csrf_cookie" \
+                "$ZULIP_NATIVE_BROWSER_ORIGIN/realm/import/post_process/$key" \
+                >"$fixture/activation-$name-status"
+        }
+
+        submit_activation first &
+        first_activation=$!
+        submit_activation second &
+        second_activation=$!
+        wait "$first_activation"
+        wait "$second_activation"
+        for name in first second; do
+            test "$(cat "$fixture/activation-$name-status")" = 302
+            grep -Eiq '^cache-control: .*no-store' "$fixture/activation-$name-headers"
+            sed -nE 's/^location: (.+)\r$/\1/ip' "$fixture/activation-$name-headers" >"$fixture/activation-$name-url"
+        done
+        cmp "$fixture/activation-first-url" "$fixture/activation-second-url"
+        activation_url=$(cat "$fixture/activation-first-url")
+        activation_key=${activation_url#"$ZULIP_NATIVE_BROWSER_ORIGIN/accounts/do_confirm/"}
+        test "$activation_url" = "$ZULIP_NATIVE_BROWSER_ORIGIN/accounts/do_confirm/$activation_key"
+        [[ "$activation_key" =~ ^[a-zA-Z0-9]{24}$ ]]
+        test "$(query -c "SELECT count(*) FROM zulip.zerver_preregistrationuser WHERE email='verified@example.test'")" = 1
+        activation_state=$(query -v activation_key="$activation_key" -v activation_url="$activation_url" <<'SQL'
+SELECT signup.invited_as, signup.is_realm_importer, signup.include_realm_default_subscriptions,
+       signup.status, registration.status, registration.data_import_metadata->>'need_select_realm_owner',
+       extract(epoch FROM confirmation.expiry_date-confirmation.date_sent)::integer
+FROM zulip.confirmation_confirmation AS confirmation
+JOIN zulip.zerver_preregistrationuser AS signup ON signup.id=confirmation.object_id
+    AND signup.realm_id=confirmation.realm_id
+JOIN zulip.django_content_type AS kind ON kind.id=confirmation.content_type_id
+JOIN zulip.zerver_preregistrationrealm AS registration ON registration.created_realm_id=signup.realm_id
+    AND registration.email=signup.email
+WHERE confirmation.confirmation_key=:'activation_key' AND confirmation.type=1
+    AND kind.app_label='zerver' AND kind.model='preregistrationuser'
+    AND registration.data_import_metadata->>'user_activation_url'=:'activation_url';
+SQL
+)
+        test "$activation_state" = '100|t|t|0|0|true|172800'
+    fi
+
     query -c "UPDATE zulip.zerver_preregistrationrealm SET status=1 WHERE email='verified@example.test'"
     request
     grep -Fxq 'Legacy realm import status handler' "$fixture/body"

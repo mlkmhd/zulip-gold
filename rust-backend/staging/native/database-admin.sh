@@ -384,6 +384,20 @@ GRANT SELECT (email) ON zulip.zerver_preregistrationuser TO zulip_listener;
 GRANT SELECT (type, address) ON zulip.zerver_scheduledemail TO zulip_listener;
 SQL
         ;;
+    configure-realm-import-activation)
+        exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
+GRANT SELECT (id, email, realm_id, status, created_user_id, realm_creation, is_realm_importer,
+              invited_as, password_required, external_auth_id, include_realm_default_subscriptions),
+    INSERT (email, full_name, full_name_validated, notify_referrer_on_join, invited_at,
+            realm_creation, password_required, status, invited_as, include_realm_default_subscriptions,
+            realm_id, is_realm_importer)
+    ON zulip.zerver_preregistrationuser TO zulip_listener;
+GRANT INSERT (object_id, date_sent, confirmation_key, content_type_id, type, realm_id, expiry_date)
+    ON zulip.confirmation_confirmation TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.zerver_preregistrationuser_id_seq, zulip.confirmation_confirmation_id_seq
+    TO zulip_listener;
+SQL
+        ;;
     configure-public-signup)
         exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
 CREATE TABLE IF NOT EXISTS zulip.native_external_signup_invitation (

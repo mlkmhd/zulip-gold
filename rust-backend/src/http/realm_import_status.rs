@@ -163,7 +163,12 @@ pub async fn router(
     });
     Ok(Router::new()
         .route(ROUTE, get(status).fallback(fallback))
-        .route(owner_form::ROUTE, get(owner_form::get).fallback(fallback))
+        .route(
+            owner_form::ROUTE,
+            get(owner_form::get)
+                .post(owner_form::post)
+                .fallback(fallback),
+        )
         .with_state(state))
 }
 
