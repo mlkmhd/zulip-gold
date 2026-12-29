@@ -36,8 +36,11 @@ fn request(mut socket: TcpStream) -> std::io::Result<()> {
         ),
         "GET http://website-fixture.test/card HTTP/1.1"
         | "GET http://website-fixture.test/edited HTTP/1.1"
-        | "GET http://website-fixture.test/draft HTTP/1.1" => {
-            let body: &[u8] = if path.contains("/draft") {
+        | "GET http://website-fixture.test/draft HTTP/1.1"
+        | "GET http://www.youtube.com/watch?v=NativeFixture01&feature=fixture HTTP/1.1" => {
+            let body: &[u8] = if path.contains("www.youtube.com/") {
+                br#"<!doctype html><title>Native &amp; local lesson</title>"#
+            } else if path.contains("/draft") {
                 br#"<!doctype html><title>Unsaved draft title</title>
 <h1>Draft page</h1><img src="/draft.png"><p>Draft description</p>"#
             } else if path.contains("/edited") {

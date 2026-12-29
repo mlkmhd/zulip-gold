@@ -14,7 +14,8 @@ WHERE account.delivery_email=:'owner' AND realm.string_id='';
 SQL
 )
     enabled=$(query -c "SELECT inline_url_embed_preview FROM zulip.zerver_realm WHERE string_id=''")
-    query -c "UPDATE zulip.zerver_realm SET inline_url_embed_preview=true WHERE string_id=''"
+    enabled_images=$(query -c "SELECT inline_image_preview FROM zulip.zerver_realm WHERE string_id=''")
+    query -c "UPDATE zulip.zerver_realm SET inline_url_embed_preview=true, inline_image_preview=true WHERE string_id=''"
     http() {
         local path=$1 status
         shift
@@ -74,19 +75,39 @@ SQL
 
     : >"$scratch/website-preview-events"
     http "/api/v1/messages/$message" --request PATCH --data-urlencode 'content=http://website-fixture.test/edited'
-    collect_preview_events "$message" '
+    cursor=$(collect_preview_events "$message" '
         map(select(.message_id == $message)) as $matching
         | select(($matching | length) == 2)
         | select($matching[0].rendering_only == false and $matching[0].content == "http://website-fixture.test/edited")
         | select($matching[1].rendering_only and ($matching[1].rendered_content
             | contains("Replacement title") and (contains("A &amp; B") | not)))
         | $cursor
-    ' "$cursor" >/dev/null
+    ' "$cursor")
     http "/api/v1/messages/$message"
     jq -e '.message.content | contains("message_embed_title") and contains("Replacement title")' \
         "$scratch/website-preview-body" >/dev/null
     http "/api/v1/messages/$message" --get --data-urlencode apply_markdown=false
     jq -e '.message.content == "http://website-fixture.test/edited"' "$scratch/website-preview-body" >/dev/null
+
+    youtube_url='http://www.youtube.com/watch?v=NativeFixture01&feature=fixture'
+    : >"$scratch/website-preview-events"
+    video=$(send "$youtube_url")
+    cursor=$(collect_preview_events "$video" '
+        map(select(.message.id == $message or .message_id == $message)) as $matching
+        | select(($matching | length) == 2 and $matching[0].id < $matching[1].id)
+        | select($matching[1].rendered_content
+            | contains("youtube-video message_inline_image")
+              and contains("data-id=\"NativeFixture01\"")
+              and contains("YouTube - Native &amp; local lesson")
+              and contains("https://camo.example.test/")
+              and (contains("message_embed") | not))
+        | $cursor
+    ' "$cursor")
+    http "/api/v1/messages/$video" --get --data-urlencode apply_markdown=false
+    jq -e --arg url "$youtube_url" '.message.content == $url' "$scratch/website-preview-body" >/dev/null
+    http "/api/v1/messages/$video" --request PATCH --data-urlencode 'content=Video link removed'
+    http "/api/v1/messages/$video"
+    jq -e '.message.content == "<p>Video link removed</p>"' "$scratch/website-preview-body" >/dev/null
 
     http /api/v1/register --data-urlencode 'event_types=["url_embed_data"]'
     draft_queue=$(jq -er '.queue_id | strings' "$scratch/website-preview-body")
@@ -106,21 +127,51 @@ SQL
     render_draft
     jq -e '.rendered | contains("message_embed_title") and contains("Unsaved draft title")' \
         "$scratch/website-preview-body" >/dev/null
+    # A fresh queue keeps the video draft check independent of the earlier card.
     http /api/v1/events --request DELETE --data-urlencode "queue_id=$draft_queue"
+    http /api/v1/register --data-urlencode 'event_types=["url_embed_data"]'
+    draft_queue=$(jq -er '.queue_id | strings' "$scratch/website-preview-body")
+    draft="See $youtube_url"
+    render_draft
+    jq -e '.rendered | contains("youtube-video") and contains("NativeFixture01")
+        and (contains("YouTube - Native") | not)' "$scratch/website-preview-body" >/dev/null
+    http /api/v1/events --get --data-urlencode "queue_id=$draft_queue" --data-urlencode last_event_id=-1
+    jq -e --arg draft "$draft" '
+        any(.events[]; .type == "url_embed_data" and .content == $draft
+            and (.rendered_content | contains("youtube-video") and contains("YouTube - Native &amp; local lesson")))
+    ' "$scratch/website-preview-body" >/dev/null
+    render_draft
+    jq -e '.rendered | contains("youtube-video") and contains("YouTube - Native &amp; local lesson")' \
+        "$scratch/website-preview-body" >/dev/null
+    http /api/v1/events --request DELETE --data-urlencode "queue_id=$draft_queue"
+
+    query -c "UPDATE zulip.zerver_realm SET inline_url_embed_preview=false WHERE string_id=''"
+    http /api/v1/messages/render --data-urlencode "content=[A local lesson]($youtube_url)"
+    jq -e '.rendered | contains("A local lesson") and contains("youtube-video")
+        and (contains("YouTube - Native") | not)' "$scratch/website-preview-body" >/dev/null
+    http /api/v1/messages/render --data-urlencode "content=> $youtube_url"
+    jq -e '.rendered | contains("blockquote") and (contains("youtube-video") | not)' \
+        "$scratch/website-preview-body" >/dev/null
+    query -c "UPDATE zulip.zerver_realm SET inline_image_preview=false WHERE string_id=''"
+    http /api/v1/messages/render --data-urlencode "content=$youtube_url"
+    jq -e '.rendered | contains("NativeFixture01") and (contains("youtube-video") | not)' \
+        "$scratch/website-preview-body" >/dev/null
 
     website_proxy_log >"$scratch/website-preview-wire"
     test "$(grep -Fc 'GET http://website-fixture.test/redirect HTTP/1.1' "$scratch/website-preview-wire")" = 1
     test "$(grep -Fc 'GET http://website-fixture.test/card HTTP/1.1' "$scratch/website-preview-wire")" = 1
     test "$(grep -Fc 'GET http://website-fixture.test/edited HTTP/1.1' "$scratch/website-preview-wire")" = 1
     test "$(grep -Fc 'GET http://website-fixture.test/draft HTTP/1.1' "$scratch/website-preview-wire")" = 1
-    test "$(grep -c '^GET ' "$scratch/website-preview-wire")" = 4
+    test "$(grep -Fc "GET $youtube_url HTTP/1.1" "$scratch/website-preview-wire")" = 2
+    test "$(grep -c '^GET ' "$scratch/website-preview-wire")" = 6
     test "$(query --set=own="$own" --set=quoted="$quoted" <<'SQL'
 SELECT count(*) FROM zulip.native_website_preview WHERE message_id IN (:own,:quoted);
 SQL
 )" = 0
     http /api/v1/events --request DELETE --data-urlencode "queue_id=$queue"
-    query --set=enabled="$enabled" <<'SQL'
-UPDATE zulip.zerver_realm SET inline_url_embed_preview=:'enabled' WHERE string_id='';
+    query --set=enabled="$enabled" --set=enabled_images="$enabled_images" <<'SQL'
+UPDATE zulip.zerver_realm SET inline_url_embed_preview=:'enabled', inline_image_preview=:'enabled_images'
+WHERE string_id='';
 SQL
-    printf 'Native website previews delivered cards for sent messages, edited messages and the authenticated draft.\n'
+    printf 'Native website previews delivered cards and YouTube thumbnails with titles on messages and drafts.\n'
 )

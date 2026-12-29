@@ -8,6 +8,15 @@ use super::{
     native_website_previews::{Config, WorkerError},
 };
 
+// Previously cached rows contain only the website card suffix. New rows
+// retain the complete preview so a fetched title can change an inline link.
+fn cached_rendering(html: &str, stored: &str) -> Option<String> {
+    if let Some(rendered) = stored.strip_prefix("rendered:") {
+        return Some(rendered.to_owned());
+    }
+    (!stored.is_empty()).then(|| format!("{html}{stored}"))
+}
+
 pub(super) async fn request(
     database: &Client,
     user: i32,
@@ -32,14 +41,14 @@ pub(super) async fn request(
            urls=EXCLUDED.urls, cards=NULL, sent=false, generation=EXCLUDED.generation,
            ready_at=EXCLUDED.ready_at, expires_at=EXCLUDED.expires_at
          WHERE draft.content<>EXCLUDED.content OR draft.urls<>EXCLUDED.urls
-            OR draft.expires_at<=statement_timestamp()",
+            OR draft.html<>EXCLUDED.html OR draft.expires_at<=statement_timestamp()",
             &[&user, &content, &html, &urls],
         )
         .await?;
     if replaced != 0 {
         return Ok(None);
     }
-    database
+    let stored: Option<String> = database
         .query_opt(
             "SELECT cards FROM zulip.native_website_draft
          WHERE user_id=$1 AND content=$2 AND urls=$3 AND expires_at>statement_timestamp()",
@@ -47,8 +56,11 @@ pub(super) async fn request(
         )
         .await?
         .map(|row| row.try_get(0))
-        .transpose()
-        .map(Option::flatten)
+        .transpose()?
+        .flatten();
+    Ok(stored
+        .as_deref()
+        .and_then(|stored| cached_rendering(html, stored)))
 }
 
 pub(super) async fn process(
@@ -86,25 +98,39 @@ pub(super) async fn process(
     let generation: i64 = row.try_get("generation")?;
     let version: i64 = row.try_get("version")?;
     let realm: i32 = row.try_get("realm_id")?;
-    let cards = if !row.try_get::<_, bool>("eligible")? {
-        String::new()
-    } else if let Some(cards) = row.try_get("cards")? {
-        cards
+    let html: &str = row.try_get("html")?;
+    let rendered = if !row.try_get::<_, bool>("eligible")? {
+        None
+    } else if let Some(stored) = row.try_get::<_, Option<&str>>("cards")? {
+        cached_rendering(html, stored)
     } else {
-        config.cards(realm, row.try_get("urls")?).await?
+        config
+            .previews(realm, row.try_get("urls")?, html)
+            .await?
+            .apply(html)
     };
-    let needs_event = !cards.is_empty();
+    let stored = rendered
+        .as_ref()
+        .map_or_else(String::new, |html| format!("rendered:{html}"));
     let current = connection.execute(
         "UPDATE zulip.native_website_draft SET cards=$4, sent=$5, ready_at=statement_timestamp()+interval '10 seconds'
          WHERE user_id=$1 AND generation=$2 AND version=$3 AND expires_at>statement_timestamp()",
-        &[&user, &generation, &version, &cards, &!needs_event],
+        &[&user, &generation, &version, &stored, &rendered.is_none()],
     ).await?;
-    if current == 1 && needs_event {
+    if current == 1
+        && let Some(rendered) = rendered
+    {
         let content: &str = row.try_get("content")?;
-        let html: &str = row.try_get("html")?;
-        activity.notify_event(realm, &[user], json!({
-            "type":"url_embed_data", "content":content, "rendered_content":format!("{html}{cards}"),
-        })).await.map_err(|error| error.to_string())?;
+        activity
+            .notify_event(
+                realm,
+                &[user],
+                json!({
+                    "type":"url_embed_data", "content":content, "rendered_content":rendered,
+                }),
+            )
+            .await
+            .map_err(|error| error.to_string())?;
         connection.execute(
             "UPDATE zulip.native_website_draft SET sent=true WHERE user_id=$1 AND generation=$2 AND version=$3",
             &[&user, &generation, &version],

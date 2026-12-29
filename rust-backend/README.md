@@ -8995,8 +8995,10 @@ the page's generic title, description and image. Editing a message refreshes
 its cards. The worker preserves the message text and sends subscribers a
 rendering-only event after the send or edit event.
 The compose preview requests the same cards asynchronously and updates only
-the authenticated user's draft. Provider-specific embeds use the existing
-Django paths.
+the authenticated user's draft. When image previews are enabled, YouTube
+links show an inline thumbnail from the configured Camo endpoint. With
+website previews enabled, the worker can update bare YouTube links with
+the page title while preserving link labels supplied by the sender.
 
 ### Enable outgoing webhook direct messages in native Compose
 

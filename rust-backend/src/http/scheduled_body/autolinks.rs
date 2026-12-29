@@ -94,11 +94,7 @@ fn anchor(
             return None;
         }
         let host = parts.netloc.split(':').next()?.to_ascii_lowercase();
-        if host.ends_with("dropbox.com")
-            || host.ends_with("youtube.com")
-            || host.ends_with("youtube-nocookie.com")
-            || host == "youtu.be"
-        {
+        if host.ends_with("dropbox.com") {
             return None;
         }
         if parts.path.starts_with("/user_uploads/") {

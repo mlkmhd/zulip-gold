@@ -22,8 +22,8 @@ use super::{
     message_send::MessageSendCache,
     message_thumbnail_preview::{rendering_event, rendering_recipients},
     native_website_drafts,
-    scheduled_body::Body,
-    website_preview_metadata::{card, web_url},
+    scheduled_body::{Body, attribute},
+    website_preview_metadata::{card, escaped_text, web_url, youtube_title},
 };
 
 pub(super) type WorkerError = Box<dyn Error + Send + Sync>;
@@ -32,6 +32,9 @@ const MAX_LINKS: usize = 24;
 const MAX_URL_LENGTH: usize = 2 * 1024;
 static ANCHORS: LazyLock<Selector> =
     LazyLock::new(|| Selector::parse("a[href]").expect("link selector"));
+static YOUTUBE_THUMBNAILS: LazyLock<Selector> = LazyLock::new(|| {
+    Selector::parse("div.youtube-video > a[href][data-id]").expect("YouTube preview selector")
+});
 
 pub(super) fn candidates(html: &str, origin: &str) -> Vec<String> {
     let Ok(origin) = Url::parse(origin) else {
@@ -60,7 +63,7 @@ pub(super) fn candidates(html: &str, origin: &str) -> Vec<String> {
             && web_url(&url)
             && (url.host(), url.port()) != (origin.host(), origin.port())
         {
-            candidates.push(url.to_string());
+            candidates.push(href.to_owned());
         }
     }
     candidates
@@ -103,19 +106,67 @@ pub struct Config {
     pub proxy: String,
 }
 
+#[derive(Default)]
+pub(super) struct Rendering {
+    cards: String,
+    titles: Vec<(String, String)>,
+}
+
+impl Rendering {
+    fn is_empty(&self) -> bool {
+        self.cards.is_empty() && self.titles.is_empty()
+    }
+
+    pub(super) fn apply(&self, html: &str) -> Option<String> {
+        if self.is_empty() {
+            return None;
+        }
+        let mut updated = html.to_owned();
+        for (href, title) in &self.titles {
+            let anchor = attribute("href", href);
+            let original = format!("<a {anchor}>{}</a>", escaped_text(href));
+            if let Some(start) = updated.find(&original) {
+                let replacement = format!("<a {anchor}>{}</a>", escaped_text(title));
+                updated.replace_range(start..start + original.len(), &replacement);
+            }
+        }
+        updated.push_str(&self.cards);
+        (updated != html).then_some(updated)
+    }
+}
+
 impl Config {
-    pub(super) async fn cards(&self, realm: i32, urls: Vec<String>) -> Result<String, WorkerError> {
+    pub(super) async fn previews(
+        &self,
+        realm: i32,
+        urls: Vec<String>,
+        html: &str,
+    ) -> Result<Rendering, WorkerError> {
         let Some(origin) = self.origins.get(&realm).cloned() else {
-            return Ok(String::new());
+            return Ok(Rendering::default());
         };
+        let youtube: HashSet<_> = Html::parse_fragment(html)
+            .select(&YOUTUBE_THUMBNAILS)
+            .filter_map(|anchor| anchor.attr("href").map(str::to_owned))
+            .collect();
         let proxy = self.proxy.clone();
         let media = self.media.clone();
         Ok(tokio::task::spawn_blocking(move || {
             let agent = format!("Mozilla/5.0 (compatible; ZulipURLPreview; +{origin})");
-            urls.into_iter()
-                .filter_map(|href| card(Url::parse(&href).ok()?, &proxy, &origin, &agent, &media))
-                .collect::<Vec<_>>()
-                .join("")
+            let mut rendering = Rendering::default();
+            for href in urls {
+                let Ok(url) = Url::parse(&href) else {
+                    continue;
+                };
+                if youtube.contains(&href) {
+                    if let Some(title) = youtube_title(url, &proxy, &agent) {
+                        rendering.titles.push((href, title));
+                    }
+                } else if let Some(card) = card(url, &proxy, &origin, &agent, &media) {
+                    rendering.cards.push_str(&card);
+                }
+            }
+            rendering
         })
         .await?)
     }
@@ -180,6 +231,7 @@ async fn process(
          WHERE q.message_id=pending.message_id AND q.message_id=m.id
          RETURNING q.message_id, q.version, m.realm_id, q.content, q.urls, q.notice, q.generation,
                    q.fallback_at<=statement_timestamp() AS recovery_due,
+                   m.rendered_content AS html,
                    m.content=q.content AND realm.inline_url_embed_preview AND NOT realm.deactivated AS eligible",
         &[],
     ).await? else {
@@ -209,14 +261,17 @@ async fn process(
                 ).await?;
                 return Ok(true);
             }
-            let cards = config.cards(realm, job.try_get("urls")?).await?;
+            let html: Option<&str> = job.try_get("html")?;
+            let previews = config
+                .previews(realm, job.try_get("urls")?, html.unwrap_or_default())
+                .await?;
             stage_update(
                 connection,
                 id,
                 (generation, version),
                 realm,
                 content,
-                &cards,
+                &previews,
             )
             .await?
         }
@@ -273,9 +328,9 @@ async fn stage_update(
     (generation, version): (i64, i64),
     realm: i32,
     content: &str,
-    cards: &str,
+    previews: &Rendering,
 ) -> Result<Option<Notice>, WorkerError> {
-    if cards.is_empty() {
+    if previews.is_empty() {
         return Ok(None);
     }
     let transaction = connection.transaction().await?;
@@ -307,7 +362,9 @@ async fn stage_update(
     let Some(rendered) = message.try_get::<_, Option<&str>>("rendered_content")? else {
         return Ok(None);
     };
-    let rendered = format!("{rendered}{cards}");
+    let Some(rendered) = previews.apply(rendered) else {
+        return Ok(None);
+    };
     let recipients = rendering_recipients(
         &transaction,
         id,

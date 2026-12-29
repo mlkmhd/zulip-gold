@@ -232,7 +232,7 @@ pub mod markdown_media;
 #[cfg(feature = "native-markdown")]
 pub mod markdown_native_inline;
 
-#[cfg(feature = "python")]
+#[cfg(any(feature = "python", feature = "http"))]
 mod markdown_preview_urls;
 
 #[cfg(any(feature = "python", feature = "http"))]

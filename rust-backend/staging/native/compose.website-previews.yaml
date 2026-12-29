@@ -2,10 +2,17 @@ services:
   listener:
     environment:
       ZULIP_RUST_NATIVE_WEBSITE_PREVIEWS: "1"
+      ZULIP_RUST_SCHEDULED_INLINE_IMAGE_PREVIEW: "1"
+      ZULIP_RUST_SCHEDULED_VIDEO_PROXY_CONFIG: /run/zulip-website-media-policy.json
+    volumes:
+      - ${ZULIP_NATIVE_WEBSITE_MEDIA_POLICY:?Set the media proxy policy}:/run/secrets/website-media-policy:ro
 
   scheduled-worker:
     environment:
       ZULIP_RUST_NATIVE_WEBSITE_PREVIEWS: "1"
+      ZULIP_RUST_NATIVE_WEBSITE_MEDIA_POLICY: /run/zulip-website-media-policy.json
+    volumes:
+      - ${ZULIP_NATIVE_WEBSITE_MEDIA_POLICY:?Set the media proxy policy}:/run/secrets/website-media-policy:ro
 
   website-preview-worker:
     extends:

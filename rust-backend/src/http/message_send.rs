@@ -563,9 +563,9 @@ pub(super) async fn prepare_send_body(
         return Ok(None);
     };
     let paths = body.uploads.iter().map(String::as_str).collect::<Vec<_>>();
-    let preview_source = (attachment_use == AttachmentUse::Native
-        && config.inline_image_preview.is_some()
-        && !paths.is_empty())
+    let preview_source = (config.inline_image_preview.is_some()
+        && ((attachment_use == AttachmentUse::Native && !paths.is_empty())
+            || scheduled_previews::contains_youtube_link(&body.html)))
     .then(|| body.html.clone());
     let attachment_ids = match (attachment_use, paths.len()) {
         (_, 0) if !content.contains("/user_uploads/") => Vec::new(),

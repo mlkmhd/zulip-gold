@@ -68,6 +68,20 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
         optional_env("ZULIP_RUST_USER_ACTIVITY_SHARDS")?.map_or(Ok(1), |value| value.parse())?;
     let native_attachments = matches!(&mode, Mode::Native)
         && optional_env("ZULIP_NATIVE_ENABLE_ATTACHMENTS")?.as_deref() == Some("1");
+    let native_website_previews = matches!(mode, Mode::Native)
+        && optional_env("ZULIP_RUST_NATIVE_WEBSITE_PREVIEWS")?.as_deref() == Some("1");
+    let video_preview_proxy = if native_website_previews {
+        env::var_os("ZULIP_RUST_NATIVE_WEBSITE_MEDIA_POLICY")
+            .map(|path| {
+                _zulip_backend::markdown_media::VideoPreviewProxy::from_file(std::path::Path::new(
+                    &path,
+                ))
+            })
+            .transpose()?
+            .map(Into::into)
+    } else {
+        None
+    };
     let config = ScheduledWriteConfig {
         alert_word_lowercase: env::var_os("ZULIP_RUST_ALERT_WORD_LOWERCASE_FILE")
             .map(|path| _zulip_backend::http::UnicodeLowercase::load(std::path::Path::new(&path)))
@@ -75,8 +89,7 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
             .map(Into::into),
         message_writes: false,
         native_outgoing_webhooks: false,
-        native_website_previews: matches!(mode, Mode::Native)
-            && optional_env("ZULIP_RUST_NATIVE_WEBSITE_PREVIEWS")?.as_deref() == Some("1"),
+        native_website_previews,
         render_preview: false,
         send_cache: Some(serde_json::from_str(&env::var(
             "ZULIP_RUST_MESSAGE_SEND_CACHE",
@@ -88,8 +101,8 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
         reminder_note_limit: optional_env("ZULIP_RUST_REMINDER_NOTE_LIMIT")?
             .map(|limit| limit.parse())
             .transpose()?,
-        inline_image_preview: native_attachments.then_some(true),
-        video_preview_proxy: None,
+        inline_image_preview: (native_attachments || native_website_previews).then_some(true),
+        video_preview_proxy,
         channels: false,
         cross_realm_bot_emails: cross_realm_bot_emails.map(Into::into),
         realm_urls: serde_json::from_str::<HashMap<i32, String>>(&env::var(

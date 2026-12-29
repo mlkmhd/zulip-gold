@@ -1,11 +1,15 @@
 //! Pure URL decisions for the external image and video preview processor.
 
 use std::borrow::Cow;
+#[cfg(any(feature = "python", test))]
 use std::sync::LazyLock;
 
+#[cfg(any(feature = "python", test))]
 use regex::Regex;
 
-use crate::markdown_links::{Parts, Unsupported, clean_urlsplit_input, split};
+#[cfg(any(feature = "python", test))]
+use crate::markdown_links::Parts;
+use crate::markdown_links::{Unsupported, clean_urlsplit_input, split};
 
 fn hex(c: u8) -> Option<u8> {
     match c {
@@ -106,6 +110,7 @@ pub fn youtube_id(url: &str) -> Result<Option<String>, Unsupported> {
         .map(Cow::into_owned))
 }
 
+#[cfg(any(feature = "python", test))]
 static VIMEO: LazyLock<Regex> = LazyLock::new(|| {
     // The historical pattern does not escape the dot in vimeo.com.
     Regex::new(
@@ -114,6 +119,7 @@ static VIMEO: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
+#[cfg(any(feature = "python", test))]
 pub fn vimeo_id(url: &str) -> Result<Option<String>, Unsupported> {
     if !url.is_ascii() {
         // Python's Unicode \w and \d are not the Rust regex character classes.
@@ -124,6 +130,7 @@ pub fn vimeo_id(url: &str) -> Result<Option<String>, Unsupported> {
 }
 
 /// Return only rewrites; the caller keeps the original object when unmodified.
+#[cfg(any(feature = "python", test))]
 pub fn github_image_url(url: &str) -> Result<Option<String>, Unsupported> {
     let cleaned = clean_urlsplit_input(url);
     let url = split(&cleaned)?;
@@ -151,6 +158,7 @@ pub fn github_image_url(url: &str) -> Result<Option<String>, Unsupported> {
     )))
 }
 
+#[cfg(any(feature = "python", test))]
 fn recompose_authority(parts: &Parts<'_>, path: &str, query: &str) -> String {
     let mut out = String::new();
     if !parts.scheme.is_empty() {
@@ -171,6 +179,7 @@ fn recompose_authority(parts: &Parts<'_>, path: &str, query: &str) -> String {
     out
 }
 
+#[cfg(any(feature = "python", test))]
 pub fn corrected_image_source(url: &str) -> Result<Option<String>, Unsupported> {
     let cleaned = clean_urlsplit_input(url);
     let url = split(&cleaned)?;
@@ -189,6 +198,7 @@ pub fn corrected_image_source(url: &str) -> Result<Option<String>, Unsupported> 
     Ok(None)
 }
 
+#[cfg(any(feature = "python", test))]
 fn encode_form(out: &mut String, text: &str) {
     let digits = b"0123456789ABCDEF";
     for b in text.bytes() {
@@ -206,6 +216,7 @@ fn encode_form(out: &mut String, text: &str) {
     }
 }
 
+#[cfg(any(feature = "python", test))]
 fn dropbox_query(query: &str) -> Result<String, Unsupported> {
     use std::collections::HashMap;
 
@@ -238,12 +249,14 @@ fn dropbox_query(query: &str) -> Result<String, Unsupported> {
     Ok(out)
 }
 
+#[cfg(any(feature = "python", test))]
 pub struct DropboxPlan {
     pub is_album: bool,
     pub path: String,
     pub raw_url: Option<String>,
 }
 
+#[cfg(any(feature = "python", test))]
 pub fn dropbox_plan(url: &str) -> Result<Option<DropboxPlan>, Unsupported> {
     let cleaned = clean_urlsplit_input(url);
     let url = split(&cleaned)?;

@@ -178,11 +178,22 @@ fn extract(url: &Url, body: &str) -> Metadata {
     metadata
 }
 
-fn escaped_text(value: &str) -> String {
+pub(super) fn escaped_text(value: &str) -> String {
     value
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+}
+
+pub(super) fn youtube_title(url: Url, proxy: &str, user_agent: &str) -> Option<String> {
+    let (page, body) = fetch(url, proxy, user_agent)?;
+    let title: String = extract(&page, &body)
+        .title?
+        .trim()
+        .chars()
+        .take(1024)
+        .collect();
+    (!title.is_empty()).then(|| format!("YouTube - {title}"))
 }
 
 pub(super) fn card(

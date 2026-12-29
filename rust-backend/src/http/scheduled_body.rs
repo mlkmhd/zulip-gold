@@ -1825,7 +1825,6 @@ mod tests {
             "https://example.com/a.webp?x=3",
             "https://example.com/film.mp4",
             "https://example.com/download?name=film.mov",
-            "https://youtu.be/abcd",
             "https://www.dropbox.com/scl/fi/a",
             "file:///example.com",
             "https://example.com/a&amp;b",

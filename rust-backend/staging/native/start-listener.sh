@@ -47,6 +47,10 @@ for manifest in native-onboarding realm-settings-cache avatar-storage user-creat
     fi
 done
 
+if [ -f /run/secrets/website-media-policy ]; then
+    install -m 400 -o nobody -g nogroup /run/secrets/website-media-policy "$ZULIP_RUST_SCHEDULED_VIDEO_PROXY_CONFIG"
+fi
+
 if [ -n "${ZULIP_RUST_REALM_SUBDOMAIN_POLICY:-}" ]; then
     export ZULIP_RUST_REALM_SUBDOMAIN_HOST="${ZULIP_NATIVE_REALM_SUBDOMAIN_ORIGIN#https://}"
     install -m 400 -o nobody -g nogroup /run/secrets/realm-subdomain-policy "$ZULIP_RUST_REALM_SUBDOMAIN_POLICY"

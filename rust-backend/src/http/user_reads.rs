@@ -9929,8 +9929,8 @@ async fn respond_with_target(
                     .enqueue_thumbnails(&preview.thumbnails).await.map_err(thumbnail_error)?;
                 if let Some((content, urls)) = preview.website_draft {
                     let database = state.database.writer().await.map_err(ApiError::database_unavailable)?;
-                    if let Some(cards) = native_website_drafts::request(&database, user_id, &content, &preview.html, &urls).await? {
-                        preview.html.push_str(&cards);
+                    if let Some(rendered) = native_website_drafts::request(&database, user_id, &content, &preview.html, &urls).await? {
+                        preview.html = rendered;
                     }
                 }
                 let mut html = std::borrow::Cow::Borrowed(preview.html.as_bytes());

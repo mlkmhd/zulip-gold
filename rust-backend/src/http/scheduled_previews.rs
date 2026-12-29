@@ -8,7 +8,10 @@ use super::{
     ScheduledWriteConfig,
     scheduled_body::{Body, attribute, external_image_link, external_video_link, video_path},
 };
-use crate::{markdown_media::VideoPreviewProxy, mime_types::bare_content_type};
+use crate::{
+    markdown_media::VideoPreviewProxy, markdown_preview_urls::youtube_id,
+    mime_types::bare_content_type,
+};
 
 // manifest_and_get_user_upload_previews scans the Markdown source before
 // parsing blocks. Even an upload inside a code span can queue a thumbnail.
@@ -37,9 +40,10 @@ pub(super) async fn prepare(
     let mut jobs = Vec::new();
     let explicit = body.html.contains("<zulip-media ");
     let has_inline_media = TOKEN.captures_iter(&body.html).any(|token| {
-        token
-            .get(2)
-            .is_some_and(|href| is_video_link(href.as_str()) || external_image_link(href.as_str()))
+        token.get(2).is_some_and(|href| {
+            let href = href.as_str();
+            is_video_link(href) || external_image_link(href) || youtube(href).is_some()
+        })
     });
     let paths: Vec<_> = UPLOAD
         .captures_iter(&body.content)
@@ -137,6 +141,22 @@ pub(super) async fn prepare(
         .as_deref()
         .zip(config.realm_urls.get(&realm).map(String::as_str));
     Ok(render_media(body, &images, &audio, automatic, external_proxy).map(|()| jobs))
+}
+
+fn youtube(href: &str) -> Option<String> {
+    if href.contains("&amp;") {
+        youtube_id(&href.replace("&amp;", "&")).ok().flatten()
+    } else {
+        youtube_id(href).ok().flatten()
+    }
+}
+
+pub(super) fn contains_youtube_link(html: &str) -> bool {
+    TOKEN.captures_iter(html).any(|token| {
+        token
+            .get(2)
+            .is_some_and(|href| youtube(href.as_str()).is_some())
+    })
 }
 
 fn is_video_link(href: &str) -> bool {
@@ -366,7 +386,18 @@ fn render_media(
         {
             if unquoted.remove(href) {
                 // Video detection precedes image metadata lookup.
-                let (class, element) = if is_video_link(href) {
+                let youtube = youtube(href);
+                let (class, element) = if let Some(id) = &youtube {
+                    let Some((proxy, realm)) = external_proxy else {
+                        continue;
+                    };
+                    let image = format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg");
+                    let source = proxy.source(&image, realm).ok()?;
+                    (
+                        "youtube-video message_inline_image",
+                        format!("<img {}>", attribute("src", &source)),
+                    )
+                } else if is_video_link(href) {
                     let video_source = if external_video_link(href) {
                         let (proxy, realm) = external_proxy?;
                         let source = proxy.source(&href.replace("&amp;", "&"), realm).ok()?;
@@ -393,13 +424,18 @@ fn render_media(
                 } else {
                     continue;
                 };
-                let title = if external_video_link(href) || external_image_link(href) {
-                    attribute("title", &title.replace("&amp;", "&"))
+                let anchor_attributes = if let Some(id) = youtube {
+                    format!(r#"{} href="{href}""#, attribute("data-id", &id))
                 } else {
-                    attribute("title", title)
+                    let title = if external_video_link(href) || external_image_link(href) {
+                        attribute("title", &title.replace("&amp;", "&"))
+                    } else {
+                        attribute("title", title)
+                    };
+                    format!(r#"href="{href}" {title}"#)
                 };
                 let preview =
-                    format!(r#"<div class="{class}"><a href="{href}" {title}>{element}</a></div>"#);
+                    format!(r#"<div class="{class}"><a {anchor_attributes}>{element}</a></div>"#);
                 let at = slots[slot];
                 if at != source.len() {
                     edits.push((at..at, preview));
