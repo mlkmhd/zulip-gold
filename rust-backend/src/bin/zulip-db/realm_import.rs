@@ -61,6 +61,18 @@ pub(super) fn import(
     prepare_realm_settings(&mut data, report.realm_id)?;
     import_conversations::restore_recipient_links(&mut data)?;
     let created_system_groups = import_system_groups::prepare(&mut data, report.realm_id)?;
+    let render_plain = data
+        .get("zerver_realmfilter")
+        .is_none_or(|filters| filters.as_array().is_some_and(Vec::is_empty));
+    if render_plain
+        && let Some(scheduled) = data
+            .get_mut("zerver_scheduledmessage")
+            .and_then(Value::as_array_mut)
+    {
+        for row in scheduled.iter_mut().filter_map(Value::as_object_mut) {
+            render_plain_message(row, false);
+        }
+    }
     let has_direct_groups = match data.get("zerver_huddle") {
         Some(Value::Array(rows)) => !rows.is_empty(),
         None => false,
@@ -187,7 +199,7 @@ COPY pg_temp.zulip_import_rows FROM STDIN;
                 write_copy_line(&mut writer, table, &serde_json::to_string(row)?)?;
             }
         }
-        copy_tables(&mut writer, &directory.join("analytics.json"))?;
+        copy_tables(&mut writer, &directory.join("analytics.json"), false)?;
         if let Some(uploads) = &uploads {
             for row in &uploads.rows {
                 write_copy_line(
@@ -201,6 +213,7 @@ COPY pg_temp.zulip_import_rows FROM STDIN;
             copy_tables(
                 &mut writer,
                 &directory.join(format!("messages-{number:06}.json")),
+                render_plain,
             )?;
         }
         writer.write_all(b"\\.\n")?;
@@ -362,14 +375,47 @@ fn prepare_realm_settings(data: &mut Map<String, Value>, realm_id: i64) -> Resul
     Ok(())
 }
 
-fn copy_tables(writer: &mut impl Write, path: &Path) -> Result<()> {
+fn copy_tables(writer: &mut impl Write, path: &Path, render_plain: bool) -> Result<()> {
     let tables: BTreeMap<String, Vec<Map<String, Value>>> = realm::read_json(path)?;
     for (table, rows) in tables {
-        for row in rows {
+        for mut row in rows {
+            if render_plain && table == "zerver_message" {
+                render_plain_message(&mut row, true);
+            }
             write_copy_line(writer, &table, &serde_json::to_string(&row)?)?;
         }
     }
     Ok(())
+}
+
+fn render_plain_message(row: &mut Map<String, Value>, keep_version: bool) {
+    if row
+        .get("rendered_content")
+        .is_some_and(|value| !value.is_null())
+    {
+        return;
+    }
+    let Some(content) = row.get("content").and_then(Value::as_str) else {
+        return;
+    };
+    // Exclude markup, line breaks, domain names, and prefixes that could start a Markdown block.
+    let text = content.strip_suffix('.').unwrap_or(content);
+    if !text.starts_with(char::is_alphabetic)
+        || text.ends_with(' ')
+        || !text
+            .chars()
+            .all(|ch| ch.is_alphanumeric() || matches!(ch, ' ' | ',' | '!' | '?' | ';' | '،' | '؟'))
+    {
+        return;
+    }
+    let html = format!("<p>{content}</p>");
+    row.insert("rendered_content".into(), html.into());
+    row.insert("has_image".into(), false.into());
+    row.insert("has_link".into(), false.into());
+    if keep_version {
+        // Match zerver.lib.markdown.version.
+        row.insert("rendered_content_version".into(), 1.into());
+    }
 }
 
 pub(super) fn profile_id(value: &Value) -> Result<i32> {

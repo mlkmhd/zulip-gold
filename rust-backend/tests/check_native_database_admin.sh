@@ -1220,6 +1220,33 @@ JOIN zulip.zerver_realm AS realm ON realm.id = audit.realm_id
 JOIN zulip.zerver_namedusergroup AS named ON named.usergroup_ptr_id = audit.modified_user_group_id
 WHERE realm.string_id = 'system-groups' AND audit.event_type IN (701, 703, 705, 707);
 SQL
+    for mode in plain syntax linkifiers; do
+        cp -R "$scratch/import-source" "$scratch/import-markdown-$mode"
+        if [ "$mode" != linkifiers ]; then
+            psql -XAt -v ON_ERROR_STOP=1 -v source="$scratch/import-source/realm.json" <<'SQL' \
+                >"$scratch/import-markdown-$mode/realm.json"
+SELECT pg_read_file(:'source')::jsonb || '{"zerver_realmfilter":[]}'::jsonb;
+SQL
+        fi
+        psql -XAt -v ON_ERROR_STOP=1 -v source="$scratch/import-source/messages-000001.json" -v mode="$mode" <<'SQL' \
+            >"$scratch/import-markdown-$mode/messages-000001.json"
+WITH archive AS (SELECT pg_read_file(:'source')::jsonb AS data)
+SELECT jsonb_set(data, '{zerver_message,0}', (data->'zerver_message'->0) || jsonb_build_object(
+    'content', CASE WHEN :'mode' = 'syntax' THEN '**Formatted message**' ELSE 'سلام، زولیپ!' END,
+    'rendered_content', NULL, 'has_image', true, 'has_link', true
+))
+FROM archive;
+SQL
+        "$zulip_db" import-public-realm "markdown-$mode" "$scratch/import-markdown-$mode"
+        psql -XAt -v ON_ERROR_STOP=1 -v mode="$mode" <<'SQL' | grep -Fx t
+SELECT count(*) = 1 AND bool_and(CASE WHEN :'mode' = 'plain' THEN
+    rendered_content = '<p>سلام، زولیپ!</p>' AND NOT has_image AND NOT has_link AND rendered_content_version = 1
+    ELSE rendered_content IS NULL END)
+FROM zulip.zerver_message AS message
+JOIN zulip.zerver_realm AS realm ON realm.id = message.realm_id
+WHERE realm.string_id = 'markdown-' || :'mode';
+SQL
+    done
     createdb --template=account_export_fixture audit_nested_fixture
     PGDATABASE=audit_nested_fixture psql -X -v ON_ERROR_STOP=1 <<'SQL'
 WITH parent_group AS (
