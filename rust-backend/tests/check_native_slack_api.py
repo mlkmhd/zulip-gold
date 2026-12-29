@@ -38,6 +38,8 @@ class ProviderRequest(BaseRequestHandler):
                 b"slack.com:443",
                 b"ca.slack-edge.com:443",
                 b"files.slack.com:443",
+                b"emoji.slack-edge.com:443",
+                b"a.slack-edge.com:443",
             }
             proxy_headers = {
                 name.strip().lower(): value.strip()
@@ -76,6 +78,11 @@ class ProviderRequest(BaseRequestHandler):
                     status = b"302 Found"
                     extra = b"Location: /attachment-fixture\r\n"
                     body = b"redirect details"
+            elif destination in {b"emoji.slack-edge.com:443", b"a.slack-edge.com:443"}:
+                assert b"authorization" not in headers
+                assert path == b"/image-fixture"
+                content_type = b"image/png"
+                status, extra, body = b"200 OK", b"", AVATAR_BYTES
             elif (
                 path == b"/api/users.list?limit=2"
                 and sum(previous == path for previous, _ in self.server.requests) > 1
@@ -133,7 +140,7 @@ def main() -> None:
                 "-subj",
                 "/CN=slack.com",
                 "-addext",
-                "subjectAltName=DNS:slack.com,DNS:ca.slack-edge.com,DNS:files.slack.com",
+                "subjectAltName=DNS:slack.com,DNS:ca.slack-edge.com,DNS:files.slack.com,DNS:emoji.slack-edge.com,DNS:a.slack-edge.com",
                 "-keyout",
                 key,
                 "-out",
@@ -295,12 +302,31 @@ def main() -> None:
                     b"/attachment-fixture",
                     b"/attachment-redirect",
                 ]
+                for host in ("emoji.slack-edge.com", "a.slack-edge.com"):
+                    result = subprocess.run(
+                        [binary, "download-image"],
+                        input=json.dumps(
+                            {
+                                "url": f"https://{host}/image-fixture",
+                                "proxy": proxy,
+                                "ca_file": str(certificate),
+                            }
+                        ).encode(),
+                        check=True,
+                        capture_output=True,
+                        env=env,
+                    )
+                    header, _, body = result.stdout.partition(b"\n")
+                    assert json.loads(header)["status"] == 200
+                    assert json.loads(header)["content_type"] == "image/png"
+                    assert body == AVATAR_BYTES
                 if "--python-adapter" in sys.argv:
                     import requests
 
                     from zerver.data_import.native_slack_api import (
                         native_slack_attachment,
                         native_slack_avatar,
+                        native_slack_image,
                         native_slack_request,
                         native_slack_token_scopes,
                     )
@@ -338,6 +364,12 @@ def main() -> None:
                             )
                             assert destination.read_bytes() == ATTACHMENT_BYTES
                             assert list(destination.parent.iterdir()) == [destination]
+                            image = native_slack_image(
+                                "https://emoji.slack-edge.com/image-fixture", session, proxy
+                            )
+                            assert image is not None
+                            assert image.headers["Content-Type"] == "image/png"
+                            assert b"".join(image.iter_content(chunk_size=8)) == AVATAR_BYTES
                         response = native_slack_request(
                             "https://slack.com/api/users.list", TOKEN, {"limit": 200}
                         )

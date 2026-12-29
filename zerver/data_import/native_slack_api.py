@@ -37,7 +37,10 @@ def native_slack_request(
             "limit": limit,
             "stop_when_limited": stop_when_limited,
         }
-    raw = _run_native_slack_api(request)
+    return _native_response(url, _run_native_slack_api(request))
+
+
+def _native_response(url: str, raw: bytes | None) -> requests.Response | None:
     if raw is None:
         return None
     header, separator, body = raw.partition(b"\n")
@@ -66,9 +69,9 @@ def native_slack_request(
 
 
 def _media_request(
-    url: str, session: requests.Session, proxy: str | None, host: str
+    url: str, session: requests.Session, proxy: str | None, hosts: tuple[str, ...]
 ) -> dict[str, object] | None:
-    if not proxy or not url.startswith(f"https://{host}/"):
+    if not proxy or not url.startswith(tuple(f"https://{host}/" for host in hosts)):
         return None
     outgoing = session.merge_environment_settings(url, {}, stream=True, verify=None, cert=None)
     verify = outgoing["verify"]
@@ -83,7 +86,7 @@ def _media_request(
 
 
 def native_slack_avatar(url: str, session: requests.Session, proxy: str | None) -> bytes | None:
-    request = _media_request(url, session, proxy, "ca.slack-edge.com")
+    request = _media_request(url, session, proxy, ("ca.slack-edge.com",))
     if request is None:
         return None
     raw = _run_native_slack_api(request, "download-avatar")
@@ -101,13 +104,25 @@ def native_slack_avatar(url: str, session: requests.Session, proxy: str | None) 
     return body
 
 
+def native_slack_image(
+    url: str, session: requests.Session, proxy: str | None
+) -> requests.Response | None:
+    request = _media_request(url, session, proxy, ("emoji.slack-edge.com", "a.slack-edge.com"))
+    if request is None:
+        return None
+    response = _native_response(url, _run_native_slack_api(request, "download-image"))
+    if response is None or response.status_code != 200:
+        return None
+    return response
+
+
 def native_slack_attachment(
     url: str, session: requests.Session, proxy: str | None, destination: Path
 ) -> bool:
     binary = os.environ.get("ZULIP_RUST_SLACK_API_BIN")
     if not binary:
         return False
-    request = _media_request(url, session, proxy, "files.slack.com")
+    request = _media_request(url, session, proxy, ("files.slack.com",))
     if request is None:
         return False
     try:

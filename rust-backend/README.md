@@ -13119,7 +13119,8 @@ from the Slack CDN can use the same executable through the worker’s
 configured Smokescreen proxy. Avatar requests use the worker’s certificate
 bundle and carry no API token. The importer can also stream Slack-hosted
 attachments through Smokescreen and publish the downloaded file after the
-request succeeds.
+request succeeds. Custom emoji and workspace icons from the Slack CDN
+use the same optional transport and image validation.
 
 ### Stage realm import status
 

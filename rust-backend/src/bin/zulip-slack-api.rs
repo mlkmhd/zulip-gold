@@ -76,7 +76,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     if matches!(args.as_slice(), [command] if command == "download-avatar") {
         let request = serde_json::from_reader(io::stdin().lock())?;
-        let (mut client, url) = media_client(request, "ca.slack-edge.com", 60)?;
+        let (mut client, url) = media_client(request, &["ca.slack-edge.com"], 60)?;
+        let (metadata, body) = fetch(&mut client, &url)?;
+        return write_response(&metadata, &body);
+    }
+    if matches!(args.as_slice(), [command] if command == "download-image") {
+        let request = serde_json::from_reader(io::stdin().lock())?;
+        let (mut client, url) =
+            media_client(request, &["emoji.slack-edge.com", "a.slack-edge.com"], 60)?;
         let (metadata, body) = fetch(&mut client, &url)?;
         return write_response(&metadata, &body);
     }
@@ -132,13 +139,13 @@ fn client(timeout: u64) -> Result<Easy, Box<dyn Error>> {
 
 fn media_client(
     request: MediaRequest,
-    host: &str,
+    hosts: &[&str],
     timeout: u64,
 ) -> Result<(Easy, Url), Box<dyn Error>> {
     let url = Url::parse(&request.url)?;
     let proxy = Url::parse(&request.proxy)?;
     if url.scheme() != "https"
-        || url.host_str() != Some(host)
+        || !url.host_str().is_some_and(|host| hosts.contains(&host))
         || url.port().is_some()
         || !url.username().is_empty()
         || url.password().is_some()
@@ -165,7 +172,7 @@ fn media_client(
 }
 
 fn download_attachment(request: MediaRequest) -> Result<(), Box<dyn Error>> {
-    let (mut client, url) = media_client(request, "files.slack.com", 0)?;
+    let (mut client, url) = media_client(request, &["files.slack.com"], 0)?;
     client.url(url.as_str())?;
     client.low_speed_limit(1)?;
     client.low_speed_time(Duration::from_secs(60))?;

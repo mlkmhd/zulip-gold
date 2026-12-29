@@ -20,7 +20,11 @@ from django.forms.models import model_to_dict
 from django.utils.timezone import now as timezone_now
 from urllib3.util import Retry
 
-from zerver.data_import.native_slack_api import native_slack_attachment, native_slack_avatar
+from zerver.data_import.native_slack_api import (
+    native_slack_attachment,
+    native_slack_avatar,
+    native_slack_image,
+)
 from zerver.data_import.sequencer import NEXT_ID
 from zerver.lib.avatar_hash import user_avatar_base_path_from_ids
 from zerver.lib.email_validation import validate_email_is_valid
@@ -757,6 +761,13 @@ def request_file_stream(
     headers: dict[str, Any] | None = None,
     **kwargs: Any,
 ) -> requests.Response:
+    if not (params or headers or kwargs):
+        adapter = _data_import_session.get_adapter(url)
+        if isinstance(adapter, OutgoingHTTPAdapter):
+            response = native_slack_image(url, _data_import_session, adapter.smokescreen_proxy)
+            if response is not None:
+                return response
+
     if "stream" not in kwargs:
         kwargs.update(stream=True)
 
