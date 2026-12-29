@@ -156,17 +156,15 @@ impl Change {
         }
         let tx = &write.transaction;
         let channel = match tx.query_opt(
-            "SELECT c.id, c.recipient_id, c.name, c.is_web_public, c.default_push_notifications, c.subscriber_count
+            "SELECT c.id, c.recipient_id, c.name, c.is_web_public, c.default_push_notifications, c.subscriber_count,
+                    NOT EXISTS(SELECT 1 FROM zulip.zerver_namedusergroup permission
+                               WHERE permission.usergroup_ptr_id=r.can_access_all_users_group_id
+                                 AND permission.is_system_group AND permission.name='role:everyone') AS restricted_directory
              FROM zulip.zerver_stream c
              JOIN zulip.zerver_realm r ON r.id=c.realm_id
              JOIN zulip.zerver_userprofile u ON u.id=$3 AND u.realm_id=r.id AND u.role<>600 AND NOT u.is_bot
              JOIN zulip.zerver_recipient recipient ON recipient.id=c.recipient_id AND recipient.type=2
              WHERE c.realm_id=$1 AND upper(c.name::text)=upper($2::text) AND NOT c.invite_only AND NOT c.deactivated
-               AND (EXISTS(SELECT 1 FROM zulip.zerver_namedusergroup permission
-                           WHERE permission.usergroup_ptr_id=r.can_access_all_users_group_id
-                             AND permission.is_system_group AND permission.name='role:everyone')
-                    OR NOT EXISTS(SELECT 1 FROM zulip.zerver_userprofile guest
-                                  WHERE guest.realm_id=r.id AND guest.is_active AND guest.role=600))
              FOR NO KEY UPDATE OF c NOWAIT",
             &[&realm, &self.name, &actor],
         ).await {
@@ -203,6 +201,22 @@ impl Change {
             return Ok(None);
         }
         let changed = self.join != active;
+        if changed
+            && channel.try_get::<_, bool>("restricted_directory")?
+            && tx
+                .query_one(
+                    "SELECT EXISTS(SELECT 1 FROM zulip.zerver_subscription guest_sub
+                 JOIN zulip.zerver_userprofile guest ON guest.id=guest_sub.user_profile_id
+                 WHERE guest_sub.recipient_id=$1 AND guest_sub.active AND guest_sub.is_user_active
+                   AND guest.realm_id=$2 AND guest.is_active AND guest.role=600)",
+                    &[&recipient, &realm],
+                )
+                .await?
+                .try_get::<_, bool>(0)?
+        {
+            // Guest subscribers may gain or lose access to the actor's profile.
+            return Ok(None);
+        }
         let subscriber_count: i32 = channel.try_get("subscriber_count")?;
         if changed && !self.join && subscriber_count < 1 {
             return Ok(None);

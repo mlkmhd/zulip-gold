@@ -65,6 +65,30 @@ if [ "$check_mode" = avatar_fallback ]; then
     exit 0
 fi
 
+if [ "$check_mode" = restricted_subscription ]; then
+    owner_id=$(jq -er '.user_id | numbers' "$scratch/credentials.json")
+    channel_name="Native restricted subscription ${scratch##*.}"
+    expect_status "$(request created_channel /api/v1/channels/create "${auth[@]}" \
+        --data-urlencode "name=$channel_name" --data-urlencode 'subscribers=[]' \
+        --data-urlencode 'topics_policy="allow_empty_topic"' --data-urlencode announce=false)" 200
+    joined=$(jq -cn --arg name "$channel_name" '[{name: $name}]')
+    expect_status "$(request joined_channel /api/v1/users/me/subscriptions "${auth[@]}" \
+        --data-urlencode "subscriptions=$joined")" 200
+    jq -e --arg owner "$owner_id" --arg channel "$channel_name" '.subscribed[$owner] == [$channel]' \
+        "$scratch/joined_channel.json" >/dev/null
+    left=$(jq -cn --arg name "$channel_name" '[$name]')
+    expect_status "$(request left_channel /api/v1/users/me/subscriptions "${auth[@]}" \
+        --request DELETE --data-urlencode "subscriptions=$left")" 200
+    jq -e --arg channel "$channel_name" '.removed == [$channel]' "$scratch/left_channel.json" >/dev/null
+    if [ -n "${6:-}" ]; then
+        shared_channel=$(jq -cn --arg name "$6" '[$name]')
+        expect_status "$(request change_shared_channel /api/v1/users/me/subscriptions "${auth[@]}" \
+            --request DELETE --data-urlencode "subscriptions=$shared_channel")" 501
+    fi
+    echo 'Native channel membership changed in a restricted directory without guest subscribers.'
+    exit 0
+fi
+
 if [ "$check_mode" = widgets ]; then
     owner_id=$(jq -er '.user_id | numbers' "$scratch/credentials.json")
     channel_name="Native widget fixture ${scratch##*.}"
