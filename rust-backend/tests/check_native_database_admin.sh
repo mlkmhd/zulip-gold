@@ -973,10 +973,56 @@ SELECT imported.id <> 21
         JOIN zulip.zerver_userprofile AS u ON u.id = v.user_profile_id AND u.realm_id = imported.id
         WHERE u.is_mirror_dummy AND NOT u.is_active AND v.value = 'Public profile value'
     )
+    AND (SELECT count(*)=1 FROM zulip.zerver_realmauditlog AS audit
+        WHERE audit.realm_id = imported.id AND audit.event_type = 229 AND NOT audit.backfilled
+          AND audit.acting_user_id IS NULL
+          AND audit.extra_data = '{"import_source":"zulip","10":{"11":{"100":1,"200":0,"300":0,"400":0,"600":0,
+             "workplace_users":1,"non_workplace_users":0},"12":0}}')
     AND (SELECT count(*) = 2 FROM zulip.zerver_message WHERE realm_id = 21
         AND content IN ('Native visible message', 'Native private message'))
 FROM imported;
 SQL
+    createdb --template=account_export_fixture audit_nested_fixture
+    PGDATABASE=audit_nested_fixture psql -X -v ON_ERROR_STOP=1 <<'SQL'
+WITH parent_group AS (
+    INSERT INTO zulip.zerver_usergroup (realm_id) VALUES (21) RETURNING id
+), linked AS (
+    INSERT INTO zulip.zerver_groupgroupmembership (supergroup_id, subgroup_id)
+    SELECT parent_group.id, role_group.usergroup_ptr_id FROM parent_group
+    CROSS JOIN zulip.zerver_namedusergroup AS role_group
+    WHERE role_group.realm_id = 21 AND role_group.name = 'role:owners'
+)
+UPDATE zulip.zerver_realm SET workplace_users_group_id = parent_group.id
+FROM parent_group WHERE zerver_realm.id = 21;
+UPDATE zulip.zerver_userprofile SET email_address_visibility=1
+WHERE realm_id=21 AND delivery_email='hidden@private.example.test';
+WITH bot AS (
+    INSERT INTO zulip.zerver_userprofile
+    SELECT profile.* FROM zulip.zerver_userprofile AS owner
+    CROSS JOIN LATERAL jsonb_populate_record(NULL::zulip.zerver_userprofile,
+        to_jsonb(owner) || jsonb_build_object(
+            'id', nextval('zulip.zerver_userprofile_id_seq'), 'uuid', gen_random_uuid(),
+            'email', 'archive-bot@example.test', 'delivery_email', 'archive-bot@example.test',
+            'full_name', 'Archive test bot', 'api_key', replace(gen_random_uuid()::text, '-', ''),
+            'email_address_visibility', 1, 'is_bot', true, 'bot_type', 1, 'bot_owner_id', 61,
+            'role', 400
+        )) AS profile WHERE owner.id = 61 RETURNING id
+)
+INSERT INTO zulip.zerver_subscription (user_profile_id, recipient_id, active, is_user_active, color, is_muted, pin_to_top)
+SELECT bot.id, s.recipient_id, true, true, '#c2c2c2', false, false
+FROM bot CROSS JOIN zulip.zerver_stream AS s WHERE s.realm_id = 21 AND s.name = 'general';
+SQL
+    PGDATABASE=audit_nested_fixture "$zulip_db" export-public-realm '' "$scratch/no-uploads" "$scratch/no-avatars" \
+        "$scratch/import-avatar-salt" "$scratch/import-nested-audit.tar.gz"
+    "$zulip_db" unpack-realm "$scratch/import-nested-audit.tar.gz" "$scratch/import-nested-audit"
+    PGDATABASE=audit_nested_fixture "$zulip_db" import-public-realm nested-import "$scratch/import-nested-audit"
+    PGDATABASE=audit_nested_fixture psql -XAt -v ON_ERROR_STOP=1 <<'SQL' | grep -Fx t
+SELECT count(*) = 1 AND bool_and(audit.extra_data = '{"import_source":"zulip","10":{"11":
+    {"100":1,"200":0,"300":0,"400":1,"600":0,"workplace_users":1,"non_workplace_users":1},"12":1}}')
+FROM zulip.zerver_realmauditlog AS audit JOIN zulip.zerver_realm AS realm ON realm.id = audit.realm_id
+WHERE realm.string_id='nested-import' AND audit.event_type=229;
+SQL
+    dropdb audit_nested_fixture
     "$zulip_db" set-user-password imported 'OWNER@example.test' - <"$scratch/owner-password"
     psql -XAt -v ON_ERROR_STOP=1 <<'SQL' | grep -Fx t
 SELECT u.password LIKE 'argon2$argon2id$%' AND u.password <> source.password

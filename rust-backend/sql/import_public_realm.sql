@@ -478,6 +478,57 @@ BEGIN
         subscriber_count = (SELECT count(*) FROM zulip.zerver_subscription AS sub
             WHERE sub.recipient_id = s.recipient_id AND sub.active AND sub.is_user_active)
     WHERE s.realm_id = realm_id_new;
+    -- Record the current accounts after remapping the source organization and groups.
+    WITH RECURSIVE workplace_group AS (
+        SELECT r.workplace_users_group_id AS id, named.name AS role_name
+        FROM zulip.zerver_realm AS r
+        LEFT JOIN zulip.zerver_namedusergroup AS named
+            ON named.usergroup_ptr_id = r.workplace_users_group_id AND named.realm_id = r.id
+            AND named.is_system_group
+        WHERE r.id = realm_id_new
+    ), groups(id) AS (
+        SELECT id FROM workplace_group
+        UNION
+        SELECT membership.subgroup_id FROM zulip.zerver_groupgroupmembership AS membership
+        JOIN groups ON membership.supergroup_id = groups.id
+    ), counts AS (
+        SELECT count(*) FILTER (WHERE NOT is_bot AND role=100) AS owners,
+            count(*) FILTER (WHERE NOT is_bot AND role=200) AS administrators,
+            count(*) FILTER (WHERE NOT is_bot AND role=300) AS moderators,
+            count(*) FILTER (WHERE NOT is_bot AND role=400) AS members,
+            count(*) FILTER (WHERE NOT is_bot AND role=600) AS guests,
+            count(*) FILTER (WHERE is_bot) AS bots
+        FROM zulip.zerver_userprofile WHERE realm_id = realm_id_new AND is_active
+    ), totals AS (
+        SELECT *, owners + administrators + moderators + members + guests AS humans FROM counts
+    ), workplace AS (
+        SELECT CASE workplace_group.role_name
+            WHEN 'role:nobody' THEN 0
+            WHEN 'role:owners' THEN owners
+            WHEN 'role:administrators' THEN owners + administrators
+            WHEN 'role:moderators' THEN owners + administrators + moderators
+            WHEN 'role:members' THEN humans - guests
+            WHEN 'role:everyone' THEN humans
+            WHEN 'role:internet' THEN humans
+            ELSE (
+                SELECT count(DISTINCT member.id) FROM groups
+                JOIN zulip.zerver_usergroupmembership AS membership ON membership.user_group_id = groups.id
+                JOIN zulip.zerver_userprofile AS member ON member.id = membership.user_profile_id
+                WHERE member.realm_id = realm_id_new AND member.is_active AND NOT member.is_bot
+            ) END AS total
+        FROM workplace_group CROSS JOIN totals
+    )
+    INSERT INTO zulip.zerver_realmauditlog (realm_id, event_type, event_time, extra_data, backfilled)
+    SELECT realm_id_new, 229, clock_timestamp(), jsonb_build_object(
+        'import_source', (SELECT setting.value FROM pg_temp.zulip_import_settings AS setting
+                          WHERE setting.name = 'import_source'),
+        '10', jsonb_build_object(
+            '11', jsonb_build_object('100', owners, '200', administrators, '300', moderators,
+                '400', members, '600', guests, 'workplace_users', workplace.total,
+                'non_workplace_users', humans - workplace.total),
+            '12', bots
+        )
+    ), false FROM totals CROSS JOIN workplace;
     RAISE NOTICE 'Imported organization % with ID %', subdomain, realm_id_new;
 END
 $import$;

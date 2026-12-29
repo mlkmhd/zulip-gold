@@ -4065,6 +4065,9 @@ bucket arguments and environment settings as `export-public-realm-s3`.
 
 ### Import a public organization archive
 
+The native importer records an organization import audit event with the
+source and the active accounts counted by role and workplace group.
+
 Initialize the destination server and unpack a trusted Zulip public archive.
 Pass the extracted directory and an unused subdomain to the importer.
 

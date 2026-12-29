@@ -134,6 +134,7 @@ COPY pg_temp.zulip_import_settings FROM STDIN;
         )?;
         write_copy_line(&mut writer, "subdomain", subdomain)?;
         write_copy_line(&mut writer, "system_realm", &system_realm)?;
+        write_copy_line(&mut writer, "import_source", &report.import_source)?;
         write_copy_line(
             &mut writer,
             "allow_private",
