@@ -1559,6 +1559,9 @@ SQL
     createdb --template=upgrade_0500 upgrade_0497
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0497 \
         -f "$(dirname "$0")/seed_native_upgrade_0497.sql"
+    createdb --template=upgrade_0497 upgrade_0494
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0494 \
+        -f "$(dirname "$0")/seed_native_upgrade_0494.sql"
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         createdb --template=upgrade_0543_empty upgrade_0543
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0543 <<'SQL'
@@ -3198,6 +3201,21 @@ SELECT count(*)=3 AND bool_and(indisvalid) FROM pg_catalog.pg_index
 WHERE indexrelid IN ('zulip.zerver_realm_new_stream_announcements_stream_id_dc0a0303'::regclass,
     'zulip.zerver_realm_signup_announcements_stream_id_9bdc4b8b'::regclass,
     'zulip.zerver_realm_zulip_update_announcements_stream_id_b7809c68'::regclass);
+SQL
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0494 \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0494 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0494 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0494-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0494-status.json"
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0494 <<'SQL' | diff -u <(printf '%s\n' t t t) -
+SELECT count(*)=3 FROM zulip.django_migrations WHERE app='zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0495' AND '0497';
+SELECT count(*)=3 AND bool_and(read_by_sender = (content='Website scheduled to channel'))
+FROM zulip.zerver_scheduledmessage
+WHERE content IN ('Website scheduled to channel', 'Website scheduled to self', 'Integration scheduled to channel');
+SELECT count(*)=2 AND bool_and(edit_history::jsonb->0->>'timestamp' = CASE id WHEN 1 THEN '2' ELSE '1' END)
+FROM zulip.zerver_message WHERE id IN (1, 2);
 SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         upgrade_avatars="$scratch/upgrade-0543-avatars"
