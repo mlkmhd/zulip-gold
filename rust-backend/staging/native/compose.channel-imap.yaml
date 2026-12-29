@@ -1,0 +1,6 @@
+services:
+  scheduled-worker:
+    environment:
+      ZULIP_RUST_NATIVE_CHANNEL_IMAP_POLICY: /run/zulip-channel-imap-policy.json
+    volumes:
+      - ${ZULIP_NATIVE_CHANNEL_IMAP_POLICY:?Configure the native channel IMAP policy}:/run/secrets/channel-imap-policy:ro

@@ -435,6 +435,7 @@ pub struct SessionConfig<'a> {
     pub csrf_cookie_name: &'a str,
 }
 
+#[derive(Clone, Copy)]
 pub struct RateLimitConfig<'a> {
     pub url: &'a str,
     pub key_prefix: &'a str,

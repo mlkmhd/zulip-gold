@@ -31,6 +31,7 @@ push_test_provider=
 webhook_proxy=
 website_proxy=
 ldap_server=
+imap_server=
 
 cleanup() {
     local status=$?
@@ -39,6 +40,9 @@ cleanup() {
     fi
     if [ -n "$website_proxy" ]; then
         docker rm -f "$website_proxy" >/dev/null || true
+    fi
+    if [ -n "$imap_server" ]; then
+        docker rm -f "$imap_server" >/dev/null || true
     fi
     if [ -n "$ldap_server" ]; then
         docker rm -f "$ldap_server" >/dev/null || true
@@ -130,6 +134,7 @@ native() {
         --env ZULIP_NATIVE_PUSH_TEST_POLICY --env ZULIP_NATIVE_REALM_SUBDOMAIN_POLICY \
         --env ZULIP_NATIVE_BROWSER_LDAP_POLICY --env ZULIP_NATIVE_CHANNEL_EMAIL_GATEWAY \
         --env ZULIP_NATIVE_CHANNEL_SMTP_POLICY --env ZULIP_NATIVE_CHANNEL_SMTP_PORT \
+        --env ZULIP_NATIVE_CHANNEL_IMAP_POLICY \
         --env ZULIP_NATIVE_WEBSITE_PREVIEW_PROXY --env ZULIP_NATIVE_WEBSITE_MEDIA_POLICY \
         --env ZULIP_NATIVE_BOT_CREATION_CONFIG --env ZULIP_NATIVE_OUTGOING_WEBHOOK_PROXY \
         --env ZULIP_NATIVE_PORT --env ZULIP_NATIVE_HTTPS_PORT --env ZULIP_NATIVE_BROWSER_ORIGIN \
@@ -1979,6 +1984,33 @@ jq -n --rawfile cert "$scratch/smtp-listener-cert.pem" --rawfile key "$scratch/s
 }' >"$ZULIP_NATIVE_CHANNEL_SMTP_POLICY"
 native start
 source rust-backend/tests/check_native_channel_smtp.sh
+
+imap_address=$(query <<'SQL'
+SELECT 'general.' || a.email_token || '.show-sender@inbox.example.test'
+FROM zulip.zerver_channelemailaddress a
+JOIN zulip.zerver_stream s ON s.id=a.channel_id AND s.realm_id=a.realm_id
+JOIN zulip.zerver_userprofile sender ON sender.id=a.sender_id
+JOIN zulip.zerver_realm r ON r.id=a.realm_id
+WHERE r.string_id='' AND s.name='general' AND sender.delivery_email='emailgateway@zulip.com' AND NOT a.deactivated
+ORDER BY a.id LIMIT 1;
+SQL
+)
+test -n "$imap_address"
+imap_fixture="$scratch/channel-imap"
+bash rust-backend/tests/prepare_native_channel_imap_fixture.sh "$imap_fixture" imap-fixture 19963 "$imap_address"
+export ZULIP_NATIVE_CHANNEL_IMAP_POLICY="$imap_fixture/policy.json"
+imap_candidate="$COMPOSE_PROJECT_NAME-imap"
+imap_image=$(docker compose images -q listener)
+test -n "$imap_image"
+docker run --detach --name "$imap_candidate" --network "${COMPOSE_PROJECT_NAME}_default" \
+    --network-alias imap-fixture \
+    --mount "type=bind,src=$imap_fixture,dst=/fixture,readonly" \
+    --mount "type=bind,src=$binaries/examples/native-imap-fixture,dst=/imap-fixture,readonly" \
+    --entrypoint /imap-fixture \
+    "$imap_image" 0.0.0.0:19963 /fixture >/dev/null
+imap_server=$imap_candidate
+source rust-backend/tests/check_native_channel_imap.sh
+test "$(docker logs "$imap_server" 2>&1 | grep -Fc 'Expunged fixture UID ')" = 2
 
 # Exercise the website worker through the same HTTP proxy role as production.
 rustc --edition=2024 rust-backend/tests/fixtures/native_website_proxy.rs -o "$scratch/website-proxy"

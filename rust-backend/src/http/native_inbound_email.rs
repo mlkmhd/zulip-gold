@@ -1,5 +1,6 @@
 //! Deliver channel email and notification replies from a trusted mail relay.
 
+pub mod imap;
 mod notification_reply;
 pub mod smtp;
 pub(super) mod uploads;
@@ -48,6 +49,7 @@ impl<'a> Envelope<'a> {
 
 type DeliveryError = Box<dyn std::error::Error + Send + Sync>;
 
+#[derive(Clone, Copy)]
 pub struct RelayConfig<'a> {
     pub broker: ActivityConfig<'a>,
     pub gateway: &'a ChannelEmailConfig,

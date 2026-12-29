@@ -15,9 +15,11 @@ if [ -n "${ZULIP_RUST_NATIVE_WEBSITE_MEDIA_POLICY:-}" ]; then
     install -m 400 -o nobody -g nogroup /run/secrets/website-media-policy "$ZULIP_RUST_NATIVE_WEBSITE_MEDIA_POLICY"
 fi
 case "${1:-}" in
-    --receive-channel-email | --listen-channel-email)
+    --receive-channel-email | --listen-channel-email | --poll-channel-email)
         if [ "$1" = --listen-channel-email ]; then
             install -m 400 -o nobody -g nogroup /run/secrets/channel-smtp-policy "$ZULIP_RUST_NATIVE_CHANNEL_SMTP_POLICY"
+        elif [ "$1" = --poll-channel-email ]; then
+            install -m 400 -o nobody -g nogroup /run/secrets/channel-imap-policy "$ZULIP_RUST_NATIVE_CHANNEL_IMAP_POLICY"
         fi
         if [ -n "${ZULIP_RUST_CHANNEL_EMAIL_ATTACHMENT_CONFIG:-}" ]; then
             install -m 400 -o nobody -g nogroup /opt/zulip/attachment-storage.json "$ZULIP_RUST_CHANNEL_EMAIL_ATTACHMENT_CONFIG"

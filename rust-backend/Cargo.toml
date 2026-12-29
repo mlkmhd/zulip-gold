@@ -38,7 +38,7 @@ event-http = [
 ]
 activity-worker = ["dep:futures-lite", "dep:lapin", "dep:serde", "dep:serde_json", "dep:tokio", "dep:tokio-postgres", "serde_json/float_roundtrip", "tokio/signal"]
 http = [
-    "dep:aho-corasick", "dep:argon2", "dep:axum", "dep:base64", "dep:crypto_box", "dep:crypto_secretbox", "dep:ctutils", "dep:curl", "dep:encoding_rs", "dep:flate2", "dep:form_urlencoded", "dep:gettext", "dep:hmac",
+    "dep:aho-corasick", "dep:argon2", "dep:async-imap", "dep:axum", "dep:base64", "dep:crypto_box", "dep:crypto_secretbox", "dep:ctutils", "dep:curl", "dep:encoding_rs", "dep:flate2", "dep:form_urlencoded", "dep:gettext", "dep:hmac",
     "dep:futures-lite", "dep:httpdate", "dep:jiter", "dep:lapin", "dep:ldap3", "dep:mailin", "dep:mailparse", "dep:md-5", "dep:mime", "dep:native-tls", "dep:oauth2", "dep:openidconnect", "dep:rand", "dep:redis", "dep:serde", "dep:serde_json", "native-markdown",
     "dep:ring", "dep:rustix", "dep:samael", "dep:scraper", "dep:sdenticon", "dep:sha2", "dep:tokio", "dep:tokio-native-tls", "dep:tokio-postgres", "dep:unicode-properties", "dep:url", "dep:zxcvbn", "tokio/fs", "tokio/io-util", "tokio/process", "tokio/signal",
 ]
@@ -195,9 +195,14 @@ required-features = ["native-markdown"]
 name = "native-saml-fixture"
 required-features = ["saml-fixture"]
 
+[[example]]
+name = "native-imap-fixture"
+required-features = ["http"]
+
 [dependencies]
 aho-corasick = { version = "1.1", optional = true }
 argon2 = { version = "0.5.3", default-features = false, features = ["alloc", "password-hash"], optional = true }
+async-imap = { version = "=0.12.0", default-features = false, features = ["runtime-tokio"], optional = true }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "multipart", "tokio"], optional = true }
 base64 = { version = "0.22", optional = true }
 crypto_box = { version = "0.9.1", default-features = false, features = ["getrandom", "salsa20", "seal"], optional = true }

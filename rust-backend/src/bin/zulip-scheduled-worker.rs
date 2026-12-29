@@ -49,10 +49,13 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
         Some(first) if first == "--sync-ldap-emails" && args.next().is_none() => Mode::LdapEmails,
         Some(first) if first == "--sync-ldap-groups" && args.next().is_none() => Mode::LdapGroups,
         Some(first) if first == "--receive-channel-email" && args.next().is_none() => {
-            Mode::ChannelEmail { smtp: false }
+            Mode::ChannelEmail(ChannelEmailMode::Stdin)
         }
         Some(first) if first == "--listen-channel-email" && args.next().is_none() => {
-            Mode::ChannelEmail { smtp: true }
+            Mode::ChannelEmail(ChannelEmailMode::Smtp)
+        }
+        Some(first) if first == "--poll-channel-email" && args.next().is_none() => {
+            Mode::ChannelEmail(ChannelEmailMode::Imap)
         }
         Some(first) if first == "--watch" && args.next().as_deref() == Some(OsStr::new("--")) => {
             let executable = args
@@ -65,7 +68,7 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
         }
         _ => {
             return Err(
-                "Use --watch-native, --watch-outgoing-webhooks, --watch-website-previews, --sync-ldap-names, --sync-ldap-profile-fields, --sync-ldap-account-status, --sync-ldap-emails, --sync-ldap-groups, --receive-channel-email, --listen-channel-email or --watch -- DJANGO_COMMAND".into(),
+                "Use --watch-native, --watch-outgoing-webhooks, --watch-website-previews, --sync-ldap-names, --sync-ldap-profile-fields, --sync-ldap-account-status, --sync-ldap-emails, --sync-ldap-groups, --receive-channel-email, --listen-channel-email, --poll-channel-email or --watch -- DJANGO_COMMAND".into(),
             );
         }
     };
@@ -129,7 +132,7 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
         tornado_routing_file: tornado_routing.as_deref(),
     };
     match mode {
-        Mode::ChannelEmail { smtp } => {
+        Mode::ChannelEmail(source) => {
             use _zulip_backend::http::native_inbound_email::{
                 Delivery, Envelope, MAX_EMAIL_BYTES, MAX_ENVELOPE_BYTES, RelayConfig, deliver,
             };
@@ -155,7 +158,7 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
                 locale: locale.as_deref(),
                 attachment_storage: attachment_storage.as_deref(),
             };
-            if smtp {
+            if matches!(source, ChannelEmailMode::Smtp) {
                 let policy = PathBuf::from(env::var("ZULIP_RUST_NATIVE_CHANNEL_SMTP_POLICY")?);
                 _zulip_backend::http::native_inbound_email::smtp::watch(
                     &database,
@@ -165,6 +168,15 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
                     shutdown_signal()?,
                 )
                 .await?;
+                return Ok(ExitCode::SUCCESS);
+            }
+            if matches!(source, ChannelEmailMode::Imap) {
+                let policy = PathBuf::from(env::var("ZULIP_RUST_NATIVE_CHANNEL_IMAP_POLICY")?);
+                let delivered = _zulip_backend::http::native_inbound_email::imap::poll(
+                    &database, &config, relay, &policy,
+                )
+                .await?;
+                println!("Delivered channel emails from IMAP: {delivered}");
                 return Ok(ExitCode::SUCCESS);
             }
             let mut input = Vec::new();
@@ -350,6 +362,12 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
     Ok(ExitCode::SUCCESS)
 }
 
+enum ChannelEmailMode {
+    Stdin,
+    Smtp,
+    Imap,
+}
+
 enum Mode {
     Once,
     Native,
@@ -361,9 +379,7 @@ enum Mode {
     LdapAccountStatus,
     LdapEmails,
     LdapGroups,
-    ChannelEmail {
-        smtp: bool,
-    },
+    ChannelEmail(ChannelEmailMode),
     Django {
         executable: OsString,
         arguments: Vec<OsString>,

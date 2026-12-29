@@ -165,7 +165,7 @@ jobs:
           cargo build --manifest-path rust-backend/Cargo.toml --locked --no-default-features \
             --features http,event-notice-worker,native-email-worker \
             --bin zulip-http --bin zulip-activity-worker --bin zulip-event-notice-worker \
-            --bin zulip-scheduled-worker --bin zulip-native-email-worker
+            --bin zulip-scheduled-worker --bin zulip-native-email-worker --example native-imap-fixture
       - name: Build the SAML identity provider fixture
         run: cargo build --manifest-path rust-backend/Cargo.toml --locked --no-default-features --features saml-fixture --example native-saml-fixture
       - name: Test native installation and operation without Python

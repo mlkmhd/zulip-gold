@@ -3348,6 +3348,16 @@ Send a separate SMTP transaction for each recipient. The worker uses the
 same channel permissions, quotas, and attachment storage as the command
 that reads mail from standard input.
 
+For a mailbox that receives channel email, set
+`ZULIP_NATIVE_CHANNEL_IMAP_POLICY` to an owner-only JSON file with
+`server`, `port`, `username`, `password`, and `folder`. The mailbox provider
+must support TLS and UID EXPUNGE. Use `certificate_authority_pem` if the
+provider uses a private certificate authority. Run
+`scripts/setup/install --native poll-channel-email` from the installation's
+periodic mail job. The command processes up to 64 messages per run and
+uses the mailbox's UID validity to suppress duplicates when a delivery
+is retried. It leaves mail pending when delivery temporarily fails.
+
 When native missed-message email is enabled, notifications about one
 conversation include a reply address. Replies reuse the original channel
 topic or direct conversation. Automated mail responses are ignored.
