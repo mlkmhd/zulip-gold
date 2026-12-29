@@ -1541,6 +1541,9 @@ SQL
     createdb --template=upgrade_0515 upgrade_0511
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0511 \
         -f "$(dirname "$0")/seed_native_upgrade_0511.sql"
+    createdb --template=upgrade_0511 upgrade_0509
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0509 \
+        -f "$(dirname "$0")/seed_native_upgrade_0509.sql"
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         createdb --template=upgrade_0543_empty upgrade_0543
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0543 <<'SQL'
@@ -3059,6 +3062,45 @@ WHERE fk.contype = 'f' AND fk.confrelid = 'zulip.zerver_namedusergroup'::regclas
 AND column_info.attname IN ('modified_user_group_id', 'mentioned_user_group_id', 'subgroup_id');
 SELECT NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'zulip'
     AND table_name = 'zerver_usergroup' AND column_name IN ('name', 'description', 'is_system_group', 'can_mention_group_id'));
+SQL
+    createdb --template=upgrade_0509 upgrade_0509_invalid_audit
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0509_invalid_audit <<'SQL'
+INSERT INTO zulip.zerver_realmauditlog
+    (realm_id, event_time, event_type, backfilled, acting_user_id, extra_data)
+SELECT account.realm_id, clock_timestamp(), 601, false, account.id, '{}'
+FROM zulip.zerver_userprofile AS account JOIN zulip.zerver_realm AS realm ON realm.id = account.realm_id
+WHERE realm.string_id = '' AND lower(account.delivery_email::text) = 'owner@example.test';
+SQL
+    if PGDATABASE=upgrade_0509_invalid_audit "$zulip_db" upgrade >"$scratch/upgrade-0509-invalid.log" 2>&1; then
+        exit 1
+    fi
+    grep -Fq 'Channel creation audit has an actor but no channel' "$scratch/upgrade-0509-invalid.log"
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0509_invalid_audit <<'SQL' | grep -Fx t
+SELECT to_regclass('zulip.zerver_realmauditlog_realm__event_type__event_time') IS NULL
+    AND NOT EXISTS (SELECT FROM zulip.django_migrations WHERE app = 'zerver'
+        AND substring(name FROM '^[0-9]{4}') BETWEEN '0510' AND '0511');
+SQL
+    dropdb upgrade_0509_invalid_audit
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0509 \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0509 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0509 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0509-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0509-status.json"
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0509 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+SELECT count(*) = 2 FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0510' AND '0511';
+SELECT count(*) = 2 AND bool_and(channel.creator_id IS NOT DISTINCT FROM audit.acting_user_id)
+    AND count(channel.creator_id) = 1
+FROM zulip.zerver_stream AS channel
+JOIN zulip.zerver_realmauditlog AS audit ON audit.modified_stream_id = channel.id
+WHERE audit.extra_data ? 'fixture_0509';
+SELECT count(*) = 2 AND bool_and(indisvalid) FROM pg_catalog.pg_index
+WHERE indexrelid IN ('zulip.zerver_realmauditlog_realm__event_type__event_time'::regclass,
+    'zulip.zerver_stream_creator_id_65aeba7e'::regclass);
+SELECT count(*) = 1 AND bool_and(convalidated AND confrelid = 'zulip.zerver_userprofile'::regclass)
+FROM pg_catalog.pg_constraint WHERE conrelid = 'zulip.zerver_stream'::regclass
+    AND conname = 'zerver_stream_creator_id_65aeba7e_fk_zerver_userprofile_id';
 SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         upgrade_avatars="$scratch/upgrade-0543-avatars"
