@@ -1565,6 +1565,9 @@ SQL
     createdb --template=upgrade_0494 upgrade_0490
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0490 \
         -f "$(dirname "$0")/seed_native_upgrade_0490.sql"
+    createdb --template=upgrade_0490 upgrade_0486
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0486 \
+        -f "$(dirname "$0")/seed_native_upgrade_0486.sql"
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         createdb --template=upgrade_0543_empty upgrade_0543
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0543 <<'SQL'
@@ -3240,6 +3243,26 @@ SELECT count(*)=4 FROM zulip.auth_permission AS perm JOIN zulip.django_content_t
 WHERE kind.app_label='zerver' AND kind.model='onboardingstep' AND perm.codename LIKE '%_onboardingstep';
 SELECT count(*)>0 AND bool_and(automatically_follow_topics_where_mentioned) FROM zulip.zerver_realmuserdefault;
 SELECT count(*)>0 AND bool_and(automatically_follow_topics_where_mentioned) FROM zulip.zerver_userprofile;
+SQL
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0486 \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0486 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0486 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0486-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0486-status.json"
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0486 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+SELECT count(*)=4 FROM zulip.django_migrations WHERE app='zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0487' AND '0490';
+SELECT count(*)>0 AND bool_and((group_row.name='role:everyone' AND group_row.is_system_group
+    AND group_row.realm_id=realm.id) IS TRUE)
+FROM zulip.zerver_realm AS realm
+LEFT JOIN zulip.zerver_namedusergroup AS group_row ON group_row.usergroup_ptr_id=realm.can_access_all_users_group_id;
+SELECT count(*)=1 AND bool_and(profile.desktop_icon_count_display=3)
+FROM zulip.zerver_userprofile AS profile JOIN zulip.zerver_realm AS realm ON realm.id=profile.realm_id
+WHERE realm.string_id='' AND lower(profile.delivery_email::text)='owner@example.test';
+SELECT count(*)=1 AND bool_and(settings.desktop_icon_count_display=4)
+FROM zulip.zerver_realmuserdefault AS settings JOIN zulip.zerver_realm AS realm ON realm.id=settings.realm_id
+WHERE realm.string_id='';
 SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         upgrade_avatars="$scratch/upgrade-0543-avatars"
