@@ -100,6 +100,9 @@ DECLARE
     row_id bigint;
     realm_id_new integer;
     recent_cutoff timestamp with time zone;
+    backfill_account_audit boolean;
+    audit_time timestamp with time zone;
+    audit_last_message_id integer;
     old_avatar_urls text;
     new_avatar_urls text;
     subdomain text;
@@ -122,6 +125,8 @@ BEGIN
     FROM pg_temp.zulip_import_settings AS setting WHERE setting.name = 'allow_private';
     SELECT setting.value::bigint INTO reserved_realm_id
     FROM pg_temp.zulip_import_settings AS setting WHERE setting.name = 'reserved_realm_id';
+    SELECT setting.value::boolean INTO STRICT backfill_account_audit
+    FROM pg_temp.zulip_import_settings AS setting WHERE setting.name = 'backfill_account_audit';
     IF EXISTS (SELECT FROM zulip.zerver_realm WHERE string_id = subdomain) THEN
         RAISE EXCEPTION 'Destination organization already exists';
     END IF;
@@ -138,6 +143,11 @@ BEGIN
         SELECT FROM pg_temp.zulip_import_rows WHERE name = 'zerver_huddle' OR name = ANY(private_tables)
     ) THEN
         RAISE EXCEPTION 'Public archives cannot import private organization data';
+    END IF;
+
+    IF backfill_account_audit THEN
+        -- The subscription event uses the server-wide message ID before loading the archive's messages.
+        SELECT coalesce(max(id), -1) INTO audit_last_message_id FROM zulip.zerver_message;
     END IF;
 
     FOREACH table_name IN ARRAY tables LOOP
@@ -495,6 +505,35 @@ BEGIN
     SELECT realm_id_new, 204, clock_timestamp(),
         jsonb_build_object('1', coalesce((archived.data->>'plan_type')::int, 1), '2', 1), false
     FROM pg_temp.zulip_import_rows AS archived WHERE archived.name = 'zerver_realm';
+
+    IF backfill_account_audit THEN
+        audit_time := clock_timestamp();
+        INSERT INTO zulip.zerver_realmauditlog
+            (realm_id, event_type, event_time, event_last_message_id, acting_user_id,
+             modified_user_id, modified_stream_id, extra_data, backfilled)
+        SELECT realm_id_new, 301, audit_time, audit_last_message_id, sub.user_profile_id,
+            sub.user_profile_id, stream.id, '{}', false
+        FROM pg_temp.zulip_import_ids AS mapped
+        JOIN zulip.zerver_subscription AS sub ON mapped.new_id = sub.id
+        JOIN zulip.zerver_stream AS stream ON stream.recipient_id = sub.recipient_id
+            AND stream.realm_id = realm_id_new
+        WHERE mapped.name = 'zerver_subscription';
+
+        INSERT INTO zulip.zerver_realmauditlog
+            (realm_id, event_type, event_time, modified_user_id, extra_data, backfilled)
+        SELECT realm_id_new, event.type, event.time, profile.id, '{}', true
+        FROM zulip.zerver_userprofile AS profile
+        CROSS JOIN LATERAL (VALUES (101, profile.date_joined), (103, audit_time)) AS event(type, time)
+        WHERE profile.realm_id = realm_id_new AND (event.type = 101 OR NOT profile.is_active);
+    END IF;
+
+    INSERT INTO zulip.zerver_realmauditlog (realm_id, event_type, event_time, extra_data, backfilled)
+    SELECT realm_id_new, 215, realm.date_created, '{}', true
+    FROM zulip.zerver_realm AS realm WHERE realm.id = realm_id_new
+        AND NOT EXISTS (
+            SELECT FROM zulip.zerver_realmauditlog AS log
+            WHERE log.realm_id = realm_id_new AND log.event_type = 215
+        );
 
     -- Record the current accounts after remapping the source organization and groups.
     WITH RECURSIVE workplace_group AS (

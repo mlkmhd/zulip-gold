@@ -4067,6 +4067,9 @@ bucket arguments and environment settings as `export-public-realm-s3`.
 
 The native importer records an organization import audit event with the
 source and the active accounts counted by role and workplace group.
+If the archive does not contain an audit table, the importer reconstructs
+user creation, inactive accounts, and channel subscriptions from the
+imported records. It also supplies an organization creation event if needed.
 It applies the self-hosted plan defaults and updates inactivity for channels
 with no recent messages in an active organization.
 

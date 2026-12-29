@@ -137,6 +137,15 @@ COPY pg_temp.zulip_import_settings FROM STDIN;
         write_copy_line(&mut writer, "import_source", &report.import_source)?;
         write_copy_line(
             &mut writer,
+            "backfill_account_audit",
+            if data.contains_key("zerver_realmauditlog") {
+                "false"
+            } else {
+                "true"
+            },
+        )?;
+        write_copy_line(
+            &mut writer,
             "allow_private",
             if allow_private { "true" } else { "false" },
         )?;

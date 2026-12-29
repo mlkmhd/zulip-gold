@@ -994,6 +994,56 @@ SELECT imported.id <> 21
         AND content IN ('Native visible message', 'Native private message'))
 FROM imported;
 SQL
+    # Missing audit data is reconstructed. An explicit empty table only needs the realm creation event.
+    for mode in omitted empty; do
+        cp -R "$scratch/import-source" "$scratch/import-audit-$mode"
+        python3 - "$scratch/import-audit-$mode/realm.json" "$mode" <<'PYTHON'
+import json
+import sys
+from pathlib import Path
+
+realm_file = Path(sys.argv[1])
+mode = sys.argv[2]
+realm = json.loads(realm_file.read_bytes())
+if mode == "omitted":
+    del realm["zerver_realmauditlog"]
+else:
+    realm["zerver_realmauditlog"] = []
+realm_file.write_text(json.dumps(realm), encoding="utf-8")
+PYTHON
+        last_message_id=$(psql -XAt -v ON_ERROR_STOP=1 -c 'SELECT max(id) FROM zulip.zerver_message')
+        "$zulip_db" import-public-realm "audit-$mode" "$scratch/import-audit-$mode"
+        psql -XAt -v ON_ERROR_STOP=1 -v mode="$mode" -v last_message_id="$last_message_id" <<'SQL' | grep -Fx t
+WITH imported AS (
+    SELECT id, date_created FROM zulip.zerver_realm WHERE string_id = 'audit-' || :'mode'
+), logs AS (
+    SELECT audit.* FROM zulip.zerver_realmauditlog AS audit JOIN imported ON imported.id = audit.realm_id
+)
+SELECT (SELECT count(*) = 1 AND bool_and(backfilled AND acting_user_id IS NULL
+            AND event_time = imported.date_created)
+        FROM logs WHERE event_type = 215)
+    AND CASE WHEN :'mode' = 'omitted' THEN
+        (SELECT count(*) = 2 AND bool_and(logs.backfilled AND logs.acting_user_id IS NULL
+                    AND logs.event_time = profile.date_joined AND profile.realm_id = imported.id)
+            FROM logs JOIN zulip.zerver_userprofile AS profile ON profile.id = logs.modified_user_id
+            WHERE logs.event_type = 101)
+        AND (SELECT count(*) = 1 AND bool_and(logs.backfilled AND logs.acting_user_id IS NULL
+                    AND NOT profile.is_active AND profile.realm_id = imported.id)
+            FROM logs JOIN zulip.zerver_userprofile AS profile ON profile.id = logs.modified_user_id
+            WHERE logs.event_type = 103)
+        AND (SELECT count(*) = 4 AND bool_and(logs.event_last_message_id = :'last_message_id'::integer
+                    AND NOT logs.backfilled AND logs.acting_user_id = logs.modified_user_id
+                    AND stream.realm_id = imported.id AND profile.realm_id = imported.id)
+            FROM logs
+            JOIN zulip.zerver_stream AS stream ON stream.id = logs.modified_stream_id
+            JOIN zulip.zerver_userprofile AS profile ON profile.id = logs.modified_user_id
+            JOIN zulip.zerver_subscription AS subscription ON subscription.recipient_id = stream.recipient_id
+                AND subscription.user_profile_id = profile.id
+            WHERE logs.event_type = 301)
+    ELSE NOT EXISTS (SELECT FROM logs WHERE event_type IN (101, 103, 301)) END
+FROM imported;
+SQL
+    done
     createdb --template=account_export_fixture audit_nested_fixture
     PGDATABASE=audit_nested_fixture psql -X -v ON_ERROR_STOP=1 <<'SQL'
 WITH parent_group AS (
