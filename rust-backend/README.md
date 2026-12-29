@@ -4073,7 +4073,9 @@ imported records. It also supplies an organization creation event if needed.
 It applies the self-hosted plan defaults and updates inactivity for channels
 with no recent messages in an active organization. It clears moderation and
 announcement settings that point to an archived channel and supplies missing
-user preference defaults and presence sequence state.
+user preference defaults and presence sequence state. Archives that omit
+user groups receive the standard role groups and permission defaults. Their
+imported users are added to the groups corresponding to their roles.
 
 Initialize the destination server and unpack a trusted Zulip public archive.
 Pass the extracted directory and an unused subdomain to the importer.

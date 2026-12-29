@@ -26,6 +26,8 @@ mod import_directory;
 mod import_media;
 #[path = "zulip-db/import_s3.rs"]
 mod import_s3;
+#[path = "zulip-db/import_system_groups.rs"]
+mod import_system_groups;
 #[path = "zulip-db/import_uploads.rs"]
 mod import_uploads;
 #[path = "zulip-db/initialize.rs"]

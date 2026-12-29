@@ -47,7 +47,7 @@ pub(super) fn create(
     let system_realm =
         env::var("ZULIP_SYSTEM_BOT_REALM").unwrap_or_else(|_| "zulipinternal".into());
 
-    let mut tables: Template = serde_json::from_slice(REALM_TEMPLATE)?;
+    let mut tables = load_template()?;
     let realm = template_row(&mut tables, "zerver_realm")?;
     realm.insert("name".into(), realm_name.into());
     realm.insert("system_subdomain".into(), system_realm.into());
@@ -70,7 +70,7 @@ pub(super) fn create(
 }
 
 pub(super) fn imported_user_defaults(realm_id: i64) -> Result<Value> {
-    let mut tables: Template = serde_json::from_slice(REALM_TEMPLATE)?;
+    let mut tables = load_template()?;
     let defaults = template_row(&mut tables, "zerver_realmuserdefault")?;
     defaults.insert("id".into(), 0.into());
     defaults.insert("realm_id".into(), realm_id.into());
@@ -87,7 +87,14 @@ fn checked_name(name: &str, max_length: usize) -> Result<&str> {
     Ok(name)
 }
 
-fn template_row<'a>(tables: &'a mut Template, name: &str) -> Result<&'a mut Map<String, Value>> {
+pub(super) fn load_template() -> Result<Template> {
+    Ok(serde_json::from_slice(REALM_TEMPLATE)?)
+}
+
+pub(super) fn template_row<'a>(
+    tables: &'a mut Template,
+    name: &str,
+) -> Result<&'a mut Map<String, Value>> {
     tables
         .get_mut(name)
         .and_then(|rows| rows.first_mut())

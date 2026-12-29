@@ -1090,6 +1090,92 @@ JOIN zulip.zerver_stream AS channel ON channel.realm_id = realm.id AND channel.n
 WHERE realm.string_id = 'settings-' || :'mode';
 SQL
     done
+    cp -R "$scratch/import-source" "$scratch/import-system-groups"
+    python3 - "$scratch/import-system-groups/realm.json" <<'PYTHON'
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+realm_file = Path(sys.argv[1])
+data = json.loads(realm_file.read_bytes())
+for table in ("zerver_usergroup", "zerver_namedusergroup", "zerver_usergroupmembership",
+              "zerver_groupgroupmembership", "zerver_realmauditlog"):
+    data.pop(table)
+data["zerver_realm"][0]["waiting_period_threshold"] = 10
+for channel in data["zerver_stream"]:
+    if channel["name"] == "sandbox":
+        channel["stream_post_policy"] = 4
+
+profiles = data["zerver_userprofile"]
+owner = profiles[0]
+for offset, (name, role, new_account) in enumerate([
+    ("Administrator", 200, False),
+    ("Moderator", 300, False),
+    ("Full Member", 400, False),
+    ("New Member", 400, True),
+    ("Guest", 600, False),
+], start=100):
+    email = f"member{offset}@example.test"
+    profiles.append({
+        **owner,
+        "id": owner["id"] + offset,
+        "full_name": name,
+        "role": role,
+        "email": email,
+        "delivery_email": email,
+        "recipient_id": None,
+        "date_joined": datetime.now(timezone.utc).timestamp() if new_account else 0,
+    })
+data["zerver_userprofile_mirrordummy"][0]["date_joined"] = 0
+realm_file.write_text(json.dumps(data), encoding="utf-8")
+PYTHON
+    "$zulip_db" import-public-realm system-groups "$scratch/import-system-groups"
+    psql -XAt -v ON_ERROR_STOP=1 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+SELECT count(*) = 8 AND bool_and(named.is_system_group AND named.date_created > now() - interval '1 hour')
+FROM zulip.zerver_namedusergroup AS named JOIN zulip.zerver_realm AS realm ON realm.id = named.realm_id
+WHERE realm.string_id = 'system-groups';
+
+SELECT count(*) = 1 AND bool_and(owners.name = 'role:owners' AND everyone.name = 'role:everyone'
+    AND members.name = 'role:members' AND moderators.name = 'role:moderators')
+FROM zulip.zerver_realm AS realm
+JOIN zulip.zerver_namedusergroup AS owners ON owners.usergroup_ptr_id = realm.can_manage_all_groups_id
+JOIN zulip.zerver_namedusergroup AS everyone ON everyone.usergroup_ptr_id = realm.workplace_users_group_id
+JOIN zulip.zerver_namedusergroup AS members ON members.usergroup_ptr_id = realm.can_create_groups_id
+JOIN zulip.zerver_stream AS channel ON channel.realm_id = realm.id AND channel.name = 'sandbox'
+JOIN zulip.zerver_namedusergroup AS moderators ON moderators.usergroup_ptr_id = channel.can_send_message_group_id
+WHERE realm.string_id = 'system-groups';
+
+WITH user_groups AS (
+    SELECT profile.full_name, array_agg(named.name ORDER BY named.name) AS groups
+    FROM zulip.zerver_realm AS realm
+    JOIN zulip.zerver_userprofile AS profile ON profile.realm_id = realm.id
+    JOIN zulip.zerver_usergroupmembership AS membership ON membership.user_profile_id = profile.id
+    JOIN zulip.zerver_namedusergroup AS named ON named.usergroup_ptr_id = membership.user_group_id
+        AND named.realm_id = realm.id
+    WHERE realm.string_id = 'system-groups'
+    GROUP BY profile.id
+)
+SELECT count(*) = 7 AND bool_and(groups = CASE full_name
+    WHEN 'Test Owner' THEN ARRAY['role:owners']
+    WHEN 'Administrator' THEN ARRAY['role:administrators']
+    WHEN 'Moderator' THEN ARRAY['role:moderators']
+    WHEN 'Full Member' THEN ARRAY['role:fullmembers', 'role:members']
+    WHEN 'New Member' THEN ARRAY['role:members']
+    WHEN 'Guest' THEN ARRAY['role:everyone']
+    ELSE ARRAY['role:fullmembers', 'role:members'] END::varchar[])
+FROM user_groups;
+
+SELECT count(*) FILTER (WHERE audit.event_type = 701) = 8
+    AND count(*) FILTER (WHERE audit.event_type = 703 AND audit.modified_user_id IS NOT NULL) = 9
+    AND count(*) FILTER (WHERE audit.event_type = 705 AND audit.extra_data ? 'subgroup_ids') = 6
+    AND count(*) FILTER (WHERE audit.event_type = 707 AND audit.extra_data ? 'supergroup_ids') = 6
+    AND bool_and(audit.acting_user_id IS NULL AND NOT audit.backfilled AND named.realm_id = realm.id)
+FROM zulip.zerver_realmauditlog AS audit
+JOIN zulip.zerver_realm AS realm ON realm.id = audit.realm_id
+JOIN zulip.zerver_namedusergroup AS named ON named.usergroup_ptr_id = audit.modified_user_group_id
+WHERE realm.string_id = 'system-groups' AND audit.event_type IN (701, 703, 705, 707);
+SQL
     createdb --template=account_export_fixture audit_nested_fixture
     PGDATABASE=audit_nested_fixture psql -X -v ON_ERROR_STOP=1 <<'SQL'
 WITH parent_group AS (

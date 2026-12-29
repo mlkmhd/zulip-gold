@@ -9,7 +9,7 @@ use super::{
     Result, check_status, first_realm, import_conversations,
     import_directory::ImportDirectory,
     import_media::{Media, allocate_users},
-    import_s3,
+    import_s3, import_system_groups,
     import_uploads::Uploads,
     realm, run_sql_file,
     table_export::read_query,
@@ -59,6 +59,7 @@ pub(super) fn import(
     }
     let mut data = read_realm_tables(directory, allow_private)?;
     prepare_realm_settings(&mut data, report.realm_id)?;
+    let created_system_groups = import_system_groups::prepare(&mut data, report.realm_id)?;
     let has_direct_groups = match data.get("zerver_huddle") {
         Some(Value::Array(rows)) => !rows.is_empty(),
         None => false,
@@ -136,6 +137,15 @@ COPY pg_temp.zulip_import_settings FROM STDIN;
         write_copy_line(&mut writer, "subdomain", subdomain)?;
         write_copy_line(&mut writer, "system_realm", &system_realm)?;
         write_copy_line(&mut writer, "import_source", &report.import_source)?;
+        write_copy_line(
+            &mut writer,
+            "created_system_groups",
+            if created_system_groups {
+                "true"
+            } else {
+                "false"
+            },
+        )?;
         write_copy_line(
             &mut writer,
             "backfill_account_audit",

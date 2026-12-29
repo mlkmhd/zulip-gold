@@ -101,6 +101,7 @@ DECLARE
     realm_id_new integer;
     recent_cutoff timestamp with time zone;
     backfill_account_audit boolean;
+    created_system_groups boolean;
     audit_time timestamp with time zone;
     audit_last_message_id integer;
     old_avatar_urls text;
@@ -125,6 +126,8 @@ BEGIN
     FROM pg_temp.zulip_import_settings AS setting WHERE setting.name = 'allow_private';
     SELECT setting.value::bigint INTO reserved_realm_id
     FROM pg_temp.zulip_import_settings AS setting WHERE setting.name = 'reserved_realm_id';
+    SELECT setting.value::boolean INTO STRICT created_system_groups
+    FROM pg_temp.zulip_import_settings AS setting WHERE setting.name = 'created_system_groups';
     SELECT setting.value::boolean INTO STRICT backfill_account_audit
     FROM pg_temp.zulip_import_settings AS setting WHERE setting.name = 'backfill_account_audit';
     IF EXISTS (SELECT FROM zulip.zerver_realm WHERE string_id = subdomain) THEN
@@ -259,6 +262,9 @@ BEGIN
                     source := source || jsonb_build_object(
                         'usergroup_ptr', source->'id', 'realm', source->'realm_for_sharding'
                     );
+                    IF created_system_groups THEN
+                        source := source || jsonb_build_object('date_created', statement_timestamp());
+                    END IF;
                 WHEN 'zerver_stream' THEN
                     source := source || jsonb_build_object('first_message_id', NULL, 'subscriber_count', 0);
                 WHEN 'zerver_userprofile' THEN
@@ -539,6 +545,55 @@ BEGIN
             SELECT FROM zulip.zerver_realmauditlog AS log
             WHERE log.realm_id = realm_id_new AND log.event_type = 215
         );
+
+    IF created_system_groups THEN
+        audit_time := clock_timestamp();
+        INSERT INTO zulip.zerver_realmauditlog
+            (realm_id, event_type, event_time, modified_user_group_id, extra_data, backfilled)
+        SELECT realm_id_new, 701, audit_time, named.usergroup_ptr_id, '{}', false
+        FROM zulip.zerver_namedusergroup AS named WHERE named.realm_id = realm_id_new;
+
+        INSERT INTO zulip.zerver_realmauditlog
+            (realm_id, event_type, event_time, modified_user_group_id, extra_data, backfilled)
+        SELECT realm_id_new, item.event_type, audit_time, item.group_id,
+            jsonb_build_object(item.data_key, jsonb_build_array(item.related_id)), false
+        FROM zulip.zerver_groupgroupmembership AS edge
+        JOIN zulip.zerver_namedusergroup AS parent ON parent.usergroup_ptr_id = edge.supergroup_id
+            AND parent.realm_id = realm_id_new
+        CROSS JOIN LATERAL (VALUES
+            (705, 'subgroup_ids', edge.supergroup_id, edge.subgroup_id),
+            (707, 'supergroup_ids', edge.subgroup_id, edge.supergroup_id)
+        ) AS item(event_type, data_key, group_id, related_id);
+
+        IF EXISTS (SELECT FROM zulip.zerver_userprofile AS profile
+            WHERE profile.realm_id = realm_id_new AND profile.role NOT IN (100, 200, 300, 400, 600))
+        THEN
+            RAISE EXCEPTION 'Archive contains an unknown account role';
+        END IF;
+
+        WITH memberships AS (
+            INSERT INTO zulip.zerver_usergroupmembership (user_profile_id, user_group_id)
+            SELECT profile.id, named.usergroup_ptr_id
+            FROM zulip.zerver_userprofile AS profile
+            JOIN zulip.zerver_realm AS realm ON realm.id = profile.realm_id
+            JOIN zulip.zerver_namedusergroup AS named ON named.realm_id = realm.id AND (
+                named.name = CASE profile.role
+                    WHEN 100 THEN 'role:owners'
+                    WHEN 200 THEN 'role:administrators'
+                    WHEN 300 THEN 'role:moderators'
+                    WHEN 400 THEN 'role:members'
+                    WHEN 600 THEN 'role:everyone'
+                END OR (named.name = 'role:fullmembers' AND profile.role = 400
+                    AND profile.date_joined <= audit_time - realm.waiting_period_threshold * interval '86400 seconds')
+            )
+            WHERE realm.id = realm_id_new
+            RETURNING user_profile_id, user_group_id
+        )
+        INSERT INTO zulip.zerver_realmauditlog
+            (realm_id, event_type, event_time, modified_user_id, modified_user_group_id, extra_data, backfilled)
+        SELECT realm_id_new, 703, audit_time, user_profile_id, user_group_id, '{}', false
+        FROM memberships;
+    END IF;
 
     -- Record the current accounts after remapping the source organization and groups.
     WITH RECURSIVE workplace_group AS (
