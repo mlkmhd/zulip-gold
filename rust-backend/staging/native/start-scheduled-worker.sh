@@ -23,7 +23,7 @@ case "${1:-}" in
         export ZULIP_RUST_REDIS_URL="redis://:$redis_token@auth-redis:6379/0"
         unset redis_token
         ;;
-    --sync-ldap-names | --sync-ldap-profile-fields | --sync-ldap-account-status | --sync-ldap-emails)
+    --sync-ldap-names | --sync-ldap-profile-fields | --sync-ldap-account-status | --sync-ldap-emails | --sync-ldap-groups)
         install -m 400 -o nobody -g nogroup /run/secrets/browser-ldap-policy "$ZULIP_RUST_NATIVE_LDAP_POLICY"
         if [ "$1" = --sync-ldap-account-status ]; then
             export ZULIP_RUST_USER_SETTINGS_CACHE_MANIFEST="$ZULIP_RUST_SOFT_DEACTIVATION_CACHE_MANIFEST"
@@ -36,7 +36,7 @@ case "${1:-}" in
                 install -m 600 -o nobody -g nogroup "/run/secrets/ldap-profile/$file" "$ZULIP_RUST_OWN_PROFILE_PILOT_DIR/$file"
             done
             ln -sfn /run/secrets/ldap-profile/static "$ZULIP_RUST_OWN_PROFILE_PILOT_DIR/static"
-        else
+        elif [ "$1" != --sync-ldap-groups ]; then
             install -m 400 -o nobody -g nogroup /run/secrets/messaging-cache "$ZULIP_RUST_USER_SETTINGS_CACHE_MANIFEST"
         fi
         ;;

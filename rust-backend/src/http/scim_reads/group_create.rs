@@ -1,8 +1,11 @@
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio_postgres::Transaction;
 
-use super::super::group_metadata_write::supported_name;
+use super::super::{
+    group_create_write::{ManagedGroup, create_managed_group},
+    group_metadata_write::supported_name,
+};
 use super::{
     GROUP_SCHEMA, Policy,
     group_write::{
@@ -79,59 +82,25 @@ pub(super) async fn prepare(
     if members.len() != group.members.len() {
         return Ok(Preparation::Declined);
     }
-    let id: i64 = tx
-        .query_one(
-            "INSERT INTO zulip.zerver_usergroup (realm_id) VALUES ($1) RETURNING id",
-            &[&realm],
-        )
-        .await?
-        .try_get(0)?;
-    let Some(added) = tx.query_opt(
-        "INSERT INTO zulip.zerver_namedusergroup
-             (usergroup_ptr_id, name, description, is_system_group, realm_id, creator_id, date_created,
-              can_add_members_group_id, can_join_group_id, can_leave_group_id,
-              can_manage_group_id, can_mention_group_id, can_remove_members_group_id)
-         VALUES ($1, $2, $3, false, $4, NULL, clock_timestamp(), $5, $5, $6, $5, $6, $5)
-         ON CONFLICT (realm_id, name) DO NOTHING
-         RETURNING trunc(extract(epoch FROM date_created))::bigint",
-        &[&id, &group.display_name, &DESCRIPTION, &realm, &nobody, &everyone],
-    ).await? else {
+    let Some((id, event)) = create_managed_group(
+        tx,
+        realm,
+        ManagedGroup {
+            name: &group.display_name,
+            description: DESCRIPTION,
+            members: &members,
+            nobody,
+            everyone,
+            managers: nobody,
+        },
+    )
+    .await?
+    else {
         return Ok(Preparation::Declined);
     };
-    let date_created: i64 = added.try_get(0)?;
-    if !members.is_empty() {
-        tx.execute(
-            "INSERT INTO zulip.zerver_usergroupmembership (user_group_id, user_profile_id)
-             SELECT $1::bigint, id FROM unnest($2::integer[]) AS id",
-            &[&id, &members],
-        )
-        .await?;
-    }
-    tx.execute(
-        "WITH audit AS (SELECT clock_timestamp() AS ts)
-         INSERT INTO zulip.zerver_realmauditlog
-             (realm_id, event_type, event_time, extra_data, backfilled, modified_user_group_id, modified_user_id)
-         SELECT $1::integer, 701, ts, '{}'::jsonb, false, $2::bigint, NULL::integer FROM audit
-         UNION ALL
-         SELECT $1::integer, 703, ts, '{}'::jsonb, false, $2::bigint, id
-         FROM audit CROSS JOIN unnest($3::integer[]) AS id",
-        &[&realm, &id, &members],
-    )
-    .await?;
     let Some(response) = read_group(tx, policy, id).await? else {
         return Ok(Preparation::Declined);
     };
-    let event = json!({
-        "type": "user_group", "op": "add", "for_reactivation": false,
-        "group": {
-            "id": id, "name": group.display_name, "description": DESCRIPTION,
-            "creator_id": null, "date_created": date_created, "is_system_group": false,
-            "deactivated": false, "members": members, "direct_subgroup_ids": [],
-            "can_add_members_group": nobody, "can_join_group": nobody,
-            "can_leave_group": everyone, "can_manage_group": nobody,
-            "can_mention_group": everyone, "can_remove_members_group": nobody,
-        },
-    });
     Ok(Preparation::Ready(Prepared {
         id,
         response,

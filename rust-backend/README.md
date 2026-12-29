@@ -12779,6 +12779,17 @@ changes before the affected accounts sign in.
 The first verified LDAP sign-in can link an existing account with the same
 delivery address when both the account and directory identity are unlinked.
 
+Run `scripts/setup/install --native sync-ldap-groups` to reconcile direct
+memberships for active LDAP accounts. Add a `groups` object to the private
+LDAP policy with `base`, `filter`, `name_attribute`, `member_attribute`,
+and an explicit `names` list. For example, set the base to
+`ou=Groups,dc=example,dc=test`, filter to `(objectClass=groupOfUniqueNames)`,
+attributes to `cn` and `uniqueMember`, and names to `["Operations"]`.
+Use `member` for directories that store member DNs in that attribute.
+The command creates missing groups managed by organization owners, records
+membership changes, and publishes user group events. It skips memberships
+that require billing or channel metadata updates.
+
 Other LDAP attributes and lifecycle changes use the existing Django deployment.
 
 The local password settings and recovery routes use the same directory

@@ -1,6 +1,12 @@
 //! Authenticate an existing account against a configured TLS LDAP directory.
 
-use std::{collections::BTreeMap, error::Error, fs, io, path::Path, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    error::Error,
+    fs, io,
+    path::Path,
+    time::Duration,
+};
 
 use ldap3::{
     Ldap, LdapConnAsync, LdapConnSettings, Scope, SearchEntry, SearchOptions, SearchResult,
@@ -35,6 +41,7 @@ struct Policy {
     custom_profile_fields: BTreeMap<String, String>,
     identity_attribute: Option<String>,
     account_status: Option<AccountStatus>,
+    groups: Option<Groups>,
     bind: Option<Bind>,
     certificate_authority_pem: Option<String>,
 }
@@ -71,6 +78,32 @@ impl StatusFormat {
             // Active Directory uses bit 1 for ACCOUNTDISABLE.
             Self::ActiveDirectory => value.parse::<u32>().ok().map(|flags| flags & 2 == 0),
         }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Groups {
+    base: String,
+    filter: String,
+    name_attribute: String,
+    member_attribute: String,
+    names: BTreeSet<String>,
+}
+
+impl Groups {
+    fn valid(&self) -> bool {
+        !self.base.trim().is_empty()
+            && self.filter.starts_with('(')
+            && self.filter.ends_with(')')
+            && attribute_name(&self.name_attribute)
+            && attribute_name(&self.member_attribute)
+            && !self.names.is_empty()
+            && self.names.len() <= 100
+            && self
+                .names
+                .iter()
+                .all(|name| super::group_metadata_write::supported_name(name))
     }
 }
 
@@ -161,6 +194,7 @@ impl Directory {
                 .account_status
                 .as_ref()
                 .is_some_and(|status| !attribute_name(&status.attribute))
+            || policy.groups.as_ref().is_some_and(|groups| !groups.valid())
             || policy
                 .bind
                 .as_ref()
@@ -335,6 +369,74 @@ impl Directory {
         Ok(entry
             .filter(|entry| self.allowed_by_status(entry))
             .and_then(|entry| self.full_name(&entry)))
+    }
+
+    pub(super) fn synchronized_group_names(&self) -> Option<&BTreeSet<String>> {
+        Some(&self.policy.groups.as_ref()?.names)
+    }
+
+    pub(super) async fn profile_groups(
+        &self,
+        email: &str,
+        linked_id: Option<&str>,
+    ) -> Result<Option<BTreeSet<String>>, Box<dyn Error + Send + Sync>> {
+        let Some(groups) = &self.policy.groups else {
+            return Ok(None);
+        };
+        let entry = if let Some(linked_id) = linked_id {
+            self.linked_profile_entry(linked_id, vec!["1.1"]).await?
+        } else {
+            self.profile_entry(email, None, Vec::new()).await?
+        };
+        let Some(entry) = entry.filter(|entry| self.allowed_by_status(entry)) else {
+            return Ok(None);
+        };
+        let mut names_filter = String::from("(|");
+        for name in &groups.names {
+            names_filter.push_str(&format!(
+                "({}={})",
+                groups.name_attribute,
+                ldap_escape(name)
+            ));
+        }
+        names_filter.push(')');
+        let filter = format!(
+            "(&{}({}={}){})",
+            groups.filter,
+            groups.member_attribute,
+            ldap_escape(&entry.dn),
+            names_filter,
+        );
+        let _slot = self.slots.try_acquire()?;
+        let mut ldap = self.connect().await?;
+        let result = ldap
+            .with_search_options(SearchOptions::new().sizelimit(1000))
+            .with_timeout(REQUEST_TIMEOUT)
+            .search(
+                &groups.base,
+                Scope::Subtree,
+                &filter,
+                vec![groups.name_attribute.as_str()],
+            )
+            .await
+            .map_err(directory_error)?
+            .success()
+            .map_err(directory_error)?;
+        let _ = ldap.with_timeout(REQUEST_TIMEOUT).unbind().await;
+        if !result.1.refs.is_empty() {
+            return Err(io::Error::other("LDAP group search returned a referral").into());
+        }
+        let mut memberships = BTreeSet::new();
+        for group in result.0 {
+            let group = SearchEntry::construct(group);
+            let Some(name) = one_attribute(&group, &groups.name_attribute) else {
+                return Err(io::Error::other("LDAP group name is missing or ambiguous").into());
+            };
+            if groups.names.contains(name) {
+                memberships.insert(name.to_owned());
+            }
+        }
+        Ok(Some(memberships))
     }
 
     pub(super) fn maps_custom_profile_fields(&self) -> bool {

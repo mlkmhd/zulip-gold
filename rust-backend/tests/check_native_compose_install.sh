@@ -1894,6 +1894,7 @@ SQL
 )" = 1
 native sync-ldap-profile-fields | grep -Fxq 'Synchronized custom fields for 0 directory profiles.'
 source rust-backend/tests/check_native_ldap_lifecycle.sh
+source rust-backend/tests/check_native_ldap_groups.sh
 
 export ZULIP_NATIVE_CHANNEL_EMAIL_GATEWAY='{"pattern":"%s@inbox.example.test","gateway":"emailgateway@zulip.com"}'
 COMPOSE_FILE+=:rust-backend/staging/native/compose.channel-email.yaml

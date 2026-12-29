@@ -47,6 +47,7 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
             Mode::LdapAccountStatus
         }
         Some(first) if first == "--sync-ldap-emails" && args.next().is_none() => Mode::LdapEmails,
+        Some(first) if first == "--sync-ldap-groups" && args.next().is_none() => Mode::LdapGroups,
         Some(first) if first == "--receive-channel-email" && args.next().is_none() => {
             Mode::ChannelEmail
         }
@@ -61,7 +62,7 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
         }
         _ => {
             return Err(
-                "Use --watch-native, --watch-outgoing-webhooks, --watch-website-previews, --sync-ldap-names, --sync-ldap-profile-fields, --sync-ldap-account-status, --sync-ldap-emails, --receive-channel-email or --watch -- DJANGO_COMMAND".into(),
+                "Use --watch-native, --watch-outgoing-webhooks, --watch-website-previews, --sync-ldap-names, --sync-ldap-profile-fields, --sync-ldap-account-status, --sync-ldap-emails, --sync-ldap-groups, --receive-channel-email or --watch -- DJANGO_COMMAND".into(),
             );
         }
     };
@@ -213,6 +214,15 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
             )
             .await?;
         }
+        Mode::LdapGroups => {
+            let policy = PathBuf::from(env::var("ZULIP_RUST_NATIVE_LDAP_POLICY")?);
+            let realm = optional_env("ZULIP_RUST_NATIVE_BROWSER_REALM")?.unwrap_or_default();
+            let updated = _zulip_backend::http::native_ldap_groups::synchronize(
+                &database, &realm, &policy, broker,
+            )
+            .await?;
+            println!("LDAP group membership updates: {updated}");
+        }
         Mode::LdapEmails => {
             let policy = PathBuf::from(env::var("ZULIP_RUST_NATIVE_LDAP_POLICY")?);
             let cache = PathBuf::from(env::var("ZULIP_RUST_USER_SETTINGS_CACHE_MANIFEST")?);
@@ -335,6 +345,7 @@ enum Mode {
     },
     LdapAccountStatus,
     LdapEmails,
+    LdapGroups,
     ChannelEmail,
     Django {
         executable: OsString,

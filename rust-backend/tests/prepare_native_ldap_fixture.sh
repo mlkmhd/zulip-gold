@@ -143,6 +143,26 @@ sn: Duplicate
 mail: duplicate@example.test
 employeeType: active
 userPassword: $(cat "$scratch/person-password")
+
+dn: ou=Groups,dc=example,dc=test
+objectClass: top
+objectClass: organizationalUnit
+ou: Groups
+
+dn: cn=Directory Operations,ou=Groups,dc=example,dc=test
+objectClass: groupOfUniqueNames
+cn: Directory Operations
+uniqueMember: uid=fixture,ou=People,dc=example,dc=test
+
+dn: cn=Directory Rotations,ou=Groups,dc=example,dc=test
+objectClass: groupOfUniqueNames
+cn: Directory Rotations
+uniqueMember: uid=status-disabled,ou=People,dc=example,dc=test
+
+dn: cn=Directory Ignored,ou=Groups,dc=example,dc=test
+objectClass: groupOfUniqueNames
+cn: Directory Ignored
+uniqueMember: uid=fixture,ou=People,dc=example,dc=test
 LDIF
 jq -n --arg url "$url" --rawfile authority "$scratch/ca.pem" --rawfile password "$scratch/bind-password" '{
     url:$url, realm_subdomain:"",
@@ -150,6 +170,11 @@ jq -n --arg url "$url" --rawfile authority "$scratch/ca.pem" --rawfile password 
     user_filter:"(&(objectClass=inetOrgPerson)(employeeType=active))",
     email_attribute:"mail", username_attribute:"uid", identity_attribute:"employeeNumber", full_name_attribute:"cn",
     custom_profile_fields:{ldap_department:"description"},
+    groups:{
+        base:"ou=Groups,dc=example,dc=test", filter:"(objectClass=groupOfUniqueNames)",
+        name_attribute:"cn", member_attribute:"uniqueMember",
+        names:["Directory Operations","Directory Rotations","Directory Missing"]
+    },
     account_status:{attribute:"departmentNumber",format:"boolean"},
     bind:{dn:"cn=directory-admin,dc=example,dc=test", password:($password | rtrimstr("\n"))},
     certificate_authority_pem:$authority

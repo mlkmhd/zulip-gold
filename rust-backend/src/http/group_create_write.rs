@@ -189,6 +189,73 @@ impl Change {
     }
 }
 
+pub(super) struct ManagedGroup<'a> {
+    pub name: &'a str,
+    pub description: &'a str,
+    pub members: &'a [i32],
+    pub nobody: i64,
+    pub everyone: i64,
+    pub managers: i64,
+}
+
+pub(super) async fn create_managed_group(
+    tx: &Transaction<'_>,
+    realm: i32,
+    group: ManagedGroup<'_>,
+) -> Result<Option<(i64, Value)>, Error> {
+    let id: i64 = tx
+        .query_one(
+            "INSERT INTO zulip.zerver_usergroup (realm_id) VALUES ($1) RETURNING id",
+            &[&realm],
+        )
+        .await?
+        .try_get(0)?;
+    let Some(row) = tx.query_opt(
+        "INSERT INTO zulip.zerver_namedusergroup
+             (usergroup_ptr_id, name, description, is_system_group, realm_id, creator_id, date_created,
+              can_add_members_group_id, can_join_group_id, can_leave_group_id,
+              can_manage_group_id, can_mention_group_id, can_remove_members_group_id)
+         VALUES ($1, $2, $3, false, $4, NULL, clock_timestamp(), $7, $5, $6, $7, $6, $5)
+         ON CONFLICT (realm_id, name) DO NOTHING
+         RETURNING trunc(extract(epoch FROM date_created))::bigint",
+        &[&id, &group.name, &group.description, &realm, &group.nobody, &group.everyone, &group.managers],
+    ).await? else {
+        return Ok(None);
+    };
+    let date_created: i64 = row.try_get(0)?;
+    if !group.members.is_empty() {
+        tx.execute(
+            "INSERT INTO zulip.zerver_usergroupmembership (user_group_id, user_profile_id)
+             SELECT $1::bigint, id FROM unnest($2::integer[]) AS id",
+            &[&id, &group.members],
+        )
+        .await?;
+    }
+    tx.execute(
+        "WITH audit AS (SELECT clock_timestamp() AS ts)
+         INSERT INTO zulip.zerver_realmauditlog
+             (realm_id, event_type, event_time, extra_data, backfilled, modified_user_group_id, modified_user_id)
+         SELECT $1::integer, 701, ts, '{}'::jsonb, false, $2::bigint, NULL::integer FROM audit
+         UNION ALL
+         SELECT $1::integer, 703, ts, '{}'::jsonb, false, $2::bigint, id
+         FROM audit CROSS JOIN unnest($3::integer[]) AS id",
+        &[&realm, &id, &group.members],
+    )
+    .await?;
+    let event = json!({
+        "type": "user_group", "op": "add", "for_reactivation": false,
+        "group": {
+            "id": id, "name": group.name, "description": group.description,
+            "creator_id": null, "date_created": date_created, "is_system_group": false,
+            "deactivated": false, "members": group.members, "direct_subgroup_ids": [],
+            "can_add_members_group": group.managers, "can_join_group": group.nobody,
+            "can_leave_group": group.everyone, "can_manage_group": group.managers,
+            "can_mention_group": group.everyone, "can_remove_members_group": group.nobody,
+        },
+    });
+    Ok(Some((id, event)))
+}
+
 pub(super) fn django_fallback(browser: bool) -> Response {
     let location = if browser {
         "@zulip_django_group_create_web"

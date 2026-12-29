@@ -135,6 +135,7 @@ pub mod local_images;
 mod local_storage;
 pub mod native_inbound_email;
 pub mod native_ldap_emails;
+pub mod native_ldap_groups;
 pub mod native_ldap_lifecycle;
 pub mod native_ldap_names;
 pub mod native_outgoing_webhooks;
