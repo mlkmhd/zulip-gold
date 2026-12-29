@@ -4202,13 +4202,16 @@ method and a configured listener for the destination host.
 
 <a id="upgrade-a-database-from-zerver-migration-0480"></a>
 
-## Upgrade a database from zerver migration 0478
+<a id="upgrade-a-database-from-zerver-migration-0478"></a>
+
+## Upgrade a database from zerver migration 0475
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0478_realm_enable_guest_user_indicator` or later applied. The upgrade assigns
-UUIDs and owner keys to organizations that lack them. It preserves existing
+`0475_realm_jitsi_server_url` or later applied. The upgrade adds
+automatic topic preferences and enables guest indicators where the setting
+did not exist. It assigns UUIDs and owner keys to organizations that lack them. It preserves existing
 organization identities and home-view preferences and applies the historical
 automatic topic visibility defaults. It initializes the registration language, clears
 stale per-user message flags, and restores the mention index. It initializes

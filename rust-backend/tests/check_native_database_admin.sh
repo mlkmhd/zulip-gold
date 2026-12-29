@@ -1577,6 +1577,9 @@ SQL
     createdb --template=upgrade_0480 upgrade_0478
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0478 \
         -f "$(dirname "$0")/seed_native_upgrade_0478.sql"
+    createdb --template=upgrade_0478 upgrade_0475
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0475 \
+        -f "$(dirname "$0")/seed_native_upgrade_0475.sql"
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         createdb --template=upgrade_0543_empty upgrade_0543
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0543 <<'SQL'
@@ -3334,6 +3337,21 @@ SELECT count(*)>0 AND count(DISTINCT uuid)=count(*) AND bool_and(substr(uuid::te
 FROM zulip.zerver_realm;
 SELECT count(*)>0 AND count(DISTINCT uuid_owner_secret)=count(*)
     AND bool_and(uuid_owner_secret ~ '^zuliprealm_[A-Za-z0-9]{32}$') FROM zulip.zerver_realm;
+SQL
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0475 \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0475 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0475 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0475-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0475-status.json"
+    psql -XAtq -v ON_ERROR_STOP=1 -d upgrade_0475 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+SELECT count(*)=3 FROM zulip.django_migrations WHERE app='zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0476' AND '0478';
+SELECT count(*)>0 AND bool_and(enable_guest_user_indicator) FROM zulip.zerver_realm;
+SELECT count(*)>0 AND bool_and(automatically_follow_topics_policy=3
+    AND automatically_unmute_topics_in_muted_streams_policy=2) FROM zulip.zerver_realmuserdefault;
+SELECT count(*)>0 AND bool_and(automatically_follow_topics_policy=3
+    AND automatically_unmute_topics_in_muted_streams_policy=2) FROM zulip.zerver_userprofile;
 SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         upgrade_avatars="$scratch/upgrade-0543-avatars"
