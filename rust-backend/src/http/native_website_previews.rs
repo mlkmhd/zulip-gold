@@ -25,6 +25,7 @@ use super::{
     message_thumbnail_preview::{rendering_event, rendering_recipients},
     native_website_drafts,
     scheduled_body::{Body, attribute},
+    scheduled_previews::{DropboxMedia, dropbox_media},
     website_preview_metadata::{card, escaped_text, vimeo_preview, web_url, youtube_title},
 };
 
@@ -63,14 +64,17 @@ pub(super) fn candidates(html: &str, origin: &str) -> Vec<String> {
             continue;
         }
         let href = anchor.attr("href").expect("selector requires href");
-        if !unquoted.insert(href) {
+        if inline_media.contains(href)
+            || matches!(dropbox_media(href), Some(DropboxMedia::Inline { raw_url, .. })
+                if inline_media.contains(raw_url.as_str()))
+            || !unquoted.insert(href)
+        {
             continue;
         }
         if unquoted.len() > MAX_LINKS {
             return Vec::new();
         }
-        if !inline_media.contains(href)
-            && href.len() <= MAX_URL_LENGTH
+        if href.len() <= MAX_URL_LENGTH
             && let Ok(url) = Url::parse(href)
             && web_url(&url)
             && (url.host(), url.port()) != (origin.host(), origin.port())

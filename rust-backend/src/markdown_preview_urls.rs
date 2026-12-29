@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-#[cfg(any(feature = "python", test))]
+#[cfg(any(feature = "http", feature = "python", test))]
 use crate::markdown_links::Parts;
 use crate::markdown_links::{Unsupported, clean_urlsplit_input, split};
 
@@ -154,7 +154,7 @@ pub fn github_image_url(url: &str) -> Result<Option<String>, Unsupported> {
     )))
 }
 
-#[cfg(any(feature = "python", test))]
+#[cfg(any(feature = "http", feature = "python", test))]
 fn recompose_authority(parts: &Parts<'_>, path: &str, query: &str) -> String {
     let mut out = String::new();
     if !parts.scheme.is_empty() {
@@ -194,7 +194,7 @@ pub fn corrected_image_source(url: &str) -> Result<Option<String>, Unsupported> 
     Ok(None)
 }
 
-#[cfg(any(feature = "python", test))]
+#[cfg(any(feature = "http", feature = "python", test))]
 fn encode_form(out: &mut String, text: &str) {
     let digits = b"0123456789ABCDEF";
     for b in text.bytes() {
@@ -212,7 +212,7 @@ fn encode_form(out: &mut String, text: &str) {
     }
 }
 
-#[cfg(any(feature = "python", test))]
+#[cfg(any(feature = "http", feature = "python", test))]
 fn dropbox_query(query: &str) -> Result<String, Unsupported> {
     use std::collections::HashMap;
 
@@ -245,14 +245,14 @@ fn dropbox_query(query: &str) -> Result<String, Unsupported> {
     Ok(out)
 }
 
-#[cfg(any(feature = "python", test))]
+#[cfg(any(feature = "http", feature = "python", test))]
 pub struct DropboxPlan {
     pub is_album: bool,
     pub path: String,
     pub raw_url: Option<String>,
 }
 
-#[cfg(any(feature = "python", test))]
+#[cfg(any(feature = "http", feature = "python", test))]
 pub fn dropbox_plan(url: &str) -> Result<Option<DropboxPlan>, Unsupported> {
     let cleaned = clean_urlsplit_input(url);
     let url = split(&cleaned)?;

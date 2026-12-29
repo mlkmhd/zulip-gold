@@ -9003,6 +9003,8 @@ links show an inline thumbnail from the configured Camo endpoint. With
 website previews enabled, the worker can update bare YouTube links with
 the page title while preserving link labels supplied by the sender. Public
 Vimeo video links can also show a playable thumbnail from page metadata.
+Named Dropbox shared image and video links preview the original media URL with
+`raw=1`. The message keeps the link the author entered.
 Named Markdown links to supported external images and videos use Camo
 when the organization enables inline image previews.
 

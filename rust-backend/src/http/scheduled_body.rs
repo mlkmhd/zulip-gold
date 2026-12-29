@@ -354,12 +354,16 @@ pub(super) fn external_image_link(href: &str) -> bool {
                     .is_some_and(|prefix| prefix.ends_with('.'))
         })
         && !parts.path.starts_with("/user_uploads/")
-        && parts.path.rsplit_once('.').is_some_and(|(_, ext)| {
-            matches!(
-                ext.to_ascii_lowercase().as_str(),
-                "bmp" | "gif" | "jpe" | "jpeg" | "jpg" | "png" | "webp"
-            )
-        })
+        && image_path(parts.path)
+}
+
+pub(super) fn image_path(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, ext)| {
+        matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "bmp" | "gif" | "jpe" | "jpeg" | "jpg" | "png" | "webp"
+        )
+    })
 }
 
 fn document<'a>(

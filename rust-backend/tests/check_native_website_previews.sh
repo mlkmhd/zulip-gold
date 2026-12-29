@@ -212,6 +212,28 @@ SQL
     http "/api/v1/messages/$image"
     jq -e '.message.content == "<p>External media removed</p>"' "$scratch/website-preview-body" >/dev/null
 
+    dropbox_image='https://www.dropbox.com/scl/fi/fixture/photo.png?rlkey=fixture&raw=0'
+    dropbox_raw_image='https://www.dropbox.com/scl/fi/fixture/photo.png?rlkey=fixture&amp;raw=1'
+    dropbox_video='https://www.dropbox.com/scl/fi/fixture/clip.mp4?rlkey=fixture'
+    dropbox_raw_video='https://www.dropbox.com/scl/fi/fixture/clip.mp4?rlkey=fixture&amp;raw=1'
+    shared_image=$(send "[Shared fixture image]($dropbox_image)")
+    http "/api/v1/messages/$shared_image"
+    jq -e --arg raw "$dropbox_raw_image" '.message.content | contains($raw)
+        and contains("Shared fixture image") and contains("message_inline_image")
+        and contains("https://camo.example.test/") and (contains("message_embed") | not)' \
+        "$scratch/website-preview-body" >/dev/null
+    http "/api/v1/messages/$shared_image" --get --data-urlencode apply_markdown=false
+    jq -e --arg url "$dropbox_image" '.message.content == ("[Shared fixture image](" + $url + ")")' \
+        "$scratch/website-preview-body" >/dev/null
+    http "/api/v1/messages/$shared_image" --request PATCH --data-urlencode "content=[Shared fixture video]($dropbox_video)"
+    http "/api/v1/messages/$shared_image"
+    jq -e --arg raw "$dropbox_raw_video" '.message.content | contains($raw) and contains("message_inline_video")
+        and contains("<video ") and contains("https://camo.example.test/")' \
+        "$scratch/website-preview-body" >/dev/null
+    http /api/v1/messages/render --data-urlencode "content=[Shared fixture image]($dropbox_image)"
+    jq -e --arg raw "$dropbox_raw_image" '.rendered | contains($raw) and contains("message_inline_image")' \
+        "$scratch/website-preview-body" >/dev/null
+
     query -c "UPDATE zulip.zerver_realm SET inline_url_embed_preview=false WHERE string_id=''"
     http /api/v1/messages/render --data-urlencode "content=[A local lesson]($youtube_url)"
     jq -e '.rendered | contains("A local lesson") and contains("youtube-video")
@@ -241,5 +263,5 @@ SQL
 UPDATE zulip.zerver_realm SET inline_url_embed_preview=:'enabled', inline_image_preview=:'enabled_images'
 WHERE string_id='';
 SQL
-    printf 'Native website previews delivered cards, video provider thumbnails and named external media.\n'
+    printf 'Native website previews delivered cards, video provider thumbnails, external media and Dropbox media.\n'
 )

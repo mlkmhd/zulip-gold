@@ -6,10 +6,14 @@ use tokio_postgres::{Error, Transaction};
 
 use super::{
     ScheduledWriteConfig,
-    scheduled_body::{Body, attribute, external_image_link, external_video_link, video_path},
+    scheduled_body::{
+        Body, attribute, external_image_link, external_video_link, image_path, video_path,
+    },
+    website_preview_metadata::web_url,
 };
 use crate::{
-    markdown_media::VideoPreviewProxy, markdown_preview_urls::youtube_id,
+    markdown_media::VideoPreviewProxy,
+    markdown_preview_urls::{dropbox_plan, youtube_id},
     mime_types::bare_content_type,
 };
 
@@ -42,7 +46,7 @@ pub(super) async fn prepare(
     let has_inline_media = TOKEN.captures_iter(&body.html).any(|token| {
         token.get(2).is_some_and(|href| {
             let href = href.as_str();
-            is_video_link(href) || external_image_link(href) || youtube(href).is_some()
+            is_video_link(href) || contains_inline_external_link(href)
         })
     });
     let paths: Vec<_> = UPLOAD
@@ -151,12 +155,39 @@ fn youtube(href: &str) -> Option<String> {
     }
 }
 
+pub(super) enum DropboxMedia {
+    Inline { raw_url: String, video: bool },
+    Deferred,
+}
+
+pub(super) fn dropbox_media(href: &str) -> Option<DropboxMedia> {
+    let href = href.replace("&amp;", "&");
+    let plan = dropbox_plan(&href).ok()??;
+    if !web_url(&url::Url::parse(&href).ok()?) {
+        return None;
+    }
+    let video = video_path(&plan.path);
+    if plan.is_album || !(video || image_path(&plan.path)) {
+        return Some(DropboxMedia::Deferred);
+    }
+    Some(DropboxMedia::Inline {
+        raw_url: plan.raw_url?,
+        video,
+    })
+}
+
+fn contains_inline_external_link(href: &str) -> bool {
+    external_image_link(href)
+        || external_video_link(href)
+        || youtube(href).is_some()
+        || matches!(dropbox_media(href), Some(DropboxMedia::Inline { .. }))
+}
+
 pub(super) fn contains_external_media(html: &str) -> bool {
     TOKEN.captures_iter(html).any(|token| {
-        token.get(2).is_some_and(|href| {
-            let href = href.as_str();
-            external_image_link(href) || external_video_link(href) || youtube(href).is_some()
-        })
+        token
+            .get(2)
+            .is_some_and(|href| contains_inline_external_link(href.as_str()))
     })
 }
 
@@ -388,7 +419,23 @@ fn render_media(
             if unquoted.remove(href) {
                 // Video detection precedes image metadata lookup.
                 let youtube = youtube(href);
-                let (class, element) = if let Some(id) = &youtube {
+                let mut raw_href = None;
+                let (class, element) = if let Some(dropbox) = dropbox_media(href) {
+                    let DropboxMedia::Inline { raw_url, video } = dropbox else {
+                        continue;
+                    };
+                    let (proxy, realm) = external_proxy?;
+                    let source = attribute("src", &proxy.source(&raw_url, realm).ok()?);
+                    raw_href = Some(raw_url);
+                    if video {
+                        (
+                            "message_inline_image message_inline_video",
+                            format!(r#"<video preload="metadata" {source}></video>"#),
+                        )
+                    } else {
+                        ("message_inline_image", format!("<img {source}>"))
+                    }
+                } else if let Some(id) = &youtube {
                     let Some((proxy, realm)) = external_proxy else {
                         continue;
                     };
@@ -425,7 +472,13 @@ fn render_media(
                 } else {
                     continue;
                 };
-                let anchor_attributes = if let Some(id) = youtube {
+                let anchor_attributes = if let Some(raw_url) = raw_href {
+                    format!(
+                        "{} {}",
+                        attribute("href", &raw_url),
+                        attribute("title", &raw_url)
+                    )
+                } else if let Some(id) = youtube {
                     format!(r#"{} href="{href}""#, attribute("data-id", &id))
                 } else {
                     let title = if external_video_link(href) || external_image_link(href) {

@@ -54,6 +54,10 @@ fn anchor(
         return None;
     }
     let parts = markdown_links::split(href).ok()?;
+    let dropbox_inline = matches!(
+        crate::http::scheduled_previews::dropbox_media(href),
+        Some(crate::http::scheduled_previews::DropboxMedia::Inline { .. })
+    );
     // The preview processor guesses video types from the entire URL,
     // but checks image extensions on the path alone.
     if parts.scheme == "mailto" {
@@ -71,7 +75,8 @@ fn anchor(
         || (!label.is_empty()
             && label != href
             && ((video_path(parts.path) && external_video_link(href))
-                || external_image_link(href))))
+                || external_image_link(href)
+                || dropbox_inline)))
         || !safe_suffix(parts.query)
         || !safe_suffix(parts.fragment)
         || (parts.path.is_empty()
@@ -94,7 +99,7 @@ fn anchor(
             return None;
         }
         let host = parts.netloc.split(':').next()?.to_ascii_lowercase();
-        if host.ends_with("dropbox.com") {
+        if host.ends_with("dropbox.com") && !dropbox_inline {
             return None;
         }
         if parts.path.starts_with("/user_uploads/") {
