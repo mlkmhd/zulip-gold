@@ -1589,6 +1589,9 @@ SQL
     createdb --template=upgrade_0468 upgrade_0464
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0464 \
         -f "$(dirname "$0")/seed_native_upgrade_0464.sql"
+    createdb --template=upgrade_0464 upgrade_0461
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0461 \
+        -f "$(dirname "$0")/seed_native_upgrade_0461.sql"
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         createdb --template=upgrade_0543_empty upgrade_0543
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0543 <<'SQL'
@@ -3416,6 +3419,18 @@ FROM zulip.zerver_scheduledemail WHERE address IN ('day-one@example.test', 'day-
 SELECT count(*)=1 FROM zulip.zerver_scheduledmessagenotificationemail AS notice
 JOIN zulip.zerver_message AS message ON message.id=notice.message_id
 WHERE notice.trigger='direct_message' AND message.content='Native visible message';
+SQL
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0461 \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0461 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0461 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0461-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0461-status.json"
+    psql -XAtq -v ON_ERROR_STOP=1 -d upgrade_0461 <<'SQL' | diff -u <(printf '%s\n' t t) -
+SELECT count(*)=3 FROM zulip.django_migrations WHERE app='zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0462' AND '0464';
+SELECT count(*)=2 AND bool_and(url_template='https://example.test/%7Bfolder%7D/?code={code}')
+FROM zulip.zerver_realmplayground WHERE name IN ('Legacy Playground', 'Encoded Playground');
 SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         upgrade_avatars="$scratch/upgrade-0543-avatars"
