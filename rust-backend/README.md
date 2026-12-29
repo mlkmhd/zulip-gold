@@ -13060,6 +13060,8 @@ The worker also applies the existing Slack activity thresholds directly to
 exported message files before generating message history. The profile plan
 preserves the primary owner’s reserved ID, case-insensitive address merges,
 roles, timezones and account activation while the worker writes the rows.
+It assigns custom profile field IDs in export order, keeps phone and Skype
+names, and selects paragraph fields when a value exceeds fifty characters.
 When thread conversion is enabled, Rust precomputes reply counts and parent
 mappings across daily files before the worker renders message links.
 It formats supported Slack message blocks, preserving the raw message text

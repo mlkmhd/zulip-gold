@@ -68,6 +68,24 @@ def native_slack_thread_summary(
     return summary["counts"], summary["parents"]
 
 
+def native_slack_profile_fields(
+    members: list[tuple[int, dict[str, Any]]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
+    payload = [{"user_id": user_id, "fields": list(fields.items())} for user_id, fields in members]
+    result = _run_native(["plan-slack-profile-fields"], input_data=json.dumps(payload).encode())
+    if result is None:
+        return None
+    try:
+        plan = json.loads(result)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(plan, dict) or any(
+        not isinstance(plan.get(field), list) for field in ("fields", "values")
+    ):
+        return None
+    return plan["fields"], plan["values"]
+
+
 def native_slack_profile_plan(
     accounts: list[tuple[dict[str, Any], str]],
 ) -> list[dict[str, Any]] | None:

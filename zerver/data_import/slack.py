@@ -60,6 +60,7 @@ from zerver.data_import.native_slack_archive import (
     native_slack_conversation_plan,
     native_slack_idle_ids,
     native_slack_messages,
+    native_slack_profile_fields,
     native_slack_profile_plan,
     native_slack_thread_summary,
 )
@@ -304,6 +305,15 @@ def users_to_zerver_userprofile(
         else []
     )
     planned = native_slack_profile_plan(accounts) if accounts else None
+    planned_fields = None
+    if planned is not None:
+        member_fields = [
+            (row["user_id"], slack_user_id_to_custom_profile_fields.get(user["id"], {}))
+            for user, row in zip(users, planned, strict=True)
+            if row["profile"] is not None
+        ]
+        if all(type(fields) is dict for _, fields in member_fields):
+            planned_fields = native_slack_profile_fields(member_fields)
 
     found_emails: dict[str, int] = {}
     for index, user in enumerate(users):
@@ -343,7 +353,7 @@ def users_to_zerver_userprofile(
             role = fields["role"]
             timezone = fields["timezone"]
 
-        if slack_user_id in slack_user_id_to_custom_profile_fields:
+        if planned_fields is None and slack_user_id in slack_user_id_to_custom_profile_fields:
             (
                 slack_custom_field_name_to_zulip_custom_field_id,
                 custom_profile_field_id_count,
@@ -400,7 +410,25 @@ def users_to_zerver_userprofile(
         logging.info("%s: %s -> %s", slack_user_id, user["name"], userprofile_dict["email"])
 
     validate_user_emails_for_import(list(found_emails))
-    process_customprofilefields(zerver_customprofilefield, zerver_customprofilefield_values)
+    if planned_fields is None:
+        process_customprofilefields(zerver_customprofilefield, zerver_customprofilefield_values)
+    else:
+        for field in planned_fields[0]:
+            field_model = CustomProfileField(
+                id=field["id"], name=field["name"], field_type=field["field_type"]
+            )
+            zerver_customprofilefield.append(
+                {**model_to_dict(field_model, exclude=["realm"]), "realm": realm_id}
+            )
+        for row in planned_fields[1]:
+            value_model = CustomProfileFieldValue(id=row["id"], value=row["value"])
+            zerver_customprofilefield_values.append(
+                {
+                    **model_to_dict(value_model, exclude=["user_profile", "field"]),
+                    "user_profile": row["user_profile"],
+                    "field": row["field"],
+                }
+            )
     logging.info("######### IMPORTING USERS FINISHED #########\n")
     return (
         zerver_userprofile,

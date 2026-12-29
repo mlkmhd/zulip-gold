@@ -14,6 +14,7 @@ from zerver.data_import.native_slack_archive import (
     native_slack_conversation_plan,
     native_slack_idle_ids,
     native_slack_messages,
+    native_slack_profile_fields,
     native_slack_profile_plan,
     native_slack_thread_summary,
 )
@@ -471,6 +472,46 @@ def compare_message_attachments(binary: Path) -> None:
     ]
 
 
+def compare_profile_fields() -> None:
+    short = "🦉" * 50
+    long = "🦉" * 51
+    plan = native_slack_profile_fields(
+        [
+            (
+                12,
+                {
+                    "hidden-key": {"value": ""},
+                    "phone": {"value": "+1-555-0100"},
+                    "unicode": {"value": short},
+                },
+            ),
+            (
+                0,
+                {
+                    "unicode": {"value": long},
+                    "skype": {"value": ""},
+                    "hidden-key": {"value": "kept"},
+                },
+            ),
+        ]
+    )
+    assert plan is not None
+    fields, values = plan
+    assert fields == [
+        {"id": 0, "name": "Slack custom field 1", "field_type": 1},
+        {"id": 1, "name": "phone", "field_type": 1},
+        {"id": 2, "name": "Slack custom field 3", "field_type": 2},
+        {"id": 3, "name": "skype", "field_type": 1},
+    ]
+    assert values == [
+        {"id": 0, "user_profile": 12, "field": 1, "value": "+1-555-0100"},
+        {"id": 1, "user_profile": 12, "field": 2, "value": short},
+        {"id": 2, "user_profile": 0, "field": 2, "value": long},
+        {"id": 3, "user_profile": 0, "field": 0, "value": "kept"},
+    ]
+    assert native_slack_profile_fields([(0, {"field": {"value": 13}})]) is None
+
+
 def compare_message_text(binary: Path) -> None:
     source = FIXTURES.parent / "slack_message_conversion.json"
     fixtures = json.loads(source.read_text())["regular_tests"]
@@ -516,6 +557,7 @@ def main() -> None:
             compare_mixed_conversation_plan(scratch / "memberships")
             compare_activity(scratch / "activity")
             compare_profile_plan()
+            compare_profile_fields()
             compare_thread_summary(scratch / "thread-summary")
 
         source = scratch / "unsupported.zip"
