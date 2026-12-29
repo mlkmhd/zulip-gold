@@ -11,7 +11,7 @@ use super::{
         AttachmentUse, Input, MessageSendCache, PreparedBody, Sent, WildcardReceipts,
         prepare_send_body,
     },
-    native_inbound_email::uploads::Uploads,
+    native_inbound_email::uploads::{self, Uploads},
     persisted_send::{MessageWrite, write_receipts},
     read_message::topic_links,
     scheduled_body::Body,
@@ -893,11 +893,7 @@ impl Prepared<'_> {
             removal.record(&self.tx, id).await?;
         }
         cache.warm(id, bytes).await;
-        if let Some(uploads) = uploads {
-            uploads.commit(self.tx, self.realm).await?;
-        } else {
-            self.tx.commit().await?;
-        }
+        uploads::commit(self.tx, self.realm, uploads).await?;
         for event in attachment_events {
             activity.notify_event(self.realm, &[sender], event).await?;
         }

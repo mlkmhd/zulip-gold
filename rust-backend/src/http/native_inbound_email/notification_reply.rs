@@ -1,16 +1,18 @@
 //! Post replies to an existing missed-message notification address.
 
+use std::path::Path;
+
 use crate::{draft_text::normalize_body, postgres_connection};
 
 use super::{
-    CLIENT, Delivery, DeliveryError,
+    CLIENT, Delivery, DeliveryError, uploads,
     wire::{AddressOptions, Email},
 };
 use crate::http::{
     ActivityConfig, ScheduledWriteConfig,
     activity::{ActivityPublisher, resolve_client},
     channel_send,
-    message_send::{DirectMode, Input, Prepared, Target},
+    message_send::{AttachmentUse, DirectMode, Input, Prepared, Target},
 };
 
 pub(super) async fn deliver(
@@ -20,6 +22,7 @@ pub(super) async fn deliver(
     token: &str,
     delivery_id: &str,
     raw: &[u8],
+    attachment_storage: Option<&Path>,
 ) -> Result<Delivery, DeliveryError> {
     let Ok(email) = Email::parse(raw, AddressOptions::default()) else {
         return Ok(Delivery::Rejected);
@@ -27,10 +30,7 @@ pub(super) async fn deliver(
     if email.auto_submitted() {
         return Ok(Delivery::Accepted);
     }
-    let Ok(content) = email.prepare_reply(config.max_message_length) else {
-        return Ok(Delivery::Rejected);
-    };
-    let Ok(content) = normalize_body(&content, config.max_message_length) else {
+    let Ok(attachments) = email.attachments() else {
         return Ok(Delivery::Rejected);
     };
 
@@ -81,17 +81,39 @@ pub(super) async fn deliver(
     )
     .await?;
 
+    let Some((tx, uploads)) =
+        uploads::prepare_delivery(tx, attachment_storage, realm, (sender, sender), attachments)
+            .await?
+    else {
+        return Ok(Delivery::Rejected);
+    };
+    let links = uploads
+        .as_ref()
+        .map(uploads::Uploads::links)
+        .unwrap_or_default();
+    let Ok(content) = email.prepare_reply(config.max_message_length, &links) else {
+        return Ok(Delivery::Rejected);
+    };
+    let Ok(content) = normalize_body(&content, config.max_message_length) else {
+        return Ok(Delivery::Rejected);
+    };
     let content = content.into_owned();
+    let attachment_use = if uploads.is_some() {
+        AttachmentUse::Native
+    } else {
+        AttachmentUse::Disabled
+    };
     let kind: i16 = address.try_get("type")?;
     let target_id: i32 = address.try_get("type_id")?;
     let (message, input) = if kind == 2 {
         let topic: String = address.try_get("subject")?;
         let channel = i64::from(target_id);
         let target = channel_send::Target::for_stream_id(channel, topic.clone());
-        let input = Input::internal(
+        let mut input = Input::internal(
             content,
             Target::Channel(channel_send::Target::for_stream_id(channel, topic)),
         );
+        input.attachment_use = attachment_use;
         let prepared = target.prepare(tx, config, sender, realm, &input).await?;
         (prepared.map(Prepared::Channel), input)
     } else {
@@ -136,7 +158,8 @@ pub(super) async fn deliver(
             }
             _ => return Ok(Delivery::Rejected),
         };
-        let input = Input::internal_direct_to(content, participants.clone());
+        let mut input = Input::internal_direct_to(content, participants.clone());
+        input.attachment_use = attachment_use;
         let prepared = input
             .prepare_direct(tx, config, sender, realm, &participants, DirectMode::User)
             .await?;
@@ -145,16 +168,38 @@ pub(super) async fn deliver(
     let Some(message) = message else {
         return Ok(Delivery::Rejected);
     };
+    if uploads.as_ref().is_some_and(|uploads| !match &message {
+        Prepared::Channel(prepared) => prepared.matches_email_uploads(uploads),
+        Prepared::Direct(prepared) => prepared.matches_email_uploads(uploads),
+    }) {
+        return Ok(Delivery::Rejected);
+    }
     let cache = config
         .send_cache
         .as_ref()
         .ok_or("No notification reply message cache")?;
-    let activity =
-        ActivityPublisher::connect(broker, true, false, false, None, None, (false, false))
-            .await
-            .map_err(|error| error.to_string())?;
-    message
-        .send(&input, (client, CLIENT), cache, &activity)
-        .await?;
+    let activity = ActivityPublisher::connect(
+        broker,
+        true,
+        uploads.is_some(),
+        false,
+        None,
+        None,
+        (false, false),
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+    match message {
+        Prepared::Channel(prepared) => {
+            prepared
+                .send_with_uploads(&input, (client, CLIENT), cache, &activity, uploads)
+                .await?;
+        }
+        Prepared::Direct(prepared) => {
+            prepared
+                .send_with_uploads(&input, (client, CLIENT), cache, &activity, uploads)
+                .await?;
+        }
+    }
     Ok(Delivery::Accepted)
 }

@@ -111,9 +111,13 @@ impl<'a> Email<'a> {
             .is_some_and(|value| matches!(value.trim(), "auto-replied" | "auto-generated"))
     }
 
-    pub(super) fn prepare_reply(&self, limit: usize) -> Result<String, InvalidMessage> {
-        let body = self.body(false, false)?;
-        rendered_body("", without_footer(&body), "", limit)
+    pub(super) fn prepare_reply(
+        &self,
+        limit: usize,
+        attachments: &str,
+    ) -> Result<String, InvalidMessage> {
+        let body = self.body(false, !attachments.is_empty())?;
+        rendered_body("", without_footer(&body), attachments, limit)
     }
 
     pub(super) fn attachments(&self) -> Result<Vec<Attachment>, InvalidMessage> {
@@ -373,7 +377,7 @@ mod tests {
         .unwrap();
         assert!(!reply.auto_submitted());
         assert_eq!(
-            reply.prepare_reply(10_000).unwrap().trim(),
+            reply.prepare_reply(10_000, "").unwrap().trim(),
             "Responding now"
         );
     }
@@ -496,7 +500,7 @@ mod tests {
         let raw = b"Subject: An attachment\nContent-Type: text/plain; name=file.txt\n\nHello";
         let email = Email::parse(raw, AddressOptions::default()).ok().unwrap();
         assert_eq!(
-            email.prepare_reply(10_000),
+            email.prepare_reply(10_000, ""),
             Err(InvalidMessage::UnsupportedMime)
         );
     }
@@ -522,5 +526,6 @@ mod tests {
         assert!(content.contains(TRUNCATED));
         assert!(content.ends_with(links));
         assert_eq!(content.chars().count(), 70);
+        assert!(email.prepare_reply(70, links).unwrap().ends_with(links));
     }
 }

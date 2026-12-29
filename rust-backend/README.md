@@ -3340,7 +3340,8 @@ attachment storage enabled.
 When native missed-message email is enabled, notifications about one
 conversation include a reply address. Replies reuse the original channel
 topic or direct conversation. Automated mail responses are ignored.
-Notification replies currently support text and HTML bodies.
+With attachment storage enabled, replies can carry named MIME attachments
+into the same conversation.
 
 The worker applies the organization email limits in Redis. The defaults
 allow 50 messages per minute, 120 per five minutes, and 600 per hour.

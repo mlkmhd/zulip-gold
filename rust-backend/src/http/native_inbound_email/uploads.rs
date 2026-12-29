@@ -1,6 +1,6 @@
 //! Store the attachments for a single email delivery.
 
-use std::{fmt::Write as _, io, sync::Arc};
+use std::{fmt::Write as _, io, path::Path, sync::Arc};
 
 use tokio_postgres::{Error, Transaction};
 
@@ -8,6 +8,7 @@ use super::{DeliveryError, wire::Attachment};
 use crate::http::{
     attachment_delete::Storage,
     attachment_upload::{Config, Input},
+    realm_write::RealmWrite,
 };
 
 pub(in crate::http) struct Uploads {
@@ -21,8 +22,47 @@ struct Uploaded {
     input: Input,
 }
 
+pub(super) async fn prepare_delivery<'tx>(
+    tx: Transaction<'tx>,
+    storage: Option<&Path>,
+    realm: i32,
+    (actor, owner): (i32, i32),
+    attachments: Vec<Attachment>,
+) -> Result<Option<(Transaction<'tx>, Option<Uploads>)>, DeliveryError> {
+    if attachments.is_empty() {
+        return Ok(Some((tx, None)));
+    }
+    let Some(storage) = storage else {
+        return Ok(None);
+    };
+    let write = RealmWrite::lock(tx, actor, realm).await?;
+    if !write.has_actor() {
+        return Ok(None);
+    }
+    let storage = Config::from_file(storage)?;
+    let Some(uploads) =
+        Uploads::prepare(&write.transaction, storage, realm, owner, attachments).await?
+    else {
+        return Ok(None);
+    };
+    Ok(Some((write.transaction, Some(uploads))))
+}
+
+pub(in crate::http) async fn commit(
+    tx: Transaction<'_>,
+    realm: i32,
+    uploads: Option<Uploads>,
+) -> Result<(), DeliveryError> {
+    if let Some(uploads) = uploads {
+        uploads.commit(tx, realm).await?;
+    } else {
+        tx.commit().await?;
+    }
+    Ok(())
+}
+
 impl Uploads {
-    pub(super) async fn prepare(
+    async fn prepare(
         tx: &Transaction<'_>,
         config: Config,
         realm: i32,
@@ -84,11 +124,7 @@ impl Uploads {
             .eq(attachments.iter().copied())
     }
 
-    pub(in crate::http) async fn commit(
-        self,
-        tx: Transaction<'_>,
-        realm: i32,
-    ) -> Result<(), DeliveryError> {
+    async fn commit(self, tx: Transaction<'_>, realm: i32) -> Result<(), DeliveryError> {
         self.storage.invalidate(realm).await?;
         let mut files = tokio::task::spawn_blocking(move || self.stage()).await??;
         // Leaving files in place when the commit outcome is unknown avoids

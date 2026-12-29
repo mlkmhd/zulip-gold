@@ -10,6 +10,11 @@ auth_file=${3:?Pass the notification recipient API credentials}
 address_file=${4:?Pass the reply address from the SMTP fixture}
 conversation=${5:?Pass channel or direct}
 shift 5
+attachments=0
+if [ "${1:-}" = --attachments ]; then
+    attachments=1
+    shift
+fi
 test "$conversation" = channel || test "$conversation" = direct
 if [[ ! $origin =~ ^https://([a-z0-9.-]+)(:([0-9]+))?$ ]] || [ "$#" -eq 0 ]; then
     echo "Pass a canonical HTTPS origin and notification reply delivery command" >&2
@@ -44,7 +49,15 @@ reply() {
     shift
     printf '%s %s\r\nFrom: Other Sender <other@example.test>\r\nSubject: A changed email subject\r\n' "$(cat "$address_file")" "$delivery"
     if [ "$#" -gt 0 ]; then printf 'Auto-Submitted: auto-replied\r\n'; fi
-    printf 'Content-Type: text/plain; charset=utf-8\r\n\r\nThis is my notification reply.\r\n'
+    if [ "$attachments" = 0 ] || [ "$#" -gt 0 ]; then
+        printf 'Content-Type: text/plain; charset=utf-8\r\n\r\nThis is my notification reply.\r\n'
+    else
+        printf 'Content-Type: multipart/mixed; boundary=reply-file\r\n\r\n'
+        printf '%s\r\n' '--reply-file' 'Content-Type: text/plain' '' 'This is my notification reply.'
+        printf '%s\r\n' '--reply-file' 'Content-Type: text/plain' \
+            "Content-Disposition: attachment; filename=reply-$conversation.txt" \
+            'Content-Transfer-Encoding: base64' '' 'QXR0YWNoZWQgdG8gYSByZXBseS4K' '--reply-file--'
+    fi
 }
 reply missed-automatic automatic | "$@"
 reply missed-conversation-reply | "$@"
@@ -63,6 +76,18 @@ for attempt in {1..40}; do
         (.[0].message.content | contains("This is my notification reply."))
     ' "$scratch/response" >/dev/null; then
         echo 'The native notification reply returned to the original conversation and ignored the automated response.'
+        if [ "$attachments" = 1 ]; then
+            message=$(jq -er '.events[] | select(.type=="message") | .message.id' "$scratch/response")
+            request "/api/v1/messages/$message?apply_markdown=true"
+            path=$(jq -er --arg name "reply-$conversation.txt" '.message.content
+                | match("/user_uploads/[0-9]+/[a-f0-9]+/[A-Za-z0-9]+/" + $name; "g") | .string' "$scratch/response")
+            request "/api/v1$path"
+            url=$(jq -er '.url | select(startswith("/user_uploads/temporary/"))' "$scratch/response")
+            curl --silent --show-error --fail --max-time 20 --noproxy '*' --cacert "$certificate" \
+                --resolve "$host:$port:127.0.0.1" "$origin$url" >"$scratch/attachment"
+            printf 'Attached to a reply.\n' | cmp - "$scratch/attachment"
+            printf 'The notification reply attachment was available in the original %s conversation.\n' "$conversation"
+        fi
         exit 0
     fi
     sleep .25

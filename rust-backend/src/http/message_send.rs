@@ -12,6 +12,7 @@ use super::{
     form::Form,
     message_alert_words,
     message_render::Snapshot,
+    native_inbound_email::uploads::{self, Uploads},
     native_outgoing_webhooks, native_website_previews,
     persisted_send::{MessageWrite, Widget, write_receipts},
     scheduled_body::{Body, external_image_link, external_video_link, video_path},
@@ -846,6 +847,22 @@ impl<'a> PreparedDirect<'a> {
         cache: &MessageSendCache,
         activity: &ActivityPublisher,
     ) -> Result<(i32, String), Box<dyn std::error::Error + Send + Sync>> {
+        self.send_with_uploads(input, client, cache, activity, None)
+            .await
+    }
+
+    pub(super) fn matches_email_uploads(&self, uploads: &Uploads) -> bool {
+        uploads.matches(&self.attachments)
+    }
+
+    pub(super) async fn send_with_uploads(
+        self,
+        input: &Input,
+        client: (i32, &str),
+        cache: &MessageSendCache,
+        activity: &ActivityPublisher,
+        uploads: Option<Uploads>,
+    ) -> Result<(i32, String), Box<dyn std::error::Error + Send + Sync>> {
         let realm = self.realm;
         let ordered = self.ordered_recipients();
         let queues = activity
@@ -870,7 +887,7 @@ impl<'a> PreparedDirect<'a> {
             removal.record(&self.transaction, id).await?;
         }
         cache.warm(id, stored.bytes).await;
-        self.transaction.commit().await?;
+        uploads::commit(self.transaction, realm, uploads).await?;
         for event in stored.attachment_events {
             activity
                 .notify_event(realm, &[self.members[self.sender_index]], event)

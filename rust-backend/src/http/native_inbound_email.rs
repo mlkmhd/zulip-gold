@@ -9,10 +9,9 @@ use wire::{Email, channel_address, missed_message_token};
 use super::{
     ActivityConfig, ChannelEmailConfig, RateLimitConfig, ScheduledWriteConfig,
     activity::{ActivityPublisher, resolve_client},
-    attachment_upload, channel_send,
+    channel_send,
     message_send::{AttachmentUse, Input, Target, prepare_send_body},
     rate_limit::RateLimiter,
-    realm_write::RealmWrite,
     scheduled_permissions::{self, Decision},
 };
 use crate::{draft_text::normalize_body, postgres_connection};
@@ -89,6 +88,7 @@ pub async fn deliver(
             token,
             envelope.delivery_id,
             raw,
+            attachment_storage,
         )
         .await;
     }
@@ -179,27 +179,14 @@ pub async fn deliver(
     if receipt == 0 {
         return Ok(Delivery::Accepted);
     }
-    let (tx, uploads) = if attachments.is_empty() {
-        (tx, None)
-    } else {
-        if target.try_get::<_, bool>("is_web_public")? {
-            return Ok(Delivery::Rejected);
-        }
-        let Some(storage) = attachment_storage else {
-            return Ok(Delivery::Rejected);
-        };
-        let write = RealmWrite::lock(tx, actor, realm).await?;
-        if !write.has_actor() {
-            return Ok(Delivery::Rejected);
-        }
-        let storage = attachment_upload::Config::from_file(storage)?;
-        let Some(uploads) =
-            uploads::Uploads::prepare(&write.transaction, storage, realm, sender, attachments)
-                .await?
-        else {
-            return Ok(Delivery::Rejected);
-        };
-        (write.transaction, Some(uploads))
+    if !attachments.is_empty() && target.try_get::<_, bool>("is_web_public")? {
+        return Ok(Delivery::Rejected);
+    }
+    let Some((tx, uploads)) =
+        uploads::prepare_delivery(tx, attachment_storage, realm, (actor, sender), attachments)
+            .await?
+    else {
+        return Ok(Delivery::Rejected);
     };
     let links = uploads
         .as_ref()
