@@ -33,6 +33,14 @@ struct Pagination {
     stop_when_limited: bool,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AvatarRequest {
+    url: String,
+    proxy: String,
+    ca_file: String,
+}
+
 #[derive(Default, Serialize)]
 struct Metadata {
     status: u32,
@@ -66,6 +74,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         serde_json::to_writer(io::stdout().lock(), &check_scopes(request)?)?;
         return Ok(());
     }
+    if matches!(args.as_slice(), [command] if command == "download-avatar") {
+        let request = serde_json::from_reader(io::stdin().lock())?;
+        let (metadata, body) = fetch_avatar(request)?;
+        return write_response(&metadata, &body);
+    }
     if !args.is_empty() {
         return Err("Read one Slack API request as JSON on standard input".into());
     }
@@ -88,23 +101,62 @@ fn main() -> Result<(), Box<dyn Error>> {
         Some(pagination) => pages(&mut client, url, pagination)?,
         None => fetch(&mut client, &url)?,
     };
+    write_response(&metadata, &body)
+}
+
+fn write_response(metadata: &Metadata, body: &[u8]) -> Result<(), Box<dyn Error>> {
     let mut write = BufWriter::new(io::stdout().lock());
-    serde_json::to_writer(&mut write, &metadata)?;
+    serde_json::to_writer(&mut write, metadata)?;
     write.write_all(b"\n")?;
-    write.write_all(&body)?;
+    write.write_all(body)?;
     write.flush()?;
     Ok(())
 }
 
-fn slack_client(token: &str) -> Result<Easy, Box<dyn Error>> {
+fn client(timeout: u64) -> Result<Easy, Box<dyn Error>> {
     let mut client = Easy::new();
     client.follow_location(false)?;
     client.connect_timeout(Duration::from_secs(10))?;
-    client.timeout(Duration::from_secs(30))?;
+    client.timeout(Duration::from_secs(timeout))?;
     client.accept_encoding("")?;
     if let Some(ca_file) = env::var_os("CURL_CA_BUNDLE") {
         client.cainfo(ca_file)?;
     }
+    Ok(client)
+}
+
+fn fetch_avatar(request: AvatarRequest) -> Result<(Metadata, Vec<u8>), Box<dyn Error>> {
+    let url = Url::parse(&request.url)?;
+    let proxy = Url::parse(&request.proxy)?;
+    if url.scheme() != "https"
+        || url.host_str() != Some("ca.slack-edge.com")
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+        || proxy.scheme() != "http"
+        || proxy.host().is_none()
+        || !proxy.username().is_empty()
+        || proxy.password().is_some()
+        || proxy.path() != "/"
+        || proxy.query().is_some()
+        || proxy.fragment().is_some()
+    {
+        return Err("Expected a Slack avatar URL and the configured HTTP proxy".into());
+    }
+    let mut client = client(60)?;
+    client.proxy(proxy.as_str())?;
+    client.noproxy("")?;
+    client.http_proxy_tunnel(true)?;
+    client.cainfo(request.ca_file)?;
+    let mut proxy_headers = List::new();
+    proxy_headers.append("X-Smokescreen-Role: data_import")?;
+    client.proxy_headers(proxy_headers)?;
+    fetch(&mut client, &url)
+}
+
+fn slack_client(token: &str) -> Result<Easy, Box<dyn Error>> {
+    let mut client = client(30)?;
     let mut headers = List::new();
     headers.append(&format!("Authorization: Bearer {}", token))?;
     client.http_headers(headers)?;

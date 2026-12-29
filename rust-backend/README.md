@@ -13114,7 +13114,10 @@ The worker passes the API token on standard input. Rust sends the request
 to Slack over HTTPS, checks the token’s import scopes, follows pagination
 cursors, and honors retry delays
 for paginated requests. The importer handles Slack errors and can use the
-Python transport when the executable cannot complete a request.
+Python transport when the executable cannot complete a request. Avatars
+from the Slack CDN can use the same executable through the worker’s
+configured Smokescreen proxy. Avatar requests use the worker’s certificate
+bundle and carry no API token.
 
 ### Stage realm import status
 

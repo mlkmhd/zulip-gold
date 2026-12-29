@@ -7,6 +7,8 @@ import subprocess
 from collections.abc import Mapping
 
 import requests
+from requests.adapters import DEFAULT_CA_BUNDLE_PATH
+from requests.utils import select_proxy
 
 SLACK_API_PREFIX = "https://slack.com/api/"
 
@@ -59,6 +61,33 @@ def native_slack_request(
             response.headers[name] = value
     response.encoding = requests.utils.get_encoding_from_headers(response.headers)
     return response
+
+
+def native_slack_avatar(url: str, session: requests.Session, proxy: str | None) -> bytes | None:
+    if not proxy or not url.startswith("https://ca.slack-edge.com/"):
+        return None
+    outgoing = session.merge_environment_settings(url, {}, stream=True, verify=None, cert=None)
+    verify = outgoing["verify"]
+    if (
+        outgoing["cert"] is not None
+        or select_proxy(url, outgoing["proxies"]) != proxy
+        or (verify is not True and not isinstance(verify, str))
+    ):
+        return None
+    ca_file = DEFAULT_CA_BUNDLE_PATH if verify is True else verify
+    raw = _run_native_slack_api({"url": url, "proxy": proxy, "ca_file": ca_file}, "download-avatar")
+    if raw is None:
+        return None
+    header, separator, body = raw.partition(b"\n")
+    if not separator:
+        return None
+    try:
+        metadata = json.loads(header)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(metadata, dict) or metadata.get("status") != 200 or not body:
+        return None
+    return body
 
 
 def native_slack_token_scopes(token: str, required_scopes: set[str]) -> dict[str, object] | None:

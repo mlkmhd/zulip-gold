@@ -14,6 +14,7 @@ from threading import Thread
 from unittest.mock import patch
 
 TOKEN = "xoxb-slack-import-fixture"
+AVATAR_BYTES = b"\x89PNG\r\n\x1a\nslack-avatar-fixture"
 
 
 class Provider(TCPServer):
@@ -30,9 +31,15 @@ class ProviderRequest(BaseRequestHandler):
     def handle(self) -> None:
         self.request.settimeout(5)
         with self.request.makefile("rb") as proxy:
-            assert proxy.readline().startswith(b"CONNECT slack.com:443 ")
-            while proxy.readline() not in {b"\r\n", b""}:
-                pass
+            method, destination, _ = proxy.readline().split()
+            assert method == b"CONNECT"
+            assert destination in {b"slack.com:443", b"ca.slack-edge.com:443"}
+            proxy_headers = {
+                name.strip().lower(): value.strip()
+                for name, value in (line.split(b":", 1) for line in iter(proxy.readline, b"\r\n"))
+            }
+            if destination == b"ca.slack-edge.com:443":
+                assert proxy_headers[b"x-smokescreen-role"] == b"data_import"
         self.request.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
         with (
             self.server.context.wrap_socket(self.request, server_side=True) as connection,
@@ -45,7 +52,16 @@ class ProviderRequest(BaseRequestHandler):
                 for name, value in (line.split(b":", 1) for line in iter(request.readline, b"\r\n"))
             }
             self.server.requests.append((path, headers))
-            if (
+            content_type = b"application/json; charset=utf-8"
+            if destination == b"ca.slack-edge.com:443":
+                assert b"authorization" not in headers
+                content_type = b"image/png"
+                if path == b"/avatar-fixture-512":
+                    status, extra, body = b"200 OK", b"", AVATAR_BYTES
+                else:
+                    assert path == b"/avatar-redirect-512"
+                    status, extra, body = b"302 Found", b"Location: /avatar-fixture-512\r\n", b""
+            elif (
                 path == b"/api/users.list?limit=2"
                 and sum(previous == path for previous, _ in self.server.requests) > 1
             ):
@@ -71,7 +87,9 @@ class ProviderRequest(BaseRequestHandler):
             connection.sendall(
                 b"HTTP/1.1 "
                 + status
-                + b"\r\nContent-Type: application/json; charset=utf-8\r\n"
+                + b"\r\nContent-Type: "
+                + content_type
+                + b"\r\n"
                 + b"Content-Length: "
                 + str(len(body)).encode()
                 + b"\r\n"
@@ -100,7 +118,7 @@ def main() -> None:
                 "-subj",
                 "/CN=slack.com",
                 "-addext",
-                "subjectAltName=DNS:slack.com",
+                "subjectAltName=DNS:slack.com,DNS:ca.slack-edge.com",
                 "-keyout",
                 key,
                 "-out",
@@ -214,13 +232,57 @@ def main() -> None:
                     b"/api/api.test",
                     b"/api/api.test",
                 ]
+                before = len(server.requests)
+                for path, status, expected_body in (
+                    ("avatar-fixture-512", 200, AVATAR_BYTES),
+                    ("avatar-redirect-512", 302, b""),
+                ):
+                    result = subprocess.run(
+                        [binary, "download-avatar"],
+                        input=json.dumps(
+                            {
+                                "url": f"https://ca.slack-edge.com/{path}",
+                                "proxy": proxy,
+                                "ca_file": str(certificate),
+                            }
+                        ).encode(),
+                        check=True,
+                        capture_output=True,
+                        env=env,
+                    )
+                    header, _, body = result.stdout.partition(b"\n")
+                    assert json.loads(header)["status"] == status
+                    assert body == expected_body
+                assert [path for path, _ in server.requests[before:]] == [
+                    b"/avatar-fixture-512",
+                    b"/avatar-redirect-512",
+                ]
                 if "--python-adapter" in sys.argv:
+                    import requests
+
                     from zerver.data_import.native_slack_api import (
+                        native_slack_avatar,
                         native_slack_request,
                         native_slack_token_scopes,
                     )
 
                     with patch.dict("os.environ", {**env, "ZULIP_RUST_SLACK_API_BIN": str(binary)}):
+                        with requests.Session() as session:
+                            session.trust_env = False
+                            session.proxies["https"] = proxy
+                            session.verify = str(certificate)
+                            assert (
+                                native_slack_avatar(
+                                    "https://ca.slack-edge.com/avatar-fixture-512", session, proxy
+                                )
+                                == AVATAR_BYTES
+                            )
+                            assert (
+                                native_slack_avatar(
+                                    "https://ca.slack-edge.com/avatar-redirect-512", session, proxy
+                                )
+                                is None
+                            )
                         response = native_slack_request(
                             "https://slack.com/api/users.list", TOKEN, {"limit": 200}
                         )
@@ -241,7 +303,8 @@ def main() -> None:
                         }
                 assert all(
                     headers[b"authorization"] == b"Bearer " + TOKEN.encode()
-                    for _, headers in server.requests
+                    for path, headers in server.requests
+                    if path.startswith(b"/api/")
                 )
             finally:
                 server.shutdown()

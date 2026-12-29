@@ -9,6 +9,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from email.errors import HeaderDefect
 from email.headerregistry import Address
+from pathlib import Path
 from typing import Any, Generic, Protocol, TypeAlias, TypeVar, cast
 from urllib.parse import SplitResult
 
@@ -19,6 +20,7 @@ from django.forms.models import model_to_dict
 from django.utils.timezone import now as timezone_now
 from urllib3.util import Retry
 
+from zerver.data_import.native_slack_api import native_slack_avatar
 from zerver.data_import.sequencer import NEXT_ID
 from zerver.lib.avatar_hash import user_avatar_base_path_from_ids
 from zerver.lib.email_validation import validate_email_is_valid
@@ -28,7 +30,7 @@ from zerver.lib.markdown import get_markdown_link_for_url
 from zerver.lib.message import normalize_body_for_import
 from zerver.lib.mime_types import INLINE_MIME_TYPES, bare_content_type, guess_type
 from zerver.lib.native_backend import load_native_contract
-from zerver.lib.outgoing_http import OutgoingSession
+from zerver.lib.outgoing_http import OutgoingHTTPAdapter, OutgoingSession
 from zerver.lib.parallel import run_parallel
 from zerver.lib.partial import partial
 from zerver.lib.stream_color import STREAM_ASSIGNMENT_COLORS as STREAM_COLORS
@@ -666,8 +668,17 @@ def get_avatar(avatar_dir: str, size_url_suffix: str, avatar_upload_item: list[s
         # Adjust the avatar size for a typical Slack user.
         avatar_url += size_url_suffix
 
-    response = request_file_stream(avatar_url)
-    write_response_file_stream_to_path(response, image_path)
+    adapter = _data_import_session.get_adapter(avatar_url)
+    content = (
+        native_slack_avatar(avatar_url, _data_import_session, adapter.smokescreen_proxy)
+        if isinstance(adapter, OutgoingHTTPAdapter)
+        else None
+    )
+    if content is None:
+        response = request_file_stream(avatar_url)
+        write_response_file_stream_to_path(response, image_path)
+    else:
+        Path(image_path).write_bytes(content)
     shutil.copy(image_path, original_image_path)
 
 
