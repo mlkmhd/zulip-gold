@@ -54,6 +54,38 @@ fn archive_link_is_supported(element: &str, allow_web_links: bool) -> bool {
 }
 
 #[cfg(feature = "database-admin")]
+fn archive_literal_uri(content: &str) -> Option<ArchiveRenderedText> {
+    let token = content
+        .strip_prefix('<')
+        .and_then(|rest| rest.strip_suffix('>'))
+        .unwrap_or(content);
+    let (scheme, address) = token.split_once(':')?;
+
+    // File links can be enabled by the destination. Other single URI-like
+    // tokens can remain plain text once the autolinker rules out a match.
+    if !scheme.starts_with(|character: char| character.is_ascii_alphabetic())
+        || scheme.eq_ignore_ascii_case("file")
+        || !scheme
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"+.-".contains(&byte))
+        || address.is_empty()
+        || !address
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"/.-".contains(&byte))
+        || crate::markdown_autolinks::default_matcher()?
+            .find(content, &mut (8 * 1024 * 1024))?
+            .is_some()
+    {
+        return None;
+    }
+
+    Some(ArchiveRenderedText {
+        html: format!("<p>{}</p>", escape_code(content)),
+        has_link: false,
+    })
+}
+
+#[cfg(feature = "database-admin")]
 pub fn render_archive_text(
     content: &str,
     language: &str,
@@ -67,14 +99,16 @@ pub fn render_archive_text(
     }
     let empty_mentions = Mentions::default();
     let mentions = archive_mentions.map_or(&empty_mentions, |data| &data.0);
-    let body = Body::render_with_rules(
+    let Some(body) = Body::render_with_rules(
         content.to_owned(),
         None,
         &Emoji::for_archive(content, allow_builtin_emoji),
         language,
         mentions,
         &Linkifiers::default(),
-    )?;
+    ) else {
+        return archive_literal_uri(content);
+    };
     // Media previews use the destination realm and sender configuration.
     let mut links = body.html.split("<a ").skip(1).peekable();
     let has_link = links.peek().is_some();

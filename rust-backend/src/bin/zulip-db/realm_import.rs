@@ -668,6 +668,30 @@ mod tests {
     }
 
     #[test]
+    fn renders_unlinked_archive_uris_as_escaped_text() {
+        for (content, expected) in [
+            ("custom:document", "<p>custom:document</p>"),
+            (
+                "<custom://archive.test>",
+                "<p>&lt;custom://archive.test&gt;</p>",
+            ),
+        ] {
+            let mut message = json!({"content": content});
+            let row = message.as_object_mut().unwrap();
+            render_message_if_missing(row, MessageRenderOptions::default(), true);
+            assert_eq!(row["rendered_content"], expected);
+            assert_eq!(row["has_link"], false);
+        }
+
+        for content in ["file:///tmp/document", "https://example.com/"] {
+            let mut message = json!({"content": content});
+            let row = message.as_object_mut().unwrap();
+            render_message_if_missing(row, MessageRenderOptions::default(), true);
+            assert!(!row.contains_key("rendered_content"));
+        }
+    }
+
+    #[test]
     fn restores_scheduled_markup_without_changing_existing_link_or_mention_flags() {
         let mut scheduled = json!({"content": "Compare `a < b`", "has_attachment": true});
         let row = scheduled.as_object_mut().unwrap();
