@@ -3920,7 +3920,9 @@ mod _zulip_backend {
     };
 
     #[pymodule_export]
-    use crate::python_import_reactions::classify_imported_reaction_emoji;
+    use crate::python_import_reactions::{
+        classify_imported_reaction_emoji, group_slack_reaction_users,
+    };
 
     #[pymodule_export]
     use crate::python_mattermost_mentions::{

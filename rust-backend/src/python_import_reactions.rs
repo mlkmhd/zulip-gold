@@ -1,5 +1,45 @@
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyString};
+use pyo3::types::{PyDict, PyList, PySet, PyString};
+
+#[pyfunction]
+pub(crate) fn group_slack_reaction_users<'py>(
+    reactions: &Bound<'py, PyAny>,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
+    let Ok(reactions) = reactions.cast_exact::<PyList>() else {
+        return Ok(None);
+    };
+    let grouped = PyDict::new(reactions.py());
+    for reaction in reactions.iter() {
+        let Ok(reaction) = reaction.cast_exact::<PyDict>() else {
+            return Ok(None);
+        };
+        let Some(name) = reaction.get_item("name")? else {
+            return Ok(None);
+        };
+        let Ok(name) = name.cast_exact::<PyString>() else {
+            return Ok(None);
+        };
+        let Ok(name) = name.to_str() else {
+            return Ok(None);
+        };
+        let Some(users) = reaction.get_item("users")? else {
+            return Ok(None);
+        };
+        let Ok(users) = users.cast_exact::<PyList>() else {
+            return Ok(None);
+        };
+        let name = name.split_once("::").map_or(name, |(base, _)| base);
+        let group = if let Some(group) = grouped.get_item(name)? {
+            group.cast_into_exact::<PySet>()?
+        } else {
+            let group = PySet::empty(grouped.py())?;
+            grouped.set_item(name, &group)?;
+            group
+        };
+        group.call_method1("update", (users,))?;
+    }
+    Ok(Some(grouped))
+}
 
 type Classification<'py> = (Option<Bound<'py, PyAny>>, Option<bool>);
 

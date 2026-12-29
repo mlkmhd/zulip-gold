@@ -1550,6 +1550,10 @@ def process_message_files(
     )
 
 
+_rust_import_reactions = load_native_contract("ZULIP_RUST_IMPORT_REACTION_EMOJI", "IMPORT_REACTION_EMOJI_API")
+_group_slack_reactions = getattr(_rust_import_reactions, "group_slack_reaction_users", None)
+
+
 def build_reactions(
     reaction_list: list[ZerverFieldsT],
     reactions: list[ZerverFieldsT],
@@ -1567,17 +1571,19 @@ def build_reactions(
     # reactions system doesn't yet support skin tone modifiers.
     # We need to merge and dedup reactions, as someone may have
     # reacted to `clap::skin-tone-1` and `clap::skin-tone-2`, etc.
-    merged_reactions = defaultdict(set)
-    for slack_reaction in reactions:
-        emoji_name = slack_reaction["name"].split("::", maxsplit=1)[0]
-        merged_reactions[emoji_name].update(slack_reaction["users"])
-    reactions = [{"name": k, "users": v, "count": len(v)} for k, v in merged_reactions.items()]
+    grouped: dict[str, set[str]] | None = None
+    if callable(_group_slack_reactions) and os.environ.get("ZULIP_RUST_SLACK_ARCHIVE_BIN"):
+        grouped = _group_slack_reactions(reactions)
+    if grouped is None:
+        grouped = defaultdict(set)
+        for slack_reaction in reactions:
+            emoji_name = slack_reaction["name"].split("::", maxsplit=1)[0]
+            grouped[emoji_name].update(slack_reaction["users"])
 
     processed_reactions: set[tuple[int, int, str, str]] = set()
     # For the Unicode emoji codes, we use equivalent of
     # function 'get_emoji_data' in 'zerver/lib/emoji' here
-    for slack_reaction in reactions:
-        emoji_name = slack_reaction["name"]
+    for emoji_name, slack_users in grouped.items():
         if emoji_name in slack_emoji_name_to_codepoint:
             emoji_code = slack_emoji_name_to_codepoint[emoji_name]
             try:
@@ -1595,7 +1601,7 @@ def build_reactions(
             print(f"WARN: Emoji not found in iamcal: {emoji_name}")
             continue
 
-        for slack_user_id in slack_reaction["users"]:
+        for slack_user_id in slack_users:
             if slack_user_id not in slack_user_id_to_zulip_user_id:
                 # Deleted users still have reaction references but no profile, so we skip
                 continue
