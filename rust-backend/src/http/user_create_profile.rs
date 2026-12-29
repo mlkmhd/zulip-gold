@@ -66,8 +66,8 @@ impl Identity {
         Self::with_credential(email, full_name, Some(password.to_owned()))
     }
 
-    pub(super) fn from_directory(form: &Form, email: &str) -> Option<Self> {
-        let name = super::user_name_write::supported_name(form.post_value("full_name")?)?;
+    pub(super) fn from_directory(email: &str, name: &str) -> Option<Self> {
+        let name = super::user_name_write::supported_name(name)?;
         Self::with_credential(email, name, None)
     }
 

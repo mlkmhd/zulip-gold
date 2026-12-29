@@ -48,6 +48,7 @@ pub(super) struct Directory {
 pub(super) struct Identity {
     pub email: String,
     pub directory_id: Option<String>,
+    pub full_name: Option<String>,
 }
 
 fn directory_error(_: ldap3::LdapError) -> io::Error {
@@ -261,6 +262,13 @@ impl Directory {
         {
             attributes.push(name);
         }
+        if let Some(name) = self.policy.full_name_attribute.as_deref()
+            && !attributes
+                .iter()
+                .any(|attribute| name.eq_ignore_ascii_case(attribute))
+        {
+            attributes.push(name);
+        }
         let search = self
             .search(&mut ldap, attribute, username, attributes, 2)
             .await?;
@@ -302,9 +310,16 @@ impl Directory {
             return Ok(None);
         }
         bind.success().map_err(directory_error)?;
+        let full_name = self
+            .policy
+            .full_name_attribute
+            .as_deref()
+            .and_then(|name| one_attribute(&entry, name))
+            .map(str::to_owned);
         Ok(Some(Identity {
             email: address.to_owned(),
             directory_id,
+            full_name,
         }))
     }
     pub(super) async fn manages_password(

@@ -207,6 +207,10 @@ SQL
             test "${#signup_token}" = 64
         }
         open_signup "$new_account"
+        if grep -Fq 'name="full_name"' "$scratch/ldap-body"; then
+            printf 'LDAP signup with a configured name requested a local name.\n' >&2
+            exit 1
+        fi
         request 400 /accounts/finish-registration/ --header "Origin: $ZULIP_NATIVE_BROWSER_ORIGIN" \
             --data-urlencode "csrfmiddlewaretoken=$signup_token" --data-urlencode 'full_name=New LDAP Fixture' \
             --data-urlencode "password@$wrong_password"
@@ -215,7 +219,7 @@ SELECT count(*) FROM zulip.zerver_userprofile WHERE delivery_email=:'email';
 SQL
 )" = 0
         request 302 /accounts/finish-registration/ --header "Origin: $ZULIP_NATIVE_BROWSER_ORIGIN" \
-            --data-urlencode "csrfmiddlewaretoken=$signup_token" --data-urlencode 'full_name=New LDAP Fixture' \
+            --data-urlencode "csrfmiddlewaretoken=$signup_token" --data-urlencode 'full_name=Name entered by the browser' \
             --data-urlencode "password@$directory_password"
         grep -qi '^set-cookie: __Host-zulip-session=' "$scratch/ldap-headers"
         test "$(query --set=email="$new_account" <<'SQL'
@@ -223,12 +227,14 @@ SELECT EXISTS (
     SELECT FROM zulip.zerver_userprofile account
     JOIN zulip.zerver_externalauthid external ON account.id=external.user_id AND account.realm_id=external.realm_id
     WHERE account.delivery_email=:'email' AND account.password LIKE '!%'
+      AND account.full_name='New LDAP Fixture'
       AND external.external_auth_method_name='ldap' AND external.external_auth_id='new-fixture-id'
 );
 SQL
 )" = t
         sign_in 302 new-fixture "$directory_password"
         open_signup outside-directory@example.test
+        grep -Fq 'name="full_name"' "$scratch/ldap-body"
         printf '%s' "$(openssl rand -hex 24)" >"$scratch/outside-directory-password"
         request 400 /accounts/finish-registration/ --header "Origin: $ZULIP_NATIVE_BROWSER_ORIGIN" \
             --data-urlencode "csrfmiddlewaretoken=$signup_token" --data-urlencode 'full_name=Outside Directory' \

@@ -78,6 +78,12 @@ fn root_directory_configured(state: &UserReads) -> bool {
         .as_ref()
         .is_some_and(|directory| directory.configured_for(""))
 }
+fn directory_name_configured(state: &UserReads) -> bool {
+    state
+        .ldap_directory
+        .as_deref()
+        .is_some_and(browser_ldap::Directory::maps_full_name)
+}
 const SIGNUP: &str = "
     SELECT p.id, p.email, p.invited_as, p.include_realm_default_subscriptions,
            p.referred_by_id, p.notify_referrer_on_join
@@ -750,7 +756,12 @@ async fn finish_signup(
             if directory.email.eq_ignore_ascii_case(email)
                 && authentication.try_get::<_, bool>("ldap")? =>
         {
-            Identity::from_directory(form, email)
+            let name = if directory_name_configured(state) {
+                directory.full_name.as_deref()
+            } else {
+                form.post_value("full_name")
+            };
+            name.and_then(|name| Identity::from_directory(email, name))
         }
         None if authentication.try_get::<_, bool>("email")? => policy.signup_input(form, email),
         _ => return Ok(None),
@@ -979,9 +990,13 @@ fn password_form(
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     let (token, cookie) = csrf_for_page(sessions, headers);
+    let directory_name = directory_login && directory_name_configured(state);
     let error = match status {
         StatusCode::TOO_MANY_REQUESTS => {
             r#"<p role="alert">Too many attempts. Try again later.</p>"#
+        }
+        StatusCode::BAD_REQUEST if directory_name => {
+            r#"<p role="alert">Check your directory password. Your directory must provide a valid profile name.</p>"#
         }
         StatusCode::BAD_REQUEST if directory_login => {
             r#"<p role="alert">Enter a valid name and password. If your email is managed by LDAP, use your directory password.</p>"#
@@ -996,13 +1011,18 @@ fn password_form(
     } else {
         ("Password", 8, 100, "new-password")
     };
+    let name_input = if directory_name {
+        ""
+    } else {
+        r#"<label>Full name <input name="full_name" autocomplete="name" maxlength="100" required></label>"#
+    };
     native_page(
         status,
         "Finish creating your account",
         &format!(
             r#"{error}<form method="post" action="{FINISH}">
                 <input type="hidden" name="csrfmiddlewaretoken" value="{token}">
-                <label>Full name <input name="full_name" autocomplete="name" maxlength="100" required></label>
+                {name_input}
                 <label>{label} <input type="password" name="password" autocomplete="{autocomplete}" minlength="{minimum}" maxlength="{maximum}" required></label>
                 <button type="submit">Create account</button>
             </form>"#
