@@ -1601,6 +1601,9 @@ SQL
     createdb --template=upgrade_0459 upgrade_0458
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0458 \
         -f "$(dirname "$0")/seed_native_upgrade_0458.sql"
+    createdb --template=upgrade_0458 upgrade_0456
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0456 \
+        -f "$(dirname "$0")/seed_native_upgrade_0456.sql"
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         createdb --template=upgrade_0543_empty upgrade_0543
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0543 <<'SQL'
@@ -3486,6 +3489,23 @@ SELECT count(*)=3 AND bool_and(name='group:' || usergroup_ptr_id)
 FROM zulip.zerver_namedusergroup WHERE description IN ('rename collision', 'existing collision', 'empty name');
 SELECT count(*)=1 FROM zulip.zerver_namedusergroup WHERE name='Legacy dispatch' AND description='Imported group description';
 SELECT count(*)>0 AND bool_and(NOT starts_with(name, '@')) FROM zulip.zerver_namedusergroup WHERE is_system_group;
+SQL
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0456 \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0456 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0456 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0456-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0456-status.json"
+    psql -XAtq -v ON_ERROR_STOP=1 -d upgrade_0456 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+SELECT count(*)=2 FROM zulip.django_migrations WHERE app='zerver'
+    AND name IN ('0457_backfill_scheduledmessagenotificationemail_trigger', '0458_realmauditlog_modified_user_group');
+SELECT count(*)=3 AND count(DISTINCT trigger)=3 FROM zulip.zerver_scheduledmessagenotificationemail
+    WHERE trigger IN ('stream_wildcard_mentioned', 'stream_wildcard_mentioned_in_followed_topic', 'direct_message');
+SELECT count(*)=1 AND bool_and(modified_user_group_id IS NULL)
+FROM zulip.zerver_realmauditlog WHERE extra_data @> '{"fixture_kind":"plain-json"}';
+SELECT count(*)=1 AND to_regclass('zulip.zerver_realmauditlog_modified_user_group_id_56329312') IS NOT NULL
+FROM pg_catalog.pg_constraint WHERE conrelid='zulip.zerver_realmauditlog'::regclass
+    AND confrelid='zulip.zerver_namedusergroup'::regclass AND condeferrable AND condeferred;
 SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         upgrade_avatars="$scratch/upgrade-0543-avatars"
