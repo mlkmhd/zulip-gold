@@ -4208,13 +4208,17 @@ method and a configured listener for the destination host.
 
 <a id="upgrade-a-database-from-zerver-migration-0471"></a>
 
-## Upgrade a database from zerver migration 0468
+<a id="upgrade-a-database-from-zerver-migration-0468"></a>
+
+## Upgrade a database from zerver migration 0464
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0468_rename_followup_day_email_templates` or later applied. The upgrade
-initializes reusable invitation permissions for organization administrators.
+`0464_remove_realmplayground_url_prefix` or later applied. The upgrade
+preserves audit metadata and linkifier order, and updates queued direct
+message and onboarding email names. It initializes reusable invitation
+permissions for organization administrators.
 It creates organization-scoped message indexes and initializes unread badge
 and Jitsi settings. It adds automatic topic preferences and enables guest
 indicators where the setting did not exist. It assigns UUIDs and owner keys to organizations that lack them. It preserves existing

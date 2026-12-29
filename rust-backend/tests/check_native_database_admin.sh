@@ -1586,6 +1586,9 @@ SQL
     createdb --template=upgrade_0471 upgrade_0468
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0468 \
         -f "$(dirname "$0")/seed_native_upgrade_0468.sql"
+    createdb --template=upgrade_0468 upgrade_0464
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0464 \
+        -f "$(dirname "$0")/seed_native_upgrade_0464.sql"
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         createdb --template=upgrade_0543_empty upgrade_0543
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0543 <<'SQL'
@@ -3392,6 +3395,27 @@ SELECT count(*)>0 AND bool_and(admins.usergroup_ptr_id IS NOT NULL
 FROM zulip.zerver_realm AS realm LEFT JOIN zulip.zerver_namedusergroup AS admins
 ON admins.usergroup_ptr_id=realm.create_multiuse_invite_group_id;
 SELECT to_regclass('zulip.zerver_realm_create_multiuse_invite_group_id_28a8b9cb') IS NOT NULL;
+SQL
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0464 \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0464 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0464 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0464-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0464-status.json"
+    psql -XAtq -v ON_ERROR_STOP=1 -d upgrade_0464 <<'SQL' | diff -u <(printf '%s\n' t t t t t) -
+SELECT count(*)=4 FROM zulip.django_migrations WHERE app='zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0465' AND '0468';
+SELECT count(*)=1 AND bool_and(filter."order"=filter.id) FROM zulip.zerver_realmfilter AS filter
+WHERE filter.pattern='fixture-(?P<num>[0-9]+)';
+SELECT count(*)=1 FROM zulip.zerver_realmauditlog WHERE extra_data->>'legacy_notification_fixture'='true';
+SELECT count(*)=3 AND bool_and(data::jsonb->>'fixture'='true' AND data::jsonb->>'template_prefix' = CASE address
+    WHEN 'day-one@example.test' THEN 'zerver/emails/account_registered'
+    WHEN 'day-two@example.test' THEN 'zerver/emails/onboarding_zulip_topics'
+    ELSE 'zerver/emails/followup_day1' END)
+FROM zulip.zerver_scheduledemail WHERE address IN ('day-one@example.test', 'day-two@example.test', 'other@example.test');
+SELECT count(*)=1 FROM zulip.zerver_scheduledmessagenotificationemail AS notice
+JOIN zulip.zerver_message AS message ON message.id=notice.message_id
+WHERE notice.trigger='direct_message' AND message.content='Native visible message';
 SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         upgrade_avatars="$scratch/upgrade-0543-avatars"
