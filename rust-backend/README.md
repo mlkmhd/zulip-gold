@@ -13050,9 +13050,9 @@ cargo build --locked --manifest-path rust-backend/Cargo.toml \
 ```
 
 The worker passes the API token on standard input. Rust sends the request
-to Slack over HTTPS. The existing importer handles pagination, Slack
-errors, and rate-limit retries. It can use the Python transport when the
-executable is unavailable or the request cannot be completed.
+to Slack over HTTPS, follows pagination cursors, and honors retry delays
+for paginated requests. The importer handles Slack errors and can use the
+Python transport when the executable cannot complete a request.
 
 ### Stage realm import status
 

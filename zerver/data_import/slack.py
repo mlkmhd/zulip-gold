@@ -2097,7 +2097,15 @@ def get_slack_api_data(
             params["cursor"] = cursor
         params.update(kwargs)
 
-        response = native_slack_request(slack_api_url, token, params)
+        if pagination_limit is not None and cursor is None:
+            response = native_slack_request(
+                slack_api_url,
+                token,
+                kwargs,
+                pagination=(get_param, pagination_limit, raise_if_rate_limited),
+            )
+        else:
+            response = native_slack_request(slack_api_url, token, params)
         if response is None:
             response = requests.get(
                 slack_api_url, headers={"Authorization": f"Bearer {token}"}, params=params

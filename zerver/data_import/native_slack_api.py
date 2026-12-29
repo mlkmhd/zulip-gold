@@ -12,22 +12,32 @@ SLACK_API_PREFIX = "https://slack.com/api/"
 
 
 def native_slack_request(
-    url: str, token: str, params: Mapping[str, int | str]
+    url: str,
+    token: str,
+    params: Mapping[str, int | str],
+    *,
+    pagination: tuple[str, int, bool] | None = None,
 ) -> requests.Response | None:
     binary = os.environ.get("ZULIP_RUST_SLACK_API_BIN")
     if not binary or not url.startswith(SLACK_API_PREFIX):
         return None
     endpoint = url.removeprefix(SLACK_API_PREFIX)
+    request: dict[str, object] = {
+        "endpoint": endpoint,
+        "token": token,
+        "query": [(name, str(value)) for name, value in params.items()],
+    }
+    if pagination is not None:
+        member, limit, stop_when_limited = pagination
+        request["pagination"] = {
+            "member": member,
+            "limit": limit,
+            "stop_when_limited": stop_when_limited,
+        }
     try:
         result = subprocess.run(
             [binary],
-            input=json.dumps(
-                {
-                    "endpoint": endpoint,
-                    "token": token,
-                    "query": [(name, str(value)) for name, value in params.items()],
-                }
-            ).encode(),
+            input=json.dumps(request).encode(),
             capture_output=True,
             check=False,
         )

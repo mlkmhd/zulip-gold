@@ -45,7 +45,22 @@ class ProviderRequest(BaseRequestHandler):
                 for name, value in (line.split(b":", 1) for line in iter(request.readline, b"\r\n"))
             }
             self.server.requests.append((path, headers))
-            if path.startswith(b"/api/users.list"):
+            if (
+                path == b"/api/users.list?limit=2"
+                and sum(previous == path for previous, _ in self.server.requests) > 1
+            ):
+                status = b"200 OK"
+                extra = b""
+                body = b'{"ok":true,"members":[{"id":"U1"}],"response_metadata":{"next_cursor":"page+/="}}'
+            elif path == b"/api/users.list?limit=2&cursor=page%2B%2F%3D":
+                status = b"200 OK"
+                extra = b""
+                body = b'{"ok":true,"members":[{"id":"U2"}]}'
+            elif path == b"/api/users.list?limit=2":
+                status = b"429 Too Many Requests"
+                extra = b"Retry-After: 0\r\n"
+                body = b'{"ok":false,"error":"ratelimited"}'
+            elif path.startswith(b"/api/users.list"):
                 status = b"429 Too Many Requests"
                 extra = b"Retry-After: 3\r\n"
                 body = b'{"ok":false,"error":"ratelimited"}'
@@ -134,6 +149,47 @@ def main() -> None:
                         assert json.loads(body)["error"] == "ratelimited"
                 assert server.requests[0][0] == b"/api/api.test"
                 assert server.requests[1][0] == b"/api/users.list?limit=200&cursor=next%2B%2F%3D"
+                paginated = subprocess.run(
+                    [binary],
+                    input=json.dumps(
+                        {
+                            "endpoint": "users.list",
+                            "token": TOKEN,
+                            "pagination": {"member": "members", "limit": 2},
+                        }
+                    ).encode(),
+                    check=True,
+                    capture_output=True,
+                    env=env,
+                )
+                header, _, body = paginated.stdout.partition(b"\n")
+                assert json.loads(header)["status"] == 200
+                assert json.loads(body) == {"ok": True, "members": [{"id": "U1"}, {"id": "U2"}]}
+                assert [path for path, _ in server.requests[2:5]] == [
+                    b"/api/users.list?limit=2",
+                    b"/api/users.list?limit=2",
+                    b"/api/users.list?limit=2&cursor=page%2B%2F%3D",
+                ]
+                limited = subprocess.run(
+                    [binary],
+                    input=json.dumps(
+                        {
+                            "endpoint": "users.list",
+                            "token": TOKEN,
+                            "pagination": {
+                                "member": "members",
+                                "limit": 200,
+                                "stop_when_limited": True,
+                            },
+                        }
+                    ).encode(),
+                    check=True,
+                    capture_output=True,
+                    env=env,
+                )
+                header, _, body = limited.stdout.partition(b"\n")
+                assert json.loads(header)["status"] == 429
+                assert json.loads(body)["error"] == "ratelimited"
                 if "--python-adapter" in sys.argv:
                     from zerver.data_import.native_slack_api import native_slack_request
 
@@ -145,6 +201,14 @@ def main() -> None:
                         assert response.status_code == 429
                         assert response.headers["retry-after"] == "3"
                         assert response.json()["error"] == "ratelimited"
+                        combined = native_slack_request(
+                            "https://slack.com/api/users.list",
+                            TOKEN,
+                            {},
+                            pagination=("members", 2, False),
+                        )
+                        assert combined is not None
+                        assert combined.json()["members"] == [{"id": "U1"}, {"id": "U2"}]
                 assert all(
                     headers[b"authorization"] == b"Bearer " + TOKEN.encode()
                     for _, headers in server.requests
@@ -152,9 +216,7 @@ def main() -> None:
             finally:
                 server.shutdown()
                 thread.join()
-    print(
-        "Rust verified Slack HTTPS, bearer authorization, cursor encoding, scopes, and retry headers."
-    )
+    print("Rust verified Slack HTTPS, OAuth scopes, paginated results, and rate-limit recovery.")
 
 
 if __name__ == "__main__":
