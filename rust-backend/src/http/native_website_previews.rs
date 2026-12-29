@@ -21,11 +21,12 @@ use super::{
     activity::ActivityPublisher,
     message_send::MessageSendCache,
     message_thumbnail_preview::{rendering_event, rendering_recipients},
+    native_website_drafts,
     scheduled_body::Body,
     website_preview_metadata::{card, web_url},
 };
 
-type WorkerError = Box<dyn Error + Send + Sync>;
+pub(super) type WorkerError = Box<dyn Error + Send + Sync>;
 
 const MAX_LINKS: usize = 24;
 const MAX_URL_LENGTH: usize = 2 * 1024;
@@ -102,6 +103,24 @@ pub struct Config {
     pub proxy: String,
 }
 
+impl Config {
+    pub(super) async fn cards(&self, realm: i32, urls: Vec<String>) -> Result<String, WorkerError> {
+        let Some(origin) = self.origins.get(&realm).cloned() else {
+            return Ok(String::new());
+        };
+        let proxy = self.proxy.clone();
+        let media = self.media.clone();
+        Ok(tokio::task::spawn_blocking(move || {
+            let agent = format!("Mozilla/5.0 (compatible; ZulipURLPreview; +{origin})");
+            urls.into_iter()
+                .filter_map(|href| card(Url::parse(&href).ok()?, &proxy, &origin, &agent, &media))
+                .collect::<Vec<_>>()
+                .join("")
+        })
+        .await?)
+    }
+}
+
 pub async fn watch(
     dsn: &str,
     broker: ActivityConfig<'_>,
@@ -126,10 +145,12 @@ pub async fn watch(
     let mut connection = postgres_connection::open(&database, false).await?;
     tokio::pin!(shutdown);
     loop {
-        let delay = match process(&mut connection, &activity, &config).await {
-            Ok(true) => Duration::ZERO,
-            Ok(false) => Duration::from_secs(1),
-            Err(error) => {
+        let sent = process(&mut connection, &activity, &config).await;
+        let draft = native_website_drafts::process(&connection, &activity, &config).await;
+        let delay = match (sent, draft) {
+            (Ok(true), Ok(_)) | (Ok(false), Ok(true)) => Duration::ZERO,
+            (Ok(false), Ok(false)) => Duration::from_secs(1),
+            (Err(error), _) | (_, Err(error)) => {
                 eprintln!("Native website previews will retry: {error}");
                 Duration::from_secs(10)
             }
@@ -188,24 +209,7 @@ async fn process(
                 ).await?;
                 return Ok(true);
             }
-            let cards = if let Some(origin) = config.origins.get(&realm) {
-                let origin = origin.clone();
-                let proxy = config.proxy.clone();
-                let media = config.media.clone();
-                let urls: Vec<String> = job.try_get("urls")?;
-                tokio::task::spawn_blocking(move || {
-                    let agent = format!("Mozilla/5.0 (compatible; ZulipURLPreview; +{origin})");
-                    urls.into_iter()
-                        .filter_map(|href| {
-                            card(Url::parse(&href).ok()?, &proxy, &origin, &agent, &media)
-                        })
-                        .collect::<Vec<_>>()
-                        .join("")
-                })
-                .await?
-            } else {
-                String::new()
-            };
+            let cards = config.cards(realm, job.try_get("urls")?).await?;
             stage_update(
                 connection,
                 id,

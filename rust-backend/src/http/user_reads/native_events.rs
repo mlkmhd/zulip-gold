@@ -60,6 +60,7 @@ struct Subscription {
     rendered: bool,
     messages: bool,
     updates: bool,
+    url_embed_data: bool,
     deletes: bool,
     reactions: bool,
     submessages: bool,
@@ -127,6 +128,7 @@ struct Item {
 enum Notice {
     Message(i64, Option<Arc<str>>),
     Update(i64, Arc<Value>),
+    UrlEmbedData(Arc<Value>),
     Delete(i64, Arc<Value>),
     Reaction(i64, Arc<Value>),
     Submessage(i64, Arc<Value>),
@@ -379,6 +381,7 @@ impl NativeEvents {
                 .map(|id| Notice::Update(id, Arc::new(public_message_edit(event))))
                 .into_iter()
                 .collect(),
+            Some("url_embed_data") => vec![Notice::UrlEmbedData(Arc::new(event.clone()))],
             Some("delete_message") => {
                 let Some(ids) = event["message_ids"].as_array() else {
                     return;
@@ -480,6 +483,7 @@ impl NativeEvents {
                             })
                     }
                     Notice::Update(..) => queue.subscription.updates,
+                    Notice::UrlEmbedData(_) => queue.subscription.url_embed_data,
                     Notice::Delete(..) => queue.subscription.deletes,
                     Notice::Reaction(..) => queue.subscription.reactions,
                     Notice::Submessage(..) => queue.subscription.submessages,
@@ -862,6 +866,7 @@ async fn register_queue(
             types.extend(
                 [
                     "update_message",
+                    "url_embed_data",
                     "delete_message",
                     "reaction",
                     "submessage",
@@ -892,6 +897,7 @@ async fn register_queue(
     }
     let messages = types.iter().any(|kind| kind == "message");
     let updates = types.iter().any(|kind| kind == "update_message");
+    let url_embed_data = types.iter().any(|kind| kind == "url_embed_data");
     let deletes = types.iter().any(|kind| kind == "delete_message");
     let reactions = types.iter().any(|kind| kind == "reaction");
     let submessages = types.iter().any(|kind| kind == "submessage");
@@ -928,6 +934,7 @@ async fn register_queue(
     let typing = types.iter().any(|kind| kind == "typing");
     if !(messages
         || updates
+        || url_embed_data
         || deletes
         || reactions
         || submessages
@@ -990,7 +997,8 @@ async fn register_queue(
             | "muted_topics"
             | "recent_private_conversations"
             | "direct_message_conversation" => false,
-            "update_message" | "delete_message" | "reaction" | "submessage" | "stream" => false,
+            "update_message" | "url_embed_data" | "delete_message" | "reaction" | "submessage"
+            | "stream" => false,
             "user_group" | "realm_user_groups" | "channel_folder" | "channel_folders" => false,
             "user_settings" | "realm_user_settings_defaults" => false,
             "alert_words" => false,
@@ -1026,7 +1034,8 @@ async fn register_queue(
             | "muted_topics"
             | "recent_private_conversations"
             | "direct_message_conversation" => false,
-            "update_message" | "delete_message" | "reaction" | "submessage" | "stream" => false,
+            "update_message" | "url_embed_data" | "delete_message" | "reaction" | "submessage"
+            | "stream" => false,
             "user_group" | "realm_user_groups" | "channel_folder" | "channel_folders" => false,
             "user_settings" | "realm_user_settings_defaults" => false,
             "subscription" | "default_streams" | "muted_users" | "user_status" => false,
@@ -1094,6 +1103,7 @@ async fn register_queue(
         rendered,
         messages,
         updates,
+        url_embed_data,
         deletes,
         reactions,
         submessages,
@@ -1643,6 +1653,7 @@ async fn poll_events(
                 }
                 Notice::SavedSnippets(payload)
                 | Notice::Drafts(payload)
+                | Notice::UrlEmbedData(payload)
                 | Notice::NavigationView(payload)
                 | Notice::TopicPreference(payload)
                 | Notice::DirectConversation(payload)
@@ -1751,6 +1762,7 @@ async fn poll_events(
                     }
                     Notice::SavedSnippets(_)
                     | Notice::Drafts(_)
+                    | Notice::UrlEmbedData(_)
                     | Notice::NavigationView(_)
                     | Notice::Presence(_)
                     | Notice::Flags(_)

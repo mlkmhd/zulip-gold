@@ -7,6 +7,7 @@ use tokio_postgres::{Error, Row, Transaction};
 use super::{
     ScheduledWriteConfig,
     form::Form,
+    native_website_previews,
     scheduled_body::{Body, Linkifiers},
     scheduled_emoji::Emoji,
     scheduled_mentions::Mentions,
@@ -30,25 +31,37 @@ pub(super) fn django_fallback(browser: bool) -> Response {
         .into_response()
 }
 
-pub(super) fn content(form: &Form, max_length: usize) -> Option<String> {
-    let content = form.value("content")?;
-    if form.post_value("method").is_some()
-        || form
+pub(super) struct Input {
+    pub content: String,
+    populate_url_embed_data: bool,
+}
+
+impl Input {
+    pub fn from_form(form: &Form, config: &ScheduledWriteConfig) -> Option<Self> {
+        let content = form.value("content")?;
+        let populate_url_embed_data = form
             .json_bool("populate_url_embed_data")
             .ok()?
-            .unwrap_or(false)
-        || content.chars().count() > max_length
-        || content.contains('\0')
-        || content != content.trim()
-    {
-        return None;
+            .unwrap_or(false);
+        if form.post_value("method").is_some()
+            || (populate_url_embed_data && !config.native_website_previews)
+            || content.chars().count() > config.max_message_length
+            || content.contains('\0')
+            || content != content.trim()
+        {
+            return None;
+        }
+        Some(Self {
+            content: content.to_owned(),
+            populate_url_embed_data,
+        })
     }
-    Some(content.to_owned())
 }
 
 pub(super) struct Preview {
     pub html: String,
     pub thumbnails: Vec<Thumbnail>,
+    pub website_draft: Option<(String, Vec<String>)>,
 }
 
 pub(super) async fn preview(
@@ -56,14 +69,15 @@ pub(super) async fn preview(
     config: &ScheduledWriteConfig,
     realm: i32,
     sender: i32,
-    content: &str,
+    input: &Input,
 ) -> Result<Option<Preview>, Error> {
+    let content = &input.content;
     let Some(snapshot) = Snapshot::load(transaction, config, realm, sender, content).await? else {
         return Ok(None);
     };
     let origin = config.realm_urls.get(&realm).map(String::as_str);
     let rules = snapshot.rules()?;
-    let Some(mut body) = snapshot.render(content.to_owned(), origin, &rules) else {
+    let Some(mut body) = snapshot.render(content.clone(), origin, &rules) else {
         return Ok(None);
     };
     let Some(thumbnails) =
@@ -71,9 +85,24 @@ pub(super) async fn preview(
     else {
         return Ok(None);
     };
+    let website_draft = if input.populate_url_embed_data {
+        let eligible: bool = transaction.query_one(
+            "SELECT realm.inline_url_embed_preview AND NOT realm.deactivated AND NOT account.is_bot
+             FROM zulip.zerver_userprofile account JOIN zulip.zerver_realm realm ON account.realm_id=realm.id
+             WHERE account.id=$1 AND realm.id=$2",
+            &[&sender, &realm],
+        ).await?.try_get(0)?;
+        let urls = origin.filter(|_| eligible).map_or_else(Vec::new, |origin| {
+            native_website_previews::candidates(&body.html, origin)
+        });
+        Some((content.clone(), urls))
+    } else {
+        None
+    };
     Ok(Some(Preview {
         html: body.html,
         thumbnails,
+        website_draft,
     }))
 }
 

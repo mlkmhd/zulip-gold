@@ -91,7 +91,7 @@ use super::{
     message_render, message_send, message_summary,
     multiuse_invite_write::{self, Change as MultiuseInviteChange},
     muted_user_write::{self, Change as MutedUserChange},
-    narrow_matches,
+    narrow_matches, native_website_drafts,
     navigation_views::{self, NavigationViewUpdate, UpdateOutcome},
     own_profile::{self, ProfileReadRehearsal},
     own_subscription_write::{self, Change as OwnSubscriptionChange},
@@ -320,7 +320,7 @@ enum WriteOperation<'a> {
         changes: &'a [SubscriptionChange],
     },
     WriteStatus(&'a StatusWrite),
-    RenderMessage(&'a str),
+    RenderMessage(&'a message_render::Input),
     SendMessage(&'a message_send::Input),
     SendWelcomeMessage(&'a str),
     MessageReport(&'a message_report::Input),
@@ -2296,7 +2296,7 @@ impl UserReads {
         &self,
         realm: i32,
         actor: i32,
-        content: &str,
+        input: &message_render::Input,
     ) -> Result<Option<message_render::Preview>, ApiError> {
         let config = self
             .scheduled_writes
@@ -2312,7 +2312,7 @@ impl UserReads {
             .read_only(true)
             .start()
             .await?;
-        let preview = message_render::preview(&transaction, config, realm, actor, content).await?;
+        let preview = message_render::preview(&transaction, config, realm, actor, input).await?;
         transaction.commit().await?;
         Ok(preview)
     }
@@ -6858,12 +6858,11 @@ pub(super) async fn render_message_preview(
     let Some(form) = scheduled_messages::write_form(request).await else {
         return message_render::django_fallback(browser);
     };
-    let limit = state
+    let config = state
         .scheduled_writes
         .as_ref()
-        .expect("message rendering configured")
-        .max_message_length;
-    let Some(content) = message_render::content(&form, limit) else {
+        .expect("message rendering configured");
+    let Some(input) = message_render::Input::from_form(&form, config) else {
         return message_render::django_fallback(browser);
     };
     respond(
@@ -6871,7 +6870,7 @@ pub(super) async fn render_message_preview(
         peer,
         uri,
         headers,
-        Some((WriteOperation::RenderMessage(&content), Ok(form))),
+        Some((WriteOperation::RenderMessage(&input), Ok(form))),
         Some(Endpoint::MessageRender),
     )
     .await
@@ -7890,8 +7889,8 @@ async fn respond_with_target(
                     return Ok(String::new());
                 }
             }
-            if let Some(WriteOperation::RenderMessage(content)) = write {
-                message_preview = state.prepare_message_render(user.realm_id, user.id, content).await?;
+            if let Some(WriteOperation::RenderMessage(input)) = write {
+                message_preview = state.prepare_message_render(user.realm_id, user.id, input).await?;
                 if message_preview.is_none() {
                     delegate = true;
                     return Ok(String::new());
@@ -8510,8 +8509,8 @@ async fn respond_with_target(
                     return Ok(String::new());
                 }
             }
-            if let Some(WriteOperation::RenderMessage(content)) = write {
-                message_preview = state.prepare_message_render(user.realm_id, user.id, content).await?;
+            if let Some(WriteOperation::RenderMessage(input)) = write {
+                message_preview = state.prepare_message_render(user.realm_id, user.id, input).await?;
                 if message_preview.is_none() {
                     delegate = true;
                     return Ok(String::new());
@@ -9921,9 +9920,15 @@ async fn respond_with_target(
                 let extra = ignored_parameters(&form, presence_write::FIELDS);
                 return Ok(format!("{{\"result\":\"success\",\"msg\":\"\"{fields}{extra}}}\n"));
             }
-            if let Some(preview) = message_preview {
+            if let Some(mut preview) = message_preview {
                 state.activity.as_ref().expect("preview activity configured")
                     .enqueue_thumbnails(&preview.thumbnails).await.map_err(thumbnail_error)?;
+                if let Some((content, urls)) = preview.website_draft {
+                    let database = state.database.writer().await.map_err(ApiError::database_unavailable)?;
+                    if let Some(cards) = native_website_drafts::request(&database, user_id, &content, &preview.html, &urls).await? {
+                        preview.html.push_str(&cards);
+                    }
+                }
                 let mut html = std::borrow::Cow::Borrowed(preview.html.as_bytes());
                 if crate::markdown_reply_links::is_mobile_client(request_client.as_bytes()) {
                     html = crate::markdown_reply_links::render(preview.html.as_bytes());

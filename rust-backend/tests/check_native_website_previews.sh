@@ -88,11 +88,32 @@ SQL
     http "/api/v1/messages/$message" --get --data-urlencode apply_markdown=false
     jq -e '.message.content == "http://website-fixture.test/edited"' "$scratch/website-preview-body" >/dev/null
 
+    http /api/v1/register --data-urlencode 'event_types=["url_embed_data"]'
+    draft_queue=$(jq -er '.queue_id | strings' "$scratch/website-preview-body")
+    draft='See http://website-fixture.test/draft'
+    render_draft() {
+        http /api/v1/messages/render --data-urlencode "content=$draft" \
+            --data-urlencode populate_url_embed_data=true
+    }
+    render_draft
+    jq -e '.rendered | contains("http://website-fixture.test/draft") and (contains("message_embed") | not)' \
+        "$scratch/website-preview-body" >/dev/null
+    http /api/v1/events --get --data-urlencode "queue_id=$draft_queue" --data-urlencode last_event_id=-1
+    jq -e --arg draft "$draft" '
+        any(.events[]; .type == "url_embed_data" and .content == $draft
+            and (.rendered_content | contains("message_embed_title") and contains("Unsaved draft title")))
+    ' "$scratch/website-preview-body" >/dev/null
+    render_draft
+    jq -e '.rendered | contains("message_embed_title") and contains("Unsaved draft title")' \
+        "$scratch/website-preview-body" >/dev/null
+    http /api/v1/events --request DELETE --data-urlencode "queue_id=$draft_queue"
+
     website_proxy_log >"$scratch/website-preview-wire"
     test "$(grep -Fc 'GET http://website-fixture.test/redirect HTTP/1.1' "$scratch/website-preview-wire")" = 1
     test "$(grep -Fc 'GET http://website-fixture.test/card HTTP/1.1' "$scratch/website-preview-wire")" = 1
     test "$(grep -Fc 'GET http://website-fixture.test/edited HTTP/1.1' "$scratch/website-preview-wire")" = 1
-    test "$(grep -c '^GET ' "$scratch/website-preview-wire")" = 3
+    test "$(grep -Fc 'GET http://website-fixture.test/draft HTTP/1.1' "$scratch/website-preview-wire")" = 1
+    test "$(grep -c '^GET ' "$scratch/website-preview-wire")" = 4
     test "$(query --set=own="$own" --set=quoted="$quoted" <<'SQL'
 SELECT count(*) FROM zulip.native_website_preview WHERE message_id IN (:own,:quoted);
 SQL
@@ -101,5 +122,5 @@ SQL
     query --set=enabled="$enabled" <<'SQL'
 UPDATE zulip.zerver_realm SET inline_url_embed_preview=:'enabled' WHERE string_id='';
 SQL
-    printf 'Native website previews followed an approved redirect and delivered cards after send and edit events.\n'
+    printf 'Native website previews delivered cards for sent messages, edited messages and the authenticated draft.\n'
 )

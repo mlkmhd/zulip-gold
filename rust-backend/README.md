@@ -8994,7 +8994,9 @@ Native messages show a card after the worker reads Open Graph tags or
 the page's generic title, description and image. Editing a message refreshes
 its cards. The worker preserves the message text and sends subscribers a
 rendering-only event after the send or edit event.
-Draft previews and provider-specific embeds use the existing Django paths.
+The compose preview requests the same cards asynchronously and updates only
+the authenticated user's draft. Provider-specific embeds use the existing
+Django paths.
 
 ### Enable outgoing webhook direct messages in native Compose
 

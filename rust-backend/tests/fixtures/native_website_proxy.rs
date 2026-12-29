@@ -35,8 +35,12 @@ fn request(mut socket: TcpStream) -> std::io::Result<()> {
             b"HTTP/1.1 302 Found\r\nLocation: /card\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         ),
         "GET http://website-fixture.test/card HTTP/1.1"
-        | "GET http://website-fixture.test/edited HTTP/1.1" => {
-            let body: &[u8] = if path.contains("/edited") {
+        | "GET http://website-fixture.test/edited HTTP/1.1"
+        | "GET http://website-fixture.test/draft HTTP/1.1" => {
+            let body: &[u8] = if path.contains("/draft") {
+                br#"<!doctype html><title>Unsaved draft title</title>
+<h1>Draft page</h1><img src="/draft.png"><p>Draft description</p>"#
+            } else if path.contains("/edited") {
                 br#"<!doctype html><title>Replacement title</title>
 <h1>Edited page</h1><img src="/replacement.png"><p>Edited description</p>"#
             } else {
