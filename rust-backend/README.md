@@ -4212,14 +4212,17 @@ method and a configured listener for the destination host.
 
 <a id="upgrade-a-database-from-zerver-migration-0464"></a>
 
-## Upgrade a database from zerver migration 0461
+<a id="upgrade-a-database-from-zerver-migration-0461"></a>
+
+## Upgrade a database from zerver migration 0460
 
 Use the `zulip-db` build above with PostgreSQL's `psql` on `PATH`.
 Stop application services and other migration runners during the upgrade.
 Point libpq at an existing database with zerver migration
-`0461_alter_realm_default_code_block_language` or later applied. The
-upgrade converts playground URL prefixes to templates and preserves literal
-braces. It preserves audit metadata and linkifier order, and updates queued direct
+`0460_backfill_realmauditlog_extradata_to_json_field` or later applied. The
+upgrade initializes unset code-block languages and preserves explicit
+language choices. It converts playground URL prefixes to templates and
+preserves literal braces. It preserves audit metadata and linkifier order, and updates queued direct
 message and onboarding email names. It initializes reusable invitation
 permissions for organization administrators.
 It creates organization-scoped message indexes and initializes unread badge
