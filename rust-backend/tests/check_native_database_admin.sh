@@ -765,11 +765,26 @@ SQL
         echo 'Expected the public importer to reject private organization data' >&2
         exit 1
     fi
+    # Converted archives store the recipient lookup separately from conversation records.
+    psql -XAt -v ON_ERROR_STOP=1 -d private_export_fixture -v source="$scratch/full-source/realm.json" <<'SQL' \
+        >"$scratch/full-source/realm-converted.json"
+WITH archive AS (SELECT pg_read_file(:'source')::jsonb AS data)
+SELECT data || jsonb_build_object(
+    'zerver_stream', (SELECT jsonb_agg(stream - ARRAY['recipient', 'recipient_id'])
+        FROM jsonb_array_elements(data->'zerver_stream') AS stream),
+    'zerver_huddle', (SELECT jsonb_agg(huddle - ARRAY['recipient', 'recipient_id'])
+        FROM jsonb_array_elements(data->'zerver_huddle') AS huddle),
+    'zerver_subscription', (SELECT jsonb_agg(sub || '{"is_user_active":false}'::jsonb)
+        FROM jsonb_array_elements(data->'zerver_subscription') AS sub)
+)
+FROM archive;
+SQL
+    mv "$scratch/full-source/realm-converted.json" "$scratch/full-source/realm.json"
     for scope in consented full; do
         PGDATABASE=private_export_fixture ZULIP_SYSTEM_BOT_REALM=system-test \
             "$zulip_db" import-private-realm "$scope-scope-fixture" "$scratch/$scope-source" "$scratch/private-restored-uploads"
     done
-    psql -XAt -v ON_ERROR_STOP=1 -d private_export_fixture <<'SQL' | diff -u <(printf '%s\n' t t t t t) -
+    psql -XAt -v ON_ERROR_STOP=1 -d private_export_fixture <<'SQL' | diff -u <(printf '%s\n' t t t t t t) -
 SELECT count(*) = 5 AND count(*) FILTER (WHERE NOT message.is_channel_message) = 2
 FROM zulip.zerver_message message JOIN zulip.zerver_realm realm ON realm.id = message.realm_id
 WHERE realm.string_id = 'full-scope-fixture';
@@ -787,6 +802,14 @@ JOIN zulip.zerver_attachment_scheduled_messages link ON link.scheduledmessage_id
 JOIN zulip.zerver_attachment attachment ON attachment.id = link.attachment_id
 WHERE realm.string_id = 'consented-scope-fixture' AND attachment.file_name = 'scheduled-owner.txt' AND NOT scheduled.delivered;
 SELECT NOT EXISTS (SELECT FROM zulip.zerver_realm WHERE string_id = 'rejected-scope-fixture');
+SELECT count(*) > 0 AND bool_and(sub.is_user_active = account.is_active)
+FROM zulip.zerver_realm AS realm
+JOIN zulip.zerver_stream AS channel ON channel.realm_id = realm.id
+JOIN zulip.zerver_recipient AS recipient ON recipient.id = channel.recipient_id
+    AND recipient.type = 2 AND recipient.type_id = channel.id
+JOIN zulip.zerver_subscription AS sub ON sub.recipient_id = recipient.id
+JOIN zulip.zerver_userprofile AS account ON account.id = sub.user_profile_id AND account.realm_id = realm.id
+WHERE realm.string_id = 'full-scope-fixture';
 SQL
     read -r stored_hash participants < <(
         psql -XAt -v ON_ERROR_STOP=1 -d private_export_fixture -F ' ' <<'SQL'

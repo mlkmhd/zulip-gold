@@ -5,6 +5,53 @@ use serde_json::{Map, Value};
 
 use super::{Result, realm_import::profile_id};
 
+fn recipient(row: &Value) -> &Value {
+    let explicit = &row["recipient_id"];
+    if explicit.is_null() {
+        &row["recipient"]
+    } else {
+        explicit
+    }
+}
+
+pub(super) fn restore_recipient_links(data: &mut Map<String, Value>) -> Result<()> {
+    let mut by_target = BTreeMap::new();
+    if let Some(rows) = data.get("zerver_recipient") {
+        for row in rows.as_array().ok_or("Expected recipient records")? {
+            let Some(kind @ (2 | 3)) = row["type"].as_i64() else {
+                continue;
+            };
+            let target = row["type_id"].as_i64().ok_or("Missing recipient target")?;
+            let id = row["id"].as_i64().ok_or("Missing recipient ID")?;
+            if by_target.insert((kind, target), id).is_some() {
+                return Err("Multiple recipients for an archived conversation".into());
+            }
+        }
+    }
+
+    for (table, kind) in [("zerver_stream", 2), ("zerver_huddle", 3)] {
+        let Some(rows) = data.get_mut(table) else {
+            continue;
+        };
+        for row in rows.as_array_mut().ok_or("Expected conversation records")? {
+            let id = if recipient(row).is_null() {
+                let target = row["id"].as_i64().ok_or("Missing conversation ID")?;
+                let Some(id) = by_target.get(&(kind, target)) else {
+                    continue;
+                };
+                Value::from(*id)
+            } else {
+                recipient(row).clone()
+            };
+            let fields = row
+                .as_object_mut()
+                .ok_or("Expected a conversation record")?;
+            fields.insert("recipient_id".into(), id);
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn rekey(
     data: &mut Map<String, Value>,
     local_profiles: &BTreeMap<i32, i32>,
@@ -18,7 +65,7 @@ pub(super) fn rekey(
         .ok_or("Missing imported subscriptions")?;
     let mut recipients = BTreeMap::new();
     for (index, group) in groups.iter().enumerate() {
-        let recipient = profile_id(&group["recipient"])?;
+        let recipient = profile_id(recipient(group))?;
         if recipients.insert(recipient, index).is_some() {
             return Err("Duplicate direct conversation recipient".into());
         }
@@ -27,7 +74,7 @@ pub(super) fn rekey(
     let mut members = vec![BTreeSet::new(); groups.len()];
     let mut local_member = vec![false; groups.len()];
     for subscription in subscriptions {
-        let recipient = profile_id(&subscription["recipient"])?;
+        let recipient = profile_id(recipient(subscription))?;
         let Some(&group) = recipients.get(&recipient) else {
             continue;
         };

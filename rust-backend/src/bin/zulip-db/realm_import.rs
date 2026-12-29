@@ -59,6 +59,7 @@ pub(super) fn import(
     }
     let mut data = read_realm_tables(directory, allow_private)?;
     prepare_realm_settings(&mut data, report.realm_id)?;
+    import_conversations::restore_recipient_links(&mut data)?;
     let created_system_groups = import_system_groups::prepare(&mut data, report.realm_id)?;
     let has_direct_groups = match data.get("zerver_huddle") {
         Some(Value::Array(rows)) => !rows.is_empty(),

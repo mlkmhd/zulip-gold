@@ -290,6 +290,10 @@ BEGIN
                         pg_temp.import_identifier(CASE WHEN recipient_type = 2 THEN 'zerver_stream' ELSE 'zerver_huddle' END,
                             (source->>'type_id')::bigint)
                     ));
+                WHEN 'zerver_subscription' THEN
+                    IF source->>'is_user_active' IS NULL THEN
+                        source := source || '{"is_user_active":false}'::jsonb;
+                    END IF;
                 WHEN 'zerver_message' THEN
                     SELECT (r.data->>'type')::integer INTO STRICT recipient_type
                     FROM pg_temp.zulip_import_rows r WHERE r.name = 'zerver_recipient'
@@ -495,6 +499,15 @@ BEGIN
         GROUP BY am.attachment_id
     ) AS visibility
     WHERE a.id = visibility.attachment_id AND a.realm_id = realm_id_new;
+
+    UPDATE zulip.zerver_subscription AS subscription
+    SET is_user_active = CASE WHEN profile.realm_id = realm_id_new THEN profile.is_active ELSE true END
+    FROM pg_temp.zulip_import_ids AS mapped, zulip.zerver_userprofile AS profile
+    WHERE mapped.name = 'zerver_subscription' AND mapped.new_id = subscription.id
+        AND profile.id = subscription.user_profile_id
+        AND subscription.is_user_active IS DISTINCT FROM (
+            CASE WHEN profile.realm_id = realm_id_new THEN profile.is_active ELSE true END
+        );
 
     UPDATE zulip.zerver_stream AS s SET
         first_message_id = (SELECT min(m.id) FROM zulip.zerver_message AS m WHERE m.recipient_id = s.recipient_id),
