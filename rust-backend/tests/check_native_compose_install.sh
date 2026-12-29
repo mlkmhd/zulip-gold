@@ -124,6 +124,7 @@ native() {
         --env ZULIP_NATIVE_INVITATION_CONFIG --env ZULIP_NATIVE_INVITATION_BRANDING_CONFIG \
         --env ZULIP_NATIVE_BROWSER_JWT_POLICY --env ZULIP_NATIVE_ENABLE_API_JWT \
         --env ZULIP_NATIVE_BROWSER_HANDOFF_POLICY --env ZULIP_NATIVE_BROWSER_OIDC_POLICY \
+        --env ZULIP_NATIVE_BROWSER_SAML_POLICY \
         --env ZULIP_NATIVE_BROWSER_GITHUB_POLICY --env ZULIP_NATIVE_BROWSER_GITLAB_POLICY --env ZULIP_NATIVE_BROWSER_GOOGLE_POLICY \
         --env ZULIP_NATIVE_VIDEO_CALL_CONFIG --env ZULIP_NATIVE_SUMMARY_POLICY \
         --env ZULIP_NATIVE_PUSH_TEST_POLICY --env ZULIP_NATIVE_REALM_SUBDOMAIN_POLICY \
@@ -1593,6 +1594,19 @@ if [ "$oidc_test_mode" = linked-signup ]; then
 UPDATE zulip.zerver_realm SET invite_required=:'required'::boolean WHERE string_id='';
 SQL
 fi
+
+saml_fixture="$scratch/saml-provider"
+export ZULIP_NATIVE_BROWSER_SAML_POLICY="$saml_fixture/policy.json"
+bash rust-backend/tests/prepare_native_saml_fixture.sh "$saml_fixture" "$ZULIP_NATIVE_BROWSER_ORIGIN" "$jwt_realm_id"
+COMPOSE_FILE+=:rust-backend/staging/native/compose.browser-saml.yaml
+query --set=realm="$jwt_realm_id" <<'SQL'
+INSERT INTO zulip.zerver_realmauthenticationmethod (realm_id,name)
+VALUES (:realm,'SAML') ON CONFLICT DO NOTHING;
+SQL
+native start
+bash rust-backend/tests/check_native_browser_saml.sh \
+    "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate" "$owner" "$saml_fixture" \
+    "$binaries/examples/native-saml-fixture"
 
 export ZULIP_NATIVE_PUSH_TEST_POLICY="$scratch/push-test-policy.json"
 jq -cn --arg origin "$ZULIP_NATIVE_BROWSER_ORIGIN" --argjson realm "$jwt_realm_id" '{

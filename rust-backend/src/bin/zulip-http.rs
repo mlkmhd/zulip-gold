@@ -137,6 +137,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let browser_jwt_policy = env::var_os("ZULIP_RUST_BROWSER_JWT_POLICY");
     let browser_handoff_policy = env::var_os("ZULIP_RUST_BROWSER_HANDOFF_POLICY");
     let browser_oidc_policy = env::var_os("ZULIP_RUST_BROWSER_OIDC_POLICY");
+    let browser_saml_policy = env::var_os("ZULIP_RUST_BROWSER_SAML_POLICY");
     let browser_github_policy = env::var_os("ZULIP_RUST_BROWSER_GITHUB_POLICY");
     let browser_gitlab_policy = env::var_os("ZULIP_RUST_BROWSER_GITLAB_POLICY");
     let browser_google_policy = env::var_os("ZULIP_RUST_BROWSER_GOOGLE_POLICY");
@@ -209,10 +210,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         browser_jwt_policy.is_some()
                             || browser_handoff_policy.is_some()
                             || browser_oidc_policy.is_some()
+                            || browser_saml_policy.is_some()
                             || browser_github_policy.is_some()
                             || browser_gitlab_policy.is_some()
                             || browser_google_policy.is_some(),
-                        browser_oidc_policy.as_deref().map(Path::new),
+                        (
+                            browser_oidc_policy.as_deref().map(Path::new),
+                            browser_saml_policy.as_deref().map(Path::new),
+                        ),
                         browser_github_policy.is_some(),
                         browser_gitlab_policy.is_some(),
                         browser_google_policy.is_some(),
@@ -241,6 +246,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         &database,
                         Path::new(&path),
                         BrowserExternalAuth::Handoff,
+                        native_browser_origin.as_deref(),
+                    )
+                    .await?,
+                )
+            } else {
+                app
+            };
+            let app = if let Some(path) = browser_saml_policy {
+                app.merge(
+                    browser_external_auth_router(
+                        &database,
+                        Path::new(&path),
+                        BrowserExternalAuth::Saml,
                         native_browser_origin.as_deref(),
                     )
                     .await?,
@@ -474,6 +492,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 || browser_jwt_policy.is_some()
                 || browser_handoff_policy.is_some()
                 || browser_oidc_policy.is_some()
+                || browser_saml_policy.is_some()
                 || browser_github_policy.is_some()
                 || browser_gitlab_policy.is_some()
                 || browser_google_policy.is_some()
@@ -1038,7 +1057,7 @@ async fn native_browser_login_router(
     database: &str,
     origin: &str,
     external_sign_in: bool,
-    oidc_policy: Option<&Path>,
+    (oidc_policy, saml_policy): (Option<&Path>, Option<&Path>),
     github_login: bool,
     gitlab_login: bool,
     google_login: bool,
@@ -1148,6 +1167,9 @@ async fn native_browser_login_router(
             oidc_login: oidc_policy
                 .map(_zulip_backend::http::browser_external_auth::native_oidc_login_path)
                 .transpose()?,
+            saml_login: saml_policy
+                .map(_zulip_backend::http::browser_external_auth::native_saml_login_path)
+                .transpose()?,
             github_login,
             gitlab_login,
             google_login,
@@ -1168,6 +1190,7 @@ enum BrowserExternalAuth {
     Jwt,
     Handoff,
     Oidc,
+    Saml,
     Github,
     Gitlab,
     Google,
@@ -1299,6 +1322,20 @@ async fn browser_external_auth_router(
                 policy,
                 native_browser,
                 enabled("ZULIP_RUST_NATIVE_SIGNUP")?,
+            )
+            .await
+        }
+        BrowserExternalAuth::Saml => {
+            let native_browser =
+                native_browser.ok_or("SAML sign-in requires a native HTTPS origin")?;
+            let redis = env::var("ZULIP_RUST_REDIS_URL")?;
+            browser_external_auth::native_saml_router(
+                database,
+                session,
+                activity,
+                &redis,
+                policy,
+                native_browser,
             )
             .await
         }

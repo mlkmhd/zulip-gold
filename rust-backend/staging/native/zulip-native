@@ -46,6 +46,7 @@ Set ZULIP_NATIVE_BROWSER_JWT_POLICY to enable JWT sign-in with a private policy 
 Set ZULIP_NATIVE_ENABLE_API_JWT=1 to enable JWT API-key exchange with the same policy.
 Set ZULIP_NATIVE_BROWSER_HANDOFF_POLICY to enable one-time browser sign-in handoffs.
 Set ZULIP_NATIVE_BROWSER_OIDC_POLICY to enable OpenID Connect browser sign-in.
+Set ZULIP_NATIVE_BROWSER_SAML_POLICY to enable SAML browser sign-in.
 Set ZULIP_NATIVE_BROWSER_GITHUB_POLICY to enable GitHub browser sign-in.
 Set ZULIP_NATIVE_BROWSER_GITLAB_POLICY to enable native GitLab sign-in.
 Set ZULIP_NATIVE_BROWSER_GOOGLE_POLICY to enable native Google sign-in.

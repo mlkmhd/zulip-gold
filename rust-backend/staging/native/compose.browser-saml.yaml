@@ -1,0 +1,11 @@
+services:
+  gateway:
+    volumes:
+      - ./nginx-browser-saml.conf:/etc/nginx/zulip-native/tls/browser-saml.conf:ro
+
+  listener:
+    environment:
+      ZULIP_RUST_BROWSER_SAML_POLICY: /run/zulip-browser-saml-policy.json
+      ZULIP_RUST_DJANGO_AUTH_BACKENDS: '["zproject.backends.EmailAuthBackend","zproject.backends.ZulipDummyBackend"]'
+    volumes:
+      - ${ZULIP_NATIVE_BROWSER_SAML_POLICY:?Set ZULIP_NATIVE_BROWSER_SAML_POLICY}:/run/secrets/browser-saml-policy:ro

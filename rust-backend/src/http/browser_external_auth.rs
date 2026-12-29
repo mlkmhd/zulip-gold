@@ -40,6 +40,9 @@ mod oidc;
 mod oidc_identity;
 mod oidc_provider;
 pub(super) mod oidc_signup;
+mod saml;
+
+pub use saml::{login_path as native_saml_login_path, router as native_saml_router};
 
 pub use oidc::{
     GITHUB_LOGIN, GITLAB_LOGIN, GOOGLE_LOGIN, github_router as native_github_router,
@@ -106,6 +109,7 @@ enum Credential<'a> {
     Github(&'a str),
     Gitlab(&'a str),
     Google(&'a str),
+    Saml(&'a str),
 }
 
 pub async fn jwt_router(
@@ -366,7 +370,8 @@ async fn complete(
         Credential::Oidc(email, _)
         | Credential::Github(email)
         | Credential::Gitlab(email)
-        | Credential::Google(email) => (*email, "log_into_subdomain", HANDOFF_FALLBACK),
+        | Credential::Google(email)
+        | Credential::Saml(email) => (*email, "log_into_subdomain", HANDOFF_FALLBACK),
         Credential::Handoff(claim) => {
             (claim.email.as_str(), "log_into_subdomain", HANDOFF_FALLBACK)
         }
@@ -381,6 +386,7 @@ async fn complete(
         Credential::Github(_) => Some("GitHub"),
         Credential::Gitlab(_) => Some("GitLab"),
         Credential::Google(_) => Some("Google"),
+        Credential::Saml(_) => Some("SAML"),
         _ => None,
     };
     let bound = match &credential {
@@ -422,6 +428,7 @@ async fn complete(
                 Credential::Github(_) => "An active account is required for GitHub sign-in.",
                 Credential::Gitlab(_) => "An active account is required for GitLab sign-in.",
                 Credential::Google(_) => "An active account is required for Google sign-in.",
+                Credential::Saml(_) => "An active account is required for SAML sign-in.",
             };
             return native_sign_in_error(StatusCode::FORBIDDEN, message);
         }

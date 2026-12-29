@@ -12668,6 +12668,23 @@ registration form. Eligible reusable invitation links offer OpenID Connect
 registration even in organizations that require an invitation. Native
 registration checks the invitation again when creating the account.
 
+### Enable SAML browser sign-in in native Compose
+
+Add `compose.browser-saml.yaml` to the native browser profile and set
+`ZULIP_NATIVE_BROWSER_SAML_POLICY` to an owner-only JSON file. Configure
+`idp` as the provider name, `entity_id` as the service provider identifier,
+`idp_metadata` as the trusted provider metadata XML, and `email_attribute`
+as the name of the assertion attribute containing the user's email. Use
+the same `session` fields as the native OpenID Connect policy. Set the
+organization's authentication method to SAML.
+
+Register the service provider metadata at `/saml/metadata.xml`.
+The provider must support HTTP Redirect authentication requests and use
+HTTP POST to return signed assertions to `/complete/saml/`. To sign
+requests, set `request_signing.certificate` and `request_signing.private_key`
+to the corresponding PEM strings. SAML sign-in uses the verified email
+to locate an existing active account in the configured organization.
+
 ### Enable GitHub browser sign-in in native Compose
 
 Register `https://your-zulip-host/complete/github/` as the callback for

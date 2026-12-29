@@ -62,6 +62,7 @@ pub struct NativeAssets<'a> {
     pub signup_generated_avatars: bool,
     pub signup_welcome_delivery: bool,
     pub oidc_login: Option<String>,
+    pub saml_login: Option<String>,
     pub ldap_policy: Option<&'a Path>,
     pub ldap_email_profile: Option<&'a Path>,
     pub github_login: bool,
@@ -115,6 +116,7 @@ struct Login {
     signup_generated_avatars: bool,
     signup_welcome_delivery: bool,
     oidc_login: Option<String>,
+    saml_login: Option<String>,
     github_login: bool,
     gitlab_login: bool,
     google_login: bool,
@@ -182,6 +184,7 @@ pub async fn router(
         signup_generated_avatars: false,
         signup_welcome_delivery: false,
         oidc_login: None,
+        saml_login: None,
         github_login: false,
         gitlab_login: false,
         google_login: false,
@@ -372,6 +375,7 @@ pub async fn native_router(
         signup_generated_avatars: assets.signup_generated_avatars,
         signup_welcome_delivery: assets.signup_welcome_delivery,
         oidc_login: assets.oidc_login,
+        saml_login: assets.saml_login,
         github_login: assets.github_login,
         gitlab_login: assets.gitlab_login,
         google_login: assets.google_login,
@@ -1049,6 +1053,12 @@ fn native_login_form(
         .map_or_else(String::new, |path| {
             format!(r#"<p><a href="{path}">Sign in with OpenID Connect</a></p>"#)
         });
+    let saml = state
+        .saml_login
+        .as_deref()
+        .map_or_else(String::new, |path| {
+            format!(r#"<p><a href="{path}">Sign in with SAML</a></p>"#)
+        });
     let github = if state.github_login {
         let path = super::browser_external_auth::GITHUB_LOGIN;
         format!(r#"<p><a href="{path}">Sign in with GitHub</a></p>"#)
@@ -1075,7 +1085,7 @@ fn native_login_form(
         <input type="hidden" name="csrfmiddlewaretoken" value="{token}">
         <label>{username_label} <input type="{username_type}" name="username" autocomplete="username" required></label>
         <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
-        <button type="submit">Sign in</button></form>{oidc}{github}{gitlab}{google}{reset}{signup}"#
+        <button type="submit">Sign in</button></form>{oidc}{saml}{github}{gitlab}{google}{reset}{signup}"#
         ),
         cookie,
     )

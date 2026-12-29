@@ -767,7 +767,7 @@ async fn github_complete(
     }
 }
 
-async fn provider_sign_in_enabled(
+pub(super) async fn provider_sign_in_enabled(
     state: &ExternalSignIn,
     method: &str,
 ) -> Result<bool, Box<dyn Error + Send + Sync>> {
@@ -792,7 +792,10 @@ struct GithubSelection {
     redirect: String,
 }
 
-fn browser_cookie<'a>(headers: &'a axum::http::HeaderMap, cookie_name: &str) -> Option<&'a str> {
+pub(super) fn browser_cookie<'a>(
+    headers: &'a axum::http::HeaderMap,
+    cookie_name: &str,
+) -> Option<&'a str> {
     let mut cookies = headers
         .get_all(header::COOKIE)
         .iter()
