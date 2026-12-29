@@ -8,6 +8,10 @@ on:
       - "puppet/zulip/files/nginx/zulip-include-common/proxy"
       - "rust-backend/**"
       - "scripts/setup/install"
+      - "zerver/data_import/native_slack_api.py"
+      - "zerver/data_import/native_slack_archive.py"
+      - "zerver/data_import/slack.py"
+      - "zerver/data_import/slack_message_conversion.py"
       - "zerver/lib/documentation_redirects.json"
       - "zerver/lib/stream_color.py"
       - "zerver/lib/url_redirects.py"
@@ -19,6 +23,10 @@ on:
       - "puppet/zulip/files/nginx/zulip-include-common/proxy"
       - "rust-backend/**"
       - "scripts/setup/install"
+      - "zerver/data_import/native_slack_api.py"
+      - "zerver/data_import/native_slack_archive.py"
+      - "zerver/data_import/slack.py"
+      - "zerver/data_import/slack_message_conversion.py"
       - "zerver/lib/documentation_redirects.json"
       - "zerver/lib/stream_color.py"
       - "zerver/lib/url_redirects.py"
@@ -136,6 +144,10 @@ jobs:
           install -m 755 rust-backend/target/debug/zulip-db "$RUNNER_TEMP/zulip-db"
           PYTHONPATH=. python3 rust-backend/tests/check_native_slack_archive.py "$RUNNER_TEMP/zulip-db"
           cargo build --manifest-path rust-backend/Cargo.toml --locked --no-default-features --features search-worker --bin zulip-search-worker
+      - name: Test the Rust Slack import transport
+        run: |
+          cargo build --manifest-path rust-backend/Cargo.toml --locked --no-default-features --features slack-api --bin zulip-slack-api
+          python3 rust-backend/tests/check_native_slack_api.py rust-backend/target/debug/zulip-slack-api
       - name: Test database, site and organization data tools
         run: |
           sudo apt-get update

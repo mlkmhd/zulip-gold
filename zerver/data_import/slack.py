@@ -54,6 +54,7 @@ from zerver.data_import.import_util import (
     validate_user_emails_for_import,
     write_response_file_stream_to_path,
 )
+from zerver.data_import.native_slack_api import native_slack_request
 from zerver.data_import.native_slack_archive import native_slack_archive, native_slack_messages
 from zerver.data_import.sequencer import NEXT_ID
 from zerver.data_import.slack_message_conversion import (
@@ -2038,9 +2039,10 @@ def check_slack_token_access(token: str, required_scopes: set[str]) -> None:
         raise ValueError("required_scopes shouldn't be empty!")
     elif token.startswith("xoxb-"):
         try:
-            data = requests.get(
-                "https://slack.com/api/api.test", headers={"Authorization": f"Bearer {token}"}
-            )
+            url = "https://slack.com/api/api.test"
+            data = native_slack_request(url, token, {})
+            if data is None:
+                data = requests.get(url, headers={"Authorization": f"Bearer {token}"})
         except requests.RequestException as e:
             logging.info("Slack token validation request failed: %s", e)
             raise SlackTokenValidationError(
@@ -2095,9 +2097,11 @@ def get_slack_api_data(
             params["cursor"] = cursor
         params.update(kwargs)
 
-        response = requests.get(
-            slack_api_url, headers={"Authorization": f"Bearer {token}"}, params=params
-        )
+        response = native_slack_request(slack_api_url, token, params)
+        if response is None:
+            response = requests.get(
+                slack_api_url, headers={"Authorization": f"Bearer {token}"}, params=params
+            )
 
         if response.status_code == 429:
             if raise_if_rate_limited:

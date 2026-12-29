@@ -1,0 +1,161 @@
+# ruff: noqa: INP001
+"""Check the Slack import transport against a disposable HTTPS provider."""
+
+import json
+import os
+import socket
+import ssl
+import subprocess
+import sys
+from pathlib import Path
+from socketserver import BaseRequestHandler, TCPServer
+from tempfile import TemporaryDirectory
+from threading import Thread
+from unittest.mock import patch
+
+TOKEN = "xoxb-slack-import-fixture"
+
+
+class Provider(TCPServer):
+    def __init__(self, context: ssl.SSLContext) -> None:
+        self.context = context
+        self.requests: list[tuple[bytes, dict[bytes, bytes]]] = []
+        super().__init__(("127.0.0.1", 0), ProviderRequest)
+
+
+class ProviderRequest(BaseRequestHandler):
+    server: Provider
+    request: socket.socket
+
+    def handle(self) -> None:
+        self.request.settimeout(5)
+        with self.request.makefile("rb") as proxy:
+            assert proxy.readline().startswith(b"CONNECT slack.com:443 ")
+            while proxy.readline() not in {b"\r\n", b""}:
+                pass
+        self.request.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+        with (
+            self.server.context.wrap_socket(self.request, server_side=True) as connection,
+            connection.makefile("rb") as request,
+        ):
+            method, path, _ = request.readline().split()
+            assert method == b"GET"
+            headers = {
+                name.strip().lower(): value.strip()
+                for name, value in (line.split(b":", 1) for line in iter(request.readline, b"\r\n"))
+            }
+            self.server.requests.append((path, headers))
+            if path.startswith(b"/api/users.list"):
+                status = b"429 Too Many Requests"
+                extra = b"Retry-After: 3\r\n"
+                body = b'{"ok":false,"error":"ratelimited"}'
+            else:
+                status = b"200 OK"
+                extra = b"X-OAuth-Scopes: users:read,users:read.email\r\n"
+                body = b'{"ok":true}'
+            connection.sendall(
+                b"HTTP/1.1 "
+                + status
+                + b"\r\nContent-Type: application/json; charset=utf-8\r\n"
+                + b"Content-Length: "
+                + str(len(body)).encode()
+                + b"\r\n"
+                + b"Connection: close\r\n"
+                + extra
+                + b"\r\n"
+                + body
+            )
+
+
+def main() -> None:
+    binary = Path(sys.argv[1]).resolve()
+    with TemporaryDirectory() as work:
+        certificate = Path(work) / "certificate.pem"
+        key = Path(work) / "key.pem"
+        subprocess.run(
+            [
+                "openssl",
+                "req",
+                "-x509",
+                "-nodes",
+                "-newkey",
+                "rsa:2048",
+                "-days",
+                "1",
+                "-subj",
+                "/CN=slack.com",
+                "-addext",
+                "subjectAltName=DNS:slack.com",
+                "-keyout",
+                key,
+                "-out",
+                certificate,
+            ],
+            check=True,
+            capture_output=True,
+        )
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(certificate, key)
+        with Provider(context) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            proxy = f"http://127.0.0.1:{server.server_address[1]}"
+            env = {
+                **os.environ,
+                "HTTPS_PROXY": proxy,
+                "https_proxy": proxy,
+                "NO_PROXY": "",
+                "no_proxy": "",
+                "CURL_CA_BUNDLE": str(certificate),
+            }
+            try:
+                for endpoint, query, expected_status in (
+                    ("api.test", [], 200),
+                    ("users.list", [("limit", "200"), ("cursor", "next+/=")], 429),
+                ):
+                    result = subprocess.run(
+                        [binary],
+                        input=json.dumps(
+                            {"endpoint": endpoint, "token": TOKEN, "query": query}
+                        ).encode(),
+                        check=True,
+                        capture_output=True,
+                        env=env,
+                    )
+                    header, _, body = result.stdout.partition(b"\n")
+                    metadata = json.loads(header)
+                    assert metadata["status"] == expected_status
+                    assert metadata["content_type"] == "application/json; charset=utf-8"
+                    if expected_status == 200:
+                        assert metadata["oauth_scopes"] == "users:read,users:read.email"
+                        assert json.loads(body)["ok"]
+                    else:
+                        assert metadata["retry_after"] == "3"
+                        assert json.loads(body)["error"] == "ratelimited"
+                assert server.requests[0][0] == b"/api/api.test"
+                assert server.requests[1][0] == b"/api/users.list?limit=200&cursor=next%2B%2F%3D"
+                if "--python-adapter" in sys.argv:
+                    from zerver.data_import.native_slack_api import native_slack_request
+
+                    with patch.dict("os.environ", {**env, "ZULIP_RUST_SLACK_API_BIN": str(binary)}):
+                        response = native_slack_request(
+                            "https://slack.com/api/users.list", TOKEN, {"limit": 200}
+                        )
+                        assert response is not None
+                        assert response.status_code == 429
+                        assert response.headers["retry-after"] == "3"
+                        assert response.json()["error"] == "ratelimited"
+                assert all(
+                    headers[b"authorization"] == b"Bearer " + TOKEN.encode()
+                    for _, headers in server.requests
+                )
+            finally:
+                server.shutdown()
+                thread.join()
+    print(
+        "Rust verified Slack HTTPS, bearer authorization, cursor encoding, scopes, and retry headers."
+    )
+
+
+if __name__ == "__main__":
+    main()

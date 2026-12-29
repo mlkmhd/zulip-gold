@@ -13032,6 +13032,22 @@ resolve Slack mentions. User entries supply `slack_id`, `id`, `name`, and
 `full_name`. Channel entries supply `slack_id` and `name`. Each response
 contains converted text, mentioned user IDs, and whether it contains a link.
 
+### Send Slack import API requests through Rust
+
+Build the dedicated Slack transport and set `ZULIP_RUST_SLACK_API_BIN` to
+its executable path on the import worker or the `convert_slack_data`
+command.
+
+```sh
+cargo build --locked --manifest-path rust-backend/Cargo.toml \
+    --no-default-features --features slack-api --bin zulip-slack-api
+```
+
+The worker passes the API token on standard input. Rust sends the request
+to Slack over HTTPS. The existing importer handles pagination, Slack
+errors, and rate-limit retries. It can use the Python transport when the
+executable is unavailable or the request cannot be completed.
+
 ### Stage realm import status
 
 Set `ZULIP_RUST_REALM_IMPORT_STATUS_POLICY` to a JSON file that names the
