@@ -12755,9 +12755,10 @@ attribute. The command keeps private profile aliases, applies the latest
 LDAP address to the linked account, and publishes email and avatar updates
 to the appropriate viewers. An address reserved for a system bot or used
 by another account cannot be assigned by directory synchronization.
-A verified LDAP sign-in follows the stored account identity when a directory
-address changes. The delivery email on the Zulip account is updated by
-the synchronization command.
+A verified LDAP sign-in through the browser or password API follows the
+stored account identity when a directory address changes and synchronizes
+the delivery address. Run the synchronization command to apply directory
+changes before the affected accounts sign in.
 The first verified LDAP sign-in can link an existing account with the same
 delivery address when both the account and directory identity are unlinked.
 

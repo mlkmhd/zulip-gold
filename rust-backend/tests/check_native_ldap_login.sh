@@ -257,6 +257,73 @@ SELECT 'Email',id FROM zulip.zerver_realm WHERE string_id='';
 SQL
         printf 'Native LDAP-only signup linked a directory account and declined a local password for an unmanaged address.\n'
     fi
+    linked_user=$(query --set=email="$account" <<'SQL'
+SELECT id FROM zulip.zerver_userprofile WHERE delivery_email=:'email' AND is_active;
+SQL
+)
+    original_visibility=$(query --set=user_id="$linked_user" <<'SQL'
+SELECT email_address_visibility FROM zulip.zerver_userprofile WHERE id=:user_id;
+SQL
+)
+    previous_address=previous-ldap-address@example.test
+    private_alias=private-ldap-profile@example.test
+    query --set=user_id="$linked_user" --set=previous="$previous_address" --set=alias="$private_alias" <<'SQL'
+UPDATE zulip.zerver_userprofile
+SET delivery_email=:'previous', email=:'alias', email_address_visibility=4
+WHERE id=:user_id;
+SQL
+    sign_in 302 fixture "$directory_password"
+    request 200 /json/users/me
+    jq -e --argjson user "$linked_user" '.user_id == $user' "$scratch/ldap-body" >/dev/null
+    test "$(query --set=user_id="$linked_user" <<'SQL'
+SELECT delivery_email || '|' || email FROM zulip.zerver_userprofile WHERE id=:user_id;
+SQL
+)" = "$account|$private_alias"
+
+    query --set=user_id="$linked_user" --set=previous="$previous_address" --set=email="$account" <<'SQL'
+UPDATE zulip.zerver_userprofile
+SET delivery_email=:'previous', email=:'previous', email_address_visibility=1
+WHERE id=:user_id;
+UPDATE zulip.zerver_userprofile SET delivery_email=:'email', email=:'email'
+WHERE delivery_email='status-disabled@example.test';
+SQL
+    : >"$scratch/ldap-cookies"
+    request 200 /api/v1/fetch_api_key --data-urlencode 'username=fixture' \
+        --data-urlencode "password@$directory_password"
+    jq -e --arg email "$previous_address" --argjson user "$linked_user" \
+        '.email == $email and .user_id == $user' "$scratch/ldap-body" >/dev/null
+    query --set=user_id="$linked_user" --set=email="$account" <<'SQL'
+UPDATE zulip.zerver_userprofile
+SET delivery_email='status-disabled@example.test', email='status-disabled@example.test'
+WHERE delivery_email=:'email' AND id<>:user_id;
+SQL
+    for _ in 1 2; do
+        request 200 /api/v1/fetch_api_key --data-urlencode 'username=fixture' \
+            --data-urlencode "password@$directory_password"
+        jq -e --arg email "$account" --argjson user "$linked_user" \
+            '.email == $email and .user_id == $user' "$scratch/ldap-body" >/dev/null
+    done
+    test "$(query --set=user_id="$linked_user" --set=email="$account" --set=previous="$previous_address" <<'SQL'
+SELECT count(*) FROM zulip.zerver_realmauditlog
+WHERE modified_user_id=:user_id AND acting_user_id IS NULL AND event_type=125
+  AND extra_data->>'1'=:'previous' AND extra_data->>'2'=:'email';
+SQL
+)" = 2
+    query --set=user_id="$linked_user" <<'SQL'
+UPDATE zulip.zerver_externalauthid SET external_auth_id='reserved-id'
+WHERE user_id=:user_id AND external_auth_method_name='ldap';
+SQL
+    request 200 /api/v1/fetch_api_key --data-urlencode 'username=reserved-fixture' \
+        --data-urlencode "password@$directory_password"
+    jq -e --arg email "$account" --argjson user "$linked_user" \
+        '.email == $email and .user_id == $user' "$scratch/ldap-body" >/dev/null
+    query --set=user_id="$linked_user" --set=visibility="$original_visibility" <<'SQL'
+UPDATE zulip.zerver_userprofile SET email_address_visibility=:visibility WHERE id=:user_id;
+UPDATE zulip.zerver_externalauthid SET external_auth_id='fixture-id'
+WHERE user_id=:user_id AND external_auth_method_name='ldap';
+SQL
+    printf 'Native LDAP synchronized delivery email at browser and API sign-in, preserved a private alias, declined a conflict, and skipped repeat updates.\n'
+
     if [ "$method_was_enabled" = 0 ]; then
         query <<'SQL'
 DELETE FROM zulip.zerver_realmauthenticationmethod method USING zulip.zerver_realm realm

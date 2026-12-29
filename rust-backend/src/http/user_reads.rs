@@ -3646,7 +3646,27 @@ pub(super) async fn fetch_password_key(
             .authenticate_account(&db, Some(&state.database), realm_id, username, password)
             .await
         {
-            Ok(Some((account, _))) => Some(account),
+            Ok(Some((mut account, identity))) => {
+                if let (Some(cache), Some(profile), Some(activity)) = (
+                    state.realm_settings_cache.as_deref(),
+                    state.own_profile_rehearsal.as_deref(),
+                    state.activity.as_ref(),
+                ) && super::native_ldap_emails::synchronize_login(
+                    &state.database,
+                    realm_id,
+                    &mut account,
+                    &identity,
+                    cache,
+                    profile,
+                    activity,
+                )
+                .await
+                .is_err()
+                {
+                    return unavailable();
+                }
+                Some(account)
+            }
             Ok(None) => None,
             Err(_) => return unavailable(),
         };

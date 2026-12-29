@@ -474,9 +474,8 @@ pub(super) async fn update(
                         policy.realm_id,
                         id,
                         email,
-                        writes,
                         policy.user_email_avatar.as_ref(),
-                        user_email::AddressAuthority::Scim,
+                        user_email::AddressAuthority::Scim(writes),
                     )
                     .await
                     {

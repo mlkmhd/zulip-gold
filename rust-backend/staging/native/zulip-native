@@ -951,7 +951,7 @@ fi
 if [ "$scim_profile_roles" = 1 ]; then
     runtime_capabilities+=(scim-profile-roles)
 fi
-if [ "$scim_profile_emails" = 1 ]; then
+if [ "$scim_profile_emails" = 1 ] || [ -n "${ZULIP_NATIVE_BROWSER_LDAP_POLICY:-}" ]; then
     runtime_capabilities+=(scim-profile-emails)
 fi
 if [ "${ZULIP_NATIVE_ENABLE_MISSED_EMAIL:-0}" = 1 ]; then

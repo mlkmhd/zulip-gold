@@ -87,6 +87,19 @@ employeeType: active
 employeeNumber: new-fixture-id
 userPassword: $(cat "$scratch/person-password")
 
+dn: uid=reserved-fixture,ou=People,dc=example,dc=test
+objectClass: top
+objectClass: inetOrgPerson
+uid: reserved-fixture
+cn: Reserved Address Fixture
+sn: Fixture
+mail: emailgateway@zulip.com
+employeeType: active
+employeeNumber: reserved-id
+departmentNumber: FALSE
+roomNumber: 512
+userPassword: $(cat "$scratch/person-password")
+
 dn: uid=disabled,ou=People,dc=example,dc=test
 objectClass: top
 objectClass: inetOrgPerson

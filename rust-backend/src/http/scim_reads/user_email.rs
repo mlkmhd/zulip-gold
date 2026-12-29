@@ -109,9 +109,9 @@ impl AvatarPolicy {
     }
 }
 
-pub(in crate::http) enum AddressAuthority {
-    Scim,
-    Directory,
+pub(in crate::http) enum AddressAuthority<'a> {
+    Scim(&'a EmailWrites),
+    Directory(&'a CacheManifest),
 }
 
 pub(in crate::http) async fn prepare(
@@ -119,9 +119,8 @@ pub(in crate::http) async fn prepare(
     realm: i32,
     user: i32,
     address: &str,
-    writes: &EmailWrites,
     avatar_policy: Option<&AvatarPolicy>,
-    authority: AddressAuthority,
+    authority: AddressAuthority<'_>,
 ) -> Result<Option<EmailUpdate>, Error> {
     let Some(profile) = tx
         .query_opt(
@@ -163,17 +162,21 @@ pub(in crate::http) async fn prepare(
     }
     let profile_email: &str = profile.try_get("email")?;
     let old_email: &str = profile.try_get("delivery_email")?;
+    let cache = match &authority {
+        AddressAuthority::Scim(writes) => &writes.cache,
+        AddressAuthority::Directory(cache) => *cache,
+    };
     if public != (profile_email == old_email)
-        || writes.cache.is_cross_realm_bot(address)
-        || writes.cache.is_cross_realm_bot(old_email)
-        || writes.cache.is_cross_realm_bot(profile_email)
+        || cache.is_cross_realm_bot(address)
+        || cache.is_cross_realm_bot(old_email)
+        || cache.is_cross_realm_bot(profile_email)
     {
         return Ok(None);
     }
     if old_email == address {
         return Ok(Some(EmailUpdate::Unchanged));
     }
-    if matches!(authority, AddressAuthority::Scim) {
+    if let AddressAuthority::Scim(writes) = authority {
         match check_domain(
             tx,
             realm,

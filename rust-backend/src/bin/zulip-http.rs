@@ -1097,6 +1097,7 @@ async fn native_browser_login_router(
         None
     };
     let realm_subdomain = optional_env("ZULIP_RUST_NATIVE_BROWSER_REALM")?.unwrap_or_default();
+    let ldap_email_profile = env::var_os("ZULIP_RUST_OWN_PROFILE_PILOT_DIR");
     let attachment_directory = env::var_os("ZULIP_RUST_NATIVE_ATTACHMENT_ROOT");
     let thumbnail_renderer = if attachment_directory.is_some() {
         browser_thumbnail_renderer().await?
@@ -1124,6 +1125,7 @@ async fn native_browser_login_router(
         _zulip_backend::http::browser_login::NativeAssets {
             realm_subdomain: &realm_subdomain,
             ldap_policy: ldap_policy.as_deref(),
+            ldap_email_profile: ldap_email_profile.as_deref().map(Path::new),
             serve_server_settings: env::var_os("ZULIP_RUST_PUBLIC_SETTINGS_POLICY").is_none(),
             public_signup: enabled("ZULIP_RUST_NATIVE_SIGNUP")?,
             signup_disposable_domains: env::var_os("ZULIP_RUST_NATIVE_SIGNUP_DISPOSABLE_DOMAINS")

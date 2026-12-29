@@ -63,6 +63,7 @@ pub struct NativeAssets<'a> {
     pub signup_welcome_delivery: bool,
     pub oidc_login: Option<String>,
     pub ldap_policy: Option<&'a Path>,
+    pub ldap_email_profile: Option<&'a Path>,
     pub github_login: bool,
     pub gitlab_login: bool,
     pub google_login: bool,
@@ -94,6 +95,7 @@ struct Login {
     database: Database,
     password: password_api_key::Policy,
     ldap: Option<Directory>,
+    ldap_email_profile: Option<super::own_profile::ProfileReadRehearsal>,
     sessions: Sessions,
     limiter: RateLimiter,
     cache: Option<CacheManifest>,
@@ -160,6 +162,7 @@ pub async fn router(
         database: Database::connect(database, false).await?,
         password,
         ldap: None,
+        ldap_email_profile: None,
         sessions,
         limiter: RateLimiter::connect(rate_limit).await?,
         cache: Some(CacheManifest::load(&policy.cache_manifest)?),
@@ -266,11 +269,19 @@ pub async fn native_router(
     } else {
         None
     };
+    let ldap_email_profile = assets
+        .ldap_email_profile
+        .filter(|_| {
+            assets.logout_events.is_some()
+                && ldap.as_ref().is_some_and(Directory::maps_linked_identity)
+        })
+        .map(super::own_profile::ProfileReadRehearsal::from_pilot_directory)
+        .transpose()?;
     let logout_signals = if let Some((activity, cache)) = assets.logout_events {
         Some(LogoutSignals {
             activity: ActivityPublisher::connect(
                 activity,
-                false,
+                ldap_email_profile.is_some(),
                 false,
                 false,
                 None,
@@ -341,6 +352,7 @@ pub async fn native_router(
         database,
         password,
         ldap,
+        ldap_email_profile,
         sessions,
         limiter: RateLimiter::connect(rate_limit).await?,
         cache: None,
@@ -541,7 +553,7 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
             let Some(directory) = &state.ldap else {
                 return reject(StatusCode::UNAUTHORIZED);
             };
-            let (account, identity) = match directory
+            let (mut account, identity) = match directory
                 .authenticate_account(
                     &database,
                     Some(&state.database),
@@ -555,6 +567,22 @@ async fn login(State(state): State<Arc<Login>>, request: Request) -> Response {
                 Ok(None) => return reject(StatusCode::UNAUTHORIZED),
                 Err(_) => return unavailable(),
             };
+            if let (Some(profile), Some(signals)) =
+                (&state.ldap_email_profile, &state.logout_signals)
+                && super::native_ldap_emails::synchronize_login(
+                    &state.database,
+                    state.realm_id,
+                    &mut account,
+                    &identity,
+                    &signals.cache,
+                    profile,
+                    &signals.activity,
+                )
+                .await
+                .is_err()
+            {
+                return unavailable();
+            }
             (
                 account,
                 "LDAP",
