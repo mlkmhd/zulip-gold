@@ -1044,6 +1044,52 @@ SELECT (SELECT count(*) = 1 AND bool_and(backfilled AND acting_user_id IS NULL
 FROM imported;
 SQL
     done
+    for mode in defaults preferences; do
+        cp -R "$scratch/import-source" "$scratch/import-settings-$mode"
+        python3 - "$scratch/import-settings-$mode/realm.json" "$mode" <<'PYTHON'
+import json
+import sys
+from pathlib import Path
+
+realm_file = Path(sys.argv[1])
+mode = sys.argv[2]
+data = json.loads(realm_file.read_bytes())
+by_name = {channel["name"]: channel for channel in data["zerver_stream"]}
+by_name["sandbox"]["deactivated"] = True
+realm = data["zerver_realm"][0]
+realm["moderation_request_channel"] = by_name["sandbox"]["id"]
+realm["signup_announcements_stream_id"] = by_name["sandbox"]["id"]
+realm["new_stream_announcements_stream"] = by_name["general"]["id"]
+realm["zulip_update_announcements_stream_id"] = by_name["general"]["id"]
+if mode == "defaults":
+    del data["zerver_realmuserdefault"]
+    data["zerver_presencesequence"] = []
+else:
+    data["zerver_realmuserdefault"][0]["email_address_visibility"] = 4
+    data["zerver_realmuserdefault"][0]["web_home_view"] = "recent"
+    data["zerver_presencesequence"][0]["last_update_id"] = 12
+realm_file.write_text(json.dumps(data), encoding="utf-8")
+PYTHON
+        "$zulip_db" import-public-realm "settings-$mode" "$scratch/import-settings-$mode"
+        psql -XAt -v ON_ERROR_STOP=1 -v mode="$mode" <<'SQL' | grep -Fx t
+SELECT count(*) = 1 AND bool_and(
+    realm.moderation_request_channel_id IS NULL AND realm.signup_announcements_stream_id IS NULL
+    AND realm.new_stream_announcements_stream_id = channel.id
+    AND realm.zulip_update_announcements_stream_id = channel.id
+    AND CASE WHEN :'mode' = 'defaults' THEN
+        preferences.email_address_visibility = 1 AND preferences.web_home_view = 'inbox'
+        AND preferences.notification_sound = 'zulip' AND preferences.default_language = 'en'
+        AND presence.last_update_id = 0
+    ELSE preferences.email_address_visibility = 4 AND preferences.web_home_view = 'recent'
+        AND presence.last_update_id = 12 END
+)
+FROM zulip.zerver_realm AS realm
+JOIN zulip.zerver_realmuserdefault AS preferences ON preferences.realm_id = realm.id
+JOIN zulip.zerver_presencesequence AS presence ON presence.realm_id = realm.id
+JOIN zulip.zerver_stream AS channel ON channel.realm_id = realm.id AND channel.name = 'general'
+WHERE realm.string_id = 'settings-' || :'mode';
+SQL
+    done
     createdb --template=account_export_fixture audit_nested_fixture
     PGDATABASE=audit_nested_fixture psql -X -v ON_ERROR_STOP=1 <<'SQL'
 WITH parent_group AS (

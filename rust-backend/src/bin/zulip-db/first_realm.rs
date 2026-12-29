@@ -69,6 +69,16 @@ pub(super) fn create(
     run_sql(database, &[&encode_template(tables)?, CREATE_SQL])
 }
 
+pub(super) fn imported_user_defaults(realm_id: i64) -> Result<Value> {
+    let mut tables: Template = serde_json::from_slice(REALM_TEMPLATE)?;
+    let defaults = template_row(&mut tables, "zerver_realmuserdefault")?;
+    defaults.insert("id".into(), 0.into());
+    defaults.insert("realm_id".into(), realm_id.into());
+    // An imported realm uses the model default, "everyone", for new accounts.
+    defaults.insert("email_address_visibility".into(), 1.into());
+    Ok(Value::Object(std::mem::take(defaults)))
+}
+
 fn checked_name(name: &str, max_length: usize) -> Result<&str> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > max_length || name.chars().any(char::is_control) {

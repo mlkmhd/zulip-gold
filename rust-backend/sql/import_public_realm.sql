@@ -425,6 +425,11 @@ BEGIN
         END LOOP;
     END LOOP;
 
+    INSERT INTO zulip.zerver_presencesequence (realm_id, last_update_id)
+    SELECT realm_id_new, 0
+    WHERE NOT EXISTS (SELECT FROM zulip.zerver_presencesequence AS sequence
+        WHERE sequence.realm_id = realm_id_new);
+
     IF NOT allow_private AND EXISTS (
         SELECT FROM zulip.zerver_message AS m JOIN zulip.zerver_recipient AS r ON r.id = m.recipient_id
         JOIN zulip.zerver_stream AS s ON r.type = 2 AND s.id = r.type_id

@@ -4071,7 +4071,9 @@ If the archive does not contain an audit table, the importer reconstructs
 user creation, inactive accounts, and channel subscriptions from the
 imported records. It also supplies an organization creation event if needed.
 It applies the self-hosted plan defaults and updates inactivity for channels
-with no recent messages in an active organization.
+with no recent messages in an active organization. It clears moderation and
+announcement settings that point to an archived channel and supplies missing
+user preference defaults and presence sequence state.
 
 Initialize the destination server and unpack a trusted Zulip public archive.
 Pass the extracted directory and an unused subdomain to the importer.

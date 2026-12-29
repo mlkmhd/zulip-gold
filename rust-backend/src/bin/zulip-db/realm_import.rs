@@ -6,7 +6,7 @@ use std::{env, ffi::OsStr};
 use serde_json::{Map, Value};
 
 use super::{
-    Result, check_status, import_conversations,
+    Result, check_status, first_realm, import_conversations,
     import_directory::ImportDirectory,
     import_media::{Media, allocate_users},
     import_s3,
@@ -58,6 +58,7 @@ pub(super) fn import(
         return Err("Expected a Zulip organization archive".into());
     }
     let mut data = read_realm_tables(directory, allow_private)?;
+    prepare_realm_settings(&mut data, report.realm_id)?;
     let has_direct_groups = match data.get("zerver_huddle") {
         Some(Value::Array(rows)) => !rows.is_empty(),
         None => false,
@@ -304,6 +305,50 @@ fn read_realm_tables(directory: &Path, allow_private: bool) -> Result<Map<String
         .ok_or("Expected user profile records")?
         .extend(dummies);
     Ok(data)
+}
+
+fn prepare_realm_settings(data: &mut Map<String, Value>, realm_id: i64) -> Result<()> {
+    const DEFAULTS: &str = "zerver_realmuserdefault";
+    if data
+        .get(DEFAULTS)
+        .is_none_or(|rows| rows.as_array().is_some_and(Vec::is_empty))
+    {
+        data.insert(
+            DEFAULTS.into(),
+            Value::Array(vec![first_realm::imported_user_defaults(realm_id)?]),
+        );
+    }
+
+    let archived_channels: BTreeSet<i64> = data
+        .get("zerver_stream")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|channel| channel["deactivated"].as_bool() == Some(true))
+        .filter_map(|channel| channel["id"].as_i64())
+        .collect();
+    let realm = data
+        .get_mut("zerver_realm")
+        .and_then(Value::as_array_mut)
+        .and_then(|rows| rows.first_mut())
+        .and_then(Value::as_object_mut)
+        .ok_or("Expected an organization record")?;
+    for setting in [
+        "moderation_request_channel",
+        "new_stream_announcements_stream",
+        "signup_announcements_stream",
+        "zulip_update_announcements_stream",
+    ] {
+        let database_field = format!("{setting}_id");
+        let channel = realm.get(&database_field).or_else(|| realm.get(setting));
+        if channel
+            .and_then(Value::as_i64)
+            .is_some_and(|id| archived_channels.contains(&id))
+        {
+            realm.insert(database_field, Value::Null);
+        }
+    }
+    Ok(())
 }
 
 fn copy_tables(writer: &mut impl Write, path: &Path) -> Result<()> {
