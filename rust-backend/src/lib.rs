@@ -479,6 +479,8 @@ mod python_api_enum_display;
 
 #[cfg(feature = "python")]
 mod python_slack_field_display;
+#[cfg(feature = "python")]
+mod python_slack_usermessages;
 #[cfg(any(feature = "database-admin", feature = "python"))]
 pub mod slack_markup;
 

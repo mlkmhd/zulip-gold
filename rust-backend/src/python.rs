@@ -2360,6 +2360,7 @@ mod _zulip_backend {
         module.add("PLAIN_DISPLAY_LIST_API", 1)?;
         module.add("SLACK_IMPORT_PIECES_API", 1)?;
         module.add("SLACK_FIELD_DISPLAY_API", 1)?;
+        module.add("SLACK_USER_MESSAGES_API", 1)?;
         module.add("COMMIT_DISPLAY_API", 1)?;
         module.add("ROCKETCHAT_DISPLAY_NAME_API", 1)?;
         module.add("INTEGRATION_CATALOG_DISPLAY_API", 1)?;
@@ -3923,6 +3924,9 @@ mod _zulip_backend {
     use crate::python_import_reactions::{
         classify_imported_reaction_emoji, group_slack_reaction_users,
     };
+
+    #[pymodule_export]
+    use crate::python_slack_usermessages::prepare_slack_usermessages;
 
     #[pymodule_export]
     use crate::python_mattermost_mentions::{

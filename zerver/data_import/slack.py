@@ -1412,6 +1412,12 @@ def create_topic_name_for_message(
         return f"{thread_ts_str} No channel message"
 
 
+_rust_slack_usermessages = load_native_contract(
+    "ZULIP_RUST_SLACK_USER_MESSAGES", "SLACK_USER_MESSAGES_API"
+)
+_prepare_slack_usermessages = getattr(_rust_slack_usermessages, "prepare_slack_usermessages", None)
+
+
 def channel_message_to_zerver_message(
     realm_id: int,
     users: list[ZerverFieldsT],
@@ -1439,6 +1445,9 @@ def channel_message_to_zerver_message(
 
     total_user_messages = 0
     total_skipped_user_messages = 0
+    prepare_user_messages = (
+        _prepare_slack_usermessages if os.environ.get("ZULIP_RUST_SLACK_ARCHIVE_BIN") else None
+    )
     for message in all_messages:
         if is_message_skipped_during_conversion(message):
             continue
@@ -1565,15 +1574,36 @@ def channel_message_to_zerver_message(
         )
         zerver_message.append(zulip_message)
 
-        (num_created, num_skipped) = build_usermessages(
-            zerver_usermessage=zerver_usermessage,
-            subscriber_map=subscriber_map,
-            recipient_id=recipient_id,
-            mentioned_user_ids=mentioned_user_ids,
-            message_id=message_id,
-            is_private=is_direct_message_type,
-            long_term_idle=long_term_idle,
-        )
+        planned_user_messages = None
+        if callable(prepare_user_messages):
+            planned_user_messages = prepare_user_messages(
+                subscriber_map.get(recipient_id, set()),
+                mentioned_user_ids,
+                long_term_idle,
+                is_direct_message_type,
+            )
+        if planned_user_messages is None:
+            (num_created, num_skipped) = build_usermessages(
+                zerver_usermessage=zerver_usermessage,
+                subscriber_map=subscriber_map,
+                recipient_id=recipient_id,
+                mentioned_user_ids=mentioned_user_ids,
+                message_id=message_id,
+                is_private=is_direct_message_type,
+                long_term_idle=long_term_idle,
+            )
+        else:
+            recipients, num_skipped = planned_user_messages
+            num_created = len(recipients)
+            zerver_usermessage.extend(
+                dict(
+                    id=NEXT_ID("user_message"),
+                    user_profile=user_id,
+                    message=message_id,
+                    flags_mask=flags,
+                )
+                for user_id, flags in recipients
+            )
         total_user_messages += num_created
         total_skipped_user_messages += num_skipped
 
