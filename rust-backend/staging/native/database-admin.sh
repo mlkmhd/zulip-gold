@@ -376,6 +376,13 @@ SQL
         ;;
     configure-public-signup)
         exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
+CREATE TABLE IF NOT EXISTS zulip.native_external_signup_invitation (
+    signup_id bigint PRIMARY KEY REFERENCES zulip.zerver_preregistrationuser(id) ON DELETE CASCADE,
+    invitation_id bigint NOT NULL REFERENCES zulip.zerver_preregistrationuser(id) ON DELETE CASCADE
+);
+GRANT SELECT (signup_id, invitation_id), INSERT (signup_id, invitation_id)
+    ON zulip.native_external_signup_invitation TO zulip_listener;
+GRANT SELECT (invited_at), INSERT (referred_by_id) ON zulip.zerver_preregistrationuser TO zulip_listener;
 GRANT SELECT (id, app_label, model) ON zulip.django_content_type TO zulip_listener;
 GRANT SELECT (id, email, realm_id, status, created_user_id, referred_by_id, multiuse_invite_id,
               realm_creation, password_required, invited_as, include_realm_default_subscriptions,

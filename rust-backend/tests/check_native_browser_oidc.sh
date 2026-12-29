@@ -90,19 +90,38 @@ issue_token() {
     mv "$provider/public/token.tmp" "$provider/public/token-response.json"
 }
 
-if [ "$identity_mode" = social-invite ]; then
-    invitation=${7:?Pass the reusable invitation key}
+if [[ "$identity_mode" = social-invite || "$identity_mode" = email-invite ]]; then
+    invitation=${7:?Pass the invitation key}
     register="/accounts/register/social/${login#/accounts/login/social/}"
-    new_email=social-invite-"${8:-guest}"@example.test
+    flavor=${8:-guest}
     request 404 /register/
-    new_flow "$register"
-    issue_token "$nonce" true zulip-native-fixture "$new_email" "invite-${8:-guest}"
+    if [ "$identity_mode" = email-invite ]; then
+        subject="email-invite-$flavor"
+        new_email="social-email-invite-$flavor@example.test"
+        new_flow
+        acceptance="/accounts/do_confirm/$invitation"
+    else
+        subject="invite-$flavor"
+        new_email="social-invite-$flavor@example.test"
+        new_flow "$register"
+        acceptance="/join/$invitation/"
+    fi
+    issue_token "$nonce" true zulip-native-fixture "$new_email" "$subject"
     request 403 "$callback" --cookie "$scratch/flow" \
         --get --data-urlencode code=fixture --data-urlencode "state=$state"
-    request 200 "/join/$invitation/"
-    grep -Fq "href=\"$register?multiuse_object_key=$invitation\"" "$scratch/body"
-    new_flow "$register" --data-urlencode "multiuse_object_key=$invitation"
-    issue_token "$nonce" true zulip-native-fixture "$new_email" "invite-${8:-guest}"
+    if [ "$identity_mode" = email-invite ]; then
+        request 302 "$acceptance" --cookie-jar "$scratch/email-invite"
+        request 200 /accounts/finish-registration/ --cookie "$scratch/email-invite"
+        grep -Fq "href=\"$register\"" "$scratch/body"
+        new_flow "$register"
+        revoke_path="/api/v1/invites/${9:-0}"
+    else
+        request 200 "$acceptance"
+        grep -Fq "href=\"$register?multiuse_object_key=$invitation\"" "$scratch/body"
+        new_flow "$register" --data-urlencode "multiuse_object_key=$invitation"
+        revoke_path="/api/v1/invites/multiuse/${9:-0}"
+    fi
+    issue_token "$nonce" true zulip-native-fixture "$new_email" "$subject"
     request 302 "$callback" --cookie "$scratch/flow" --cookie-jar "$scratch/signup" \
         --get --data-urlencode code=fixture --data-urlencode "state=$state"
     grep -Fqi 'Location: /accounts/finish-registration/' "$scratch/headers"
@@ -111,7 +130,7 @@ if [ "$identity_mode" = social-invite ]; then
     test "${#token}" = 64
     expected=302
     if [ "${8:-}" = revoked ]; then
-        request 200 "/api/v1/invites/multiuse/${9:?Pass the invitation ID}" \
+        request 200 "$revoke_path" \
             --config "${10:?Pass the disposable owner credentials file}" --request DELETE
         expected=400
     fi
@@ -121,9 +140,9 @@ if [ "$identity_mode" = social-invite ]; then
     if [ "$expected" = 302 ]; then
         request 200 /json/users/me --cookie "$scratch/created"
         jq -e --arg email "$new_email" '.delivery_email==$email and .role==600' "$scratch/body" >/dev/null
-        printf '%s registered a guest through a reusable invitation.\n' "$title"
+        printf '%s registered a guest through the %s flow.\n' "$title" "$identity_mode"
     else
-        request 400 "/join/$invitation/"
+        request 400 "$acceptance"
         printf '%s rejected a registration when its invitation was revoked.\n' "$title"
     fi
     exit

@@ -3,7 +3,9 @@ use axum::response::Response;
 use crate::{account_identity::standard_email, http::invitation_write::confirmation_key};
 
 use super::{ExternalSignIn, external_identity};
-use crate::http::user_reads::native_signup::{REUSABLE_INVITE, VALID_REALM, oidc_checkpoint};
+use crate::http::user_reads::native_signup::{
+    EMAIL_INVITATION, REUSABLE_INVITE, VALID_REALM, oidc_checkpoint,
+};
 
 pub struct Policy {
     pub(in crate::http) path: String,
@@ -82,44 +84,67 @@ impl Policy {
         .await?;
         let Some(eligibility) = tx.query_opt(
             &format!(
-                "SELECT t.id FROM zulip.zerver_realm r CROSS JOIN zulip.django_content_type t
+                "SELECT t.id, r.invite_required FROM zulip.zerver_realm r CROSS JOIN zulip.django_content_type t
                  WHERE r.id=$1 AND r.string_id='' AND {VALID_REALM}
-                   AND ($4 OR NOT r.invite_required)
                    AND t.app_label='zerver' AND t.model='preregistrationuser'
                    AND ($3::text IS NULL OR EXISTS (
                        SELECT FROM zulip.zerver_realmauthenticationmethod m
                        WHERE m.realm_id=r.id AND m.name=$3))
                    AND NOT EXISTS (SELECT FROM zulip.zerver_userprofile u
                                    WHERE u.realm_id=r.id AND upper(u.delivery_email)=upper($2))
-                   AND NOT EXISTS (SELECT FROM zulip.zerver_preregistrationuser p
-                                   JOIN zulip.confirmation_confirmation c ON c.object_id=p.id
-                                     AND c.realm_id=r.id AND c.content_type_id=t.id AND c.type=2
-                                   WHERE p.status=0 AND p.realm_id=r.id AND upper(p.email)=upper($2)
-                                     AND p.referred_by_id IS NOT NULL
-                                     AND (c.expiry_date IS NULL OR c.expiry_date >= statement_timestamp()))
                  FOR SHARE OF r"
             ),
-            &[&realm, &email, &self.auth_method, &invitation.is_some()],
+            &[&realm, &email, &self.auth_method],
         ).await? else {
             return Ok(None);
         };
         let content_type: i32 = eligibility.try_get(0)?;
-        let (invite_id, role, include_defaults): (Option<i64>, i16, bool) =
-            if let Some(invitation) = invitation {
-                let Some(invite) = tx
-                    .query_opt(REUSABLE_INVITE, &[&realm, &invitation, &None::<i64>])
-                    .await?
-                else {
-                    return Ok(None);
-                };
-                (
-                    Some(invite.try_get("id")?),
-                    invite.try_get("invited_as")?,
-                    invite.try_get("include_realm_default_subscriptions")?,
-                )
-            } else {
-                (None, 400, true)
+        let direct = tx
+            .query_opt(EMAIL_INVITATION, &[&realm, &email, &None::<i64>])
+            .await?;
+        let (invite_id, direct_id, inviter, role, include_defaults, notify): (
+            Option<i64>,
+            Option<i64>,
+            Option<i32>,
+            i16,
+            bool,
+            bool,
+        ) = if let Some(invitation) = invitation {
+            if direct.is_some() {
+                return Ok(None);
+            }
+            let Some(invite) = tx
+                .query_opt(REUSABLE_INVITE, &[&realm, &invitation, &None::<i64>])
+                .await?
+            else {
+                return Ok(None);
             };
+            (
+                Some(invite.try_get("id")?),
+                None,
+                None,
+                invite.try_get("invited_as")?,
+                invite.try_get("include_realm_default_subscriptions")?,
+                false,
+            )
+        } else if let Some(direct) = direct {
+            if !direct.try_get::<_, bool>("supported")? {
+                return Ok(None);
+            }
+            (
+                None,
+                Some(direct.try_get("id")?),
+                direct.try_get("referred_by_id")?,
+                direct.try_get("invited_as")?,
+                direct.try_get("include_realm_default_subscriptions")?,
+                direct.try_get("notify_referrer_on_join")?,
+            )
+        } else {
+            if eligibility.try_get::<_, bool>("invite_required")? {
+                return Ok(None);
+            }
+            (None, None, None, 400, true, false)
+        };
         let subject = subject.filter(|subject| self.linked && !subject.is_empty());
         if self.linked && subject.is_none() {
             return Ok(None);
@@ -142,10 +167,13 @@ impl Policy {
              JOIN zulip.zerver_preregistrationuser p ON p.id=c.object_id AND p.realm_id=c.realm_id
              WHERE c.realm_id=$1 AND c.type=1 AND c.content_type_id=$2
                AND upper(p.email)=upper($3) AND p.status=0 AND p.created_user_id IS NULL
-               AND NOT p.realm_creation AND NOT p.password_required AND p.referred_by_id IS NULL
+               AND NOT p.realm_creation AND NOT p.password_required
+               AND p.referred_by_id IS NOT DISTINCT FROM $9 AND p.notify_referrer_on_join=$10
                AND p.multiuse_invite_id IS NOT DISTINCT FROM $6
                AND p.invited_as=$7 AND p.include_realm_default_subscriptions=$8
                AND p.external_auth_method_name=$4 AND p.external_auth_id IS NOT DISTINCT FROM $5
+               AND ($11::bigint IS NULL OR EXISTS (SELECT FROM zulip.native_external_signup_invitation link
+                    WHERE link.signup_id=p.id AND link.invitation_id=$11))
              ORDER BY c.id DESC LIMIT 1 FOR UPDATE OF c,p",
                 &[
                     &realm,
@@ -156,6 +184,9 @@ impl Policy {
                     &invite_id,
                     &role,
                     &include_defaults,
+                    &inviter,
+                    &notify,
+                    &direct_id,
                 ],
             )
             .await?;
@@ -173,10 +204,10 @@ impl Policy {
                 "INSERT INTO zulip.zerver_preregistrationuser
                     (email,full_name,full_name_validated,notify_referrer_on_join,invited_at,
                      realm_creation,password_required,status,invited_as,include_realm_default_subscriptions,
-                     realm_id,is_realm_importer,external_auth_method_name,external_auth_id,multiuse_invite_id)
-                 VALUES ($1,'',false,false,transaction_timestamp(),false,false,0,$5,$6,$2,false,$3,$4,$7)
+                     realm_id,is_realm_importer,external_auth_method_name,external_auth_id,multiuse_invite_id,referred_by_id)
+                 VALUES ($1,'',false,$9,transaction_timestamp(),false,false,0,$5,$6,$2,false,$3,$4,$7,$8)
                  RETURNING id",
-                &[&email, &realm, &self.method, &subject, &role, &include_defaults, &invite_id],
+                &[&email, &realm, &self.method, &subject, &role, &include_defaults, &invite_id, &inviter, &notify],
             ).await?.try_get(0)?;
             tx.execute(
                 "INSERT INTO zulip.confirmation_confirmation
@@ -184,6 +215,17 @@ impl Policy {
                  VALUES ($1,transaction_timestamp(),$2,$3,1,$4,transaction_timestamp()+interval '15 minutes')",
                 &[&id, &key, &content_type, &realm],
             ).await?;
+            if let Some(direct_id) = direct_id {
+                tx.execute(
+                    "INSERT INTO zulip.native_external_signup_invitation (signup_id,invitation_id) VALUES ($1,$2)",
+                    &[&id, &direct_id],
+                ).await?;
+                tx.execute(
+                    "INSERT INTO zulip.zerver_preregistrationuser_streams (preregistrationuser_id,stream_id)
+                     SELECT $1, stream_id FROM zulip.zerver_preregistrationuser_streams WHERE preregistrationuser_id=$2",
+                    &[&id, &direct_id],
+                ).await?;
+            }
             if let Some(invite_id) = invite_id {
                 tx.execute(
                     "INSERT INTO zulip.zerver_preregistrationuser_streams (preregistrationuser_id,stream_id)

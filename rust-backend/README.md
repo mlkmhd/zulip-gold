@@ -12664,8 +12664,8 @@ profile aliases and leaves conflicting addresses assigned to their owners.
 With native public signup enabled, `/register/` offers OpenID Connect
 registration for the active root organization. People with verified
 provider identities can create their accounts through the normal
-registration form. Eligible reusable invitation links offer OpenID Connect
-registration even in organizations that require an invitation. Native
+registration form. An eligible email or reusable invitation can be used
+to register in an organization that requires invitations. Native
 registration checks the invitation again when creating the account.
 
 ### Enable SAML browser sign-in in native Compose
