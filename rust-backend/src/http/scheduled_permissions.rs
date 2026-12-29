@@ -423,6 +423,34 @@ pub(super) async fn channel(
 
 // Realm.WILDCARD_MENTION_THRESHOLD applies separately to the channel
 // and topic audiences. Check channel mentions first, as in check_message.
+const TOPIC_PARTICIPANTS: &str = "WITH messages AS (
+    SELECT id, sender_id FROM zulip.zerver_message
+    WHERE realm_id = $1 AND recipient_id = $2 AND is_channel_message
+      AND upper(subject::text) = upper($3)
+), participants AS (
+    SELECT sender_id AS user_id FROM messages
+    UNION SELECT r.user_profile_id FROM zulip.zerver_reaction r
+          JOIN messages m ON m.id = r.message_id
+    UNION SELECT $4::integer
+)";
+
+pub(super) async fn topic_participants(
+    tx: &Transaction<'_>,
+    realm: i32,
+    recipient: i32,
+    topic: &str,
+    sender: i32,
+) -> Result<Vec<i32>, Error> {
+    tx.query(
+        &format!("{TOPIC_PARTICIPANTS} SELECT user_id FROM participants ORDER BY user_id"),
+        &[&realm, &recipient, &topic, &sender],
+    )
+    .await?
+    .iter()
+    .map(|row| row.try_get(0))
+    .collect()
+}
+
 pub(super) async fn check_wildcards(
     tx: &Transaction<'_>,
     sender: i32,
@@ -449,17 +477,9 @@ pub(super) async fn check_wildcards(
     } else if mentions.topic
         && tx
             .query_one(
-                "WITH messages AS (
-             SELECT id, sender_id FROM zulip.zerver_message
-             WHERE realm_id = $1 AND recipient_id = $2 AND is_channel_message
-               AND upper(subject::text) = upper($3)
-         ), participants AS (
-             SELECT sender_id FROM messages
-             UNION SELECT r.user_profile_id FROM zulip.zerver_reaction r
-                  JOIN messages m ON m.id = r.message_id
-             UNION SELECT $4::integer
-         )
-         SELECT EXISTS (SELECT 1 FROM participants OFFSET $5)",
+                &format!(
+                    "{TOPIC_PARTICIPANTS} SELECT EXISTS (SELECT 1 FROM participants OFFSET $5)"
+                ),
                 &[&realm, &recipient, &topic, &sender, &THRESHOLD],
             )
             .await?

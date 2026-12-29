@@ -787,6 +787,7 @@ impl DirectNotice {
             &self.message.muted,
             &self.alerts,
             &[],
+            WildcardReceipts::default(),
         )
         .await
     }
@@ -885,6 +886,7 @@ impl<'a> PreparedDirect<'a> {
             &stored.muted,
             &self.alerts,
             &[],
+            WildcardReceipts::default(),
         )
         .await?;
         cache
@@ -1095,6 +1097,12 @@ impl<'a> PreparedDirect<'a> {
     }
 }
 
+#[derive(Default)]
+pub(super) struct WildcardReceipts<'a> {
+    pub channel: bool,
+    pub topic_participants: &'a [i32],
+}
+
 pub(super) async fn publish(
     activity: &ActivityPublisher,
     queues: BTreeMap<&str, Vec<i32>>,
@@ -1102,6 +1110,7 @@ pub(super) async fn publish(
     muted: &[i32],
     alerts: &[i32],
     mentioned: &[i32],
+    wildcards: WildcardReceipts<'_>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     for (queue, recipients) in queues {
         let users = recipients
@@ -1111,6 +1120,11 @@ pub(super) async fn publish(
                     (muted.contains(&id), "read"),
                     (alerts.contains(&id), "has_alert_word"),
                     (mentioned.contains(&id), "mentioned"),
+                    (wildcards.channel, "stream_wildcard_mentioned"),
+                    (
+                        wildcards.topic_participants.binary_search(&id).is_ok(),
+                        "topic_wildcard_mentioned",
+                    ),
                 ]
                 .into_iter()
                 .filter_map(|(present, label)| present.then_some(label))

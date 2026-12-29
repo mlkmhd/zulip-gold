@@ -855,8 +855,7 @@ impl Body {
         let Some(mentions) = &self.markers.mentions else {
             return Some(&EMPTY);
         };
-        (!mentions.group && !mentions.wildcards.channel && !mentions.wildcards.topic)
-            .then_some(&mentions.users)
+        (!mentions.group).then_some(&mentions.users)
     }
 
     pub fn unaffected_by(&self, pattern: &str) -> bool {

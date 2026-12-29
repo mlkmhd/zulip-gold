@@ -41,20 +41,59 @@ pub(crate) fn due_recipients(
             let channel: HashSet<_> = users(&event["stream_email_user_ids"]).collect();
             let disabled: HashSet<_> =
                 users(&event["dm_mention_email_disabled_user_ids"]).collect();
-            let mentioned: HashSet<_> = notice["users"]
+            let notification_flags: BTreeMap<_, _> = notice["users"]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter(|recipient| {
-                    recipient["flags"]
-                        .as_array()
-                        .is_some_and(|flags| flags.iter().any(|flag| flag == "mentioned"))
+                .filter_map(|recipient| {
+                    let id = i32::try_from(recipient["id"].as_i64()?).ok()?;
+                    Some((id, recipient["flags"].as_array()?))
                 })
-                .filter_map(|recipient| i32::try_from(recipient["id"].as_i64()?).ok())
                 .collect();
+            let wildcard_triggers = [
+                (
+                    "topic_wildcard_mentioned",
+                    "topic_wildcard_mention_in_followed_topic_user_ids",
+                    "topic_wildcard_mentioned_in_followed_topic",
+                ),
+                (
+                    "stream_wildcard_mentioned",
+                    "stream_wildcard_mention_in_followed_topic_user_ids",
+                    "stream_wildcard_mentioned_in_followed_topic",
+                ),
+                (
+                    "topic_wildcard_mentioned",
+                    "topic_wildcard_mention_user_ids",
+                    "topic_wildcard_mentioned",
+                ),
+                (
+                    "stream_wildcard_mentioned",
+                    "stream_wildcard_mention_user_ids",
+                    "stream_wildcard_mentioned",
+                ),
+            ]
+            .map(|(flag, key, trigger)| {
+                (flag, users(&event[key]).collect::<HashSet<_>>(), trigger)
+            });
             idle.filter_map(|id| {
-                if mentioned.contains(&id) && !disabled.contains(&id) {
-                    Some((id, "mentioned"))
+                let has_flag = |label| {
+                    notification_flags
+                        .get(&id)
+                        .is_some_and(|flags| flags.iter().any(|flag| flag == label))
+                };
+                let mention = if disabled.contains(&id) {
+                    None
+                } else if has_flag("mentioned") {
+                    Some("mentioned")
+                } else {
+                    wildcard_triggers
+                        .iter()
+                        .find_map(|(flag, recipients, trigger)| {
+                            (recipients.contains(&id) && has_flag(*flag)).then_some(*trigger)
+                        })
+                };
+                if let Some(trigger) = mention {
+                    Some((id, trigger))
                 } else if followed.contains(&id) {
                     Some((id, "followed_topic_email_notify"))
                 } else if channel.contains(&id) {
@@ -100,7 +139,8 @@ pub(crate) async fn schedule(
          WHERE u.is_active AND NOT u.is_bot AND NOT r.deactivated AND (um.flags&1)=0
            AND ((w.trigger='direct_message' AND recipient.type IN (1,3) AND u.enable_offline_email_notifications)
                 OR (recipient.type=2 AND w.trigger<>'direct_message'
-                    AND (w.trigger<>'mentioned' OR u.enable_offline_email_notifications)))
+                    AND (w.trigger IN ('stream_email_notify','followed_topic_email_notify')
+                         OR u.enable_offline_email_notifications)))
            AND NOT EXISTS (SELECT 1 FROM zulip.zerver_muteduser muted
                            WHERE muted.user_profile_id=u.id AND muted.muted_user_id=m.sender_id)
            AND NOT EXISTS (SELECT 1 FROM zulip.zerver_scheduledmessagenotificationemail existing
@@ -128,6 +168,10 @@ mod delivery {
     const TRIGGERS: &[&str] = &[
         "direct_message",
         "mentioned",
+        "topic_wildcard_mentioned_in_followed_topic",
+        "stream_wildcard_mentioned_in_followed_topic",
+        "topic_wildcard_mentioned",
+        "stream_wildcard_mentioned",
         "stream_email_notify",
         "followed_topic_email_notify",
     ];
@@ -187,9 +231,10 @@ mod delivery {
                     (u.is_active AND NOT u.is_bot AND NOT r.deactivated
                      AND m.realm_id=r.id AND um.flags&1=0 AND NOT muted.yes
                      AND CASE WHEN n.trigger='direct_message' THEN u.enable_offline_email_notifications
-                         WHEN n.trigger='mentioned' THEN u.enable_offline_email_notifications
-                             AND COALESCE(subscription.active AND NOT stream.deactivated,false)
-                         ELSE COALESCE(subscription.active AND NOT stream.deactivated,false) END) AS eligible
+                         WHEN n.trigger IN ('stream_email_notify','followed_topic_email_notify')
+                             THEN COALESCE(subscription.active AND NOT stream.deactivated,false)
+                         ELSE u.enable_offline_email_notifications
+                             AND COALESCE(subscription.active AND NOT stream.deactivated,false) END) AS eligible
              FROM zulip.zerver_scheduledmessagenotificationemail n
              JOIN zulip.zerver_userprofile u ON u.id=n.user_profile_id
              JOIN zulip.zerver_realm r ON r.id=u.realm_id
@@ -369,9 +414,48 @@ pub(crate) use delivery::watch;
 
 #[cfg(all(test, feature = "http"))]
 mod tests {
+    use std::collections::BTreeMap;
+
     use serde_json::json;
 
     use super::due_recipients;
+
+    #[test]
+    fn wildcard_emails_use_recipient_flags_and_prefer_followed_topics() {
+        let notice = serde_json::json!({
+            "event":{
+                "type":"message", "message":17, "disable_external_notifications":false,
+                "message_dict":{"type":"stream", "sender_id":1},
+                "presence_idle_user_ids":[2,3,4,5,6,7],
+                "topic_wildcard_mention_in_followed_topic_user_ids":[2,6],
+                "stream_wildcard_mention_in_followed_topic_user_ids":[3,6],
+                "topic_wildcard_mention_user_ids":[2,4,6],
+                "stream_wildcard_mention_user_ids":[2,3,4,5,6,7],
+                "dm_mention_email_disabled_user_ids":[5], "stream_email_user_ids":[5]
+            },
+            "users":[
+                {"id":2,"flags":["topic_wildcard_mentioned","stream_wildcard_mentioned"]},
+                {"id":3,"flags":["stream_wildcard_mentioned"]},
+                {"id":4,"flags":["topic_wildcard_mentioned","stream_wildcard_mentioned"]},
+                {"id":5,"flags":["stream_wildcard_mentioned"]},
+                {"id":6,"flags":["mentioned","topic_wildcard_mentioned","stream_wildcard_mentioned"]},
+                {"id":7,"flags":[]}
+            ]
+        });
+        assert_eq!(
+            due_recipients(&notice),
+            Some((
+                17,
+                BTreeMap::from([
+                    (2, "topic_wildcard_mentioned_in_followed_topic"),
+                    (3, "stream_wildcard_mentioned_in_followed_topic"),
+                    (4, "topic_wildcard_mentioned"),
+                    (5, "stream_email_notify"),
+                    (6, "mentioned"),
+                ])
+            ))
+        );
+    }
 
     #[test]
     fn direct_notifications_require_an_idle_recipient_with_email_enabled() {

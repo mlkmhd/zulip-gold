@@ -7,7 +7,10 @@ use super::{
     attachments, channel_metadata,
     form::Form,
     message_alert_words,
-    message_send::{AttachmentUse, Input, MessageSendCache, PreparedBody, Sent, prepare_send_body},
+    message_send::{
+        AttachmentUse, Input, MessageSendCache, PreparedBody, Sent, WildcardReceipts,
+        prepare_send_body,
+    },
     native_inbound_email::uploads::Uploads,
     persisted_send::{MessageWrite, write_receipts},
     read_message::topic_links,
@@ -252,7 +255,10 @@ impl Target {
                     COALESCE(sub.push_notifications, u.enable_stream_push_notifications) AS channel_push,
                     COALESCE(sub.email_notifications, u.enable_stream_email_notifications) AS channel_email,
                     u.enable_followed_topic_push_notifications AS followed_push,
-                    u.enable_followed_topic_email_notifications AS followed_email
+                    u.enable_followed_topic_email_notifications AS followed_email,
+                    sub.wildcard_mentions_notify AS channel_wildcards,
+                    u.wildcard_mentions_notify AS global_wildcards,
+                    u.enable_followed_topic_wildcard_mentions_notify AS followed_wildcards
              FROM zulip.zerver_userprofile u
              JOIN zulip.zerver_realm r ON r.id = u.realm_id
              LEFT JOIN zulip.zerver_subscription sub ON sub.user_profile_id = u.id
@@ -381,6 +387,30 @@ impl Target {
                 (rendered, visibility)
             }
         };
+        let wildcards = if internal || webhook_reply {
+            Default::default()
+        } else {
+            rendered.body.wildcards()
+        };
+        if scheduled_permissions::check_wildcards(
+            &tx,
+            sender,
+            realm,
+            recipient,
+            &self.topic,
+            wildcards,
+        )
+        .await?
+        .is_some()
+        {
+            return Ok(None);
+        }
+        let topic_participants = if wildcards.topic {
+            scheduled_permissions::topic_participants(&tx, realm, recipient, &self.topic, sender)
+                .await?
+        } else {
+            Vec::new()
+        };
         let mentioned: Vec<i32> = if internal || webhook_reply {
             Vec::new()
         } else {
@@ -461,6 +491,8 @@ impl Target {
             threshold,
             automatic_visibility,
             mentioned,
+            channel_wildcard: wildcards.channel,
+            topic_participants,
             outgoing_webhooks,
             scheduled_job: None,
         }))
@@ -534,6 +566,8 @@ pub(super) struct Prepared<'a> {
     threshold: i32,
     automatic_visibility: Option<i16>,
     mentioned: Vec<i32>,
+    channel_wildcard: bool,
+    topic_participants: Vec<i32>,
     outgoing_webhooks: Vec<i32>,
     scheduled_job: Option<super::scheduled_delivery::Completion>,
 }
@@ -623,12 +657,23 @@ impl Prepared<'_> {
         }
         // Persist receipts for idle subscribers so a concurrent return cannot miss this message.
         write_receipts(&self.tx, id, &self.members, &muted, &self.alerts, false).await?;
-        if !self.mentioned.is_empty() {
+        if !self.mentioned.is_empty()
+            || self.channel_wildcard
+            || !self.topic_participants.is_empty()
+        {
             self.tx
                 .execute(
-                    "UPDATE zulip.zerver_usermessage SET flags=flags | 8
-                 WHERE message_id=$1 AND user_profile_id=ANY($2::integer[])",
-                    &[&id, &self.mentioned],
+                    "UPDATE zulip.zerver_usermessage SET flags=flags | $3::integer
+                          | (8 * (user_profile_id=ANY($2::integer[]))::integer)
+                          | (32 * (user_profile_id=ANY($4::integer[]))::integer)
+                     WHERE message_id=$1 AND ($3<>0 OR user_profile_id=ANY($2::integer[])
+                                                 OR user_profile_id=ANY($4::integer[]))",
+                    &[
+                        &id,
+                        &self.mentioned,
+                        &(16 * i32::from(self.channel_wildcard)),
+                        &self.topic_participants,
+                    ],
                 )
                 .await?;
         }
@@ -676,6 +721,10 @@ impl Prepared<'_> {
         let mut channel_email = Vec::new();
         let mut followed_push = Vec::new();
         let mut followed_email = Vec::new();
+        let mut topic_wildcards = Vec::new();
+        let mut channel_wildcards = Vec::new();
+        let mut followed_topic_wildcards = Vec::new();
+        let mut followed_channel_wildcards = Vec::new();
         let mut online = Vec::new();
         let mut push_disabled = Vec::new();
         let mut email_disabled = Vec::new();
@@ -697,14 +746,44 @@ impl Prepared<'_> {
             let topic_push = visibility == 3 && profile.try_get::<_, bool>("followed_push")?;
             let topic_email = visibility == 3 && profile.try_get::<_, bool>("followed_email")?;
             let mention = self.mentioned.binary_search(&member).is_ok();
-            let mention_email = mention && profile.try_get::<_, bool>("email_notify")?;
-            let mention_push = mention && profile.try_get::<_, bool>("push")?;
+            let topic_participant = self.topic_participants.binary_search(&member).is_ok();
+            let (wildcard_enabled, followed_wildcard_enabled) =
+                if self.channel_wildcard || topic_participant {
+                    let override_enabled: Option<bool> = profile.try_get("channel_wildcards")?;
+                    let wildcard_enabled = visibility != 1
+                        && match override_enabled {
+                            Some(enabled) => enabled,
+                            None => enabled && profile.try_get::<_, bool>("global_wildcards")?,
+                        };
+                    (
+                        wildcard_enabled,
+                        visibility == 3 && profile.try_get::<_, bool>("followed_wildcards")?,
+                    )
+                } else {
+                    (false, false)
+                };
+            let mention_enabled = mention || wildcard_enabled || followed_wildcard_enabled;
+            let mention_email = mention_enabled && profile.try_get::<_, bool>("email_notify")?;
+            let mention_push = mention_enabled && profile.try_get::<_, bool>("push")?;
             let device: bool = profile.try_get("device")?;
             for (enabled, users) in [
                 (stream_push, &mut channel_push),
                 (stream_email, &mut channel_email),
                 (topic_push, &mut followed_push),
                 (topic_email, &mut followed_email),
+                (topic_participant && wildcard_enabled, &mut topic_wildcards),
+                (
+                    self.channel_wildcard && wildcard_enabled,
+                    &mut channel_wildcards,
+                ),
+                (
+                    topic_participant && followed_wildcard_enabled,
+                    &mut followed_topic_wildcards,
+                ),
+                (
+                    self.channel_wildcard && followed_wildcard_enabled,
+                    &mut followed_channel_wildcards,
+                ),
                 (profile.try_get("online")?, &mut online),
                 (!profile.try_get::<_, bool>("push")?, &mut push_disabled),
                 (
@@ -738,10 +817,11 @@ impl Prepared<'_> {
             "dm_mention_push_disabled_user_ids": order(&push_disabled),
             "dm_mention_email_disabled_user_ids": order(&email_disabled),
             "stream_push_user_ids": order(&channel_push), "stream_email_user_ids": order(&channel_email),
-            "topic_wildcard_mention_user_ids": [], "stream_wildcard_mention_user_ids": [],
+            "topic_wildcard_mention_user_ids": order(&topic_wildcards),
+            "stream_wildcard_mention_user_ids": order(&channel_wildcards),
             "followed_topic_push_user_ids": order(&followed_push), "followed_topic_email_user_ids": order(&followed_email),
-            "topic_wildcard_mention_in_followed_topic_user_ids": [],
-            "stream_wildcard_mention_in_followed_topic_user_ids": [],
+            "topic_wildcard_mention_in_followed_topic_user_ids": order(&followed_topic_wildcards),
+            "stream_wildcard_mention_in_followed_topic_user_ids": order(&followed_channel_wildcards),
             "muted_sender_user_ids": order(&muted), "all_bot_user_ids": order(&bots),
             "push_device_registered_user_ids": order(&devices), "disable_external_notifications": false,
         });
@@ -853,6 +933,10 @@ impl Prepared<'_> {
             &muted,
             &self.alerts,
             &self.mentioned,
+            WildcardReceipts {
+                channel: self.channel_wildcard,
+                topic_participants: &self.topic_participants,
+            },
         )
         .await?;
         cache

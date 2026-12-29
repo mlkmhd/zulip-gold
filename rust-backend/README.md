@@ -8855,9 +8855,13 @@ through a replacement session cookie. Other sessions using the previous
 password expire. Changing a password from settings works without SMTP.
 
 Set `ZULIP_NATIVE_ENABLE_MISSED_EMAIL=1` alongside the native SMTP settings to
-schedule offline reminders for unread direct messages and channel topics with
-email notifications enabled. The worker groups due messages by recipient,
-rechecks unread state and access, and includes a short message preview only if
+schedule offline reminders for unread direct messages, individual mentions,
+channel and topic wildcard mentions, and channel topics with email
+notifications enabled. Topic wildcard notifications apply to people who sent
+messages or reacted in the topic. Wildcard notifications honor channel
+preferences, topic visibility and the recipient's offline mention setting.
+The worker groups due messages by recipient, rechecks unread state and access,
+and includes a short message preview only if
 both the account and organization allow message content in email. This profile
 currently delivers English notifications.
 
