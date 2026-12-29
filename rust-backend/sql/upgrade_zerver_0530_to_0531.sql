@@ -40,7 +40,7 @@ BEGIN
 
     -- Convert each affected table with one rewrite, including foreign keys to the widened IDs.
     FOR change IN
-        WITH id_columns AS (
+        WITH RECURSIVE id_columns AS (
             SELECT format('zulip.%I', name)::regclass AS relation, a.attnum
             FROM unnest(big_id_tables) AS names(name)
             JOIN pg_catalog.pg_attribute AS a ON a.attrelid = format('zulip.%I', name)::regclass
@@ -51,7 +51,7 @@ BEGIN
             SELECT fk.conrelid, cols.from_attnum
             FROM pg_catalog.pg_constraint AS fk
             CROSS JOIN LATERAL unnest(fk.conkey, fk.confkey) AS cols(from_attnum, to_attnum)
-            JOIN id_columns ON id_columns.relation = fk.confrelid AND id_columns.attnum = cols.to_attnum
+            JOIN affected_columns AS parent ON parent.relation = fk.confrelid AND parent.attnum = cols.to_attnum
             WHERE fk.contype = 'f'
         )
         SELECT cls.relname, string_agg(format('ALTER COLUMN %I TYPE bigint', att.attname), ', '

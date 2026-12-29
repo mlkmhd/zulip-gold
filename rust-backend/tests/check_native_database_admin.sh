@@ -1538,6 +1538,9 @@ SQL
     createdb --template=upgrade_0518 upgrade_0515
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0515 \
         -f "$(dirname "$0")/seed_native_upgrade_0515.sql"
+    createdb --template=upgrade_0515 upgrade_0511
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0511 \
+        -f "$(dirname "$0")/seed_native_upgrade_0511.sql"
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         createdb --template=upgrade_0543_empty upgrade_0543
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0543 <<'SQL'
@@ -3028,6 +3031,34 @@ SELECT NOT EXISTS (SELECT FROM zulip.zerver_preregistrationuser WHERE email = 'o
         SELECT FROM zulip.zerver_preregistrationuser_streams AS subscription
         LEFT JOIN zulip.zerver_preregistrationuser AS preregistration ON preregistration.id = subscription.preregistrationuser_id
         WHERE preregistration.id IS NULL);
+SQL
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0511 \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0511 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0511 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0511-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0511-status.json"
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0511 <<'SQL' | diff -u <(printf '%s\n' t t t t t) -
+SELECT count(*) = 4 FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0512' AND '0515';
+SELECT count(*) = 1 AND bool_and(named.description = 'Imported group description'
+    AND NOT named.is_system_group AND named.can_mention_group_id = named.usergroup_ptr_id
+    AND base.id = named.usergroup_ptr_id AND base.realm_id = named.realm_id)
+FROM zulip.zerver_namedusergroup AS named
+JOIN zulip.zerver_usergroup AS base ON base.id = named.usergroup_ptr_id
+WHERE named.name = 'Legacy dispatch';
+SELECT count(*) = 1 FROM zulip.zerver_groupgroupmembership AS membership
+JOIN zulip.zerver_namedusergroup AS parent ON parent.usergroup_ptr_id = membership.supergroup_id
+JOIN zulip.zerver_namedusergroup AS child ON child.usergroup_ptr_id = membership.subgroup_id
+WHERE parent.name = 'role:members' AND child.name = 'Legacy dispatch' AND parent.realm_id = child.realm_id;
+SELECT count(*) = 3 AND bool_and(fk.convalidated AND column_info.atttypid = 'bigint'::regtype)
+FROM pg_catalog.pg_constraint AS fk
+JOIN pg_catalog.pg_attribute AS column_info
+    ON column_info.attrelid = fk.conrelid AND fk.conkey = ARRAY[column_info.attnum]
+WHERE fk.contype = 'f' AND fk.confrelid = 'zulip.zerver_namedusergroup'::regclass
+AND column_info.attname IN ('modified_user_group_id', 'mentioned_user_group_id', 'subgroup_id');
+SELECT NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'zulip'
+    AND table_name = 'zerver_usergroup' AND column_name IN ('name', 'description', 'is_system_group', 'can_mention_group_id'));
 SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         upgrade_avatars="$scratch/upgrade-0543-avatars"
