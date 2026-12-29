@@ -200,7 +200,12 @@ COPY pg_temp.zulip_import_rows FROM STDIN;
                 write_copy_line(&mut writer, table, &serde_json::to_string(row)?)?;
             }
         }
-        copy_tables(&mut writer, &directory.join("analytics.json"), false)?;
+        let analytics = directory.join("analytics.json");
+        match analytics.symlink_metadata() {
+            Ok(_) => copy_tables(&mut writer, &analytics, false)?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
         if let Some(uploads) = &uploads {
             for row in &uploads.rows {
                 write_copy_line(

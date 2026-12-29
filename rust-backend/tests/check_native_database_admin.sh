@@ -1042,6 +1042,9 @@ SQL
     # Missing audit data is reconstructed. An explicit empty table only needs the realm creation event.
     for mode in omitted empty; do
         cp -R "$scratch/import-source" "$scratch/import-audit-$mode"
+        if [ "$mode" = omitted ]; then
+            rm -- "$scratch/import-audit-$mode/analytics.json"
+        fi
         psql -XAt -v ON_ERROR_STOP=1 -v source="$scratch/import-source/realm.json" -v mode="$mode" <<'SQL' \
             >"$scratch/import-audit-$mode/realm.json"
 WITH archive AS (SELECT pg_read_file(:'source')::jsonb AS data)
