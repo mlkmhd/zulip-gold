@@ -1675,6 +1675,11 @@ curl --fail --silent --show-error --max-time 35 --noproxy '*' --retry 4 --retry-
         .result == "success" and (.summary | contains("Guest summary <strong>verified</strong>"))
     ' >/dev/null
 rm "$summary_guest_auth"
+query --set=guest="$(jq -er '.guest | numbers' <<<"$summary_guest")" \
+    --set=visibility_group="$(jq -er '.visibility_group | numbers' <<<"$summary_guest")" <<'SQL' >/dev/null
+UPDATE zulip.zerver_realm AS realm SET can_access_all_users_group_id = :visibility_group
+FROM zulip.zerver_userprofile AS guest WHERE guest.id=:guest AND guest.realm_id=realm.id;
+SQL
 docker rm -f "$summary_provider" >/dev/null
 summary_provider=
 printf 'Native guest summaries redact inaccessible sender names before calling the provider.\n'
