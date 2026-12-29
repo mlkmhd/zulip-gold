@@ -36,7 +36,12 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
         Some(first) if first == "--watch-website-previews" && args.next().is_none() => {
             Mode::WebsitePreviews
         }
-        Some(first) if first == "--sync-ldap-names" && args.next().is_none() => Mode::LdapNames,
+        Some(first) if first == "--sync-ldap-names" && args.next().is_none() => {
+            Mode::Ldap { fields: false }
+        }
+        Some(first) if first == "--sync-ldap-profile-fields" && args.next().is_none() => {
+            Mode::Ldap { fields: true }
+        }
         Some(first) if first == "--watch" && args.next().as_deref() == Some(OsStr::new("--")) => {
             let executable = args
                 .next()
@@ -48,7 +53,7 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
         }
         _ => {
             return Err(
-                "Use --watch-native, --watch-outgoing-webhooks, --watch-website-previews, --sync-ldap-names or --watch -- DJANGO_COMMAND".into(),
+                "Use --watch-native, --watch-outgoing-webhooks, --watch-website-previews, --sync-ldap-names, --sync-ldap-profile-fields or --watch -- DJANGO_COMMAND".into(),
             );
         }
     };
@@ -126,7 +131,7 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
             )
             .await?;
         }
-        Mode::LdapNames => {
+        Mode::Ldap { fields } => {
             let policy =
                 PathBuf::from(env::var_os("ZULIP_RUST_NATIVE_LDAP_POLICY").ok_or(
                     "Configure an LDAP policy before synchronizing directory profile names",
@@ -136,11 +141,28 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
                     .ok_or("LDAP profile synchronization requires the user cache policy")?,
             );
             let realm = optional_env("ZULIP_RUST_NATIVE_BROWSER_REALM")?.unwrap_or_default();
+            let locale_dir = env::var_os("ZULIP_LOCALE_DIR")
+                .map_or_else(|| PathBuf::from("locale"), PathBuf::from);
+            let custom = if fields {
+                Some(_zulip_backend::http::native_ldap_names::CustomFields {
+                    settings: &config,
+                    locales: &locale_dir,
+                    notification_bot: notification_bot
+                        .as_deref()
+                        .ok_or("LDAP custom profile fields require a notification bot")?,
+                })
+            } else {
+                None
+            };
             let updated = _zulip_backend::http::native_ldap_names::synchronize(
-                &database, &realm, &policy, &cache, broker,
+                &database, &realm, &policy, &cache, broker, custom,
             )
             .await?;
-            println!("Synchronized {updated} directory profile names.");
+            if fields {
+                println!("Synchronized custom fields for {updated} directory profiles.");
+            } else {
+                println!("Synchronized {updated} directory profile names.");
+            }
         }
         Mode::Native => {
             let subscriber_count_since_hours =
@@ -194,7 +216,9 @@ enum Mode {
     Native,
     OutgoingWebhooks,
     WebsitePreviews,
-    LdapNames,
+    Ldap {
+        fields: bool,
+    },
     Django {
         executable: OsString,
         arguments: Vec<OsString>,

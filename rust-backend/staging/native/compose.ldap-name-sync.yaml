@@ -1,14 +1,16 @@
 services:
-  ldap-name-sync:
+  ldap-profile-sync:
     extends:
       file: compose.scheduled-worker.yaml
       service: scheduled-worker
     restart: "no"
-    entrypoint: ["/bin/sh", "/opt/zulip/start-scheduled-worker.sh", "--sync-ldap-names"]
+    entrypoint: ["/bin/sh", "/opt/zulip/start-scheduled-worker.sh"]
     environment:
+      ZULIP_LOCALE_DIR: /opt/zulip/locale
       ZULIP_RUST_NATIVE_BROWSER_REALM: "${ZULIP_NATIVE_BROWSER_REALM:-}"
       ZULIP_RUST_NATIVE_LDAP_POLICY: /run/zulip-browser-ldap-policy.json
       ZULIP_RUST_USER_SETTINGS_CACHE_MANIFEST: /run/zulip-message-cache.json
     volumes:
+      - ${ZULIP_NATIVE_FILES}/locale:/opt/zulip/locale:ro
       - ${ZULIP_NATIVE_BROWSER_LDAP_POLICY:?Set the LDAP policy}:/run/secrets/browser-ldap-policy:ro
       - ./message-cache-manifest.json:/run/secrets/messaging-cache:ro

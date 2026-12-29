@@ -12673,6 +12673,12 @@ directory name during LDAP signup. Run
 `scripts/setup/install --native sync-ldap-names` to refresh names for active
 human accounts. The command matches the address and configured directory
 identifier, records the name change in the audit log and notifies clients.
+Set `custom_profile_fields` to map profile field variable names to LDAP
+attributes, such as `{"department":"description"}`. Run
+`scripts/setup/install --native sync-ldap-profile-fields` to apply supported
+values to existing accounts. The command updates clients and sends the user
+a private message from the notification bot when values change.
+
 Other LDAP attributes and lifecycle changes use the existing Django deployment.
 
 The local password settings and recovery routes use the same directory

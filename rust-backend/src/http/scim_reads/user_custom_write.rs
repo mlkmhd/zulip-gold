@@ -7,7 +7,7 @@ use super::{
 };
 use crate::http::profile_data_write;
 
-pub(super) struct Replacement {
+pub(in crate::http) struct Replacement {
     field_name: String,
     old_value: Option<String>,
     value: String,
@@ -32,17 +32,27 @@ impl Replacement {
         else {
             return Ok(None);
         };
+        Self::prepare_mapped(tx, policy.realm_id, user, key, value).await
+    }
+
+    pub(in crate::http) async fn prepare_mapped(
+        tx: &Transaction<'_>,
+        realm: i32,
+        user: Option<i32>,
+        key: &str,
+        value: &str,
+    ) -> Result<Option<Self>, Error> {
         let mut matching = None;
         for field in tx
             .query(
                 "SELECT id, name, field_type, field_data FROM zulip.zerver_customprofilefield
                  WHERE realm_id = $1 ORDER BY id FOR SHARE",
-                &[&policy.realm_id],
+                &[&realm],
             )
             .await?
         {
             let name: &str = field.try_get("name")?;
-            if name.to_lowercase().replace(' ', "_") == *key && matching.replace(field).is_some() {
+            if name.to_lowercase().replace(' ', "_") == key && matching.replace(field).is_some() {
                 return Ok(None);
             }
         }
@@ -98,11 +108,11 @@ impl Replacement {
         }))
     }
 
-    pub(super) fn changed(&self) -> bool {
+    pub(in crate::http) fn changed(&self) -> bool {
         self.old_value.as_deref() != Some(self.value.as_str())
     }
 
-    pub(super) async fn store(
+    pub(in crate::http) async fn store(
         self,
         tx: &Transaction<'_>,
         user: i32,
@@ -136,6 +146,18 @@ impl Replacement {
     }
 }
 
+pub(in crate::http) fn display_changes(
+    updates: &[Replacement],
+) -> impl Iterator<Item = (&str, &str, &str)> {
+    updates.iter().map(|update| {
+        (
+            update.field_name.as_str(),
+            update.old_display.as_str(),
+            update.display.as_str(),
+        )
+    })
+}
+
 pub(super) async fn notice(
     tx: &Transaction<'_>,
     policy: &Policy,
@@ -144,14 +166,11 @@ pub(super) async fn notice(
     user: i32,
     updates: &[Replacement],
 ) -> Result<Option<ProfileNotice>, Error> {
-    let changes = updates.iter().map(|update| {
-        (
-            update.field_name.as_str(),
-            update.old_display.as_str(),
-            update.display.as_str(),
-        )
-    });
-    let Some(content) = localized_changes(&messages.locales, profile_language, changes) else {
+    let Some(content) = localized_changes(
+        &messages.locales,
+        profile_language,
+        display_changes(updates),
+    ) else {
         return Ok(None);
     };
     ProfileNotice::prepare(

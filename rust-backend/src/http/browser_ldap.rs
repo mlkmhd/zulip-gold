@@ -1,6 +1,6 @@
 //! Authenticate an existing account against a configured TLS LDAP directory.
 
-use std::{error::Error, fs, io, path::Path, time::Duration};
+use std::{collections::BTreeMap, error::Error, fs, io, path::Path, time::Duration};
 
 use ldap3::{
     Ldap, LdapConnAsync, LdapConnSettings, Scope, SearchEntry, SearchOptions, SearchResult,
@@ -27,6 +27,8 @@ struct Policy {
     email_attribute: String,
     username_attribute: Option<String>,
     full_name_attribute: Option<String>,
+    #[serde(default)]
+    custom_profile_fields: BTreeMap<String, String>,
     identity_attribute: Option<String>,
     bind: Option<Bind>,
     certificate_authority_pem: Option<String>,
@@ -98,6 +100,15 @@ impl Directory {
                 .as_deref()
                 .is_some_and(|name| !attribute_name(name))
             || policy
+                .custom_profile_fields
+                .iter()
+                .any(|(field, attribute)| {
+                    field.is_empty()
+                        || field.trim() != field
+                        || field.contains('\0')
+                        || !attribute_name(attribute)
+                })
+            || policy
                 .identity_attribute
                 .as_deref()
                 .is_some_and(|name| !attribute_name(name))
@@ -145,9 +156,54 @@ impl Directory {
         let Some(name_attribute) = self.policy.full_name_attribute.as_deref() else {
             return Ok(None);
         };
+        let entry = self
+            .profile_entry(email, linked_id, vec![name_attribute])
+            .await?;
+        Ok(entry.and_then(|entry| one_attribute(&entry, name_attribute).map(str::to_owned)))
+    }
+
+    pub(super) fn maps_custom_profile_fields(&self) -> bool {
+        !self.policy.custom_profile_fields.is_empty()
+    }
+
+    pub(super) async fn custom_profile_fields(
+        &self,
+        email: &str,
+        linked_id: Option<&str>,
+    ) -> Result<Vec<(&str, String)>, Box<dyn Error + Send + Sync>> {
+        let attributes = self
+            .policy
+            .custom_profile_fields
+            .values()
+            .map(String::as_str)
+            .collect();
+        let Some(entry) = self.profile_entry(email, linked_id, attributes).await? else {
+            return Ok(Vec::new());
+        };
+        Ok(self
+            .policy
+            .custom_profile_fields
+            .iter()
+            .filter_map(|(name, attribute)| {
+                Some((name.as_str(), one_attribute(&entry, attribute)?.to_owned()))
+            })
+            .collect())
+    }
+
+    async fn profile_entry<'a>(
+        &'a self,
+        email: &str,
+        linked_id: Option<&str>,
+        mut attributes: Vec<&'a str>,
+    ) -> Result<Option<SearchEntry>, Box<dyn Error + Send + Sync>> {
         let _slot = self.slots.try_acquire()?;
         let mut ldap = self.connect().await?;
-        let mut attributes = vec![self.policy.email_attribute.as_str(), name_attribute];
+        if !attributes
+            .iter()
+            .any(|name| self.policy.email_attribute.eq_ignore_ascii_case(name))
+        {
+            attributes.push(&self.policy.email_attribute);
+        }
         if let Some(identity) = self.policy.identity_attribute.as_deref()
             && !identity.eq_ignore_ascii_case("dn")
             && !attributes
@@ -193,7 +249,7 @@ impl Directory {
         if identity != linked_id || self.policy.identity_attribute.is_some() && identity.is_none() {
             return Ok(None);
         }
-        Ok(one_attribute(&entry, name_attribute).map(str::to_owned))
+        Ok(Some(entry))
     }
 
     pub(super) async fn session_email(

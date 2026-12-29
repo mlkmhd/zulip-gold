@@ -17,6 +17,7 @@ Usage:
   zulip-native restore-site FILE_NAME
   zulip-native set-user-password SUBDOMAIN EMAIL PASSWORD_FILE
   zulip-native sync-ldap-names
+  zulip-native sync-ldap-profile-fields
   zulip-native update-subscriber-counts [--since HOURS] [--realm SUBDOMAIN_OR_ID]
   zulip-native export-scim-reads-policy SUBDOMAIN CLIENT_NAME NAME_FORMATTED TOKEN_FILE [--user-creation] [--user-lifecycle] [--group-writes] [--user-name-notifications] [--user-role-changes] [--user-email-changes] [--custom-profile-fields=JSON]
   zulip-native install-web-assets PACKAGE_DIR
@@ -264,7 +265,7 @@ case "${1:-}" in
         secret_file=$5
         ;;
     update-subscriber-counts) ;;
-    start | stop | upgrade | sync-ldap-names)
+    start | stop | upgrade | sync-ldap-names | sync-ldap-profile-fields)
         if [ "$#" -ne 1 ]; then
             usage >&2
             exit 2
@@ -774,14 +775,17 @@ if [ "$1" = set-user-password ]; then
     admin_with_secret "$password_file" set-user-password "$2" "$3"
     exit 0
 fi
-if [ "$1" = sync-ldap-names ]; then
+if [ "$1" = sync-ldap-names ] || [ "$1" = sync-ldap-profile-fields ]; then
     test -r "${ZULIP_NATIVE_BROWSER_LDAP_POLICY:?Set the LDAP policy}"
     if [ ! -x "$scheduled_worker" ]; then
-        echo "Install zulip-scheduled-worker to synchronize LDAP profile names" >&2
+        echo "Install zulip-scheduled-worker to synchronize LDAP profiles" >&2
         exit 1
     fi
     admin configure-runtime browser-ldap scim-profile-names
-    "${compose[@]}" -f "$directory/compose.ldap-name-sync.yaml" run --rm --no-deps -T ldap-name-sync </dev/null
+    if [ "$1" = sync-ldap-profile-fields ] && [ -z "$configured_urls" ]; then
+        ZULIP_NATIVE_MESSAGE_REALM_URLS=$(admin messaging-realm-urls "$ZULIP_NATIVE_BROWSER_ORIGIN")
+    fi
+    "${compose[@]}" -f "$directory/compose.ldap-name-sync.yaml" run --rm --no-deps -T ldap-profile-sync "--$1" </dev/null
     exit 0
 fi
 if [ "$1" = update-subscriber-counts ]; then

@@ -1827,6 +1827,33 @@ test "$(query -c "SELECT count(*) FROM zulip.zerver_realmauditlog audit JOIN zul
                    AND audit.acting_user_id IS NULL AND audit.event_type=124")" = 1
 native sync-ldap-names | grep -Fxq 'Synchronized 0 directory profile names.'
 
+query <<'SQL'
+INSERT INTO zulip.zerver_customprofilefield
+    (realm_id,name,hint,field_type,field_data,"order",required,editable_by_user,display_in_profile_summary,use_for_user_matching)
+SELECT realm.id,'LDAP Department','',1,'{}',
+       (SELECT coalesce(max("order"),0)+1 FROM zulip.zerver_customprofilefield field WHERE field.realm_id=realm.id),
+       false,false,false,false
+FROM zulip.zerver_realm realm WHERE realm.string_id='';
+SQL
+native sync-ldap-profile-fields | grep -Fxq 'Synchronized custom fields for 1 directory profiles.'
+test "$(query <<'SQL'
+SELECT value.value || ':' || value.rendered_value FROM zulip.zerver_customprofilefieldvalue value
+JOIN zulip.zerver_customprofilefield field ON field.id=value.field_id
+JOIN zulip.zerver_userprofile account ON account.id=value.user_profile_id AND account.realm_id=field.realm_id
+WHERE field.name='LDAP Department' AND account.delivery_email='ldap-fixture@example.test';
+SQL
+)" = 'Systems Operations:<p>Systems Operations</p>'
+test "$(query <<'SQL'
+SELECT count(*) FROM zulip.zerver_message message
+JOIN zulip.zerver_userprofile sender ON sender.id=message.sender_id
+JOIN zulip.zerver_usermessage receipt ON receipt.message_id=message.id
+JOIN zulip.zerver_userprofile account ON account.id=receipt.user_profile_id AND account.realm_id=message.realm_id
+WHERE sender.delivery_email='notification-bot@zulip.com' AND account.delivery_email='ldap-fixture@example.test'
+  AND NOT message.is_channel_message AND message.content LIKE '%New LDAP Department:% Systems Operations%';
+SQL
+)" = 1
+native sync-ldap-profile-fields | grep -Fxq 'Synchronized custom fields for 0 directory profiles.'
+
 # Exercise the website worker through the same HTTP proxy role as production.
 rustc --edition=2024 rust-backend/tests/fixtures/native_website_proxy.rs -o "$scratch/website-proxy"
 website_proxy="$COMPOSE_PROJECT_NAME-website-proxy"

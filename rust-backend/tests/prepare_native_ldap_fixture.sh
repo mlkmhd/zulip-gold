@@ -64,6 +64,7 @@ objectClass: inetOrgPerson
 uid: fixture
 cn: LDAP Fixture
 sn: Fixture
+description: Systems Operations
 mail: ldap-fixture@example.test
 employeeType: active
 employeeNumber: fixture-id
@@ -116,6 +117,7 @@ jq -n --arg url "$url" --rawfile authority "$scratch/ca.pem" --rawfile password 
     user_base:"ou=People,dc=example,dc=test",
     user_filter:"(&(objectClass=inetOrgPerson)(employeeType=active))",
     email_attribute:"mail", username_attribute:"uid", identity_attribute:"employeeNumber", full_name_attribute:"cn",
+    custom_profile_fields:{ldap_department:"description"},
     bind:{dn:"cn=directory-admin,dc=example,dc=test", password:($password | rtrimstr("\n"))},
     certificate_authority_pem:$authority
 }' >"$scratch/policy.json"

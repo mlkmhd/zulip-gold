@@ -15,26 +15,26 @@ use crate::http::{
 
 use super::Policy;
 
-pub(super) enum Notification<'a> {
+pub(in crate::http) enum Notification<'a> {
     Event(Vec<i32>, Value),
     Message(DirectNotice, &'a MessageSendCache),
 }
 
 impl Notification<'_> {
-    pub(super) fn recipients(&self) -> &[i32] {
+    pub(in crate::http) fn recipients(&self) -> &[i32] {
         match self {
             Self::Event(recipients, _) => recipients,
             Self::Message(notice, _) => &notice.recipients,
         }
     }
 
-    pub(super) async fn warm(&mut self) {
+    pub(in crate::http) async fn warm(&mut self) {
         if let Self::Message(notice, cache) = self {
             notice.warm(cache).await;
         }
     }
 
-    pub(super) async fn publish(
+    pub(in crate::http) async fn publish(
         self,
         activity: &ActivityPublisher,
         queues: BTreeMap<&str, Vec<i32>>,
@@ -57,7 +57,7 @@ pub(super) struct ProfileUpdate {
     pub events: Vec<(Vec<i32>, Value)>,
 }
 
-pub(super) struct ProfileNotice {
+pub(in crate::http) struct ProfileNotice {
     input: Input,
     body: Body,
     sender: i32,
@@ -74,7 +74,29 @@ impl ProfileNotice {
         target: i32,
         content: String,
     ) -> Result<Option<Self>, Error> {
-        if messages.realm_urls.get(&policy.realm_id) != Some(&policy.origin)
+        Self::prepare_for_realm(
+            tx,
+            (policy.realm_id, &policy.origin),
+            messages,
+            bot_email,
+            target,
+            content,
+        )
+        .await
+    }
+
+    pub(in crate::http) async fn prepare_for_realm(
+        tx: &Transaction<'_>,
+        (realm, origin): (i32, &str),
+        messages: &ScheduledWriteConfig,
+        bot_email: Option<&str>,
+        target: i32,
+        content: String,
+    ) -> Result<Option<Self>, Error> {
+        if !messages
+            .realm_urls
+            .get(&realm)
+            .is_some_and(|configured| configured == origin)
             || content.chars().count() > messages.max_message_length
         {
             return Ok(None);
@@ -104,10 +126,10 @@ impl ProfileNotice {
         let Some(rendered) = message_send::prepare_send_body(
             tx,
             messages,
-            policy.realm_id,
+            realm,
             sender,
             &content,
-            &policy.origin,
+            origin,
             message_send::AttachmentUse::Disabled,
         )
         .await?
@@ -123,7 +145,7 @@ impl ProfileNotice {
         }))
     }
 
-    pub(super) async fn stage<'tx, 'config>(
+    pub(in crate::http) async fn stage<'tx, 'config>(
         self,
         tx: Transaction<'tx>,
         realm: i32,
@@ -169,7 +191,7 @@ pub(super) fn localized_change(
     )
 }
 
-pub(super) fn localized_changes<'a>(
+pub(in crate::http) fn localized_changes<'a>(
     locales: &Locales,
     profile_language: &str,
     changes: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
