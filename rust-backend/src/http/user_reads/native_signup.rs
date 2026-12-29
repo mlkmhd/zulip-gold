@@ -55,9 +55,29 @@ pub(in crate::http) const VALID_REALM: &str = "
     AND r.default_language='en' AND r.default_avatar_source IN ('G','J') AND r.waiting_period_threshold=0
     AND r.signup_announcements_stream_id IS NULL
     AND r.welcome_message_custom_text='' AND r.demo_organization_scheduled_deletion_date IS NULL
-    AND r.org_type NOT IN (30,35)
-    AND EXISTS (SELECT 1 FROM zulip.zerver_realmauthenticationmethod m
-        WHERE m.realm_id=r.id AND m.name='Email')";
+    AND r.org_type NOT IN (30,35)";
+pub(in crate::http) const EMAIL_AUTH: &str = "EXISTS (
+    SELECT 1 FROM zulip.zerver_realmauthenticationmethod m WHERE m.realm_id=r.id AND m.name='Email')";
+const LDAP_AUTH: &str = "EXISTS (
+    SELECT 1 FROM zulip.zerver_realmauthenticationmethod m WHERE m.realm_id=r.id AND m.name='LDAP')";
+const SIGNUP_AUTH: &str = "EXISTS (
+    SELECT 1 FROM zulip.zerver_realmauthenticationmethod m
+    WHERE m.realm_id=r.id AND m.name IN ('Email','LDAP'))";
+
+fn method_available(ldap_configured: bool) -> &'static str {
+    if ldap_configured {
+        SIGNUP_AUTH
+    } else {
+        EMAIL_AUTH
+    }
+}
+
+fn root_directory_configured(state: &UserReads) -> bool {
+    state
+        .ldap_directory
+        .as_ref()
+        .is_some_and(|directory| directory.configured_for(""))
+}
 const SIGNUP: &str = "
     SELECT p.id, p.email, p.invited_as, p.include_realm_default_subscriptions,
            p.referred_by_id, p.notify_referrer_on_join
@@ -118,14 +138,16 @@ pub(in crate::http) async fn public_signup_available(
     disposable_domains: bool,
     generated_avatars: bool,
     welcome_delivery: bool,
+    ldap_configured: bool,
 ) -> bool {
+    let methods = method_available(ldap_configured);
     let Ok(db) = database.client().await else {
         return false;
     };
     db.query_opt(
         &format!(
             "SELECT 1 FROM zulip.zerver_realm r WHERE r.id=$1 AND r.string_id=''
-                  AND {VALID_REALM} AND NOT r.invite_required
+                  AND {VALID_REALM} AND {methods} AND NOT r.invite_required
                   AND (r.emails_restricted_to_domains OR NOT r.disallow_disposable_email_addresses OR $2)
                   AND (r.default_avatar_source='G' OR $3) AND (NOT r.send_welcome_emails OR $4)"
         ),
@@ -158,10 +180,11 @@ async fn realm<'a>(
         .client()
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let methods = method_available(root_directory_configured(state));
     let Some(row) = db
         .query_opt(
             &format!(
-                "SELECT r.id FROM zulip.zerver_realm r WHERE r.string_id='' AND {VALID_REALM}
+                "SELECT r.id FROM zulip.zerver_realm r WHERE r.string_id='' AND {VALID_REALM} AND {methods}
                    AND (NOT $1 OR NOT r.invite_required)
                    AND (r.emails_restricted_to_domains OR NOT r.disallow_disposable_email_addresses OR $2)
                    AND (r.default_avatar_source='G' OR $3) AND (NOT r.send_welcome_emails OR $4)"
@@ -366,10 +389,11 @@ async fn request_signup_key(
         &[&realm, &email],
     )
     .await?;
+    let methods = method_available(root_directory_configured(state));
     if tx
         .query_opt(
             &format!(
-                "SELECT r.id FROM zulip.zerver_realm r WHERE r.id=$1 AND {VALID_REALM}
+                "SELECT r.id FROM zulip.zerver_realm r WHERE r.id=$1 AND {VALID_REALM} AND {methods}
             AND ($2 OR NOT r.invite_required) AND (r.default_avatar_source='G' OR $3)
             AND (NOT r.send_welcome_emails OR $4) FOR SHARE OF r"
             ),
@@ -690,12 +714,14 @@ async fn finish_signup(
     let tx = db.transaction().await?;
     // Take the organization lock before the confirmation and invitation locks,
     // as in authenticated invitation writes.
-    if tx
+    let methods = method_available(root_directory_configured(state));
+    let Some(authentication) = tx
         .query_opt(
             &format!(
-                "SELECT r.id FROM zulip.zerver_realm r WHERE r.id=$1 AND {VALID_REALM}
-            AND (r.default_avatar_source='G' OR $2) AND (NOT r.send_welcome_emails OR $3)
-            FOR NO KEY UPDATE OF r"
+                "SELECT {EMAIL_AUTH} AS email, {LDAP_AUTH} AS ldap
+             FROM zulip.zerver_realm r WHERE r.id=$1 AND {VALID_REALM} AND {methods}
+               AND (r.default_avatar_source='G' OR $2) AND (NOT r.send_welcome_emails OR $3)
+             FOR NO KEY UPDATE OF r"
             ),
             &[
                 &realm,
@@ -704,10 +730,9 @@ async fn finish_signup(
             ],
         )
         .await?
-        .is_none()
-    {
+    else {
         return Ok(None);
-    }
+    };
     let Some(row) = tx
         .query_opt(&format!("{SIGNUP} FOR UPDATE OF c,p"), &[&realm, &key])
         .await?
@@ -721,22 +746,14 @@ async fn finish_signup(
         return Ok(None);
     };
     let input = match directory {
-        Some(directory) if directory.email.eq_ignore_ascii_case(email) => {
-            let enabled: bool = tx
-                .query_one(
-                    "SELECT EXISTS(SELECT FROM zulip.zerver_realmauthenticationmethod
-                               WHERE realm_id=$1 AND name='LDAP')",
-                    &[&realm],
-                )
-                .await?
-                .try_get(0)?;
-            if !enabled {
-                return Ok(None);
-            }
+        Some(directory)
+            if directory.email.eq_ignore_ascii_case(email)
+                && authentication.try_get::<_, bool>("ldap")? =>
+        {
             Identity::from_directory(form, email)
         }
-        Some(_) => return Ok(None),
-        None => policy.signup_input(form, email),
+        None if authentication.try_get::<_, bool>("email")? => policy.signup_input(form, email),
+        _ => return Ok(None),
     };
     let Some(input) = input else {
         return Ok(None);

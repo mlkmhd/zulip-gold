@@ -9,8 +9,11 @@ use serde_json::{Value, json};
 use tokio_postgres::{Error, Transaction};
 
 use super::{
-    activity::ActivityPublisher, invitation_write, public_settings::BrandingPolicy,
-    realm_write::RealmWrite, user_reads::native_signup::VALID_REALM,
+    activity::ActivityPublisher,
+    invitation_write,
+    public_settings::BrandingPolicy,
+    realm_write::RealmWrite,
+    user_reads::native_signup::{EMAIL_AUTH, VALID_REALM},
 };
 use crate::native_mail_job::{self, TextEmail};
 
@@ -387,7 +390,7 @@ async fn native_signup_invitation(
                 WHERE chosen.preregistrationuser_id=p.id
                   AND (channel.id IS NULL OR channel.invite_only OR channel.deactivated))
          FROM zulip.zerver_preregistrationuser p JOIN zulip.zerver_realm r ON r.id=p.realm_id
-         WHERE p.id=$1 AND r.id=$2 AND r.string_id='' AND {VALID_REALM}
+         WHERE p.id=$1 AND r.id=$2 AND r.string_id='' AND {VALID_REALM} AND {EMAIL_AUTH}
            AND (r.default_avatar_source='G' OR $3) AND (NOT r.send_welcome_emails OR $4)"),
         &[&id, &realm, &account.supports_generated_avatars(), &account.supports_welcome_delivery()],
     ).await?;

@@ -8984,10 +8984,6 @@ optional channel or topic, and a message range or explicit message IDs.
 
 ### Enable outgoing webhook direct messages in native Compose
 
-Generic replies can include a choice widget in `widget_content`. The worker
-saves it with the reply, and the same format is available when sending
-messages through the native API.
-
 Set `ZULIP_NATIVE_OUTGOING_WEBHOOK_PROXY` to the HTTP origin of a reachable
 Smokescreen proxy with the `webhook` role configured. Run the native
 installer's `start` command with that setting to enable the outgoing webhook
@@ -12647,8 +12643,10 @@ by their directory email address. Eligible users can sign in to the browser,
 exchange their directory credentials for an API key, or reauthenticate to
 retrieve the API key from an existing browser session. The native root
 organization signup flow can provision an account after email confirmation
-and verification of the LDAP password when Email and LDAP are enabled.
-The resulting account uses the directory credential for future sign-ins.
+and verification of the LDAP password. An LDAP-only organization requires
+a directory account to finish signup. With Email also enabled, people
+outside the directory can still create an account with a local password.
+The resulting LDAP account uses the directory credential for future sign-ins.
 LDAP synchronization uses the existing Django deployment.
 
 The local password settings and recovery routes use the same directory

@@ -178,27 +178,35 @@ SQL
 
     if [ "${ZULIP_NATIVE_ENABLE_SIGNUP:-0}" = 1 ] && declare -F ldap_fixture_mail >/dev/null; then
         new_account=new-ldap-fixture@example.test
-        : >"$scratch/ldap-cookies"
-        request 200 /register/
-        signup_token=$(sed -n 's/.*name="csrfmiddlewaretoken" value="\([A-Za-z0-9]*\)".*/\1/p' "$scratch/ldap-body")
-        test "${#signup_token}" = 64
-        request 302 /accounts/home/ --header "Origin: $ZULIP_NATIVE_BROWSER_ORIGIN" \
-            --data-urlencode "csrfmiddlewaretoken=$signup_token" --data-urlencode "email=$new_account"
-        grep -qi '^location: /accounts/send_confirm/' "$scratch/ldap-headers"
-        for _ in {1..25}; do
-            ldap_fixture_mail >"$scratch/ldap-mail"
-            if "$mail_checks" link "$scratch/ldap-mail" "$ZULIP_NATIVE_BROWSER_ORIGIN" \
-                "$new_account" 'Confirm your Zulip email address' /accounts/do_confirm/ >"$scratch/ldap-signup"; then
-                break
-            fi
-            sleep 1
-        done
-        signup_link=$(sed -n 's|^url = "https://[^/]*\(/accounts/do_confirm/[^"]*\)"$|\1|p' "$scratch/ldap-signup")
-        test -n "$signup_link"
-        request 302 "$signup_link"
-        request 200 /accounts/finish-registration/
-        signup_token=$(sed -n 's/.*name="csrfmiddlewaretoken" value="\([A-Za-z0-9]*\)".*/\1/p' "$scratch/ldap-body")
-        test "${#signup_token}" = 64
+        query <<'SQL'
+DELETE FROM zulip.zerver_realmauthenticationmethod method USING zulip.zerver_realm realm
+WHERE method.realm_id=realm.id AND realm.string_id='' AND method.name='Email';
+SQL
+        open_signup() {
+            local address=$1
+            : >"$scratch/ldap-cookies"
+            request 200 /register/
+            signup_token=$(sed -n 's/.*name="csrfmiddlewaretoken" value="\([A-Za-z0-9]*\)".*/\1/p' "$scratch/ldap-body")
+            test "${#signup_token}" = 64
+            request 302 /accounts/home/ --header "Origin: $ZULIP_NATIVE_BROWSER_ORIGIN" \
+                --data-urlencode "csrfmiddlewaretoken=$signup_token" --data-urlencode "email=$address"
+            grep -qi '^location: /accounts/send_confirm/' "$scratch/ldap-headers"
+            for _ in {1..25}; do
+                ldap_fixture_mail >"$scratch/ldap-mail"
+                if "$mail_checks" link "$scratch/ldap-mail" "$ZULIP_NATIVE_BROWSER_ORIGIN" \
+                    "$address" 'Confirm your Zulip email address' /accounts/do_confirm/ >"$scratch/ldap-signup"; then
+                    break
+                fi
+                sleep 1
+            done
+            signup_link=$(sed -n 's|^url = "https://[^/]*\(/accounts/do_confirm/[^"]*\)"$|\1|p' "$scratch/ldap-signup")
+            test -n "$signup_link"
+            request 302 "$signup_link"
+            request 200 /accounts/finish-registration/
+            signup_token=$(sed -n 's/.*name="csrfmiddlewaretoken" value="\([A-Za-z0-9]*\)".*/\1/p' "$scratch/ldap-body")
+            test "${#signup_token}" = 64
+        }
+        open_signup "$new_account"
         request 400 /accounts/finish-registration/ --header "Origin: $ZULIP_NATIVE_BROWSER_ORIGIN" \
             --data-urlencode "csrfmiddlewaretoken=$signup_token" --data-urlencode 'full_name=New LDAP Fixture' \
             --data-urlencode "password@$wrong_password"
@@ -220,7 +228,18 @@ SELECT EXISTS (
 SQL
 )" = t
         sign_in 302 new-fixture "$directory_password"
-        printf 'Native LDAP signup verified email and the directory password and saved a linked account.\n'
+        open_signup outside-directory@example.test
+        printf '%s' "$(openssl rand -hex 24)" >"$scratch/outside-directory-password"
+        request 400 /accounts/finish-registration/ --header "Origin: $ZULIP_NATIVE_BROWSER_ORIGIN" \
+            --data-urlencode "csrfmiddlewaretoken=$signup_token" --data-urlencode 'full_name=Outside Directory' \
+            --data-urlencode "password@$scratch/outside-directory-password"
+        test "$(query -c "SELECT count(*) FROM zulip.zerver_userprofile
+                         WHERE delivery_email='outside-directory@example.test'")" = 0
+        query <<'SQL'
+INSERT INTO zulip.zerver_realmauthenticationmethod (name,realm_id)
+SELECT 'Email',id FROM zulip.zerver_realm WHERE string_id='';
+SQL
+        printf 'Native LDAP-only signup linked a directory account and declined a local password for an unmanaged address.\n'
     fi
     if [ "$method_was_enabled" = 0 ]; then
         query <<'SQL'

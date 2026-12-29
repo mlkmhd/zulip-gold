@@ -49,6 +49,11 @@ pub(super) struct Identity {
     pub directory_id: Option<String>,
 }
 
+fn directory_error(_: ldap3::LdapError) -> io::Error {
+    // A directory can include credential material in its result diagnostics.
+    io::Error::other("LDAP directory request failed")
+}
+
 fn attribute_name(name: &str) -> bool {
     name.starts_with(|first: char| first.is_ascii_alphabetic())
         && name
@@ -195,7 +200,7 @@ impl Directory {
         if search.1.rc == 4 {
             return Ok(None);
         }
-        let (mut entries, result) = search.success()?;
+        let (mut entries, result) = search.success().map_err(directory_error)?;
         if entries.len() != 1 || !result.refs.is_empty() {
             return Ok(None);
         }
@@ -221,13 +226,14 @@ impl Directory {
         let bind = ldap
             .with_timeout(REQUEST_TIMEOUT)
             .simple_bind(&entry.dn, password)
-            .await?;
+            .await
+            .map_err(directory_error)?;
         let _ = ldap.with_timeout(REQUEST_TIMEOUT).unbind().await;
         // Invalid credentials. Preserve other failures as service errors.
         if bind.rc == 49 {
             return Ok(None);
         }
-        bind.success()?;
+        bind.success().map_err(directory_error)?;
         Ok(Some(Identity {
             email: address.to_owned(),
             directory_id,
@@ -268,16 +274,18 @@ impl Directory {
         if search.1.rc == 4 {
             return Ok(true);
         }
-        let (entries, result) = search.success()?;
+        let (entries, result) = search.success().map_err(directory_error)?;
         if entries.is_empty() && !result.refs.is_empty() {
             return Err(io::Error::other("Incomplete LDAP account lookup").into());
         }
         Ok(!entries.is_empty())
     }
 
-    async fn connect(&self) -> Result<Ldap, ldap3::LdapError> {
+    async fn connect(&self) -> io::Result<Ldap> {
         let (connection, mut ldap) =
-            LdapConnAsync::with_settings(self.settings.clone(), &self.policy.url).await?;
+            LdapConnAsync::with_settings(self.settings.clone(), &self.policy.url)
+                .await
+                .map_err(directory_error)?;
         tokio::spawn(async move {
             let _ = connection.drive().await;
         });
@@ -285,8 +293,9 @@ impl Directory {
         if let Some(bind) = &self.policy.bind {
             ldap.with_timeout(REQUEST_TIMEOUT)
                 .simple_bind(&bind.dn, &bind.password)
-                .await?
-                .success()?;
+                .await
+                .and_then(|result| result.success())
+                .map_err(directory_error)?;
         }
         Ok(ldap)
     }
@@ -298,7 +307,7 @@ impl Directory {
         value: &str,
         attributes: Vec<&str>,
         maximum: i32,
-    ) -> Result<SearchResult, ldap3::LdapError> {
+    ) -> io::Result<SearchResult> {
         let filter = format!(
             "(&{}({}={}))",
             self.policy.user_filter,
@@ -309,6 +318,7 @@ impl Directory {
             .with_timeout(REQUEST_TIMEOUT)
             .search(&self.policy.user_base, Scope::Subtree, &filter, attributes)
             .await
+            .map_err(directory_error)
     }
 }
 
