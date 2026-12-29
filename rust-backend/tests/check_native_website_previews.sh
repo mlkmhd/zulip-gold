@@ -234,6 +234,17 @@ SQL
     jq -e --arg raw "$dropbox_raw_image" '.rendered | contains($raw) and contains("message_inline_image")' \
         "$scratch/website-preview-body" >/dev/null
 
+    github_url=https://github.com/native-fixture/mock/blob/main/artwork/panel.png
+    github_raw=https://raw.githubusercontent.com/native-fixture/mock/main/artwork/panel.png
+    github_encoded=$(printf '%s' "$github_raw" | od -An -v -tx1 | tr -d '[:space:]')
+    github_image=$(send "[Repository fixture image]($github_url)")
+    http "/api/v1/messages/$github_image"
+    jq -e --arg url "$github_url" --arg source "$github_encoded" '
+        .message.content | contains($url) and contains($source)
+        and contains("Repository fixture image") and contains("message_inline_image")
+        and contains("https://camo.example.test/") and (contains("message_embed") | not)
+    ' "$scratch/website-preview-body" >/dev/null
+
     query -c "UPDATE zulip.zerver_realm SET inline_url_embed_preview=false WHERE string_id=''"
     http /api/v1/messages/render --data-urlencode "content=[A local lesson]($youtube_url)"
     jq -e '.rendered | contains("A local lesson") and contains("youtube-video")

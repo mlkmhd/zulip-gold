@@ -126,7 +126,7 @@ pub fn vimeo_id(url: &str) -> Result<Option<String>, Unsupported> {
 }
 
 /// Return only rewrites; the caller keeps the original object when unmodified.
-#[cfg(any(feature = "python", test))]
+#[cfg(any(feature = "http", feature = "python", test))]
 pub fn github_image_url(url: &str) -> Result<Option<String>, Unsupported> {
     let cleaned = clean_urlsplit_input(url);
     let url = split(&cleaned)?;

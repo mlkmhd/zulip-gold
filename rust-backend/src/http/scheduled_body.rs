@@ -339,20 +339,16 @@ pub(super) fn external_image_link(href: &str) -> bool {
         && host.rsplit_once('.').is_some_and(|(_, tld)| {
             !tld.is_empty() && tld.bytes().all(|byte| byte.is_ascii_alphabetic())
         })
-        && ![
-            "dropbox.com",
-            "github.com",
-            "linx.li",
-            "pasteboard.co",
-            "wikipedia.org",
-        ]
-        .iter()
-        .any(|site| {
-            host == *site
-                || host
-                    .strip_suffix(*site)
-                    .is_some_and(|prefix| prefix.ends_with('.'))
-        })
+        && (!(host == "github.com" || host.ends_with(".github.com"))
+            || crate::markdown_preview_urls::github_image_url(href).is_ok_and(|url| url.is_some()))
+        && !["dropbox.com", "linx.li", "pasteboard.co", "wikipedia.org"]
+            .iter()
+            .any(|site| {
+                host == *site
+                    || host
+                        .strip_suffix(*site)
+                        .is_some_and(|prefix| prefix.ends_with('.'))
+            })
         && !parts.path.starts_with("/user_uploads/")
         && image_path(parts.path)
 }
