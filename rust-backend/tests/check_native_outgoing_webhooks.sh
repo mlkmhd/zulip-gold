@@ -3,6 +3,7 @@
     set -Eeuo pipefail
     fixture="$scratch/bot-rotation-fixtures"
     member=$(jq -er '."rotation-member".id | numbers' "$fixture")
+    peer=$(jq -er '."rotation-admin".id | numbers' "$fixture")
     jq -er '."rotation-member" | "user = \"" + .email + ":" + .key + "\""' "$fixture"         >"$scratch/webhook-member-auth"
     bot=$(query <<'SQL'
 WITH bot AS MATERIALIZED (
@@ -106,15 +107,67 @@ SELECT count(*) = 2 AND count(*) FILTER (
 SQL
 )" = t
 
-    webhook_fixture_log | jq -se --argjson first "$first" --argjson second "$second"         --argjson member "$member" --argjson bot "$bot" '
-        length == 2 and ([.[].message.id] == [$first, $second]) and
+    query --set=bot="$bot" <<'SQL'
+UPDATE zulip.zerver_service SET base_url = 'http://webhook-fixture.test/reply', interface = 1 WHERE user_profile_id = :bot;
+SQL
+    request 200 messages --data-urlencode type=direct --data-urlencode "to=[$bot,$peer]" \
+        --data-urlencode 'content=Test a native webhook in a group direct message'
+    group=$(jq -er '.id | numbers' "$body")
+    wait_handled "$group"
+    test "$(query --set=group="$group" --set=bot="$bot" --set=member="$member" --set=peer="$peer" <<'SQL'
+SELECT count(*) = 1
+FROM zulip.zerver_message response
+JOIN zulip.zerver_message request ON request.id = :group
+JOIN zulip.zerver_recipient recipient ON recipient.id = request.recipient_id
+WHERE response.sender_id = :bot AND response.recipient_id = request.recipient_id
+    AND recipient.type = 3 AND response.content = 'Webhook **reply**'
+    AND response.rendered_content LIKE '%<strong>reply</strong>%'
+    AND (SELECT count(*) FROM zulip.zerver_usermessage receipt
+        WHERE receipt.message_id = response.id AND receipt.user_profile_id IN (:member, :peer)) = 2;
+SQL
+)" = t
+    policy=$(query --set=member="$member" <<'SQL'
+SELECT realm.direct_message_permission_group_id FROM zulip.zerver_realm realm
+JOIN zulip.zerver_userprofile account ON account.realm_id = realm.id AND account.id = :member;
+SQL
+    )
+    query --set=member="$member" <<'SQL'
+UPDATE zulip.zerver_realm realm SET direct_message_permission_group_id = nobody.usergroup_ptr_id
+FROM zulip.zerver_userprofile account, zulip.zerver_namedusergroup nobody
+WHERE account.id = :member AND account.realm_id = realm.id AND nobody.realm_id = realm.id
+    AND nobody.name = 'role:nobody' AND nobody.is_system_group;
+SQL
+    request 501 messages --data-urlencode type=direct --data-urlencode "to=[$bot,$peer]" \
+        --data-urlencode 'content=The webhook must observe group direct-message policy'
+    query --set=member="$member" --set=policy="$policy" <<'SQL'
+UPDATE zulip.zerver_realm realm SET direct_message_permission_group_id = :policy
+FROM zulip.zerver_userprofile account WHERE account.id = :member AND account.realm_id = realm.id;
+SQL
+
+    # A queued retry can outlive the bot's active account.
+    query --set=bot="$bot" --set=first="$first" <<'SQL'
+BEGIN;
+UPDATE zulip.zerver_userprofile SET is_active = false WHERE id = :bot;
+UPDATE zulip.native_outgoing_webhook SET handled = false, payload = '{}', reply = NULL
+WHERE message_id = :first AND service_id IN (SELECT id FROM zulip.zerver_service WHERE user_profile_id = :bot);
+COMMIT;
+SQL
+    wait_handled "$first"
+    test "$(query --set=bot="$bot" <<'SQL'
+SELECT count(*) = 3 FROM zulip.zerver_message WHERE sender_id = :bot;
+SQL
+)" = t
+
+    webhook_fixture_log | jq -se --argjson first "$first" --argjson second "$second" \
+        --argjson member "$member" --argjson bot "$bot" --argjson group "$group" --argjson peer "$peer" '
+        length == 3 and ([.[].message.id] == [$first, $second, $group]) and
         all(.[];
             .trigger == "direct_message" and .token == "native-webhook-fixture-token" and
             .bot_email == "webhook-bot@example.test" and .bot_full_name == "Native webhook bot" and
             .data == .message.content and .message.sender_id == $member and
             .message.type == "private" and .message.content_type == "text/x-markdown" and
-            ([.message.display_recipient[].id] | sort) == ([$member, $bot] | sort) and
+            ([.message.display_recipient[].id] | sort) == (if .message.id == $group then [$member, $bot, $peer] else [$member, $bot] end | sort) and
             (.message | has("sender_delivery_email") | not))
     ' >/dev/null
-    printf 'Native outgoing webhooks used the required proxy, delivered a rendered direct reply and handled both no-reply and Slack direct messages.\n'
+    printf 'Native outgoing webhooks delivered personal and group replies, checked group permissions, and canceled work for an inactive bot.\n'
 )

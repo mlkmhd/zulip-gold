@@ -8990,12 +8990,12 @@ installer's `start` command with that setting to enable the outgoing webhook
 worker and grant its database access. The worker uses the same service
 definitions as existing Zulip installations.
 
-The native worker accepts one-to-one direct messages from people to
-configured Generic webhook bots. It queues service calls alongside the
+The native worker accepts personal and group direct messages from people to
+configured Generic webhook bots. Group conversations follow the organization's
+direct-message permissions. It queues service calls alongside the
 message transaction and sends supported text replies to the same conversation.
 It returns the standard failure message for direct messages to Slack webhook
-bots. Use the Django worker for channel mentions, group direct messages, and
-rich webhook responses. Configure webhook bot services in the existing Django
+bots. Use the Django worker for channel mentions and rich webhook responses. Configure webhook bot services in the existing Django
 deployment before enabling this native worker.
 
 ### Enable message summaries in native Compose

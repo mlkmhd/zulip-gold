@@ -26,14 +26,14 @@ const CA_BUNDLE: &str = "/etc/ssl/certs/ca-certificates.crt";
 pub(super) async fn enqueue_direct(
     tx: &Transaction<'_>,
     message: i32,
-    bot: i32,
+    bots: &[i32],
     payload: &Value,
 ) -> Result<(), DatabaseError> {
     tx.execute(
         "INSERT INTO zulip.native_outgoing_webhook (message_id,service_id,payload)
-         SELECT $1,id,$3 FROM zulip.zerver_service WHERE user_profile_id=$2 AND interface IN (1,2)
+         SELECT $1,id,$3 FROM zulip.zerver_service WHERE user_profile_id=ANY($2::integer[]) AND interface IN (1,2)
          ON CONFLICT DO NOTHING",
-        &[&message, &bot, &payload.to_string()],
+        &[&message, &bots, &payload.to_string()],
     )
     .await?;
     Ok(())
@@ -92,16 +92,38 @@ async fn pending(tx: &Transaction<'_>) -> Result<Option<Row>, DatabaseError> {
     tx.query_opt(
         "SELECT q.message_id,q.service_id,q.payload,q.attempts,q.reply,
                 service.interface,service.base_url,service.token,
-                message.realm_id,message.sender_id,bot.id AS bot,bot.email AS bot_email,bot.full_name AS bot_name
+                message.realm_id,bot.id AS bot,bot.email AS bot_email,bot.full_name AS bot_name,
+                CASE WHEN recipient.type=3 THEN ARRAY(
+                    SELECT membership.user_profile_id FROM zulip.zerver_subscription membership
+                    WHERE membership.recipient_id=recipient.id AND membership.active
+                          AND membership.user_profile_id<>bot.id
+                    ORDER BY membership.user_profile_id
+                ) ELSE ARRAY[message.sender_id] END AS recipients,
+                (NOT realm.deactivated AND NOT message.is_channel_message
+                 AND recipient.type IN (1,3)
+                 AND bot.realm_id=realm.id AND bot.is_active AND bot.is_bot AND bot.bot_type=3
+                 AND sender.realm_id=realm.id AND NOT sender.is_bot AND sender.is_active
+                 AND EXISTS (SELECT FROM zulip.zerver_usermessage receipt
+                    WHERE receipt.message_id=message.id AND receipt.user_profile_id=bot.id)
+                 AND (recipient.type=1 OR (
+                     (SELECT count(*) FROM zulip.zerver_subscription subscription
+                      WHERE subscription.recipient_id=recipient.id AND subscription.active
+                        AND subscription.user_profile_id IN (bot.id,sender.id)) = 2
+                     AND NOT EXISTS (
+                     SELECT FROM zulip.zerver_subscription membership
+                     JOIN zulip.zerver_userprofile participant ON participant.id=membership.user_profile_id
+                     WHERE membership.recipient_id=recipient.id AND membership.active
+                        AND (participant.realm_id<>realm.id OR NOT participant.is_active
+                             OR participant.is_mirror_dummy OR participant.role=600)
+                 )))) AS eligible
          FROM zulip.native_outgoing_webhook q
          JOIN zulip.zerver_service service ON service.id=q.service_id
          JOIN zulip.zerver_message message ON message.id=q.message_id
-         JOIN zulip.zerver_realm realm ON realm.id=message.realm_id AND NOT realm.deactivated
-         JOIN zulip.zerver_userprofile bot ON bot.id=service.user_profile_id AND bot.realm_id=realm.id
-         JOIN zulip.zerver_userprofile sender ON sender.id=message.sender_id AND sender.realm_id=realm.id
-         JOIN zulip.zerver_usermessage receipt ON receipt.message_id=message.id AND receipt.user_profile_id=bot.id
-         WHERE NOT q.handled AND q.next_attempt<=statement_timestamp() AND NOT message.is_channel_message
-           AND bot.is_active AND bot.is_bot AND bot.bot_type=3 AND NOT sender.is_bot AND sender.is_active
+         JOIN zulip.zerver_recipient recipient ON recipient.id=message.recipient_id
+         JOIN zulip.zerver_realm realm ON realm.id=message.realm_id
+         JOIN zulip.zerver_userprofile bot ON bot.id=service.user_profile_id
+         JOIN zulip.zerver_userprofile sender ON sender.id=message.sender_id
+         WHERE NOT q.handled AND q.next_attempt<=statement_timestamp()
          ORDER BY q.next_attempt,q.message_id,q.service_id LIMIT 1 FOR UPDATE OF q SKIP LOCKED",
         &[],
     ).await
@@ -119,6 +141,11 @@ async fn process(
         return Ok(false);
     };
     let ids = (job.try_get("message_id")?, job.try_get("service_id")?);
+    if job.try_get::<_, Option<bool>>("eligible")? != Some(true) {
+        finish(&tx, ids, job.try_get("bot")?).await?;
+        tx.commit().await?;
+        return Ok(true);
+    }
     if let Some(reply) = job.try_get::<_, Option<String>>("reply")? {
         reply_to_message(tx, activity, config, &job, ids, &reply, response_client).await?;
         return Ok(true);
@@ -181,6 +208,9 @@ async fn request(job: &Row, proxy: &str) -> Result<Outcome, WorkerError> {
                     | "rendered_content"
                     | "reactions"
                     | "submessages"
+                    | "subject"
+                    | "is_me_message"
+                    | "topic_links"
             )
         });
         fields.insert("content_type".into(), json!("text/x-markdown"));
@@ -282,7 +312,6 @@ async fn reply_to_message(
 ) -> Result<(), WorkerError> {
     let bot: i32 = job.try_get("bot")?;
     let realm: i32 = job.try_get("realm_id")?;
-    let recipient: i32 = job.try_get("sender_id")?;
     let Some(origin) = config.realm_urls.get(&realm) else {
         return Err("Missing realm URL for outgoing webhook reply".into());
     };
@@ -315,15 +344,16 @@ async fn reply_to_message(
     }
     let rendered = rendered.ok_or("Could not render the outgoing webhook response")?;
     finish(&tx, ids, bot).await?;
-    let input = Input::internal_direct(content.to_owned(), recipient);
+    let recipients: Vec<i32> = job.try_get("recipients")?;
+    let input = Input::internal_direct_to(content.to_owned(), recipients.clone());
     let prepared = input
         .prepare_direct(
             tx,
             config,
             bot,
             realm,
-            &[recipient],
-            DirectMode::BotMessage(rendered.body),
+            &recipients,
+            DirectMode::WebhookReply(rendered.body),
         )
         .await?;
     let prepared =

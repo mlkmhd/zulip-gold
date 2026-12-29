@@ -83,6 +83,7 @@ pub(super) enum DirectMode {
     User,
     Welcome,
     BotMessage(Body),
+    WebhookReply(Body),
     ProfileNotice(Body),
     Onboarding(Body, Box<super::user_create::CreatedEffects>),
 }
@@ -150,10 +151,14 @@ impl Input {
     }
 
     pub(super) fn internal_direct(content: String, recipient: i32) -> Self {
+        Self::internal_direct_to(content, vec![recipient])
+    }
+
+    pub(super) fn internal_direct_to(content: String, recipients: Vec<i32>) -> Self {
         Self {
             content,
             attachment_use: AttachmentUse::Disabled,
-            target: Target::Direct(vec![recipient]),
+            target: Target::Direct(recipients),
             read: Some(false),
             local_id: None,
             queue_id: None,
@@ -254,6 +259,7 @@ impl Input {
         mode: DirectMode,
     ) -> Result<Option<PreparedDirect<'tx>>, Error> {
         let internal = !matches!(mode, DirectMode::User);
+        let webhook_reply = matches!(mode, DirectMode::WebhookReply(_));
         let disable_external_notifications =
             matches!(mode, DirectMode::Welcome | DirectMode::Onboarding(..));
         let guest_recipient = match &mode {
@@ -302,31 +308,31 @@ impl Input {
                  FROM zulip.zerver_userprofile u JOIN zulip.zerver_realm r ON r.id = u.realm_id
                  WHERE u.id = ANY($1::integer[]) AND u.is_active AND NOT r.deactivated
                    AND NOT u.is_mirror_dummy AND (u.role <> 600 OR u.id = $5)
-                   AND ((r.id = $2 AND (NOT u.is_bot OR (NOT $4::boolean
+                   AND ((r.id = $2 AND (NOT u.is_bot OR $7::boolean OR (NOT $4::boolean
                        AND (u.bot_type = 1 OR ($6::boolean AND u.bot_type = 3 AND u.id <> $3)))))
                         OR ($4::boolean AND u.id = $3 AND u.is_bot))
                  ORDER BY u.id",
-                &[&members, &realm, &sender, &internal, &guest_recipient, &config.native_outgoing_webhooks],
+                &[&members, &realm, &sender, &internal, &guest_recipient, &config.native_outgoing_webhooks, &webhook_reply],
             )
             .await?;
         if profiles.len() != members.len() {
             return Ok(None);
         }
         let sender_index = members.binary_search(&sender).expect("sender in DM");
-        let mut outgoing_webhook = None;
-        if config.native_outgoing_webhooks && !internal {
+        let mut outgoing_webhooks = Vec::new();
+        if config.native_outgoing_webhooks
+            && !internal
+            && !profiles[sender_index].try_get::<_, bool>("is_bot")?
+        {
             for profile in &profiles {
                 if profile.try_get::<_, bool>("is_bot")?
                     && profile.try_get::<_, Option<i16>>("bot_type")? == Some(3)
                 {
-                    if members.len() != 2 || profiles[sender_index].try_get::<_, bool>("is_bot")? {
-                        return Ok(None);
-                    }
-                    outgoing_webhook = Some(profile.try_get("id")?);
+                    outgoing_webhooks.push(profile.try_get("id")?);
                 }
             }
         }
-        if !internal && members.len() > 1 && outgoing_webhook.is_none() {
+        if !internal && members.len() > 1 {
             let result = scheduled_permissions::check(
                 &transaction,
                 sender,
@@ -356,9 +362,9 @@ impl Input {
             }
         }
         let (rendered, effects) = match mode {
-            DirectMode::BotMessage(body) | DirectMode::ProfileNotice(body) => {
-                (PreparedBody::without_attachments(body), None)
-            }
+            DirectMode::BotMessage(body)
+            | DirectMode::WebhookReply(body)
+            | DirectMode::ProfileNotice(body) => (PreparedBody::without_attachments(body), None),
             DirectMode::Onboarding(body, effects) => {
                 (PreparedBody::without_attachments(body), Some(effects))
             }
@@ -396,7 +402,7 @@ impl Input {
             attachments: rendered.attachments,
             thumbnails: rendered.thumbnails,
             sender_index,
-            outgoing_webhook,
+            outgoing_webhooks,
             members,
             profiles,
             scheduled_job: None,
@@ -672,7 +678,7 @@ pub(super) struct PreparedDirect<'a> {
     members: Vec<i32>,
     profiles: Vec<Row>,
     sender_index: usize,
-    outgoing_webhook: Option<i32>,
+    outgoing_webhooks: Vec<i32>,
     scheduled_job: Option<super::scheduled_delivery::Completion>,
 }
 
@@ -960,11 +966,11 @@ impl<'a> PreparedDirect<'a> {
             "disable_external_notifications": self.disable_external_notifications,
         });
         input.add_local_fields(&mut event);
-        if let Some(bot) = self.outgoing_webhook {
+        if !self.outgoing_webhooks.is_empty() {
             native_outgoing_webhooks::enqueue_direct(
                 &self.transaction,
                 id,
-                bot,
+                &self.outgoing_webhooks,
                 &event["message_dict"],
             )
             .await?;
