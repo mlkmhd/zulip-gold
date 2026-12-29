@@ -3,7 +3,7 @@
 #[cfg(unix)]
 mod posix {
     use std::{
-        ffi::CString,
+        ffi::{CStr, CString},
         fs::File,
         io::{self, Write},
         os::fd::{AsRawFd, FromRawFd},
@@ -133,6 +133,18 @@ mod posix {
                 return Err(error);
             }
             Ok(())
+        }
+
+        pub fn has_regular_file(&self, name: &str) -> io::Result<bool> {
+            let mut directory = self.0.try_clone()?;
+            for part in name.split('/') {
+                directory = match open_directory(&directory, &component(part)?) {
+                    Ok(child) => child,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+                    Err(error) => return Err(error),
+                };
+            }
+            has_regular_file(&directory)
         }
 
         pub fn plan_delete(&self, name: &str) -> io::Result<Deletion> {
@@ -273,7 +285,39 @@ mod posix {
         }
     }
 
-    fn open_directory(parent: &File, name: &CString) -> io::Result<File> {
+    fn has_regular_file(directory: &File) -> io::Result<bool> {
+        use rustix::fs::{AtFlags, Dir, FileType, statat};
+
+        for entry in Dir::read_from(directory)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if matches!(name.to_bytes(), b"." | b"..") {
+                continue;
+            }
+            let kind = match entry.file_type() {
+                FileType::Unknown => match statat(directory, name, AtFlags::SYMLINK_NOFOLLOW) {
+                    Ok(stat) => FileType::from_raw_mode(stat.st_mode),
+                    Err(rustix::io::Errno::NOENT) => continue,
+                    Err(error) => return Err(error.into()),
+                },
+                kind => kind,
+            };
+            match kind {
+                FileType::RegularFile => return Ok(true),
+                FileType::Directory => match open_directory(directory, name) {
+                    Ok(child) if has_regular_file(&child)? => return Ok(true),
+                    Ok(_) => {}
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                },
+                FileType::Symlink => return Err(invalid_path()),
+                _ => {}
+            }
+        }
+        Ok(false)
+    }
+
+    fn open_directory(parent: &File, name: &CStr) -> io::Result<File> {
         // SAFETY: parent is an owned descriptor and name is a valid C string.
         let fd = unsafe {
             libc::openat(
@@ -321,6 +365,10 @@ mod unsupported {
 
     impl LocalStorage {
         pub fn open(_path: &Path) -> io::Result<Self> {
+            Err(io::Error::from(io::ErrorKind::Unsupported))
+        }
+
+        pub fn has_regular_file(&self, _name: &str) -> io::Result<bool> {
             Err(io::Error::from(io::ErrorKind::Unsupported))
         }
 

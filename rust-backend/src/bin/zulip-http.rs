@@ -128,6 +128,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         );
     }
     let public_pages = env::var_os("ZULIP_RUST_PUBLIC_PAGES_SNAPSHOT");
+    let realm_import_status = env::var_os("ZULIP_RUST_REALM_IMPORT_STATUS_POLICY");
     let realm_selector = env::var_os("ZULIP_RUST_REALM_SELECTOR_CONFIG");
     let browser_login_policy = env::var_os("ZULIP_RUST_BROWSER_LOGIN_POLICY");
     let native_browser_origin = optional_env("ZULIP_RUST_NATIVE_BROWSER_ORIGIN")?;
@@ -196,6 +197,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 }
                 (None, Some(browser)) => app.merge(browser),
                 (None, None) => app,
+            };
+            let app = if let Some(path) = realm_import_status {
+                app.merge(
+                    _zulip_backend::http::realm_import_status::router(
+                        Path::new(&path),
+                        &locale_dir,
+                        &database,
+                    )
+                    .await?,
+                )
+            } else {
+                app
             };
             let app = if let Some(path) = browser_login_policy {
                 app.merge(browser_login_router(&database, Path::new(&path)).await?)

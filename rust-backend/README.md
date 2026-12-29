@@ -13003,6 +13003,23 @@ option. Django validates the form, sends the email and uses the confirmed
 request to create the organization or start an import.
 Unset the switch and restart Django to roll back.
 
+### Stage realm import status
+
+Set `ZULIP_RUST_REALM_IMPORT_STATUS_POLICY` to a JSON file that names the
+canonical HTTPS origin and the origins used for imported organizations.
+Include `staging/nginx/realm-import-status-routes.conf` in the server.
+For local storage, set `local_uploads` to the directory that contains
+`files`. The listener uses the registration confirmation and the
+organization linked to that registration. Initial-password links,
+invalid-address reports, and attachment progress without local storage
+continue through the existing Django import handler.
+
+The listener database role needs read access to the confirmation,
+content type, preregistration, organization, message, user profile, and
+organization audit tables. Grant updates on
+`zerver_preregistrationrealm.data_import_metadata` so the listener
+can record failed imports and clear obsolete subdomain conflicts.
+
 ### Stage anonymous signup confirmation forms
 
 Add `--signup-confirmation` with `--auth-pages` to `export_rust_public_pages`.

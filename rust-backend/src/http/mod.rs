@@ -171,6 +171,7 @@ mod realm_emoji_write;
 mod realm_export_delete;
 mod realm_export_write;
 mod realm_exports;
+pub mod realm_import_status;
 mod realm_linkifier_write;
 mod realm_playgrounds;
 pub mod realm_presence;

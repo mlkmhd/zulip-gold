@@ -1,0 +1,353 @@
+//! Read the status of an organization import started through the registration flow.
+
+use std::{
+    collections::HashMap,
+    error::Error,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use axum::{
+    Router,
+    extract::{Path as RoutePath, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::get,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio_postgres::Transaction;
+
+use super::{
+    database::Database, local_storage::LocalStorage, locale::Locales, video_call_create::origin,
+};
+
+const ROUTE: &str = "/json/realm/import/status/{confirmation_key}";
+const CONFIRMATION: &str = "SELECT r.id, r.string_id, r.email, r.created_realm_id,
+        r.data_import_metadata::text AS metadata
+    FROM zulip.confirmation_confirmation c
+    JOIN zulip.django_content_type t ON t.id=c.content_type_id
+    JOIN zulip.zerver_preregistrationrealm r ON r.id=c.object_id
+    WHERE c.confirmation_key=$1 AND c.type=7 AND t.app_label='zerver' AND t.model='preregistrationrealm'
+        AND (c.expiry_date IS NULL OR c.expiry_date >= statement_timestamp()) AND r.status<>2
+    FOR NO KEY UPDATE OF r";
+const CONVERTING: &str = "Converting Slack data… This may take a while. If you close this tab, you can return here from the “Complete registration” link in your email.";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Config {
+    canonical_origin: String,
+    #[serde(default)]
+    organization_origins: HashMap<i32, String>,
+    local_uploads: Option<PathBuf>,
+}
+
+struct ImportStatus {
+    host: HeaderValue,
+    organization_origins: HashMap<i32, String>,
+    local_uploads: Option<Arc<LocalStorage>>,
+    locales: Locales,
+    database: Database,
+}
+
+enum ResultStatus {
+    Success {
+        status: String,
+        redirect: Option<String>,
+        localize: bool,
+    },
+    Unauthenticated,
+    Fallback,
+}
+
+impl ResultStatus {
+    fn success(status: impl Into<String>) -> Self {
+        Self::Success {
+            status: status.into(),
+            redirect: None,
+            localize: true,
+        }
+    }
+
+    fn stored(status: impl Into<String>, redirect: Option<String>) -> Self {
+        Self::Success {
+            status: status.into(),
+            redirect,
+            localize: false,
+        }
+    }
+
+    fn redirect(status: impl Into<String>, location: String) -> Self {
+        Self::Success {
+            status: status.into(),
+            redirect: Some(location),
+            localize: true,
+        }
+    }
+}
+
+pub async fn router(
+    config_path: &Path,
+    locale_dir: &Path,
+    database: &str,
+) -> Result<Router, Box<dyn Error>> {
+    let config: Config = serde_json::from_slice(&std::fs::read(config_path)?)?;
+    let valid =
+        |value: &str| value.starts_with("https://") && origin(value).as_deref() == Some(value);
+    if !valid(&config.canonical_origin)
+        || config
+            .organization_origins
+            .values()
+            .any(|value| !valid(value))
+    {
+        return Err("Realm import status requires canonical HTTPS origins".into());
+    }
+    let local_uploads = config
+        .local_uploads
+        .as_deref()
+        .map(LocalStorage::open)
+        .transpose()?
+        .map(Arc::new);
+    let state = Arc::new(ImportStatus {
+        host: HeaderValue::from_str(config.canonical_origin.trim_start_matches("https://"))?,
+        organization_origins: config.organization_origins,
+        local_uploads,
+        locales: Locales::load(locale_dir)?,
+        database: Database::connect(database, false).await?,
+    });
+    Ok(Router::new()
+        .route(ROUTE, get(status).fallback(fallback))
+        .with_state(state))
+}
+
+async fn fallback() -> Response {
+    (
+        StatusCode::NOT_IMPLEMENTED,
+        [("x-accel-redirect", "@zulip_django_realm_import_status")],
+    )
+        .into_response()
+}
+
+async fn status(
+    State(state): State<Arc<ImportStatus>>,
+    headers: HeaderMap,
+    RoutePath(key): RoutePath<String>,
+) -> Response {
+    let mut hosts = headers.get_all(header::HOST).iter();
+    if hosts.next() != Some(&state.host)
+        || hosts.next().is_some()
+        || headers
+            .get("x-forwarded-proto")
+            .is_none_or(|scheme| scheme != "https")
+    {
+        return fallback().await;
+    }
+    let language = Locales::for_request(&headers);
+    let result = if super::user_reads::native_signup::valid_key(&key) {
+        current_status(&state, &key)
+            .await
+            .unwrap_or(ResultStatus::Fallback)
+    } else if matches!(key.len(), 24 | 40) {
+        ResultStatus::Fallback
+    } else {
+        ResultStatus::Unauthenticated
+    };
+    let (status, body) = match result {
+        ResultStatus::Success {
+            status,
+            redirect,
+            localize,
+        } => {
+            let status = if localize {
+                state.locales.gettext(language, &status)
+            } else {
+                &status
+            };
+            let mut body = json!({"result":"success","msg":"","status":status});
+            if let Some(location) = redirect {
+                body["redirect"] = location.into();
+            }
+            (StatusCode::OK, body)
+        }
+        ResultStatus::Unauthenticated => (
+            StatusCode::BAD_REQUEST,
+            json!({"result":"error","msg":state.locales.gettext(language, "Unauthenticated"),"code":"BAD_REQUEST"}),
+        ),
+        ResultStatus::Fallback => return fallback().await,
+    };
+    (
+        status,
+        [
+            (header::CONTENT_LANGUAGE, language),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::CONTENT_TYPE, "application/json"),
+        ],
+        body.to_string(),
+    )
+        .into_response()
+}
+
+async fn current_status(
+    state: &ImportStatus,
+    key: &str,
+) -> Result<ResultStatus, Box<dyn Error + Send + Sync>> {
+    let mut connection = state.database.writer().await?;
+    let tx = connection.transaction().await?;
+    let Some(import) = tx.query_opt(CONFIRMATION, &[&key]).await? else {
+        return Ok(ResultStatus::Unauthenticated);
+    };
+    let metadata = serde_json::from_str::<Value>(import.try_get("metadata")?)?;
+    if !metadata.is_object()
+        || [
+            "is_import_work_queued",
+            "need_select_realm_owner",
+            "subdomain_unavailable",
+        ]
+        .into_iter()
+        .any(|name| metadata.get(name).is_some_and(|value| !value.is_boolean()))
+    {
+        return Ok(ResultStatus::Fallback);
+    }
+
+    let realm: &str = import.try_get("string_id")?;
+    let result = if metadata["is_import_work_queued"]
+        .as_bool()
+        .unwrap_or_default()
+    {
+        progress(&tx, state, realm).await?
+    } else if let Some(created) = import.try_get::<_, Option<i32>>("created_realm_id")? {
+        if metadata["need_select_realm_owner"]
+            .as_bool()
+            .unwrap_or_default()
+        {
+            ResultStatus::redirect(
+                "No users matching provided email.",
+                format!("/realm/import/post_process/{key}"),
+            )
+        } else {
+            let email: &str = import.try_get("email")?;
+            completed(&tx, state, created, email).await?
+        }
+    } else {
+        let id: i64 = import.try_get("id")?;
+        failed(&tx, id, &metadata, realm, key).await?
+    };
+    tx.commit().await?;
+    Ok(result)
+}
+
+async fn progress(
+    tx: &Transaction<'_>,
+    state: &ImportStatus,
+    realm: &str,
+) -> Result<ResultStatus, Box<dyn Error + Send + Sync>> {
+    let Some(row) = tx.query_opt(
+        "SELECT id, deactivated, EXISTS (SELECT FROM zulip.zerver_message WHERE realm_id=realm.id) AS has_messages
+         FROM zulip.zerver_realm realm WHERE string_id=$1",
+        &[&realm],
+    ).await? else {
+        return Ok(ResultStatus::success(CONVERTING));
+    };
+    if !row.try_get::<_, bool>("deactivated")? {
+        return Ok(ResultStatus::success("Finalizing import…"));
+    }
+    if row.try_get::<_, bool>("has_messages")? {
+        return Ok(ResultStatus::success("Importing messages…"));
+    }
+    let Some(files) = state.local_uploads.clone() else {
+        return Ok(ResultStatus::Fallback);
+    };
+    let realm_id: i32 = row.try_get("id")?;
+    let has_files =
+        tokio::task::spawn_blocking(move || files.has_regular_file(&format!("files/{realm_id}")))
+            .await??;
+    Ok(ResultStatus::success(if has_files {
+        "Importing attachment data…"
+    } else {
+        "Importing converted Slack data…"
+    }))
+}
+
+async fn failed(
+    tx: &Transaction<'_>,
+    id: i64,
+    metadata: &Value,
+    realm: &str,
+    key: &str,
+) -> Result<ResultStatus, tokio_postgres::Error> {
+    let registration = format!("/accounts/do_confirm/{key}");
+    let unavailable = metadata["subdomain_unavailable"]
+        .as_bool()
+        .unwrap_or_default();
+    if unavailable
+        && tx
+            .query_opt(
+                "SELECT 1 FROM zulip.zerver_realm WHERE string_id=$1",
+                &[&realm],
+            )
+            .await?
+            .is_some()
+    {
+        return Ok(ResultStatus::redirect(
+            "This organization URL is no longer available. Please choose a different URL.",
+            registration,
+        ));
+    }
+    if metadata
+        .get("invalid_user_emails")
+        .is_some_and(|value| value.as_array().is_none_or(|items| !items.is_empty()))
+    {
+        return Ok(ResultStatus::Fallback);
+    }
+    let invalid_file = match metadata.get("invalid_file_error_message") {
+        Some(Value::String(message)) if !message.is_empty() => Some(message),
+        None | Some(Value::String(_)) => None,
+        Some(_) => return Ok(ResultStatus::Fallback),
+    };
+
+    if let Some(message) = invalid_file {
+        if unavailable {
+            tx.execute("UPDATE zulip.zerver_preregistrationrealm SET data_import_metadata=data_import_metadata-'subdomain_unavailable' WHERE id=$1", &[&id]).await?;
+        }
+        return Ok(ResultStatus::stored(message, Some(registration)));
+    }
+    tx.execute(
+        "UPDATE zulip.zerver_preregistrationrealm
+        SET data_import_metadata=(CASE WHEN $2 THEN data_import_metadata-'subdomain_unavailable'
+            ELSE data_import_metadata END) || '{\"unexpected_import_failure\":true}'::jsonb
+        WHERE id=$1",
+        &[&id, &unavailable],
+    )
+    .await?;
+    Ok(ResultStatus::stored("unexpected_import_failure", None))
+}
+
+async fn completed(
+    tx: &Transaction<'_>,
+    state: &ImportStatus,
+    realm: i32,
+    email: &str,
+) -> Result<ResultStatus, tokio_postgres::Error> {
+    let Some(origin) = state.organization_origins.get(&realm) else {
+        return Ok(ResultStatus::Fallback);
+    };
+    let Some(account) = tx
+        .query_opt(
+            "SELECT (u.password NOT LIKE '!%' OR EXISTS (
+            SELECT FROM zulip.zerver_realmauditlog WHERE modified_user_id=u.id AND event_type=122
+         )) AS can_sign_in FROM zulip.zerver_userprofile u
+         WHERE u.realm_id=$1 AND upper(u.delivery_email::text)=upper($2)
+           AND u.is_active AND NOT u.is_bot AND NOT u.is_mirror_dummy",
+            &[&realm, &email],
+        )
+        .await?
+    else {
+        return Ok(ResultStatus::Fallback);
+    };
+    Ok(if account.try_get::<_, bool>("can_sign_in")? {
+        ResultStatus::redirect("Done!", format!("{origin}/login/"))
+    } else {
+        // The registration service issues the special link for setting an initial password.
+        ResultStatus::Fallback
+    })
+}
