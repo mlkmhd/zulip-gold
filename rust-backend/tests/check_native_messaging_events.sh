@@ -67,6 +67,14 @@ fi
 
 if [ "$check_mode" = widgets ]; then
     owner_id=$(jq -er '.user_id | numbers' "$scratch/credentials.json")
+    channel_name="Native widget fixture ${scratch##*.}"
+    expect_status "$(request widget_channel /api/v1/channels/create "${auth[@]}" \
+        --data-urlencode "name=$channel_name" --data-urlencode 'subscribers=[]' \
+        --data-urlencode 'topics_policy="allow_empty_topic"' --data-urlencode announce=false)" 200
+    channel=$(jq -er '.id | numbers' "$scratch/widget_channel.json")
+    subscription=$(jq -cn --arg name "$channel_name" '[{name: $name}]')
+    expect_status "$(request widget_channel_joined /api/v1/users/me/subscriptions "${auth[@]}" \
+        --data-urlencode "subscriptions=$subscription")" 200
     expect_status "$(request registered /api/v1/register "${auth[@]}" \
         --data-urlencode 'event_types=["message","submessage"]')" 200
     queue=$(jq -er '.queue_id | strings' "$scratch/registered.json")
@@ -115,7 +123,7 @@ if [ "$check_mode" = widgets ]; then
     check_widget $'/todo برنامه\n- Review: Check messages\n- Ship' \
         '{"widget_type":"todo","extra_data":{"task_list_title":"برنامه","tasks":[{"task":"Review","desc":"Check messages"},{"task":"Ship","desc":""}]}}' \
         '{"type":"strike","key":"1"}' \
-        --data-urlencode type=channel --data-urlencode to=general --data-urlencode 'topic=Native widget fixture'
+        --data-urlencode type=channel --data-urlencode "to=$channel" --data-urlencode 'topic=Native widget fixture'
     expect_status "$(request queue_deleted /api/v1/events "${auth[@]}" --request DELETE \
         --data-urlencode "queue_id=$queue")" 200
     echo 'Native HTTPS saved poll and to-do widgets with their messages and synchronized them in message events.'

@@ -1742,6 +1742,11 @@ SELECT id, realm_id, 'gitlab-primary-fixture' FROM zulip.zerver_userprofile
 WHERE realm_id=:realm AND delivery_email=:'owner';
 SQL
 bash rust-backend/tests/check_native_browser_gitlab.sh "$ZULIP_NATIVE_BROWSER_ORIGIN" "$certificate"
+query --set=owner="$owner" --set=realm="$jwt_realm_id" <<'SQL'
+DELETE FROM zulip.zerver_alertword AS alert USING zulip.zerver_userprofile AS account
+WHERE alert.user_profile_id=account.id AND alert.realm_id=:realm
+  AND account.realm_id=:realm AND account.delivery_email=:'owner' AND alert.word='gitlab-primary-fixture';
+SQL
 export ZULIP_NATIVE_BROWSER_GOOGLE_POLICY="$scratch/browser-google-policy.json"
 jq 'del(.idp)' "$ZULIP_NATIVE_BROWSER_OIDC_POLICY" >"$ZULIP_NATIVE_BROWSER_GOOGLE_POLICY"
 COMPOSE_FILE+=:rust-backend/staging/native/compose.browser-google.yaml
