@@ -3310,6 +3310,35 @@ includes to restore Django routing. Run `tests/check_realm_domain_writes.py
 --channel-email` in the isolated staging fixture to compare response bodies,
 accounting, token creation and reuse, and rollback.
 
+## Receive channel email in native Compose
+
+Set `ZULIP_NATIVE_CHANNEL_EMAIL_GATEWAY` to the gateway address pattern and
+system bot address, then start the native profile. For example, use
+`{"pattern":"%s@inbox.example.test","gateway":"emailgateway@zulip.com"}`.
+The channel email address API returns addresses using this pattern.
+
+Configure the trusted local mail relay to pipe the envelope recipient, one
+space, a stable delivery ID of up to 128 ASCII graphic characters, and a
+newline to `scripts/setup/install --native receive-channel-email`. Append the
+original RFC 5322 email after that first line. Use the same delivery ID for
+retries to the same address. The native command records the ID in the
+message transaction so a retry cannot post a second message. Keep the
+recipient and message in standard input.
+
+The native command accepts plain text and HTML mail in ASCII, UTF-8, or
+ISO-8859-1. It prefers the plain text part by default. Add `.prefer-html` to
+the channel address to prefer the HTML part of a multipart message.
+It handles encoded subjects, standard reply prefixes, and the supported
+address options. An invalid address, a revoked permission, or a message
+requiring attachment processing returns status 65. Use the existing email
+gateway for notification replies and messages with attachments.
+
+The worker applies the organization email limits in Redis. The defaults
+allow 50 messages per minute, 120 per five minutes, and 600 per hour.
+Set `ZULIP_NATIVE_CHANNEL_EMAIL_RATE_LIMIT_RULES` to customize these rules
+as an array of `[seconds, messages]` pairs. When the limit is reached, the
+command returns status 75 so the relay can retry.
+
 ## Upload static PNG emoji through Rust
 
 Set `ZULIP_RUST_REALM_EMOJI_UPLOAD_CONFIG` with the local avatar directory

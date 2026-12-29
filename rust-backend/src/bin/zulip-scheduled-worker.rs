@@ -3,13 +3,14 @@ use std::{
     env,
     error::Error,
     ffi::{OsStr, OsString},
+    io::{self, Read},
     path::PathBuf,
     process::ExitCode,
 };
 
 use _zulip_backend::{
     http::{
-        ActivityConfig, ScheduledWriteConfig, SessionConfig,
+        ActivityConfig, ClientIpSource, RateLimitConfig, ScheduledWriteConfig, SessionConfig,
         scheduled_delivery::{Outcome, deliver_one, watch, watch_native},
     },
     worker_signal::shutdown_signal,
@@ -46,6 +47,9 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
             Mode::LdapAccountStatus
         }
         Some(first) if first == "--sync-ldap-emails" && args.next().is_none() => Mode::LdapEmails,
+        Some(first) if first == "--receive-channel-email" && args.next().is_none() => {
+            Mode::ChannelEmail
+        }
         Some(first) if first == "--watch" && args.next().as_deref() == Some(OsStr::new("--")) => {
             let executable = args
                 .next()
@@ -57,7 +61,7 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
         }
         _ => {
             return Err(
-                "Use --watch-native, --watch-outgoing-webhooks, --watch-website-previews, --sync-ldap-names, --sync-ldap-profile-fields, --sync-ldap-account-status, --sync-ldap-emails or --watch -- DJANGO_COMMAND".into(),
+                "Use --watch-native, --watch-outgoing-webhooks, --watch-website-previews, --sync-ldap-names, --sync-ldap-profile-fields, --sync-ldap-account-status, --sync-ldap-emails, --receive-channel-email or --watch -- DJANGO_COMMAND".into(),
             );
         }
     };
@@ -121,6 +125,60 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
         tornado_routing_file: tornado_routing.as_deref(),
     };
     match mode {
+        Mode::ChannelEmail => {
+            use _zulip_backend::http::native_inbound_email::{
+                Delivery, Envelope, MAX_EMAIL_BYTES, MAX_ENVELOPE_BYTES, RelayConfig, deliver,
+            };
+            let gateway = serde_json::from_str(&env::var("ZULIP_RUST_CHANNEL_EMAIL_GATEWAY")?)?;
+            let mut input = Vec::new();
+            io::stdin()
+                .lock()
+                .take((MAX_EMAIL_BYTES + MAX_ENVELOPE_BYTES + 2) as u64)
+                .read_to_end(&mut input)?;
+            let Some(separator) = input
+                .iter()
+                .position(|&byte| byte == b'\n')
+                .filter(|&index| index <= MAX_ENVELOPE_BYTES)
+            else {
+                return Ok(ExitCode::from(65));
+            };
+            let Some(envelope) = Envelope::parse(&input[..separator]) else {
+                return Ok(ExitCode::from(65));
+            };
+            let locale = env::var_os("ZULIP_LOCALE_DIR").map(PathBuf::from);
+            let redis_url = env::var("ZULIP_RUST_REDIS_URL")?;
+            let prefix = optional_env("ZULIP_RUST_REDIS_KEY_PREFIX")?.unwrap_or_default();
+            let rules = optional_env("ZULIP_RUST_CHANNEL_EMAIL_RATE_LIMIT_RULES")?
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(|| "[[60,50],[300,120],[3600,600]]".into());
+            let relay = RelayConfig {
+                broker,
+                gateway: &gateway,
+                rate_limit: RateLimitConfig {
+                    url: &redis_url,
+                    key_prefix: &prefix,
+                    rules: &rules,
+                    client_ip_source: ClientIpSource::Unspecified,
+                    debug_rate_limiting: false,
+                },
+                locale: locale.as_deref(),
+            };
+            match deliver(&database, &config, relay, envelope, &input[separator + 1..]).await {
+                Ok(Delivery::Accepted) => {}
+                Ok(Delivery::Rejected) => {
+                    eprintln!("Channel email could not be delivered");
+                    return Ok(ExitCode::from(65));
+                }
+                Ok(Delivery::RateLimited) => {
+                    eprintln!("Channel email delivery limit reached");
+                    return Ok(ExitCode::from(75));
+                }
+                Err(error) => {
+                    eprintln!("Channel email delivery failed: {error}");
+                    return Ok(ExitCode::from(75));
+                }
+            }
+        }
         Mode::OutgoingWebhooks => {
             let proxy = env::var("ZULIP_RUST_NATIVE_OUTGOING_WEBHOOK_PROXY")?;
             _zulip_backend::http::native_outgoing_webhooks::watch(
@@ -274,6 +332,7 @@ enum Mode {
     },
     LdapAccountStatus,
     LdapEmails,
+    ChannelEmail,
     Django {
         executable: OsString,
         arguments: Vec<OsString>,

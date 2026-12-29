@@ -65,6 +65,9 @@ Replies use the native message pipeline.
 The [remaining single-job queue consumers](README.md#consume-the-other-single-job-queues-through-rust)
 cover deferred work, digests, inbound email, link previews, embedded bots,
 and thumbnails. They retain the existing Django job handlers and time limits.
+The [native channel email command](README.md#receive-channel-email-in-native-compose)
+accepts plain text and HTML messages from a trusted mail relay and applies the stored
+channel address and current sending permissions.
 The [Rust event listener](README.md#serve-long-poll-connections-through-rust)
 can hold both event routes and follow configured shard redirects while
 Tornado handles authentication and fanout. Its event queues can use

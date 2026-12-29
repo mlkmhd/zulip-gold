@@ -20,6 +20,7 @@ Usage:
   zulip-native sync-ldap-profile-fields
   zulip-native sync-ldap-account-status
   zulip-native sync-ldap-emails
+  zulip-native receive-channel-email
   zulip-native update-subscriber-counts [--since HOURS] [--realm SUBDOMAIN_OR_ID]
   zulip-native export-scim-reads-policy SUBDOMAIN CLIENT_NAME NAME_FORMATTED TOKEN_FILE [--user-creation] [--user-lifecycle] [--group-writes] [--user-name-notifications] [--user-role-changes] [--user-email-changes] [--custom-profile-fields=JSON]
   zulip-native install-web-assets PACKAGE_DIR
@@ -267,7 +268,7 @@ case "${1:-}" in
         secret_file=$5
         ;;
     update-subscriber-counts) ;;
-    start | stop | upgrade | sync-ldap-names | sync-ldap-profile-fields | sync-ldap-account-status | sync-ldap-emails)
+    start | stop | upgrade | receive-channel-email | sync-ldap-names | sync-ldap-profile-fields | sync-ldap-account-status | sync-ldap-emails)
         if [ "$#" -ne 1 ]; then
             usage >&2
             exit 2
@@ -343,7 +344,11 @@ export ZULIP_NATIVE_FILES
 ZULIP_NATIVE_FILES=$(CDPATH='' cd -- "$ZULIP_NATIVE_FILES" && pwd)
 umask 077
 exec 9>"$ZULIP_NATIVE_FILES/.zulip-native.lock"
-if ! flock -n 9; then
+lock_mode=-x
+if [ "$1" = receive-channel-email ]; then
+    lock_mode=-s
+fi
+if ! flock "$lock_mode" -n 9; then
     echo "Another native installation command is using this runtime directory" >&2
     exit 1
 fi
@@ -548,6 +553,14 @@ scheduled_worker="$ZULIP_NATIVE_BIN_DIR/zulip-scheduled-worker"
 if [ -x "$scheduled_worker" ]; then
     compose+=(-f "$directory/compose.scheduled-worker.yaml")
     workers+=(scheduled-worker)
+fi
+if [ -n "${ZULIP_NATIVE_CHANNEL_EMAIL_GATEWAY:-}" ]; then
+    if [ ! -x "$scheduled_worker" ]; then
+        echo "Install zulip-scheduled-worker before enabling native channel email" >&2
+        exit 1
+    fi
+    export ZULIP_NATIVE_CHANNEL_EMAIL_GATEWAY
+    compose+=(-f "$directory/compose.channel-email.yaml")
 fi
 if [ -n "${ZULIP_NATIVE_OUTGOING_WEBHOOK_PROXY:-}" ]; then
     if [ ! -x "$scheduled_worker" ]; then
@@ -794,6 +807,14 @@ if [[ "$1" = sync-ldap-names || "$1" = sync-ldap-profile-fields || "$1" = sync-l
     "${compose[@]}" -f "$directory/compose.ldap-name-sync.yaml" run --rm --no-deps -T ldap-profile-sync "--$1" </dev/null
     exit 0
 fi
+if [ "$1" = receive-channel-email ]; then
+    : "${ZULIP_NATIVE_CHANNEL_EMAIL_GATEWAY:?Configure the native channel email gateway}"
+    if [ -z "$configured_urls" ]; then
+        ZULIP_NATIVE_MESSAGE_REALM_URLS=$(admin messaging-realm-urls "$ZULIP_NATIVE_BROWSER_ORIGIN" </dev/null)
+    fi
+    "${compose[@]}" run --rm --no-deps -T scheduled-worker --receive-channel-email
+    exit 0
+fi
 if [ "$1" = update-subscriber-counts ]; then
     admin "$@"
     exit 0
@@ -894,6 +915,9 @@ case "$1" in
 esac
 
 runtime_capabilities=()
+if [ -n "${ZULIP_NATIVE_CHANNEL_EMAIL_GATEWAY:-}" ]; then
+    runtime_capabilities+=(channel-email)
+fi
 if [ -n "${ZULIP_NATIVE_BROWSER_LDAP_POLICY:-}" ]; then
     runtime_capabilities+=(browser-ldap)
 fi

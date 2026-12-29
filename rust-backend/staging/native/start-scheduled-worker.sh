@@ -15,6 +15,11 @@ if [ -n "${ZULIP_RUST_NATIVE_WEBSITE_MEDIA_POLICY:-}" ]; then
     install -m 400 -o nobody -g nogroup /run/secrets/website-media-policy "$ZULIP_RUST_NATIVE_WEBSITE_MEDIA_POLICY"
 fi
 case "${1:-}" in
+    --receive-channel-email)
+        redis_token=$(read_access_token /run/secrets/password_redis_password)
+        export ZULIP_RUST_REDIS_URL="redis://:$redis_token@auth-redis:6379/0"
+        unset redis_token
+        ;;
     --sync-ldap-names | --sync-ldap-profile-fields | --sync-ldap-account-status | --sync-ldap-emails)
         install -m 400 -o nobody -g nogroup /run/secrets/browser-ldap-policy "$ZULIP_RUST_NATIVE_LDAP_POLICY"
         if [ "$1" = --sync-ldap-account-status ]; then

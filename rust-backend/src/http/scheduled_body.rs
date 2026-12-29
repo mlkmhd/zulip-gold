@@ -1802,6 +1802,15 @@ mod tests {
     }
 
     #[test]
+    fn escapes_angle_brackets_around_email_autolinks() {
+        let body = Body::parse("**From:** Test Sender <sender@example.test>", 500).unwrap();
+        assert_eq!(
+            body.html,
+            r#"<p><strong>From:</strong> Test Sender &lt;<a href="mailto:sender@example.test">sender@example.test</a>&gt;</p>"#
+        );
+    }
+
+    #[test]
     fn matches_autolinks_before_emoji_shortcodes() {
         let link = "bitcoin:1BoatSLRHtKNngkdXEeobR76b53LETtpyT";
         assert_eq!(

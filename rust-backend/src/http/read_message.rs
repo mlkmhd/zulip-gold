@@ -34,12 +34,15 @@ pub(super) const PAYLOAD: &str = "
            sender.email, sender.delivery_email, sender.full_name, sender.realm_id AS sender_realm,
            sender.is_bot AS sender_is_bot,
            sender.avatar_source, sender.avatar_version, sender.email_address_visibility,
-           sender_realm.string_id, sender_realm.message_edit_history_visibility_policy,
+           sender_realm.string_id,
+           CASE WHEN r.type=2 THEN message_realm.message_edit_history_visibility_policy
+                ELSE sender_realm.message_edit_history_visibility_policy
+           END AS message_edit_history_visibility_policy,
            COALESCE(viewer.role = 600, false) AS viewer_guest,
            CASE WHEN v.viewer_id IS NULL THEN 1 ELSE usr.flags END::bigint AS flags,
            COALESCE((
                SELECT jsonb_agg(jsonb_build_array(pattern, url_template) ORDER BY \"order\")
-               FROM zulip.zerver_realmfilter WHERE realm_id = sender.realm_id
+               FROM zulip.zerver_realmfilter WHERE realm_id = m.realm_id
                  AND r.type = 2 AND m.subject <> ''
            ), '[]')::text AS linkifiers,
            COALESCE((
@@ -71,6 +74,7 @@ pub(super) const PAYLOAD: &str = "
     JOIN zulip.zerver_client AS c ON c.id = m.sending_client_id
     JOIN zulip.zerver_userprofile AS sender ON sender.id = m.sender_id
     JOIN zulip.zerver_realm AS sender_realm ON sender_realm.id = sender.realm_id
+    JOIN zulip.zerver_realm AS message_realm ON message_realm.id = m.realm_id
     LEFT JOIN zulip.zerver_userprofile AS viewer ON viewer.id = v.viewer_id
     LEFT JOIN zulip.zerver_stream AS s ON r.type = 2 AND s.id = r.type_id
     LEFT JOIN zulip.zerver_usermessage AS usr ON usr.message_id = m.id AND usr.user_profile_id = v.viewer_id";
@@ -162,11 +166,11 @@ impl Selection {
         let version = row.try_get::<_, Option<i32>>("rendered_content_version")?;
         let message_type = row.try_get::<_, i16>("type")?;
         let email: &str = row.try_get("email")?;
-        let system_direct = message_type == 3
+        let system_message = matches!(message_type, 2 | 3)
             && row.try_get::<_, bool>("sender_is_bot")?
             && row.try_get::<_, &str>("string_id")? == "zulipinternal"
             && system_bot(email, &avatars.system_bot_emails);
-        if (sender_realm != realm && !system_direct)
+        if (sender_realm != realm && !system_message)
             || row.try_get::<_, i32>("realm_id")? != realm
             || row.try_get::<_, bool>("viewer_guest")?
             || version.is_none_or(|version| version < 1)

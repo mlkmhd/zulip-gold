@@ -118,7 +118,7 @@ SQL
             case "$capability" in
                 scim-lifecycle | scim-profile-names | scim-profile-roles | scim-profile-emails | \
                     missed-mail | attachment-storage | scheduled-messaging | \
-                    account-creation | welcome-delivery | public-signup | invitations | message-summary | push-test | bot-creation | digest-delivery | digest-enqueue | outgoing-webhooks | website-previews | browser-ldap) ;;
+                    account-creation | welcome-delivery | public-signup | invitations | message-summary | push-test | bot-creation | digest-delivery | digest-enqueue | outgoing-webhooks | website-previews | browser-ldap | channel-email) ;;
                 *)
                     printf 'Unknown runtime capability: %s\n' "$capability" >&2
                     exit 2
@@ -132,6 +132,20 @@ SQL
         for capability in "$@"; do
             "$0" "configure-$capability"
         done
+        ;;
+    configure-channel-email)
+        exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'
+CREATE TABLE IF NOT EXISTS zulip.native_channel_email_delivery (
+    address_id bigint NOT NULL REFERENCES zulip.zerver_channelemailaddress(id) ON DELETE CASCADE,
+    delivery_id varchar(128) NOT NULL,
+    PRIMARY KEY (address_id, delivery_id)
+);
+GRANT INSERT ON zulip.native_channel_email_delivery TO zulip_listener;
+GRANT SELECT (id, realm_id, channel_id, email_token, creator_id, sender_id, deactivated),
+    INSERT (realm_id, channel_id, email_token, creator_id, sender_id, deactivated, date_created)
+    ON zulip.zerver_channelemailaddress TO zulip_listener;
+GRANT USAGE ON SEQUENCE zulip.zerver_channelemailaddress_id_seq TO zulip_listener;
+SQL
         ;;
     configure-missed-mail)
         exec psql -X -w --single-transaction --set=ON_ERROR_STOP=1 --file=- <<'SQL'

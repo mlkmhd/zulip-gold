@@ -298,11 +298,22 @@ pub(super) fn text(
             {
                 return None;
             }
-            context
-                .rules
-                .text(context.emoji, html, &input[..range.start], at_start, false)?;
             let raw = &input[range.clone()];
             let href = markdown_links::sanitize(raw, &POLICY).ok()??;
+            let before = &input[..range.start];
+            let bracketed_mailbox = before
+                .strip_suffix('<')
+                .filter(|_| href.starts_with("mailto:") && input[range.end..].starts_with('>'));
+            context.rules.text(
+                context.emoji,
+                html,
+                bracketed_mailbox.unwrap_or(before),
+                at_start,
+                false,
+            )?;
+            if bracketed_mailbox.is_some() {
+                html.push_str("&lt;");
+            }
             anchor(html, uploads, &href, raw, None, realm_url)?;
             at_start = false;
             input = &input[range.end..];

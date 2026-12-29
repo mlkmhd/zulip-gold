@@ -133,6 +133,7 @@ mod invite_create;
 pub mod invite_resend;
 pub mod local_images;
 mod local_storage;
+pub mod native_inbound_email;
 pub mod native_ldap_emails;
 pub mod native_ldap_lifecycle;
 pub mod native_ldap_names;

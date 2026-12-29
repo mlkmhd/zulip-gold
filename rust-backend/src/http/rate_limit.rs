@@ -222,6 +222,14 @@ impl RateLimiter {
             .retry_after)
     }
 
+    pub(super) async fn check_channel_email(
+        &self,
+        realm: &str,
+    ) -> Result<RateLimit, Box<dyn Error + Send + Sync>> {
+        let prefix = format!("{}ratelimit:RateLimitedRealmMirror:{realm}", self.prefix);
+        self.check_bucket(&prefix, &self.rules, false).await
+    }
+
     async fn check_bucket(
         &self,
         prefix: &str,

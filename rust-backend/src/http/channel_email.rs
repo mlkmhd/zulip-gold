@@ -16,8 +16,8 @@ pub(super) const FIELDS: &[&str] = &["client", "sender_id"];
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChannelEmailConfig {
-    pattern: String,
-    gateway: String,
+    pub(super) pattern: String,
+    pub(super) gateway: String,
 }
 
 impl ChannelEmailConfig {
