@@ -201,8 +201,13 @@ impl Media {
         for (name, animated) in emojis {
             let images = storage.path().join("emoji/images");
             let rendered = images.join(name);
-            if !rendered.is_file() || !images.join(format!("{name}.original")).is_file() {
-                return Err(format!("Missing rendered or original emoji image {name:?}").into());
+            if !rendered.is_file() {
+                return Err(format!("Missing emoji image {name:?}").into());
+            }
+            let original = images.join(format!("{name}.original"));
+            if !original.is_file() {
+                // Third-party exports can contain only the image downloaded from the source.
+                fs::copy(&rendered, &original)?;
             }
             if animated {
                 let stem = Path::new(name)

@@ -1639,6 +1639,41 @@ SQL
         cmp "$scratch/avatar-source/21/$owner_hash.original" "$base.original"
         test "$(od -An -tx1 -j16 -N8 "$base.png" | tr -d ' \n')" = 0000006400000064
         test "$(od -An -tx1 -j16 -N8 "$base-medium.png" | tr -d ' \n')" = 000001f4000001f4
+
+        cp -R "$scratch/import-media" "$scratch/import-emoji-originals"
+        psql -XAt -v ON_ERROR_STOP=1 -v records="$scratch/import-media/emoji/records.json" <<'SQL' \
+            >"$scratch/import-emoji-originals/emoji/records.json"
+SELECT jsonb_agg(item)
+FROM jsonb_array_elements(pg_read_file(:'records')::jsonb) AS item
+WHERE item->>'path' NOT LIKE '%.original';
+SQL
+        psql -XAt -v ON_ERROR_STOP=1 -v file="$scratch/import-media/realm.json" <<'SQL' \
+            >"$scratch/import-emoji-originals/realm.json"
+WITH archive AS (SELECT pg_read_file(:'file')::jsonb AS data)
+SELECT jsonb_set(data, '{zerver_realmemoji}', (
+    SELECT jsonb_agg(emoji - ARRAY['author', 'author_id'])
+    FROM jsonb_array_elements(data->'zerver_realmemoji') AS emoji
+))
+FROM archive;
+SQL
+        rm -- "$scratch/import-emoji-originals/emoji/21/emoji/images/fixture-media.png.original" \
+            "$scratch/import-emoji-originals/emoji/21/emoji/images/animated.gif.original"
+        mkdir "$scratch/restored-emoji-originals" "$scratch/restored-emoji-files"
+        "$zulip_db" import-public-realm emoji-originals "$scratch/import-emoji-originals" \
+            "$scratch/restored-emoji-files" "$scratch/restored-emoji-originals" "$scratch/import-media-salt"
+        emoji_realm_id=$(psql -XAt -v ON_ERROR_STOP=1 <<'SQL'
+SELECT realm.id FROM zulip.zerver_realm AS realm
+JOIN zulip.zerver_realmemoji AS emoji ON emoji.realm_id = realm.id
+JOIN zulip.zerver_userprofile AS author ON author.id = emoji.author_id AND author.realm_id = realm.id
+WHERE realm.string_id = 'emoji-originals' AND author.is_active AND author.role = 100
+    AND emoji.name IN ('media-fixture', 'animated')
+GROUP BY realm.id HAVING count(*) = 2;
+SQL
+        )
+        for file in fixture-media.png animated.gif; do
+            cmp "$scratch/avatar-source/21/emoji/images/$file" \
+                "$scratch/restored-emoji-originals/$emoji_realm_id/emoji/images/$file.original"
+        done
     fi
     unset PGDATABASE ZULIP_SYSTEM_BOT_REALM
 

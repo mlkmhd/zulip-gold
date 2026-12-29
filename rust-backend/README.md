@@ -4084,7 +4084,9 @@ scheduled messages use the remapped user, channel, and group identifiers.
 The importer can regenerate missing avatar sizes from the original image.
 It also accepts the blank avatar byte counts used by converted archives.
 For archives without linkifiers, the importer renders plain single-line
-messages that lack stored HTML.
+messages that lack stored HTML. A custom emoji with only one archived
+image uses it as the original. Emoji with no archived author are assigned
+to an imported organization owner.
 
 Initialize the destination server and unpack a trusted Zulip public archive.
 Pass the extracted directory and an unused subdomain to the importer.

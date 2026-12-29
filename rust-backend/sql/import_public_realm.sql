@@ -187,6 +187,7 @@ DECLARE
     created_system_groups boolean;
     audit_time timestamp with time zone;
     audit_last_message_id integer;
+    default_emoji_author bigint;
     old_avatar_urls text;
     new_avatar_urls text;
     subdomain text;
@@ -457,6 +458,22 @@ BEGIN
                     END LOOP;
                 WHEN 'zerver_service' THEN
                     source := source || jsonb_build_object('token', replace(gen_random_uuid()::text, '-', ''));
+                WHEN 'zerver_realmemoji' THEN
+                    IF source->>'author_id' IS NULL AND source->>'author' IS NULL THEN
+                        IF default_emoji_author IS NULL THEN
+                            SELECT mapped.old_id INTO default_emoji_author
+                            FROM zulip.zerver_userprofile AS profile
+                            JOIN pg_temp.zulip_import_ids AS mapped ON mapped.name = 'zerver_userprofile'
+                                AND mapped.new_id = profile.id
+                            WHERE profile.realm_id = realm_id_new AND profile.role = 100
+                            ORDER BY profile.is_active DESC, profile.id
+                            LIMIT 1;
+                            IF NOT FOUND THEN
+                                RAISE EXCEPTION 'Expected an imported organization owner for custom emoji';
+                            END IF;
+                        END IF;
+                        source := source || jsonb_build_object('author_id', default_emoji_author);
+                    END IF;
                 WHEN 'zerver_reaction', 'zerver_userstatus' THEN
                     IF source->>'reaction_type' = 'realm_emoji' THEN
                         source := jsonb_set(source, '{emoji_code}', to_jsonb(
