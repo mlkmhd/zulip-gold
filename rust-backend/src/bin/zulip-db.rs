@@ -120,10 +120,12 @@ Set libpq connection parameters via PGHOST, PGPORT, PGUSER and other PG variable
 Initialize installs the staged PostgreSQL baseline in an empty database.
 Initialize-server also creates the internal organization and system bots.
 Restore into a separately provisioned database using a trusted PostgreSQL archive.
-Upgrade applies zerver migrations 0544 through 0822 to an existing database.";
+Upgrade applies zerver migrations 0532 through 0822 to an existing database.";
 
 const EARLY_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0803_to_0812.sql");
 const DATA_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0800_to_0803.sql");
+const PUBLIC_CHANNEL_CREATION_UPGRADE_SQL: &[u8] =
+    include_bytes!("../../sql/upgrade_zerver_0531_to_0535.sql");
 const PRIVATE_CHANNEL_CREATION_UPGRADE_SQL: &[u8] =
     include_bytes!("../../sql/upgrade_zerver_0535_to_0540.sql");
 const ONBOARDING_UPGRADE_SQL: &[u8] = include_bytes!("../../sql/upgrade_zerver_0540_to_0543.sql");
@@ -382,7 +384,11 @@ fn upgrade_database(location: upgrade_emoji::Location<'_>) -> Result<()> {
     );
     run_sql(
         &database,
-        &[PRIVATE_CHANNEL_CREATION_UPGRADE_SQL, ONBOARDING_UPGRADE_SQL],
+        &[
+            PUBLIC_CHANNEL_CREATION_UPGRADE_SQL,
+            PRIVATE_CHANNEL_CREATION_UPGRADE_SQL,
+            ONBOARDING_UPGRADE_SQL,
+        ],
     )?;
     upgrade_avatar_copy::migrate(&database, &location)?;
     run_sql(

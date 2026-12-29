@@ -1523,6 +1523,9 @@ UPDATE zulip.zerver_realm SET create_private_stream_policy = CASE
     WHEN string_id = '' THEN 7 WHEN string_id = 'upgrade-0792-peer' THEN 2
     WHEN string_id = 'system-test' THEN 3 ELSE 4 END;
 SQL
+    createdb --template=upgrade_0535 upgrade_0531
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0531 \
+        -f "$(dirname "$0")/seed_native_upgrade_0531.sql"
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         createdb --template=upgrade_0543_empty upgrade_0543
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0543 <<'SQL'
@@ -2886,6 +2889,39 @@ SELECT count(*) = 2 AND bool_and(is_nullable = 'NO' AND data_type = 'smallint' A
 FROM information_schema.columns WHERE table_schema = 'zulip' AND column_name = 'type'
     AND table_name IN ('zerver_message', 'zerver_archivedmessage');
 SELECT count(*) > 0 AND bool_and(type = 1) FROM zulip.zerver_message;
+SQL
+    if PGDATABASE=upgrade_0531 "$zulip_db" upgrade; then
+        echo 'Expected the unknown public channel policy to prevent the migration' >&2
+        exit 1
+    fi
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0531 <<'SQL' | grep -Fx t
+SELECT NOT EXISTS (SELECT FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0532' AND '0535')
+    AND NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'zulip'
+        AND table_name = 'zerver_realm' AND column_name = 'can_create_public_channel_group_id');
+UPDATE zulip.zerver_realm SET create_public_stream_policy = 1 WHERE string_id = '';
+SQL
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0531 \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0531 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0531 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0531-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0531-status.json"
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0531 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+SELECT count(*) = 4 FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0532' AND '0535';
+SELECT count(*) > 0 AND bool_and(kind.realm_id = realm.id AND kind.is_system_group
+    AND kind.name = CASE WHEN realm.string_id = '' THEN 'role:members'
+        WHEN realm.string_id = 'upgrade-0792-peer' THEN 'role:administrators'
+        WHEN realm.string_id = 'system-test' THEN 'role:fullmembers' ELSE 'role:moderators' END)
+FROM zulip.zerver_realm AS realm
+JOIN zulip.zerver_namedusergroup AS kind ON kind.usergroup_ptr_id = realm.can_create_public_channel_group_id;
+SELECT count(*) = 1 AND bool_and(condeferrable AND condeferred)
+FROM pg_catalog.pg_constraint WHERE conrelid = 'zulip.zerver_realm'::regclass
+    AND conname = 'zerver_realm_can_create_public_ch_6eb35b68_fk_zerver_us';
+SELECT count(*) = 1 AND bool_and(column_name = 'can_create_public_channel_group_id' AND is_nullable = 'NO')
+FROM information_schema.columns WHERE table_schema = 'zulip' AND table_name = 'zerver_realm'
+    AND column_name IN ('can_create_public_channel_group_id', 'create_public_stream_policy');
 SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         upgrade_avatars="$scratch/upgrade-0543-avatars"
