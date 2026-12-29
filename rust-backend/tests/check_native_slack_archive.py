@@ -14,6 +14,7 @@ from zerver.data_import.native_slack_archive import (
     native_slack_conversation_plan,
     native_slack_idle_ids,
     native_slack_messages,
+    native_slack_profile_plan,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -278,6 +279,55 @@ def compare_activity(directory: Path) -> None:
     )
 
 
+def compare_profile_plan() -> None:
+    def account(name: str, email: str, **values: object) -> tuple[dict[str, object], str]:
+        return ({"name": name, "is_mirror_dummy": False, "profile": {}, **values}, email)
+
+    plan = native_slack_profile_plan(
+        [
+            account("member", "Zoe@Example.Test", deleted=False, real_name=None, tz="UTC"),
+            account("duplicate", "zoe@example.test", deleted=True),
+            account(
+                "owner",
+                "owner@example.test",
+                is_primary_owner=True,
+                is_admin=True,
+                tz="Asia/Tehran",
+            ),
+            account("admin", "admin@example.test", is_admin=True),
+            account("guest", "guest@example.test", is_owner=True, is_ultra_restricted=True),
+            account(
+                "mirror",
+                "mirror@example.test",
+                is_mirror_dummy=True,
+                profile={"real_name": "کاربر مشترک"},
+            ),
+            account("SlackBot", "bot@example.test", deleted=True),
+        ]
+    )
+    assert plan is not None
+    assert [row["user_id"] for row in plan] == [1, 1, 0, 2, 3, 4, 5]
+    assert plan[1]["profile"] is None
+    fields = [row["profile"] for row in plan if row["profile"] is not None]
+    assert [row["role"] for row in fields] == [400, 100, 200, 600, 400, 400]
+    assert [row["active"] for row in fields] == [True, True, True, True, False, False]
+    assert [row["full_name"] for row in fields] == [
+        "member",
+        "owner",
+        "admin",
+        "guest",
+        "کاربر مشترک",
+        "SlackBot",
+    ]
+    assert fields[0]["timezone"] == "America/New_York"
+    assert fields[1]["timezone"] == "Asia/Tehran"
+    assert [row["bot"] for row in fields] == [False, False, False, False, False, True]
+    assert (
+        native_slack_profile_plan([account("incomplete", "no-name@example.test", deleted=False)])
+        is None
+    )
+
+
 def compare_message_text(binary: Path) -> None:
     source = FIXTURES.parent / "slack_message_conversion.json"
     fixtures = json.loads(source.read_text())["regular_tests"]
@@ -320,6 +370,7 @@ def main() -> None:
             compare_mixed_conversations(scratch)
             compare_mixed_conversation_plan(scratch / "memberships")
             compare_activity(scratch / "activity")
+            compare_profile_plan()
 
         source = scratch / "unsupported.zip"
         destination = scratch / "unsupported"

@@ -60,6 +60,7 @@ from zerver.data_import.native_slack_archive import (
     native_slack_conversation_plan,
     native_slack_idle_ids,
     native_slack_messages,
+    native_slack_profile_plan,
 )
 from zerver.data_import.sequencer import NEXT_ID
 from zerver.data_import.slack_message_conversion import (
@@ -294,18 +295,29 @@ def users_to_zerver_userprofile(
     primary_owner_id = user_id_count
     user_id_count += 1
 
+    accounts = (
+        [(user, get_user_email(user, domain_name)) for user in users]
+        if os.environ.get("ZULIP_RUST_SLACK_ARCHIVE_BIN")
+        else []
+    )
+    planned = native_slack_profile_plan(accounts) if accounts else None
+
     found_emails: dict[str, int] = {}
-    for user in users:
+    for index, user in enumerate(users):
         slack_user_id = user["id"]
-
-        if user.get("is_primary_owner", False):
-            user_id = primary_owner_id
+        email = accounts[index][1] if accounts else get_user_email(user, domain_name)
+        if planned is None:
+            user_id = primary_owner_id if user.get("is_primary_owner", False) else user_id_count
+            fields = None
+            duplicate = email.lower() in found_emails
+            if duplicate:
+                user_id = found_emails[email.lower()]
         else:
-            user_id = user_id_count
-
-        email = get_user_email(user, domain_name)
-        if email.lower() in found_emails:
-            slack_user_id_to_zulip_user_id[slack_user_id] = found_emails[email.lower()]
+            user_id = planned[index]["user_id"]
+            fields = planned[index]["profile"]
+            duplicate = fields is None
+        if duplicate:
+            slack_user_id_to_zulip_user_id[slack_user_id] = user_id
             logging.info("%s: %s MERGED", slack_user_id, email)
             continue
         found_emails[email.lower()] = user_id
@@ -315,14 +327,18 @@ def users_to_zerver_userprofile(
         if avatar_source == UserProfile.AVATAR_FROM_USER:
             assert avatar_url is not None
             build_avatar(user_id, realm_id, avatar_url, timestamp, avatar_list)
-        role = UserProfile.ROLE_MEMBER
-        if get_owner(user):
-            role = UserProfile.ROLE_REALM_OWNER
-        elif get_admin(user):
-            role = UserProfile.ROLE_REALM_ADMINISTRATOR
-        if get_guest(user):
-            role = UserProfile.ROLE_GUEST
-        timezone = get_user_timezone(user)
+        if fields is None:
+            role = UserProfile.ROLE_MEMBER
+            if get_owner(user):
+                role = UserProfile.ROLE_REALM_OWNER
+            elif get_admin(user):
+                role = UserProfile.ROLE_REALM_ADMINISTRATOR
+            if get_guest(user):
+                role = UserProfile.ROLE_GUEST
+            timezone = get_user_timezone(user)
+        else:
+            role = fields["role"]
+            timezone = fields["timezone"]
 
         if slack_user_id in slack_user_id_to_custom_profile_fields:
             (
@@ -343,10 +359,14 @@ def users_to_zerver_userprofile(
                 zerver_customprofilefield_values,
             )
 
-        if is_slackbot(user):
-            is_bot = True
+        if fields is None:
+            is_bot = True if is_slackbot(user) else user.get("is_bot", False)
+            full_name = get_user_full_name(user)
+            active = not user.get("deleted", False) and not user["is_mirror_dummy"]
         else:
-            is_bot = user.get("is_bot", False)
+            is_bot = fields["bot"]
+            full_name = fields["full_name"]
+            active = fields["active"]
         if is_bot:
             bot_type = 1
         else:
@@ -357,9 +377,9 @@ def users_to_zerver_userprofile(
             date_joined=timestamp,
             delivery_email=email,
             email=email,
-            full_name=get_user_full_name(user),
+            full_name=full_name,
             id=user_id,
-            is_active=not user.get("deleted", False) and not user["is_mirror_dummy"],
+            is_active=active,
             role=role,
             is_mirror_dummy=user["is_mirror_dummy"],
             realm_id=realm_id,
@@ -371,7 +391,7 @@ def users_to_zerver_userprofile(
 
         zerver_userprofile.append(userprofile_dict)
         slack_user_id_to_zulip_user_id[slack_user_id] = user_id
-        if not user.get("is_primary_owner", False):
+        if planned is None and not user.get("is_primary_owner", False):
             user_id_count += 1
 
         logging.info("%s: %s -> %s", slack_user_id, user["name"], userprofile_dict["email"])

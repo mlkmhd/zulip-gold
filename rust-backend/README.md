@@ -13054,7 +13054,9 @@ plans channel and direct-message recipients and their subscriptions from
 the extracted export. It keeps the existing profile mappings and default
 channels and merges repeated memberships for the same Zulip account.
 The worker also applies the existing Slack activity thresholds directly to
-exported message files before generating message history.
+exported message files before generating message history. The profile plan
+preserves the primary owner’s reserved ID, case-insensitive address merges,
+roles, timezones and account activation while the worker writes the rows.
 
 The `zulip-db convert-slack-text` command reads one JSON object per line.
 Each request provides `text` and may provide `users` and `channels` to

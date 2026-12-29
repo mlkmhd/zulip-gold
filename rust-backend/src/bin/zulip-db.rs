@@ -62,6 +62,8 @@ mod slack_archive;
 mod slack_conversations;
 #[path = "zulip-db/slack_messages.rs"]
 mod slack_messages;
+#[path = "zulip-db/slack_profiles.rs"]
+mod slack_profiles;
 #[path = "zulip-db/subscriber_counts.rs"]
 mod subscriber_counts;
 #[path = "zulip-db/table_export.rs"]
@@ -95,6 +97,7 @@ const USAGE: &str = "Usage:
   PGDATABASE=NAME zulip-db backup-site ARCHIVE SETTINGS_DIR UPLOADS_DIR
   zulip-db unpack-site ARCHIVE NEW_DIRECTORY
   zulip-db unpack-slack-export ZIP NEW_DIRECTORY
+  zulip-db plan-slack-profiles < SLACK_PROFILES_JSON
   zulip-db classify-slack-activity EXTRACTED_DIRECTORY < ACTIVITY_JSON
   zulip-db plan-slack-conversations EXTRACTED_DIRECTORY < SLACK_TO_ZULIP_USERS_JSON
   zulip-db read-slack-export-day EXTRACTED_DIRECTORY DAY_FILE < CONVERSATIONS_JSON
@@ -689,6 +692,7 @@ fn main() -> Result<()> {
             output.flush()?;
             Ok(())
         }
+        [action] if action == "plan-slack-profiles" => slack_profiles::plan(),
         [action, directory] if action == "classify-slack-activity" => {
             slack_activity::classify(Path::new(directory))
         }

@@ -50,6 +50,22 @@ def native_slack_messages(
         return None
 
 
+def native_slack_profile_plan(
+    accounts: list[tuple[dict[str, Any], str]],
+) -> list[dict[str, Any]] | None:
+    payload = [{"user": user, "email_key": email.lower()} for user, email in accounts]
+    result = _run_native(["plan-slack-profiles"], input_data=json.dumps(payload).encode())
+    if result is None:
+        return None
+    try:
+        plan = json.loads(result)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(plan, list) or len(plan) != len(accounts):
+        return None
+    return plan
+
+
 def native_slack_idle_ids(
     directory: str,
     days: dict[str, list[str]],
