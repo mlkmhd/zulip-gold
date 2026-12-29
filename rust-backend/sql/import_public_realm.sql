@@ -67,6 +67,89 @@ BEGIN
 END
 $rewrite$;
 
+CREATE FUNCTION pg_temp.import_rendered_mentions(body text)
+RETURNS text LANGUAGE plpgsql STABLE STRICT AS $remap$
+DECLARE
+    tags constant text := $pattern$(<!--(?:[^-]|-(?!->))*-->|<([[:alpha:]][[:alnum:]:-]*)(?=[[:space:]/>])(?:"[^"]*"|'[^']*'|[^"'<>])*>)$pattern$;
+    attributes constant text := $pattern$([[:space:]]+([[:alpha:]_][[:alnum:]_.:-]*)(?:[[:space:]]*=[[:space:]]*(?:"([^"]*)"|'([^']*)'|([^[:space:]"'=<>]+)))?)$pattern$;
+    result text := '';
+    tag text[];
+    field text[];
+    class_names text[];
+    attribute_name text;
+    target_table text;
+    original_id text;
+    imported_id bigint;
+    offset_in_tag integer;
+    tag_start integer;
+    field_start integer;
+    delimiter text;
+BEGIN
+    IF body !~* 'data-(user(-group)?|stream)-id' THEN
+        RETURN body;
+    END IF;
+
+    FOR tag IN SELECT regexp_matches(body, tags, 'gi') LOOP
+        tag_start := strpos(body, tag[1]);
+        result := result || left(body, tag_start - 1);
+        body := substr(body, tag_start + char_length(tag[1]));
+        IF tag[2] IS NULL OR lower(tag[2]) NOT IN ('span', 'a') THEN
+            result := result || tag[1];
+            CONTINUE;
+        END IF;
+
+        -- Tokenize whole attributes so mention-like text in a title stays intact.
+        SELECT regexp_split_to_array(coalesce(parts[3], parts[4], parts[5]), '[[:space:]]+')
+            INTO class_names
+        FROM regexp_matches(tag[1], attributes, 'g') AS parts
+        WHERE lower(parts[2]) = 'class'
+        LIMIT 1;
+
+        IF lower(tag[2]) = 'span' AND 'user-mention' = ANY(class_names) THEN
+            attribute_name := 'data-user-id';
+            target_table := 'zerver_userprofile';
+        ELSIF lower(tag[2]) = 'span' AND 'user-group-mention' = ANY(class_names) THEN
+            attribute_name := 'data-user-group-id';
+            target_table := 'zerver_usergroup';
+        ELSIF lower(tag[2]) = 'a' AND 'stream' = ANY(class_names) THEN
+            attribute_name := 'data-stream-id';
+            target_table := 'zerver_stream';
+        ELSE
+            result := result || tag[1];
+            CONTINUE;
+        END IF;
+
+        offset_in_tag := 1;
+        FOR field IN SELECT regexp_matches(tag[1], attributes, 'g') LOOP
+            field_start := offset_in_tag - 1 + strpos(substr(tag[1], offset_in_tag), field[1]);
+            offset_in_tag := field_start + char_length(field[1]);
+            IF lower(field[2]) <> attribute_name THEN
+                CONTINUE;
+            END IF;
+
+            original_id := coalesce(field[3], field[4], field[5]);
+            IF original_id IS NULL OR original_id !~ '^[0-9]{1,19}$' THEN
+                EXIT;
+            END IF;
+            IF original_id::numeric > 9223372036854775807 THEN
+                EXIT;
+            END IF;
+            SELECT mapped.new_id INTO imported_id FROM pg_temp.zulip_import_ids AS mapped
+            WHERE mapped.name = target_table AND mapped.old_id = original_id::bigint;
+            IF FOUND THEN
+                delimiter := CASE WHEN field[3] IS NOT NULL THEN '"' WHEN field[4] IS NOT NULL THEN '''' ELSE '' END;
+                tag[1] := overlay(tag[1] placing
+                    substring(field[1] from '^[^=]*=[[:space:]]*') || delimiter || imported_id || delimiter
+                    from field_start for char_length(field[1]));
+            END IF;
+            EXIT;
+        END LOOP;
+        result := result || tag[1];
+    END LOOP;
+    RETURN result || body;
+END
+$remap$;
+
 DO $import$
 DECLARE
     private_tables constant text[] := ARRAY[
@@ -306,9 +389,9 @@ BEGIN
                         WHERE l.message_id = (source->>'id')::bigint
                     ));
                     IF source->>'rendered_content' IS NOT NULL THEN
-                        source := jsonb_set(source, '{rendered_content}', to_jsonb(replace(
+                        source := jsonb_set(source, '{rendered_content}', to_jsonb(pg_temp.import_rendered_mentions(replace(
                             source->>'rendered_content', old_avatar_urls || 'emoji/', new_avatar_urls || 'emoji/'
-                        )));
+                        ))));
                     END IF;
                     FOR upload_link IN SELECT old_path, new_path FROM pg_temp.zulip_import_attachment_links AS l
                         WHERE l.message_id = (source->>'id')::bigint ORDER BY char_length(old_path) DESC
@@ -330,9 +413,9 @@ BEGIN
                                 ));
                             END IF;
                             IF edit->>'prev_rendered_content' IS NOT NULL THEN
-                                edit := jsonb_set(edit, '{prev_rendered_content}', to_jsonb(replace(
+                                edit := jsonb_set(edit, '{prev_rendered_content}', to_jsonb(pg_temp.import_rendered_mentions(replace(
                                     edit->>'prev_rendered_content', old_avatar_urls || 'emoji/', new_avatar_urls || 'emoji/'
-                                )));
+                                ))));
                             END IF;
                             FOR upload_link IN SELECT old_path, new_path FROM pg_temp.zulip_import_attachment_links AS l
                                 WHERE l.message_id = (source->>'id')::bigint ORDER BY char_length(old_path) DESC
@@ -357,9 +440,9 @@ BEGIN
                         WHERE link.scheduled_id = (source->>'id')::bigint
                     ));
                     IF source->>'rendered_content' IS NOT NULL THEN
-                        source := jsonb_set(source, '{rendered_content}', to_jsonb(replace(
+                        source := jsonb_set(source, '{rendered_content}', to_jsonb(pg_temp.import_rendered_mentions(replace(
                             source->>'rendered_content', old_avatar_urls || 'emoji/', new_avatar_urls || 'emoji/'
-                        )));
+                        ))));
                     END IF;
                     FOR upload_link IN SELECT old_path, new_path FROM pg_temp.zulip_import_scheduled_links link
                         WHERE link.scheduled_id = (source->>'id')::bigint ORDER BY char_length(old_path) DESC

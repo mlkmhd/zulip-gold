@@ -795,6 +795,7 @@ FROM zulip.zerver_alertword alert JOIN zulip.zerver_realm realm ON realm.id = al
 WHERE realm.string_id = 'consented-scope-fixture';
 SELECT count(*) = 1 AND bool_and(scheduled.content LIKE '%/user_uploads/' || attachment.path_id || '%'
     AND scheduled.rendered_content LIKE '%/user_uploads/' || attachment.path_id || '%'
+    AND strpos(scheduled.rendered_content, format('data-user-id="%s"', scheduled.sender_id)) <> 0
     AND client.name = 'scheduled-archive-fixture')
 FROM zulip.zerver_scheduledmessage scheduled JOIN zulip.zerver_realm realm ON realm.id = scheduled.realm_id
 JOIN zulip.zerver_client client ON client.id = scheduled.sending_client_id
@@ -899,6 +900,18 @@ UPDATE zulip.zerver_realm SET plan_type=2, max_invites=12, message_visibility_li
     first_visible_message_id=400 WHERE id=21;
 UPDATE zulip.zerver_realmuserdefault SET enter_sends = false WHERE realm_id = 21;
 UPDATE zulip.zerver_userprofile SET enter_sends = true WHERE id = 61;
+SET search_path = pg_catalog, zulip;
+UPDATE zulip.zerver_message AS message SET
+    rendered_content = format(
+        $body$<p><span data-user-id="%s" class="quiet user-mention">Owner</span> <a title="3 > 2" class="stream" data-stream-id='%s'>General</a> <span class="user-group-mention" data-user-group-id=%s>Owners</span> <span class="user-mention" data-user-id="*">All</span><!-- <span class="user-mention" data-user-id="61">Demo</span> --><span title='keep data-user-id="61"' class="user-mention" data-user-id="9999999999999999999">Missing</span></p>$body$,
+        message.sender_id, stream.id, named.usergroup_ptr_id),
+    edit_history = jsonb_build_array(jsonb_build_object('user_id', message.sender_id,
+        'prev_content', 'Earlier message',
+        'prev_rendered_content', format('<p><span class="user-mention" data-user-id="%s">Owner</span></p>', message.sender_id)
+    ))::text
+FROM zulip.zerver_stream AS stream
+JOIN zulip.zerver_namedusergroup AS named ON named.realm_id = stream.realm_id AND named.name = 'role:owners'
+WHERE message.realm_id = 21 AND message.content = 'Native visible message' AND stream.recipient_id = message.recipient_id;
 UPDATE zulip.zerver_subscription SET is_muted = true, pin_to_top = true,
     color = '#ff00ff', desktop_notifications = true WHERE user_profile_id = 61;
 WITH hidden AS (
@@ -992,6 +1005,15 @@ SELECT imported.id <> 21
     AND (SELECT count(*)=1 FROM zulip.zerver_stream AS s
         WHERE s.realm_id=imported.id AND s.name='sandbox' AND NOT s.is_recently_active)
     AND imported.uuid_owner_secret <> (SELECT uuid_owner_secret FROM zulip.zerver_realm WHERE id = 21)
+    AND (SELECT count(*) = 1 AND bool_and(message.rendered_content = format(
+        $body$<p><span data-user-id="%s" class="quiet user-mention">Owner</span> <a title="3 > 2" class="stream" data-stream-id='%s'>General</a> <span class="user-group-mention" data-user-group-id=%s>Owners</span> <span class="user-mention" data-user-id="*">All</span><!-- <span class="user-mention" data-user-id="61">Demo</span> --><span title='keep data-user-id="61"' class="user-mention" data-user-id="9999999999999999999">Missing</span></p>$body$,
+        message.sender_id, stream.id, named.usergroup_ptr_id)
+        AND message.edit_history::jsonb->0->>'prev_rendered_content' =
+            format('<p><span class="user-mention" data-user-id="%s">Owner</span></p>', message.sender_id))
+        FROM zulip.zerver_message AS message
+        JOIN zulip.zerver_stream AS stream ON stream.recipient_id = message.recipient_id AND stream.realm_id = imported.id
+        JOIN zulip.zerver_namedusergroup AS named ON named.realm_id = imported.id AND named.name = 'role:owners'
+        WHERE message.realm_id = imported.id AND message.content = 'Native visible message')
     AND (
         SELECT count(*) = 1 AND bool_and(m.content = 'Native visible message' AND s.first_message_id = m.id)
         FROM zulip.zerver_message AS m JOIN zulip.zerver_stream AS s ON s.recipient_id = m.recipient_id

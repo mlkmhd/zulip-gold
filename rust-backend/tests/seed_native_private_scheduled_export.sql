@@ -15,7 +15,8 @@ WITH scope AS (
         read_by_sender, delivered, has_attachment, failed, delivery_type,
         realm_id, recipient_id, sender_id, sending_client_id, stream_id, request_timestamp)
     SELECT 'scheduled fixture', filename || ' /user_uploads/' || realm_id || '/scoped-fixture/' || filename,
-        '<p><a href="/user_uploads/' || realm_id || '/scoped-fixture/' || filename || '">' || filename || '</a></p>',
+        '<p><a href="/user_uploads/' || realm_id || '/scoped-fixture/' || filename || '">' || filename
+        || '</a> <span class="user-mention" data-user-id="' || user_id || '">Author</span></p>',
         now() + interval '30 days',
         true, false, true, false, 1, realm_id, recipient_id, user_id, client_id, stream_id, now()
     FROM scope RETURNING id, content

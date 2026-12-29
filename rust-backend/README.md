@@ -4079,7 +4079,8 @@ imported users are added to the groups corresponding to their roles.
 Zero-based archive identifiers are remapped to new destination IDs.
 If conversation records omit recipient links, the importer restores them
 from the recipient table. It sets subscription activity from the imported
-accounts.
+accounts. Existing mentions in message bodies, revision history, and
+scheduled messages use the remapped user, channel, and group identifiers.
 
 Initialize the destination server and unpack a trusted Zulip public archive.
 Pass the extracted directory and an unused subdomain to the importer.
