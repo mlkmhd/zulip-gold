@@ -246,8 +246,8 @@ route families.
   client tools. [Local site archives](README.md#back-up-and-recover-a-local-site)
   include the database, settings, and uploads. The native tool also unpacks
   existing Zulip site archives containing regular files and directories.
-- [The native schema and data upgrade](README.md#upgrade-a-database-from-zerver-migration-0486)
-  applies pending zerver migrations from 0487 through 0822, confirmation
+- [The native schema and data upgrade](README.md#upgrade-a-database-from-zerver-migration-0483)
+  applies pending zerver migrations from 0484 through 0822, confirmation
   migrations 0016 and 0017, and Zilencer migrations from 0065 through 0071.
   It records them in the existing migration ledger. Attachment image metadata
   can be backfilled from a local upload directory or an S3 upload bucket.

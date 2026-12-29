@@ -1568,6 +1568,9 @@ SQL
     createdb --template=upgrade_0490 upgrade_0486
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0486 \
         -f "$(dirname "$0")/seed_native_upgrade_0486.sql"
+    createdb --template=upgrade_0486 upgrade_0483
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0483 \
+        -f "$(dirname "$0")/seed_native_upgrade_0483.sql"
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         createdb --template=upgrade_0543_empty upgrade_0543
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0543 <<'SQL'
@@ -3263,6 +3266,25 @@ WHERE realm.string_id='' AND lower(profile.delivery_email::text)='owner@example.
 SELECT count(*)=1 AND bool_and(settings.desktop_icon_count_display=4)
 FROM zulip.zerver_realmuserdefault AS settings JOIN zulip.zerver_realm AS realm ON realm.id=settings.realm_id
 WHERE realm.string_id='';
+SQL
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0483 \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0483 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0483 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0483-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0483-status.json"
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0483 <<'SQL' | diff -u <(printf '%s\n' t t t t) -
+SELECT count(*)=3 FROM zulip.django_migrations WHERE app='zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0484' AND '0486';
+SELECT count(*)=1 AND bool_and(default_language='en')
+FROM zulip.zerver_preregistrationrealm WHERE email='legacy-language@example.test';
+SELECT count(*)=1 AND bool_and(flags=11)
+FROM zulip.zerver_usermessage AS user_message
+JOIN zulip.zerver_userprofile AS account ON account.id=user_message.user_profile_id
+JOIN zulip.zerver_realm AS realm ON realm.id=account.realm_id
+WHERE realm.string_id='' AND lower(account.delivery_email::text)='owner@example.test' AND user_message.message_id=1;
+SELECT count(*)=1 AND bool_and(indisvalid) FROM pg_catalog.pg_index
+WHERE indexrelid='zulip.zerver_usermessage_any_mentioned_message_id'::regclass;
 SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         upgrade_avatars="$scratch/upgrade-0543-avatars"
