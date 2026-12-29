@@ -13024,6 +13024,12 @@ same setting lets Rust read and order the channel and direct-message
 records for each day. The importer processes one day at a time and can
 read that day through Python if the executable rejects it.
 
+The `zulip-db convert-slack-text` command reads one JSON object per line.
+Each request provides `text` and may provide `users` and `channels` to
+resolve Slack mentions. User entries supply `slack_id`, `id`, `name`, and
+`full_name`. Channel entries supply `slack_id` and `name`. Each response
+contains converted text, mentioned user IDs, and whether it contains a link.
+
 ### Stage realm import status
 
 Set `ZULIP_RUST_REALM_IMPORT_STATUS_POLICY` to a JSON file that names the

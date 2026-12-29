@@ -1,14 +1,12 @@
 //! Literal Slack-import display assembly over Python-prepared fields.
 
 use std::collections::HashMap;
-use std::sync::LazyLock;
-
-use aho_corasick::AhoCorasick;
 
 use crate::python_content_truncation::truncate_prepared_content;
 use crate::python_text_bytes::{
     is_python_space, join_exact_python_strings, python_string_bytes, python_string_from_bytes,
 };
+use crate::slack_markup;
 use pyo3::prelude::*;
 use pyo3::types::{PyInt, PyList, PyString, PyTuple};
 
@@ -104,103 +102,24 @@ pub(crate) fn render_prepared_slack_attachment_fields<'py>(
     python_string_from_bytes(fields.py(), &output)
 }
 
-static SLACK_WORKSPACE_MENTIONS: LazyLock<AhoCorasick> = LazyLock::new(|| {
-    AhoCorasick::new(["<!everyone>", "<!channel>", "<!here>"])
-        .expect("the fixed Slack mention patterns are valid")
-});
-
 #[pyfunction]
 pub(crate) fn replace_prepared_slack_workspace_mentions<'py>(
     text: &Bound<'py, PyAny>,
 ) -> Option<Bound<'py, PyString>> {
     let text = text.cast_exact::<PyString>().ok()?;
     let bytes = python_string_bytes(text)?;
-    if !SLACK_WORKSPACE_MENTIONS.is_match(&bytes) {
-        return Some(text.clone());
+    match slack_markup::replace_workspace_mentions(&bytes) {
+        Some(result) => python_string_from_bytes(text.py(), &result),
+        None => Some(text.clone()),
     }
-    // The disjoint tokens cannot overlap, and the replacement cannot
-    // create a new token, so a single pass has the original semantics.
-    let result = SLACK_WORKSPACE_MENTIONS.replace_all_bytes(&bytes, &[b"@**all**"; 3]);
-    python_string_from_bytes(text.py(), &result)
-}
-
-fn ascii_slack_boundary(ch: u8, marker: u8, excluded_brackets: &[u8]) -> bool {
-    ch == b' '
-        || (ch.is_ascii_punctuation()
-            && ch != marker
-            && !b"`@\\".contains(&ch)
-            && !excluded_brackets.contains(&ch))
-}
-
-/// Preserve the left capture but do not let a later match consume an
-/// already-used delimiter. The right lookahead does not consume a character.
-fn render_slack_markup_pass(
-    text: &str,
-    marker: char,
-    replacement: &str,
-    classify: &mut impl FnMut(char, bool) -> PyResult<bool>,
-) -> PyResult<Option<String>> {
-    let mut marks = text.match_indices(marker).peekable();
-    let mut retained = 0;
-    let mut rendered = None;
-    let mut boundary = |ch: char, left| {
-        if ch.is_ascii() {
-            let exclusions = if left { b")]}" } else { b"([{" };
-            Ok(ascii_slack_boundary(ch as u8, marker as u8, exclusions))
-        } else {
-            classify(ch, left)
-        }
-    };
-    while let Some((open, _)) = marks.next() {
-        let Some(&(close, _)) = marks.peek() else {
-            break;
-        };
-        if close == open + 1 {
-            continue;
-        }
-        if let Some(left) = text[..open].chars().next_back()
-            && left != '\n'
-            && (open - left.len_utf8() < retained || !boundary(left, true)?)
-        {
-            continue;
-        }
-        if let Some(right) = text[close + 1..].chars().next()
-            && right != '\n'
-            && !boundary(right, false)?
-        {
-            continue;
-        }
-        let output = rendered.get_or_insert_with(|| String::with_capacity(text.len()));
-        output.push_str(&text[retained..open]);
-        output.push_str(replacement);
-        output.push_str(&text[open + 1..close]);
-        output.push_str(replacement);
-        retained = close + 1;
-        marks.next();
-    }
-    Ok(rendered.map(|mut output| {
-        output.push_str(&text[retained..]);
-        output
-    }))
 }
 
 fn convert_slack_markup<'py>(
     original: &Bound<'py, PyString>,
     source: &str,
-    mut classify: impl FnMut(char, bool) -> PyResult<bool>,
+    classify: impl FnMut(char, bool) -> PyResult<bool>,
 ) -> PyResult<Bound<'py, PyString>> {
-    let mut rendered = None;
-    for (marker, replacement) in [('*', "**"), ('~', "~~"), ('_', "*")] {
-        if let Some(output) = render_slack_markup_pass(
-            rendered.as_deref().unwrap_or(source),
-            marker,
-            replacement,
-            &mut classify,
-        )? {
-            rendered = Some(output);
-        }
-    }
-    Ok(match rendered {
+    Ok(match slack_markup::format(source, classify)? {
         Some(result) => PyString::new(original.py(), &result),
         None => original.clone(),
     })

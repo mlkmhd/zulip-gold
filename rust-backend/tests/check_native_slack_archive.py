@@ -109,8 +109,39 @@ def compare_mixed_conversations(directory: Path) -> None:
     assert native_slack_messages(str(directory), "missing.json", conversations) is None
 
 
+def compare_message_text(binary: Path) -> None:
+    source = FIXTURES.parent / "slack_message_conversion.json"
+    fixtures = json.loads(source.read_text())["regular_tests"]
+    requests = [{"text": fixture["input"]} for fixture in fixtures]
+    requests.append(
+        {
+            "text": "Hi <@U08RGD1RD|john>: <#C5Z73A7RA|general> <mailto:john@example.test>",
+            "users": [
+                {"slack_id": "U08RGD1RD", "id": 540, "name": "john", "full_name": "John Doe"}
+            ],
+            "channels": [{"slack_id": "C5Z73A7RA", "name": "general"}],
+        }
+    )
+    result = subprocess.run(
+        [binary, "convert-slack-text"],
+        input="".join(json.dumps(request) + "\n" for request in requests),
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    converted = [json.loads(line) for line in result.stdout.splitlines()]
+    for fixture, row in zip(fixtures, converted[:-1], strict=True):
+        assert row["text"] == fixture["conversion_output"], fixture["name"]
+    assert converted[-1] == {
+        "text": "Hi @**John Doe**: #**general** mailto:john@example.test",
+        "mentioned_users": [540],
+        "has_link": True,
+    }
+
+
 def main() -> None:
     binary = Path(sys.argv[1]).resolve()
+    compare_message_text(binary)
     with TemporaryDirectory() as work:
         scratch = Path(work)
         for name in ("test_slack_importer", "test_unicode_slack_importer"):

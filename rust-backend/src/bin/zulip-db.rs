@@ -2,7 +2,7 @@ use std::env;
 use std::error::Error;
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::Write;
+use std::io::{self, BufRead, Write};
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 
@@ -90,6 +90,7 @@ const USAGE: &str = "Usage:
   zulip-db unpack-site ARCHIVE NEW_DIRECTORY
   zulip-db unpack-slack-export ZIP NEW_DIRECTORY
   zulip-db read-slack-export-day EXTRACTED_DIRECTORY DAY_FILE < CONVERSATIONS_JSON
+  zulip-db convert-slack-text < REQUESTS_JSONL
   zulip-db unpack-local-site ARCHIVE NEW_DIRECTORY
   zulip-db pack-realm EXPORT_DIRECTORY ARCHIVE
   zulip-db unpack-realm ARCHIVE NEW_DIRECTORY
@@ -652,6 +653,17 @@ fn main() -> Result<()> {
         }
         [action, input, directory] if action == "unpack-slack-export" => {
             slack_archive::unpack(Path::new(input), Path::new(directory))
+        }
+        [action] if action == "convert-slack-text" => {
+            let mut output = io::BufWriter::new(io::stdout().lock());
+            for line in io::stdin().lock().lines() {
+                let display: _zulip_backend::slack_markup::DisplayRequest =
+                    serde_json::from_str(&line?)?;
+                serde_json::to_writer(&mut output, &display.convert())?;
+                output.write_all(b"\n")?;
+            }
+            output.flush()?;
+            Ok(())
         }
         [action, directory, day] if action == "read-slack-export-day" => slack_messages::read_day(
             Path::new(directory),
