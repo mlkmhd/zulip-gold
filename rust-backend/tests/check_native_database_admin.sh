@@ -872,6 +872,8 @@ SQL
 
     createdb --template=second_server account_export_fixture
     psql -X -v ON_ERROR_STOP=1 -d account_export_fixture <<'SQL'
+UPDATE zulip.zerver_realm SET plan_type=2, max_invites=12, message_visibility_limit=100,
+    first_visible_message_id=400 WHERE id=21;
 UPDATE zulip.zerver_realmuserdefault SET enter_sends = false WHERE realm_id = 21;
 UPDATE zulip.zerver_userprofile SET enter_sends = true WHERE id = 61;
 UPDATE zulip.zerver_subscription SET is_muted = true, pin_to_top = true,
@@ -953,9 +955,19 @@ SQL
     "$zulip_db" import-public-realm imported "$scratch/import-source"
     psql -XAt -v ON_ERROR_STOP=1 <<'SQL' | grep -Fx t
 WITH imported AS (
-    SELECT id, uuid_owner_secret FROM zulip.zerver_realm WHERE string_id = 'imported'
+    SELECT id, uuid_owner_secret, plan_type, max_invites, message_visibility_limit, first_visible_message_id
+    FROM zulip.zerver_realm WHERE string_id = 'imported'
 )
 SELECT imported.id <> 21
+    AND imported.plan_type = 1 AND imported.max_invites IS NULL
+    AND imported.message_visibility_limit IS NULL AND imported.first_visible_message_id = 0
+    AND (SELECT count(*)=1 FROM zulip.zerver_realmauditlog AS audit
+        WHERE audit.realm_id=imported.id AND audit.event_type=204 AND audit.acting_user_id IS NULL
+          AND audit.extra_data = '{"1":2,"2":1}')
+    AND (SELECT count(*)=1 FROM zulip.zerver_stream AS s
+        WHERE s.realm_id=imported.id AND s.name='general' AND s.is_recently_active)
+    AND (SELECT count(*)=1 FROM zulip.zerver_stream AS s
+        WHERE s.realm_id=imported.id AND s.name='sandbox' AND NOT s.is_recently_active)
     AND imported.uuid_owner_secret <> (SELECT uuid_owner_secret FROM zulip.zerver_realm WHERE id = 21)
     AND (
         SELECT count(*) = 1 AND bool_and(m.content = 'Native visible message' AND s.first_message_id = m.id)
@@ -992,7 +1004,7 @@ WITH parent_group AS (
     CROSS JOIN zulip.zerver_namedusergroup AS role_group
     WHERE role_group.realm_id = 21 AND role_group.name = 'role:owners'
 )
-UPDATE zulip.zerver_realm SET workplace_users_group_id = parent_group.id
+UPDATE zulip.zerver_realm SET workplace_users_group_id = parent_group.id, deactivated = true
 FROM parent_group WHERE zerver_realm.id = 21;
 UPDATE zulip.zerver_userprofile SET email_address_visibility=1
 WHERE realm_id=21 AND delivery_email='hidden@private.example.test';
@@ -1021,6 +1033,8 @@ SELECT count(*) = 1 AND bool_and(audit.extra_data = '{"import_source":"zulip","1
     {"100":1,"200":0,"300":0,"400":1,"600":0,"workplace_users":1,"non_workplace_users":1},"12":1}}')
 FROM zulip.zerver_realmauditlog AS audit JOIN zulip.zerver_realm AS realm ON realm.id = audit.realm_id
 WHERE realm.string_id='nested-import' AND audit.event_type=229;
+SELECT count(*)=1 FROM zulip.zerver_stream AS s JOIN zulip.zerver_realm AS r ON r.id=s.realm_id
+WHERE r.string_id='nested-import' AND r.deactivated AND s.name='sandbox' AND s.is_recently_active;
 SQL
     dropdb audit_nested_fixture
     "$zulip_db" set-user-password imported 'OWNER@example.test' - <"$scratch/owner-password"

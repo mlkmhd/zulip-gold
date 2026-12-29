@@ -4067,6 +4067,8 @@ bucket arguments and environment settings as `export-public-realm-s3`.
 
 The native importer records an organization import audit event with the
 source and the active accounts counted by role and workplace group.
+It applies the self-hosted plan defaults and updates inactivity for channels
+with no recent messages in an active organization.
 
 Initialize the destination server and unpack a trusted Zulip public archive.
 Pass the extracted directory and an unused subdomain to the importer.

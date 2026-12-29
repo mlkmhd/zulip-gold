@@ -99,6 +99,7 @@ DECLARE
     column_names text;
     row_id bigint;
     realm_id_new integer;
+    recent_cutoff timestamp with time zone;
     old_avatar_urls text;
     new_avatar_urls text;
     subdomain text;
@@ -239,7 +240,8 @@ BEGIN
                     source := source || jsonb_build_object(
                         'string_id', subdomain, 'uuid', gen_random_uuid(),
                         'uuid_owner_secret', 'zuliprealm_' || replace(gen_random_uuid()::text, '-', ''),
-                        'plan_type', 1, 'push_notifications_enabled', false,
+                        'plan_type', 1, 'max_invites', NULL, 'message_visibility_limit', NULL,
+                        'first_visible_message_id', 0, 'push_notifications_enabled', false,
                         'push_notifications_enabled_end_timestamp', NULL,
                         'scheduled_deletion_date', NULL, 'demo_organization_scheduled_deletion_date', NULL
                     );
@@ -478,6 +480,22 @@ BEGIN
         subscriber_count = (SELECT count(*) FROM zulip.zerver_subscription AS sub
             WHERE sub.recipient_id = s.recipient_id AND sub.active AND sub.is_user_active)
     WHERE s.realm_id = realm_id_new;
+    recent_cutoff := clock_timestamp() - interval '4320 hours';
+    UPDATE zulip.zerver_stream AS s SET is_recently_active = false
+    FROM zulip.zerver_realm AS r
+    WHERE r.id = realm_id_new AND NOT r.deactivated AND s.realm_id = r.id AND s.is_recently_active
+        AND NOT EXISTS (
+            SELECT FROM zulip.zerver_message AS m
+            JOIN zulip.zerver_recipient AS recipient ON recipient.id = m.recipient_id
+            WHERE m.realm_id = r.id AND recipient.type = 2 AND recipient.type_id = s.id
+              AND m.date_sent >= recent_cutoff
+        );
+
+    INSERT INTO zulip.zerver_realmauditlog (realm_id, event_type, event_time, extra_data, backfilled)
+    SELECT realm_id_new, 204, clock_timestamp(),
+        jsonb_build_object('1', coalesce((archived.data->>'plan_type')::int, 1), '2', 1), false
+    FROM pg_temp.zulip_import_rows AS archived WHERE archived.name = 'zerver_realm';
+
     -- Record the current accounts after remapping the source organization and groups.
     WITH RECURSIVE workplace_group AS (
         SELECT r.workplace_users_group_id AS id, named.name AS role_name
