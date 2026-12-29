@@ -1529,6 +1529,9 @@ SQL
     createdb --template=upgrade_0531 upgrade_0530
     psql -X -v ON_ERROR_STOP=1 -d upgrade_0530 \
         -f "$(dirname "$0")/seed_native_upgrade_0530.sql"
+    createdb --template=upgrade_0530 upgrade_0524
+    psql -X -v ON_ERROR_STOP=1 -d upgrade_0524 \
+        -f "$(dirname "$0")/seed_native_upgrade_0524.sql"
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         createdb --template=upgrade_0543_empty upgrade_0543
         psql -X -v ON_ERROR_STOP=1 -d upgrade_0543 <<'SQL'
@@ -2945,6 +2948,34 @@ FROM pg_sequences WHERE schemaname = 'zulip' AND sequencename IN (
 SELECT count(*) > 0 AND bool_and(kind.is_system_group AND kind.realm_id = realm.id)
 FROM zulip.zerver_realm AS realm
 JOIN zulip.zerver_namedusergroup AS kind ON kind.usergroup_ptr_id = realm.can_create_public_channel_group_id;
+SQL
+    ZULIP_SYSTEM_BOT_REALM=system-test ZULIP_NATIVE_LEGACY_PUSH_REDACT_CONTENT=false \
+        ZULIP_NATIVE_LEGACY_WELCOME_BOT=custom-welcome@example.test PGDATABASE=upgrade_0524 \
+        "$zulip_db" upgrade
+    PGDATABASE=upgrade_0524 "$zulip_db" upgrade
+    PGDATABASE=upgrade_0524 "$zulip_db" export-realm-migration-status >"$scratch/upgrade-0524-status.json"
+    cmp "$scratch/native-status.json" "$scratch/upgrade-0524-status.json"
+    psql -XAt -v ON_ERROR_STOP=1 -d upgrade_0524 <<'SQL' | diff -u <(printf '%s\n' t t t t t t) -
+SELECT count(*) = 6 FROM zulip.django_migrations WHERE app = 'zerver'
+    AND substring(name FROM '^[0-9]{4}') BETWEEN '0525' AND '0530';
+SELECT count(*) = 1 AND bool_and(presence.last_update_id = 0
+    AND presence.last_active_time = '2020-03-01 00:00:00+00'::timestamptz)
+FROM zulip.zerver_userpresence AS presence
+JOIN zulip.zerver_userprofile AS account ON account.id = presence.user_profile_id
+JOIN zulip.zerver_realm AS realm ON realm.id = account.realm_id
+WHERE realm.string_id = '' AND lower(account.delivery_email::text) = 'owner@example.test';
+SELECT count(*) > 0 AND bool_and(presence.last_update_id = 0)
+FROM zulip.zerver_realm AS realm LEFT JOIN zulip.zerver_presencesequence AS presence ON presence.realm_id = realm.id
+HAVING count(*) = count(presence.realm_id);
+SELECT count(*) = 3 AND bool_and(column_name = 'id' AND data_type = 'bigint')
+FROM information_schema.columns WHERE table_schema = 'zulip' AND column_name = 'id'
+    AND table_name IN ('fts_update_log', 'zerver_useractivity', 'zerver_useractivityinterval');
+SELECT count(*) = 4 FROM zulip.auth_permission AS permission
+JOIN zulip.django_content_type AS kind ON kind.id = permission.content_type_id
+WHERE (kind.app_label, kind.model) = ('zerver', 'presencesequence');
+SELECT count(*) = 3 FROM pg_indexes WHERE schemaname = 'zulip' AND indexname IN (
+    'zerver_userpresence_last_update_id_63c97509', 'zerver_userpresence_realm_last_update_id_idx',
+    'zerver_realmauditlog_user_activations_idx');
 SQL
     if [ "${ZULIP_TEST_MEDIA_RENDER:-0}" = 1 ]; then
         upgrade_avatars="$scratch/upgrade-0543-avatars"
