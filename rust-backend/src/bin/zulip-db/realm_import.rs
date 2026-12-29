@@ -788,6 +788,28 @@ mod tests {
     }
 
     #[test]
+    fn restores_unlinked_prose_with_abbreviations_and_prices() {
+        for content in ["For example, e.g. when it fits.", "The plan costs $15."] {
+            let mut message = json!({"content": content});
+            let row = message.as_object_mut().unwrap();
+            render_message_if_missing(row, ArchiveMessageOptions::default(), true);
+            assert_eq!(row["rendered_content"], format!("<p>{content}</p>"));
+            assert_eq!(row["has_link"], false);
+            assert_eq!(row["has_image"], false);
+        }
+        for content in [
+            "Visit example.com today.",
+            "Calculate $$15$$ today.",
+            "Visit example.com for $15.",
+        ] {
+            let mut message = json!({"content": content});
+            let row = message.as_object_mut().unwrap();
+            render_message_if_missing(row, ArchiveMessageOptions::default(), true);
+            assert!(!row.contains_key("rendered_content"));
+        }
+    }
+
+    #[test]
     fn restores_links_to_verified_local_uploads_without_previews() {
         let local_uploads = BTreeSet::from(["42/ab/example.pdf"]);
         let mut message = json!({

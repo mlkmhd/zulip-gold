@@ -111,6 +111,33 @@ fn archive_link_is_supported(element: &str, options: ArchiveMessageOptions<'_>) 
 }
 
 #[cfg(feature = "database-admin")]
+fn archive_plain_prose(content: &str) -> Option<ArchiveRenderedText> {
+    // Periods and dollar amounts can occur in prose without introducing
+    // automatic links or math. Leave other Markdown to the normal renderer.
+    if !content.contains(['.', '$'])
+        || !content.starts_with(char::is_alphabetic)
+        || content.ends_with(' ')
+        || !content.chars().all(|ch| {
+            ch.is_alphanumeric()
+                || matches!(ch, ' ' | ',' | '!' | '?' | ';' | '.' | '$' | '،' | '؟')
+        })
+        || content
+            .split('$')
+            .skip(1)
+            .any(|amount| !amount.starts_with(|ch: char| ch.is_ascii_digit()))
+        || crate::markdown_autolinks::default_matcher()?
+            .find(content, &mut (8 * 1024 * 1024))?
+            .is_some()
+    {
+        return None;
+    }
+    Some(ArchiveRenderedText {
+        html: format!("<p>{content}</p>"),
+        has_link: false,
+    })
+}
+
+#[cfg(feature = "database-admin")]
 fn archive_literal_uri(content: &str) -> Option<ArchiveRenderedText> {
     let token = content
         .strip_prefix('<')
@@ -165,7 +192,7 @@ pub fn render_archive_text(
         mentions,
         &Linkifiers::default(),
     ) else {
-        return archive_literal_uri(content);
+        return archive_plain_prose(content).or_else(|| archive_literal_uri(content));
     };
     // Media previews use the destination realm and sender configuration.
     let mut links = body.html.split("<a ").skip(1).peekable();
