@@ -293,6 +293,7 @@ async fn verify_tcp(root: &Path) {
     let config = |enabled: bool, email: bool| UserReadConfig {
         database: &dsn,
         native_events_secret: None,
+        ldap_policy: None,
         native_missed_email: false,
         native_web_package: None,
         native_signup: false,
